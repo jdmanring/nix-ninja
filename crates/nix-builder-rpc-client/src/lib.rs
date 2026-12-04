@@ -1756,6 +1756,13 @@ pub fn built_watched() -> Vec<String> {
 static BUILD_PATHS_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static BUILD_PATHS_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Daemon realise requests this process has finished, failed ones included.
+/// A caller reads it before and after a phase to count that phase's requests,
+/// which is what a phase costs when the client memo answers the rest.
+pub fn realise_calls() -> u64 {
+    BUILD_PATHS_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A single realise slower than this names itself immediately, with the path
 /// count, rather than waiting for a total nobody reads mid-round.
 const SLOW_REALISE_MS: u64 = 30_000;
@@ -3341,7 +3348,6 @@ mod connect_backoff_tests {
 #[cfg(test)]
 mod realise_timer_tests {
     use super::*;
-    use std::sync::atomic::Ordering;
 
     /// These tests read and bump the process-global `BUILD_PATHS_CALLS`, and
     /// cargo runs them as threads in one process, so an unserialised pair
@@ -3355,11 +3361,11 @@ mod realise_timer_tests {
     #[test]
     fn dropping_the_guard_records_a_call() {
         let _serial = TIMER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let before = BUILD_PATHS_CALLS.load(Ordering::Relaxed);
+        let before = super::realise_calls();
         {
             let _t = RealiseTimer::start(7);
         }
-        assert_eq!(BUILD_PATHS_CALLS.load(Ordering::Relaxed), before + 1);
+        assert_eq!(super::realise_calls(), before + 1);
     }
 
     /// The threshold is quoted in the comment above it and in docs/errata.md;

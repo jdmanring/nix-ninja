@@ -80,7 +80,16 @@ pub fn realise_in_waves(
         "nix-ninja: placement in {} waves by graph depth, sizes {sizes:?}",
         waves.len()
     );
+    // One line per finished wave, so progress and the daemon request rate are
+    // read from the log: the sizes above count outputs, and the client memo
+    // answers some of them without a request, so they bound the remaining
+    // work without estimating it. Nothing else realises while the waves run
+    // (the build has returned), so the counter's delta is this wave's.
+    let total: usize = sizes.iter().sum();
+    let (all_started, mut placed) = (std::time::Instant::now(), 0usize);
     for (i, wave) in waves.iter().enumerate() {
+        let started = std::time::Instant::now();
+        let calls_before = nix_builder_rpc_client::realise_calls();
         if let Err(e) = rpc_client.build_paths(store_dir, wave, Patience::Escalating) {
             eprintln!(
                 "nix-ninja: placement wave {} of {} failed ({e}); the placement \
@@ -90,6 +99,17 @@ pub fn realise_in_waves(
             );
             return;
         }
+        placed += wave.len();
+        eprintln!(
+            "nix-ninja: placement wave {} of {} done: {} output(s), {} daemon \
+             request(s), {} s; {placed} of {total} output(s) after {} s",
+            i + 1,
+            waves.len(),
+            wave.len(),
+            nix_builder_rpc_client::realise_calls() - calls_before,
+            started.elapsed().as_secs(),
+            all_started.elapsed().as_secs()
+        );
     }
 }
 
