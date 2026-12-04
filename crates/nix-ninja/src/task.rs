@@ -112,7 +112,7 @@ pub struct Tools {
 /// THIS LIST, so the length of the array is not a claim about the sandbox.
 /// Under this flake's own devShell, three resolve into the store (`sed` ->
 /// gnused, `awk` -> gawk, `grep` -> gnugrep) and `m4` and `xxd` fall through
-/// to the host, where `which_store_path` rejects them and they contribute
+/// to the host, where `in_store` rejects them and they contribute
 /// neither a PATH entry nor an input. That is the mechanism working: a build
 /// gets what its own stdenv supplies.
 ///
@@ -125,17 +125,29 @@ const SCRIPT_TOOLS: [&str; 8] = ["sed", "awk", "grep", "m4", "xxd", "nm", "reade
 
 impl Tools {
     pub fn new(store_dir: &StoreDir) -> Result<Self> {
+        Self::resolved_by(store_dir, |name| which_store_path_opt(store_dir, name))
+    }
+
+    /// `new` with the PATH lookup passed in, so a test resolves from a fixture
+    /// rather than setting the process's PATH, which concurrent tests exec
+    /// through. `lookup` answers as `which_store_path_opt` does: an error for a
+    /// name not on PATH, `None` for one that resolves outside the store.
+    fn resolved_by(
+        store_dir: &StoreDir,
+        lookup: impl Fn(&str) -> Result<Option<StorePath>>,
+    ) -> Result<Self> {
+        let required = |name: &str| in_store(store_dir, name, lookup(name)?);
         Ok(Tools {
-            bash: which_store_path(store_dir, "bash")?,
-            cc: which_store_path(store_dir, "cc").ok(),
-            coreutils: which_store_path(store_dir, "coreutils")?,
-            nix: which_store_path(store_dir, "nix")?,
-            nix_ninja: unless_stable(stable_driver_builder(), store_dir, "nix-ninja")?,
-            nix_ninja_task: unless_stable(stable_task_builder(), store_dir, "nix-ninja-task")?,
-            patchelf: which_store_path(store_dir, "patchelf")?,
+            bash: required("bash")?,
+            cc: required("cc").ok(),
+            coreutils: required("coreutils")?,
+            nix: required("nix")?,
+            nix_ninja: unless_stable(stable_driver_builder(), "nix-ninja", required)?,
+            nix_ninja_task: unless_stable(stable_task_builder(), "nix-ninja-task", required)?,
+            patchelf: required("patchelf")?,
             script_tools: SCRIPT_TOOLS
                 .iter()
-                .filter_map(|t| which_store_path(store_dir, t).ok())
+                .filter_map(|t| required(t).ok())
                 .collect(),
         })
     }
@@ -9835,8 +9847,13 @@ fn copy_restoring(src: &Path, dst: &Path, restore: &[(String, String)]) -> Resul
     Ok(())
 }
 
-pub fn which_store_path(store_dir: &StoreDir, binary_name: &str) -> Result<StorePath> {
-    which_store_path_opt(store_dir, binary_name)?.ok_or_else(|| {
+/// A PATH lookup's answer (`which_store_path_opt`) as a required store path.
+fn in_store(
+    store_dir: &StoreDir,
+    binary_name: &str,
+    found: Option<StorePath>,
+) -> Result<StorePath> {
+    found.ok_or_else(|| {
         anyhow!(
             "{} resolved to a path outside the Nix store ({})",
             binary_name,
@@ -9845,8 +9862,6 @@ pub fn which_store_path(store_dir: &StoreDir, binary_name: &str) -> Result<Store
     })
 }
 
-/// Like [`which_store_path`], but returns `None` for a binary that resolves
-/// outside the Nix store (e.g. a script in the source tree).
 /// The gcc toolchain wrappers a command names by BARE NAME.
 ///
 /// `gcc-ar`, `gcc-nm` and `gcc-ranlib` are thin wrappers that load the LTO
@@ -9871,6 +9886,9 @@ fn gcc_toolchain_tools_named(cmdline: &str) -> Vec<&'static str> {
     out
 }
 
+/// The store path a binary on PATH lives in: an error when the name is not on
+/// PATH, `None` when it resolves outside the Nix store (e.g. a script in the
+/// source tree). `in_store` turns `None` into the refusal.
 fn which_store_path_opt(store_dir: &StoreDir, binary_name: &str) -> Result<Option<StorePath>> {
     let binary_path =
         which(binary_name).map_err(|err| anyhow!("Failed to find {}: {}", binary_name, err))?;
@@ -13323,12 +13341,12 @@ fn stable_driver_builder() -> Option<String> {
 /// `Tools::nix_ninja`. PURE in the choice so a test can reach both arms.
 fn unless_stable(
     stable: Option<String>,
-    store_dir: &StoreDir,
     exe: &str,
+    required: impl Fn(&str) -> Result<StorePath>,
 ) -> Result<Option<StorePath>> {
     match stable {
         Some(_) => Ok(None),
-        None => which_store_path(store_dir, exe).map(Some),
+        None => required(exe).map(Some),
     }
 }
 
@@ -35028,19 +35046,61 @@ mod create_symlink_undeclared_output_tests {
     #[test]
     fn a_stable_builder_needs_no_binary_on_path() {
         let store_dir = StoreDir::default();
+        let on_path = |exe: &str| in_store(&store_dir, exe, which_store_path_opt(&store_dir, exe)?);
         assert!(unless_stable(
             Some("/nn-task/bin/nix-ninja-task".into()),
-            &store_dir,
-            "nn-no-such-binary-anywhere"
+            "nn-no-such-binary-anywhere",
+            on_path
         )
         .unwrap()
         .is_none());
         assert!(
-            unless_stable(None, &store_dir, "nn-no-such-binary-anywhere").is_err(),
+            unless_stable(None, "nn-no-such-binary-anywhere", on_path).is_err(),
             "unset, an absent binary must still fail"
         );
         assert!(keyed(&None).is_err());
         assert_eq!(keyed_store_path(&store_dir, &None), "");
+    }
+
+    /// TWO TOOL RULES A ROUND FAILED ON, pinned through `Tools::resolved_by`
+    /// with a fixture lookup, so no PATH is touched. hicolor-icon-theme has no
+    /// compile edge and no `cc` on PATH, so building `Tools` must not need
+    /// one (`7fb756e`), while a task that does is still refused. colord's and
+    /// libgweather's `g-ir-scanner` runs `ldd` by bare name, so a resolving
+    /// `ldd` must reach `script_tools`, which every task's PATH and inputs
+    /// carry (`ab1de1f`). Reverting either fix fails this; the host suite
+    /// could not see either, since host `cc` is not a store path and nothing
+    /// read `SCRIPT_TOOLS`'s members.
+    #[test]
+    fn tools_need_no_cc_and_carry_ldd_when_it_resolves() {
+        let store_dir = StoreDir::default();
+        let sp = |name: &str| -> StorePath {
+            format!("00000000000000000000000000000000-{name}")
+                .parse()
+                .unwrap()
+        };
+        let glibc_bin = sp("glibc-2.42-bin");
+        let lookup = |name: &str| -> Result<Option<StorePath>> {
+            match name {
+                "bash" | "coreutils" | "nix" | "nix-ninja" | "nix-ninja-task" | "patchelf" => {
+                    Ok(Some(sp(name)))
+                }
+                "ldd" => Ok(Some(glibc_bin.clone())),
+                _ => Err(anyhow!("{name}: not on PATH")),
+            }
+        };
+        let tools = Tools::resolved_by(&store_dir, lookup)
+            .expect("no cc on PATH must not stop building Tools");
+        assert!(tools.cc.is_none());
+        assert!(
+            tools.require_cc().is_err(),
+            "a task that needs cc is still refused"
+        );
+        assert_eq!(
+            tools.script_tools,
+            vec![glibc_bin.clone()],
+            "the resolving ldd is carried; the absent script tools are not"
+        );
     }
 
     #[test]
