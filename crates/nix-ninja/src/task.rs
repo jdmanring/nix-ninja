@@ -2015,16 +2015,7 @@ impl Runner {
         // A file gone since the walk is skipped, not an error.
         let derived_files: Vec<DerivedFile> =
             in_order_by_workers(&plan.uploads, PER_TASK_ADDS, |p| {
-                match new_opaque_file(&rpc_client, &build_dir, p.clone()) {
-                    Ok(d) => Ok(Some(d)),
-                    Err(e)
-                        if e.downcast_ref::<std::io::Error>()
-                            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-                    {
-                        Ok(None)
-                    }
-                    Err(e) => Err(e),
-                }
+                skip_if_gone(p, new_opaque_file(&rpc_client, &build_dir, p.clone()))
             })?
             .into_iter()
             .flatten()
@@ -23680,37 +23671,75 @@ mod closure_step_tests {
     }
 
     /// A walk-found file renamed away before its upload (binutils `ar`'s
-    /// temp file under a parallel make), with the error built as
-    /// `new_opaque_file` and the walk build it.
+    /// temp file under a parallel make). The upload fails the way the NAR
+    /// encoder fails on a file gone after canonicalize: `io::Error::other`,
+    /// kind Other, the `NotFound` already erased by nix-nar.
     #[test]
     fn a_file_gone_before_its_upload_is_dropped_and_nothing_else_is() {
-        use anyhow::Context;
+        use std::cell::RefCell;
+        use std::path::PathBuf;
         let d = super::Scratch::new(format!("nn-vanish-{}", std::process::id()));
         std::fs::create_dir_all(d.join("sub")).unwrap();
-        for f in ["a", "stf6eVPQ"] {
+        for f in ["a", "b", "stf6eVPQ"] {
             std::fs::write(d.join(f), b"x").unwrap();
         }
-        let listed = vec![d.join("a"), d.join("stf6eVPQ"), d.join("sub")];
+        let nar_error = |p: &std::path::Path| {
+            anyhow::Error::from(std::io::Error::other(format!(
+                "IO error on {}: No such file or directory (os error 2)",
+                p.display()
+            )))
+        };
+        // Fails while any path it is handed is missing, as the encoder does.
+        let calls = RefCell::new(Vec::<Vec<PathBuf>>::new());
+        let upload = |ps: Vec<PathBuf>| -> anyhow::Result<usize> {
+            calls.borrow_mut().push(ps.clone());
+            match ps.iter().find(|p| !p.exists()) {
+                Some(p) => Err(nar_error(p)),
+                None => Ok(ps.len()),
+            }
+        };
+        let listed = vec![d.join("a"), d.join("stf6eVPQ"), d.join("b")];
         std::fs::rename(d.join("stf6eVPQ"), d.join("lib.a")).unwrap();
-        let gone = d.join("stf6eVPQ");
-        let e = std::fs::canonicalize(&gone)
-            .with_context(|| format!("canonicalize {}", gone.display()))
-            .context("uploading 3 file(s) found by the build-directory walk")
-            .unwrap_err();
-        assert!(super::vanished_since_listing(&e));
         assert_eq!(
-            super::still_present(listed),
+            super::upload_dropping_vanished(&d, listed.clone(), upload).unwrap(),
+            2
+        );
+        assert_eq!(
+            *calls.borrow(),
+            vec![listed.clone(), vec![d.join("a"), d.join("b")]],
+            "one retry, with the vanished file dropped and the rest in walk order"
+        );
+        assert_eq!(
+            super::still_present(vec![d.join("a"), d.join("sub")]),
             vec![d.join("a")],
-            "the vanished file and the directory are dropped, the rest kept in order"
+            "a directory is not an upload"
         );
-        let other = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        assert!(!super::vanished_since_listing(
-            &anyhow::Error::from(other).context("upload")
-        ));
-        assert!(
-            !super::vanished_since_listing(&anyhow::anyhow!("No such file or directory")),
-            "a message is not a NotFound: only a typed error counts"
+
+        // Every file present: the failure is not a vanish, and stands.
+        calls.borrow_mut().clear();
+        let denied = |ps: Vec<PathBuf>| -> anyhow::Result<usize> {
+            calls.borrow_mut().push(ps);
+            Err(anyhow::anyhow!("permission denied"))
+        };
+        let present = vec![d.join("a"), d.join("b")];
+        let e = super::upload_dropping_vanished(&d, present, denied).unwrap_err();
+        assert!(format!("{e:#}").contains("permission denied"), "{e:#}");
+        assert_eq!(calls.borrow().len(), 1, "no retry when nothing vanished");
+
+        // A vanish and then a real failure: one retry, then the failure.
+        calls.borrow_mut().clear();
+        let gone = vec![d.join("a"), d.join("stf6eVPQ")];
+        assert!(super::upload_dropping_vanished(&d, gone, denied).is_err());
+        assert_eq!(calls.borrow().len(), 2, "exactly one retry");
+
+        // One file at a time (read_build_dir): gone is skipped, present fails.
+        let gone = d.join("stf6eVPQ");
+        assert_eq!(
+            super::skip_if_gone::<()>(&gone, Err(nar_error(&gone))).unwrap(),
+            None
         );
+        assert!(super::skip_if_gone::<()>(&d.join("a"), Err(nar_error(&gone))).is_err());
+        assert_eq!(super::skip_if_gone(&d.join("a"), Ok(7)).unwrap(), Some(7));
     }
 
     /// The OMP.inc edge of the LLVM rustc bootstraps (rustc 1.99.1, i686),
@@ -26118,53 +26147,67 @@ fn walk_dir_capped_uncached(
     // different defect from a file DISCOVERY resolved, in different code. The
     // scan side gained this after svt-av1 died with a chain that could not be
     // attributed; this is its sibling, and it had none.
-    let count = paths.len();
-    let out =
-        match new_opaque_files_because(rpc_client, build_dir, paths.clone(), "build-dir walk") {
-            // A file listed by the walk and gone by its upload is a write in
-            // progress beside this drive (binutils `ar`'s `stXXXXXX` temp file,
-            // renamed onto the archive by a parallel make job: cmake 4.4.4's
-            // in-source bootstrap). It was never an input. Upload what is still
-            // there, once; an edge whose upload succeeds never reaches this arm.
-            // DEFER(a carried directory that a parallel job writes into on a
-            // stable graph): such a carry is timing-dependent with or without
-            // this arm; branch include-operand-gate removes the cmake case and
-            // waits on a re-key batch.
-            Err(e) if vanished_since_listing(&e) => {
-                let kept = still_present(paths);
-                eprintln!(
-                    "nix-ninja: {} of {count} file(s) found by the build-directory walk of {} \
-                 vanished before upload; uploading the {} still present",
-                    count - kept.len(),
-                    dir.display(),
-                    kept.len()
-                );
-                let n = kept.len();
-                new_opaque_files_because(rpc_client, build_dir, kept, "build-dir walk")
-                    .with_context(|| {
-                        format!(
-                        "uploading {n} file(s) still present after the build-directory walk of {}",
-                        dir.display()
-                    )
-                    })?
-            }
-            r => r.with_context(|| {
-                format!(
-                    "uploading {count} file(s) found by the build-directory walk of {}",
-                    dir.display()
-                )
-            })?,
-        };
-    Ok(Some(out))
+    upload_dropping_vanished(dir, paths, |p| {
+        new_opaque_files_because(rpc_client, build_dir, p, "build-dir walk")
+    })
+    .map(Some)
 }
 
-/// Whether an upload failed because a file was absent when read
-/// (`NotFound` anywhere in the chain), as opposed to any other failure.
-fn vanished_since_listing(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| {
-        c.downcast_ref::<std::io::Error>()
-            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+/// A file listed by a build-directory walk and gone by its upload is a write
+/// in progress beside this drive (binutils `ar`'s `stXXXXXX` temp file,
+/// renamed onto the archive by a parallel make job: cmake 4.4.4's in-source
+/// bootstrap). It was never an input: on a failed upload, upload what is
+/// still there, once. A failure with every file present, or a second one,
+/// is fatal; an upload that succeeds never retries.
+/// DECIDED BY PRESENCE, NOT BY THE ERROR. A file gone between canonicalize
+/// and the NAR encoder's open comes back as `io::Error::other("IO error on
+/// <path>: ...")`: nix-nar 0.3.1 rebuilds every open error that way
+/// (`annotate_err_with_path`), so no `NotFound` survives to be matched.
+/// DEFER(a carried directory that a parallel job writes into on a stable
+/// graph): such a carry is timing-dependent with or without this; branch
+/// include-operand-gate removes the cmake case and waits on a re-key batch.
+fn upload_dropping_vanished<T>(
+    dir: &Path,
+    paths: Vec<PathBuf>,
+    upload: impl Fn(Vec<PathBuf>) -> Result<T>,
+) -> Result<T> {
+    let count = paths.len();
+    let e = match upload(paths.clone()) {
+        Ok(out) => return Ok(out),
+        Err(e) => e,
+    };
+    let kept = still_present(paths);
+    if kept.len() == count {
+        return Err(e.context(format!(
+            "uploading {count} file(s) found by the build-directory walk of {}",
+            dir.display()
+        )));
+    }
+    let n = kept.len();
+    eprintln!(
+        "nix-ninja: {} of {count} file(s) found by the build-directory walk of {} \
+         vanished before upload; uploading the {n} still present",
+        count - n,
+        dir.display(),
+    );
+    upload(kept).with_context(|| {
+        format!(
+            "uploading {n} file(s) still present after the build-directory walk of {}",
+            dir.display()
+        )
     })
+}
+
+/// An upload of one walk-found file that failed because the file is gone (a
+/// dangling link included, as canonicalize would find it) is skipped; any
+/// other failure stands. By presence, for the reason `upload_dropping_vanished`
+/// gives.
+fn skip_if_gone<T>(path: &Path, r: Result<T>) -> Result<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(_) if !path.exists() => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The walk's paths that are still regular files, in walk order.
