@@ -1469,6 +1469,66 @@ DA_HOST=$(carries_inputs "$D/dirarg.json" 'hostmark')
 DA_BUILD=$(carries_inputs "$D/dirarg.json" 'buildmark')
 echo "dir arg floor.qml(floor)=$DA_DECL source dir=$DA_SRC host stand-in=$DA_HOST build bin=$DA_BUILD"
 
+# ---- ARM 31: the tree katehighlightingindexer writes, declared as an output
+# MEASURED on syntax-highlighting 6.30.0 (KDE round 2026-10-19, task
+# hkr2k8zp): `katehighlightingindexer <index> <xsd> <qrc> <dir>` writes the
+# compressed syntax files into <dir>, the edge declares the index alone, and
+# the rcc edge that depends on the index found none of them. Fixed in 6e2ccd3
+# (`katehighlightingindexer_trees`). The index is the floor, the tree the
+# subject. The tree is named `gen-syntax` (the package's is `syntax`) so the
+# substring cannot match the index or the qrc.
+S31=$D/kate; mkdir -p "$S31/build/tools" "$S31/src"
+printf '#!/bin/sh\nexit 0\n' > "$S31/build/tools/katehighlightingindexer"
+chmod +x "$S31/build/tools/katehighlightingindexer"
+: > "$S31/src/language.xsd"; : > "$S31/build/syntax-data.qrc"
+cat > "$S31/build/build.ninja" <<EOF
+rule kate
+  command = $S31/build/tools/katehighlightingindexer $S31/build/index.katesyntax $S31/src/language.xsd $S31/build/syntax-data.qrc $S31/build/gen-syntax
+build index.katesyntax: kate ../src/language.xsd
+EOF
+drive "$NN" "$TASK" "$S31/build" index.katesyntax > "$D/kate.json" || {
+  echo "NO ANSWER: the katehighlightingindexer drive did not emit a derivation"; tail -3 "$S31/build/drive.err"; exit 2; }
+KT_IDX=$(carries_outputs "$D/kate.json" 'index.katesyntax')
+KT_TREE=$(carries_outputs "$D/kate.json" 'gen-syntax')
+echo "kate index(floor)=$KT_IDX tree=$KT_TREE"
+
+# ---- ARM 32: meinproc's `<srcdir>/customization`, and the store paths in it -
+# MEASURED on kdoctools 6.30.0 (KDE round 2026-10-19): meinproc reads its
+# catalogs under `--srcdir`, which configure writes and no edge declares
+# (`Could not find kdoctools catalogs`, replica of lvf1k5zl), and configure
+# writes docbook-xml's STORE PATH into the DTD there, which a task sandbox
+# does not mount (`Entity 'kde' not defined`, task fhqk9vmh). Fixed in
+# 6e2ccd3 (`meinproc_srcdir`, `store_paths_named_below`). The declared
+# docbook is the floor; the catalog must ride the inputs and the store path
+# the DTD names must ride `inputs.srcs`. The store path is the fixture's own
+# (`nix store add`), so nothing else in the derivation can name it.
+S32=$D/meinproc; B32=$S32/build
+mkdir -p "$B32/bin" "$B32/src/customization/dtd" "$B32/po/nl/docs" "$S32/dbx"
+printf '#!/bin/sh\nexit 0\n' > "$B32/bin/meinproc6"; chmod +x "$B32/bin/meinproc6"
+printf 'docbook-xml stand-in\n' > "$S32/dbx/docbookx.dtd"
+MP_STORE=$(nix --extra-experimental-features "$FEAT" store add --name docbook-xml-standin "$S32/dbx")
+[ -n "$MP_STORE" ] || { echo "NO ANSWER: nix store add produced no path for arm 32"; exit 2; }
+printf '<catalog/>\n' > "$B32/src/customization/catalog.xml"
+printf '<!ENTITY %% db SYSTEM "%s/docbookx.dtd">\n' "$MP_STORE" > "$B32/src/customization/dtd/kdedbx45.dtd"
+: > "$B32/po/nl/docs/index.docbook"
+cat > "$B32/build.ninja" <<EOF
+rule meinproc
+  command = cd $B32/po/nl/docs && $B32/bin/meinproc6 --check --srcdir=$B32/src --cache index.cache.bz2 index.docbook
+build po/nl/docs/index.cache.bz2: meinproc po/nl/docs/index.docbook
+EOF
+drive "$NN" "$TASK" "$B32" po/nl/docs/index.cache.bz2 > "$D/meinproc.json" || {
+  echo "NO ANSWER: the meinproc drive did not emit a derivation"; tail -3 "$B32/drive.err"; exit 2; }
+# srcs_has <json> <store path>: the path is in some derivation's inputs.srcs.
+srcs_has() { python3 -c "
+import json,sys
+try: d=json.load(open('$1'))
+except Exception: print(0); sys.exit()
+print(sum('$2' in v.get('inputs',{}).get('srcs',[]) for v in d.values()))"; }
+MP_DECL=$(carries_inputs "$D/meinproc.json" 'index.docbook')
+MP_CAT=$(carries_inputs "$D/meinproc.json" 'customization/catalog.xml')
+MP_SRC=$(srcs_has "$D/meinproc.json" "$MP_STORE")
+echo "meinproc docbook(floor)=$MP_DECL catalog=$MP_CAT dtd store path in srcs=$MP_SRC"
+
 # ---- THE PIN CONTROLS: the same fixtures against the pin's driver -------
 if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; then
   drive "$PIN_DRV" "$PIN_TASK" "$S1/build" nvme_wrap.c > "$D/swig.pin.json" 2>/dev/null || true
@@ -1680,6 +1740,13 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
   [ -s "$D/dirarg.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the directory argument fixture, so its 0 is not a reading"; exit 2; }
   DA_PIN_SRC=$(carries_inputs "$D/dirarg.pin.json" 'sibling.js')
   DA_PIN_HOST=$(carries_inputs "$D/dirarg.pin.json" 'hostmark')
+  drive "$PIN_DRV" "$PIN_TASK" "$S31/build" index.katesyntax > "$D/kate.pin.json" 2>/dev/null || true
+  [ -s "$D/kate.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the katehighlightingindexer fixture, so its 0 is not a reading"; exit 2; }
+  KT_PIN_TREE=$(carries_outputs "$D/kate.pin.json" 'gen-syntax')
+  drive "$PIN_DRV" "$PIN_TASK" "$B32" po/nl/docs/index.cache.bz2 > "$D/meinproc.pin.json" 2>/dev/null || true
+  [ -s "$D/meinproc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the meinproc fixture, so its 0 is not a reading"; exit 2; }
+  MP_PIN_CAT=$(carries_inputs "$D/meinproc.pin.json" 'customization/catalog.xml')
+  MP_PIN_SRC=$(srcs_has "$D/meinproc.pin.json" "$MP_STORE")
 else
   echo "NO ANSWER: the pin's binaries are not resident, so the control cannot run"; exit 2
 fi
@@ -2151,4 +2218,31 @@ if [ "${DA_PIN_SRC:-0}" -ge 1 ] || [ "${DA_PIN_HOST:-0}" -lt 1 ]; then
   echo "FAIL: the pin already reads the directory argument from the cd, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, and a directory argument is read from the directory the command runs in"
+# ARM 31: the index is the floor; the tree is an output HERE and not at the pin.
+if [ "${KT_IDX:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the katehighlightingindexer fixture does not declare its index, so it is broken"; exit 2
+fi
+if [ "${KT_TREE:-0}" -lt 1 ]; then
+  echo "FAIL: the tree katehighlightingindexer writes is not a declared output"
+  exit 1
+fi
+echo "kate pin tree=${KT_PIN_TREE:-unread}"
+if [ "${KT_PIN_TREE:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already declares the katehighlightingindexer tree, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 32: the docbook is the floor; the catalog and the DTD's store path
+# ride HERE and neither at the pin.
+if [ "${MP_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the meinproc fixture does not carry its DECLARED docbook, so it is broken"; exit 2
+fi
+if [ "${MP_CAT:-0}" -lt 1 ] || [ "${MP_SRC:-0}" -lt 1 ]; then
+  echo "FAIL: meinproc's customization tree or the store path its DTD names did not reach the emitted derivation (catalog=${MP_CAT:-?}, srcs=${MP_SRC:-?})"
+  exit 1
+fi
+echo "meinproc pin catalog=${MP_PIN_CAT:-unread} srcs=${MP_PIN_SRC:-unread}"
+if [ "${MP_PIN_CAT:-0}" -ge 1 ] || [ "${MP_PIN_SRC:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries meinproc's customization tree or its DTD's store path, so the fixture does not model the class"
+  exit 1
+fi
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, and meinproc carries its customization tree and the store paths it names"
