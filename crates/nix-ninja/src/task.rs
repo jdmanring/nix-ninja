@@ -4291,9 +4291,8 @@ impl Runner {
                             self.add_derived_file(files, input.clone());
                             input_set.insert(input.build_path.clone(), input);
                         }
-                    } else if let Some(dir) = (!proto_roots.contains(&arg))
-                        .then(|| source_dir_arg(&self.config.build_dir, &cd_dir, &arg))
-                        .flatten()
+                    } else if let Some(dir) =
+                        source_dir_arg(&self.config.build_dir, &cd_dir, &arg, &proto_roots)
                     {
                         // A relative arg naming a real SOURCE-TREE directory
                         // is the command asking for that directory's
@@ -14736,9 +14735,16 @@ fn rebase_post_cd(cd_dir: &Path, arg: &str) -> PathBuf {
 /// landed one name too deep (kdeclarative 6.30.0, KDE round 2026-10-19, task
 /// jmvma7pp). A pure `../` chain names a ROOT, not a directory of interest:
 /// GN passes the source root itself (round 35's `../../../..` hit the upload
-/// cap), so a named component must follow the climb.
-pub fn source_dir_arg(build_dir: &Path, cd_dir: &Path, arg: &str) -> Option<PathBuf> {
-    if arg.starts_with('-') || arg.starts_with('/') {
+/// cap), so a named component must follow the climb. `import_roots` are
+/// protoc's `-I` roots, which its own reader resolves through: never carried
+/// whole.
+pub fn source_dir_arg(
+    build_dir: &Path,
+    cd_dir: &Path,
+    arg: &str,
+    import_roots: &[String],
+) -> Option<PathBuf> {
+    if arg.starts_with('-') || arg.starts_with('/') || import_roots.iter().any(|r| r == arg) {
         return None;
     }
     let rel = rebase_post_cd(cd_dir, arg);
@@ -14773,27 +14779,32 @@ mod source_dir_arg_tests {
 
         // kdeclarative 6.30.0: `-I <build>/bin/` after the `cd` is the
         // BUILD dir's bin, the task's own output space, never carried.
-        assert_eq!(source_dir_arg(&bd, cd, "../../../bin/"), None);
+        assert_eq!(source_dir_arg(&bd, cd, "../../../bin/", &[]), None);
         // A source dir above the build dir, spelled from the `cd`.
         assert_eq!(
-            source_dir_arg(&bd, cd, "../../../../src/qml"),
+            source_dir_arg(&bd, cd, "../../../../src/qml", &[]),
             Some(bd.join("../src/qml"))
         );
         // The same dir with no `cd`.
         assert_eq!(
-            source_dir_arg(&bd, none, "../src/qml"),
+            source_dir_arg(&bd, none, "../src/qml", &[]),
             Some(bd.join("../src/qml"))
         );
         // A pure climb names a root, not a directory of interest.
-        assert_eq!(source_dir_arg(&bd, cd, "../../../.."), None);
+        assert_eq!(source_dir_arg(&bd, cd, "../../../..", &[]), None);
         // Flags, absolute paths and absent dirs are not this arm's.
-        assert_eq!(source_dir_arg(&bd, none, "-I"), None);
-        assert_eq!(source_dir_arg(&bd, none, "/usr/include"), None);
-        assert_eq!(source_dir_arg(&bd, none, "../src/absent"), None);
+        assert_eq!(source_dir_arg(&bd, none, "-I", &[]), None);
+        assert_eq!(source_dir_arg(&bd, none, "/usr/include", &[]), None);
+        assert_eq!(source_dir_arg(&bd, none, "../src/absent", &[]), None);
+        // A protoc import root is resolved by its own reader, never carried.
+        assert_eq!(
+            source_dir_arg(&bd, none, "../src/qml", &["../src/qml".to_string()]),
+            None
+        );
         // A climb out of the project tree to a host directory.
         let depth = bd.components().count() - 1;
         let host = format!("{}bin", "../".repeat(depth));
-        assert_eq!(source_dir_arg(&bd, none, &host), None::<PathBuf>);
+        assert_eq!(source_dir_arg(&bd, none, &host, &[]), None::<PathBuf>);
     }
 }
 
