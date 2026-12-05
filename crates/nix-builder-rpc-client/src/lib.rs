@@ -466,6 +466,33 @@ pub static RECYCLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// its own ladder (`idle_ladder`) is what decides when silence is a failure.
 pub static IN_FLIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// One request counted in a gauge for exactly as long as it lives. The
+/// decrement runs on every exit, a dropped future and an unwinding panic
+/// included: a count leaked by one request would keep the driver's permit
+/// wait from ever bailing again in this process.
+struct InFlightRequest(&'static std::sync::atomic::AtomicU32);
+
+impl InFlightRequest {
+    /// Counts one request; returns the guard and the count including it.
+    fn enter(gauge: &'static std::sync::atomic::AtomicU32) -> (Self, u32) {
+        let now = gauge.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        (InFlightRequest(gauge), now)
+    }
+
+    /// Ends the count now; returns how many other requests remain.
+    fn leave(self) -> u32 {
+        let before = self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        std::mem::forget(self);
+        before.saturating_sub(1)
+    }
+}
+
+impl Drop for InFlightRequest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// How long a host-route pool must go without a release before the reaper
 /// closes its parked connections.
 ///
@@ -2837,7 +2864,7 @@ impl BuilderRpcClient {
                         continue;
                     }
                 };
-                let in_now = IN_FLIGHT.fetch_add(1, Relaxed) + 1;
+                let (in_flight, in_now) = InFlightRequest::enter(&IN_FLIGHT);
                 if in_now > PEAK_IN_FLIGHT.fetch_max(in_now, Relaxed) {
                     eprintln!("nix-ninja: [{}] WATCHDOG peak in-flight {in_now}", now_s());
                 }
@@ -2889,7 +2916,7 @@ impl BuilderRpcClient {
                 } else {
                     idle_timeout(std::time::Duration::from_secs(allowance_s), &last, request).await
                 };
-                let others = IN_FLIGHT.fetch_sub(1, Relaxed).saturating_sub(1);
+                let others = in_flight.leave();
                 match outcome {
                     Ok(Ok(res)) => {
                         guard.charge(drv_bytes);
@@ -4011,6 +4038,41 @@ mod fan_out_tests {
     fn fan_out_returns_an_error() {
         let r = for_each_bounded(8, 3, |i| if i == 5 { Err(Error::NoDaemon) } else { Ok(i) });
         assert!(r.is_err());
+    }
+
+    /// The driver's permit wait treats a nonzero gauge as work, so a count
+    /// left behind by any exit path would disable its bail for good.
+    #[test]
+    fn an_in_flight_request_is_uncounted_on_every_exit() {
+        use std::sync::atomic::Ordering::Relaxed;
+        static G: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let (a, n) = InFlightRequest::enter(&G);
+        assert_eq!(n, 1);
+        let (b, n) = InFlightRequest::enter(&G);
+        assert_eq!(n, 2);
+        assert_eq!(a.leave(), 1, "leave reports the others");
+        assert_eq!(G.load(Relaxed), 1, "leave counts once, not again on drop");
+        drop(b);
+        assert_eq!(G.load(Relaxed), 0, "a plain drop uncounts");
+        let unwound = std::panic::catch_unwind(|| {
+            let (_g, _) = InFlightRequest::enter(&G);
+            panic!("unwinding past the guard");
+        });
+        assert!(unwound.is_err());
+        assert_eq!(G.load(Relaxed), 0, "an unwinding panic uncounts");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let request = async {
+                let (_g, _) = InFlightRequest::enter(&G);
+                std::future::pending::<()>().await;
+            };
+            let cut = tokio::time::timeout(std::time::Duration::from_millis(10), request).await;
+            assert!(cut.is_err(), "the pending request was cut off");
+        });
+        assert_eq!(G.load(Relaxed), 0, "a future dropped mid-await uncounts");
     }
 
     /// Unset keeps the pool's width, so a consumer that never sets the
