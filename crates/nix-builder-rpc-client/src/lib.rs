@@ -457,6 +457,15 @@ pub static REAPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// have discarded that connection anyway.
 pub static RECYCLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Build requests in this process currently awaiting a daemon reply,
+/// counted AFTER the pool grants a connection: it reads daemon-side
+/// concurrency (bounded by pool size) and is blind to pool-queued requests,
+/// which is the concurrency the wedge cares about. Public because a request
+/// in flight is the driver's evidence that a permit holder is working: on
+/// the in-build route a request can send no frame for its whole life, and
+/// its own ladder (`idle_ladder`) is what decides when silence is a failure.
+pub static IN_FLIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// How long a host-route pool must go without a release before the reaper
 /// closes its parked connections.
 ///
@@ -2699,14 +2708,9 @@ impl BuilderRpcClient {
         // staggered and stays uncapped; retries queue through this gate so
         // recovering requests trickle back below the wedge threshold.
         static RETRY_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-        // Gauge of build requests currently awaiting a daemon reply,
-        // counted AFTER the pool grants a connection - it reads daemon-side
-        // concurrency (bounded by pool size) and is blind to pool-queued
-        // requests, which is the concurrency the wedge cares about. The
-        // peak logs once per new high-water mark: the wedge trigger
-        // ("~20 concurrent") was inference for three days because the
-        // gauge only ever printed after the fact.
-        static IN_FLIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        // The peak of `IN_FLIGHT` logs once per new high-water mark: the
+        // wedge trigger ("~20 concurrent") was inference for three days
+        // because the gauge only ever printed after the fact.
         static PEAK_IN_FLIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         use std::sync::atomic::Ordering::Relaxed;
         // WHAT THE WAIT IS FOR. A stall message naming only a duration and a

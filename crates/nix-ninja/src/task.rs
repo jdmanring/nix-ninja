@@ -1238,6 +1238,14 @@ struct JobPermits {
     /// would leave the expected budget a function of whichever machine ran
     /// the test.
     readings: Option<Readings>,
+    /// Daemon build requests in flight in this process. A function rather
+    /// than a direct read of the client's gauge so a test drives it without
+    /// sharing a process-global with every other test.
+    in_flight: fn() -> u32,
+}
+
+fn daemon_requests_in_flight() -> u32 {
+    nix_builder_rpc_client::IN_FLIGHT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// What admission reads about the machine. One struct so a test supplies the
@@ -1313,6 +1321,7 @@ impl JobPermits {
             cap,
             load_limit: 0.0,
             readings: None,
+            in_flight: daemon_requests_in_flight,
         }
     }
 
@@ -1330,6 +1339,9 @@ impl JobPermits {
         JobPermits {
             load_limit: 0.0,
             readings: Some(readings),
+            // No daemon in a unit test, and the real gauge is a process
+            // global another test may move.
+            in_flight: || 0,
             ..JobPermits::new(cap)
         }
     }
@@ -1353,9 +1365,10 @@ impl JobPermits {
         )
     }
 
-    /// Thirty minutes with no drain. Drain is a released permit, or a held
-    /// local edge's child process still burning CPU. Elapsed time alone
-    /// never bails: a healthy slow link waits out a whole wave.
+    /// Thirty minutes with no drain. Drain is a released permit, a held
+    /// local edge's child process still burning CPU, or a daemon build
+    /// request in flight in this process. Elapsed time alone never bails: a
+    /// healthy slow link waits out a whole wave.
     const PERMIT_ZERO_DRAIN_BAIL: std::time::Duration = std::time::Duration::from_secs(1800);
     ///
     /// Blocks until `weight` units free, or bails after thirty minutes with
@@ -1536,6 +1549,18 @@ impl JobPermits {
             if child_cpu != prev_child_cpu {
                 last_drain = std::time::Instant::now();
                 prev_child_cpu = child_cpu;
+            }
+            // A TASK HOLDER WAITING ON THE DAEMON IS WORKING, and nothing
+            // here can see it: it has no child, and through a build's
+            // recursive socket a request can send no frame for its whole
+            // life. One realise of a 1,464-output generator stayed silent
+            // past 1,800 s on a working daemon (qtwebengine QtWebEngineCore,
+            // 2026-12-05), and this bail aborted the driver under it. The request's own ladder bounds its silence
+            // and fails it loudly when spent, which releases the permit, so
+            // deferring to it leaves no silent hang. The bail keeps the case
+            // it exists for: holders stuck with no request in flight.
+            if (self.in_flight)() > 0 {
+                last_drain = std::time::Instant::now();
             }
             let announce_due = if announced {
                 last_announce.elapsed() >= reannounce
@@ -27857,6 +27882,62 @@ mod job_permits_tests {
     /// Weight 2 of cap 3 with two units held: the waiter can never admit
     /// (2+2 > 3) while the helper cycles the third unit, and neither is
     /// the full-budget class so the exclusive latch stays out of it.
+    static REQUESTS_IN_FLIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    fn requests_in_flight() -> u32 {
+        REQUESTS_IN_FLIGHT.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The QtWebEngineCore abort: a task holder held the whole budget for
+    /// one silent daemon request longer than the bail window. While a
+    /// request is in flight the waiter stays parked; once none is, the bail
+    /// fires as before.
+    #[test]
+    fn permit_wait_counts_a_daemon_request_in_flight_as_drain() {
+        REQUESTS_IN_FLIGHT.store(1, std::sync::atomic::Ordering::Relaxed);
+        let permits = Arc::new(JobPermits {
+            in_flight: requests_in_flight,
+            ..JobPermits::roomy(2)
+        });
+        let _held = permits.acquire_weighted(2, "holder").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiter = permits.clone();
+        std::thread::spawn(move || {
+            let res = waiter
+                .acquire_weighted_with(
+                    1,
+                    "waiter",
+                    std::time::Duration::from_millis(10),
+                    std::time::Duration::from_millis(50),
+                    std::time::Duration::from_millis(300),
+                    std::time::Duration::from_millis(5),
+                )
+                .map(|_| ());
+            let _ = tx.send(res);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        assert!(
+            rx.try_recv().is_err(),
+            "the waiter bailed while a daemon request was in flight"
+        );
+        REQUESTS_IN_FLIGHT.store(0, std::sync::atomic::Ordering::Relaxed);
+        let res = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the waiter never bailed once no request was in flight");
+        let msg = format!("{:#}", res.expect_err("nothing was released, so no permit"));
+        assert!(msg.contains("no released permits"), "{msg}");
+    }
+
+    /// The production constructor reads the client's own gauge.
+    #[test]
+    fn permits_read_the_clients_in_flight_gauge() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let gauge = &nix_builder_rpc_client::IN_FLIGHT;
+        let before = gauge.fetch_add(7, Relaxed);
+        let read = (JobPermits::new(1).in_flight)();
+        gauge.fetch_sub(7, Relaxed);
+        assert!(read >= before + 7, "read {read}, gauge was {before} + 7");
+    }
+
     #[test]
     fn permit_wait_resets_drain_on_release() {
         let permits = Arc::new(JobPermits::roomy(3));
