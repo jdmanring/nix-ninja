@@ -1441,6 +1441,34 @@ SB_DEF=$(carries_inputs "$D/schemabundle.json" 'browser/api/alarms/alarms_api.h'
 SB_IMPL=$(carries_inputs "$D/schemabundle.json" 'browser/api/declarative/declarative_api.h')
 echo "schema bundle events.json(floor)=$SB_DECL default=$SB_DEF implemented_in=$SB_IMPL"
 
+# ---- ARM 30: a directory argument, read from the directory the command runs in
+# MEASURED on kdeclarative 6.30.0 (KDE round 2026-10-19, task jmvma7pp):
+# qmlcachegen's `-I <build>/bin/` after `cd src/qmlcontrols/graphicaleffects`
+# arrives as `../../../bin/`. Read against the build dir it climbed to the
+# HOST's /bin, the task carried `/bin/sh` and deepened, and every source input
+# landed one name too deep. Fixed in 6e2ccd3 (`source_dir_arg`). THE GEOMETRY
+# IS THE POINT: the build dir sits three below $D, so the same spelling read
+# against the build dir lands on $D/bin, a stand-in for the host's, which the
+# pin carries. The positive half is a source dir the command names from its
+# `cd` (dawn's --template-dir shape), absent when read against the build dir.
+S30=$D/w/s; B30=$S30/build
+mkdir -p "$B30/tools" "$B30/bin" "$B30/src/qmlcontrols/graphicaleffects" "$S30/src/data" "$D/bin"
+printf '#!/bin/sh\nexit 0\n' > "$B30/tools/qmlcachegen"; chmod +x "$B30/tools/qmlcachegen"
+: > "$S30/src/data/floor.qml"; : > "$S30/src/data/sibling.js"
+: > "$B30/bin/buildmark"; : > "$D/bin/hostmark"
+cat > "$B30/build.ninja" <<EOF
+rule qmlc
+  command = cd $B30/src/qmlcontrols/graphicaleffects && $B30/tools/qmlcachegen -I ../../../bin/ --template-dir ../../../../src/data -o ../../../out.qmlc ../../../../src/data/floor.qml
+build out.qmlc: qmlc ../src/data/floor.qml
+EOF
+drive "$NN" "$TASK" "$B30" out.qmlc > "$D/dirarg.json" || {
+  echo "NO ANSWER: the directory argument drive did not emit a derivation"; tail -3 "$B30/drive.err"; exit 2; }
+DA_DECL=$(carries_inputs "$D/dirarg.json" 'floor.qml')
+DA_SRC=$(carries_inputs "$D/dirarg.json" 'sibling.js')
+DA_HOST=$(carries_inputs "$D/dirarg.json" 'hostmark')
+DA_BUILD=$(carries_inputs "$D/dirarg.json" 'buildmark')
+echo "dir arg floor.qml(floor)=$DA_DECL source dir=$DA_SRC host stand-in=$DA_HOST build bin=$DA_BUILD"
+
 # ---- THE PIN CONTROLS: the same fixtures against the pin's driver -------
 if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; then
   drive "$PIN_DRV" "$PIN_TASK" "$S1/build" nvme_wrap.c > "$D/swig.pin.json" 2>/dev/null || true
@@ -1648,6 +1676,10 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
   [ -s "$D/schemabundle.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the schema bundle fixture, so its 0 is not a reading"; exit 2; }
   SB_PIN_DEF=$(carries_inputs "$D/schemabundle.pin.json" 'browser/api/alarms/alarms_api.h')
   SB_PIN_IMPL=$(carries_inputs "$D/schemabundle.pin.json" 'browser/api/declarative/declarative_api.h')
+  drive "$PIN_DRV" "$PIN_TASK" "$B30" out.qmlc > "$D/dirarg.pin.json" 2>/dev/null || true
+  [ -s "$D/dirarg.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the directory argument fixture, so its 0 is not a reading"; exit 2; }
+  DA_PIN_SRC=$(carries_inputs "$D/dirarg.pin.json" 'sibling.js')
+  DA_PIN_HOST=$(carries_inputs "$D/dirarg.pin.json" 'hostmark')
 else
   echo "NO ANSWER: the pin's binaries are not resident, so the control cannot run"; exit 2
 fi
@@ -2104,4 +2136,19 @@ if [ "${SB_PIN_DEF:-0}" -ge 1 ] || [ "${SB_PIN_IMPL:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries a registration bundle header, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, and a registration bundle declares its implementation headers"
+# ARM 30: the declared file is the floor; the source dir rides HERE and the
+# host stand-in and the build dir's bin do not. The pin is the other way on
+# both halves: it reads the spelling against the build dir.
+if [ "${DA_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the directory argument fixture does not carry its DECLARED file, so it is broken"; exit 2
+fi
+if [ "${DA_SRC:-0}" -lt 1 ] || [ "${DA_HOST:-0}" -ge 1 ] || [ "${DA_BUILD:-0}" -ge 1 ]; then
+  echo "FAIL: a directory argument was not read from the directory the command runs in (source dir=${DA_SRC:-?}, host stand-in=${DA_HOST:-?}, build bin=${DA_BUILD:-?})"
+  exit 1
+fi
+echo "dir arg pin source dir=${DA_PIN_SRC:-unread} host stand-in=${DA_PIN_HOST:-unread}"
+if [ "${DA_PIN_SRC:-0}" -ge 1 ] || [ "${DA_PIN_HOST:-0}" -lt 1 ]; then
+  echo "FAIL: the pin already reads the directory argument from the cd, so the fixture does not model the class"
+  exit 1
+fi
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, and a directory argument is read from the directory the command runs in"
