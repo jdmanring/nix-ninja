@@ -4291,37 +4291,9 @@ impl Runner {
                             self.add_derived_file(files, input.clone());
                             input_set.insert(input.build_path.clone(), input);
                         }
-                    } else if !arg.starts_with('-')
-                        && !arg.starts_with('/')
-                        && !proto_roots.contains(&arg)
-                        // REBASED ONTO THE `cd`, as the file arm above is.
-                        // qmlcachegen's `-I <build>/bin/` after `cd
-                        // src/qmlcontrols/graphicaleffects` arrives as
-                        // `../../../bin/`; read against the build dir it is
-                        // the HOST's /bin, the round carried `/bin/sh` and
-                        // deepened the task one level, and every source
-                        // input then landed one name too deep (kdeclarative
-                        // 6.30.0, KDE round 2026-10-19, task jmvma7pp).
-                        && rebase_post_cd(&cd_dir, &arg).starts_with("..")
-                        // A pure ../ chain names a ROOT, not a directory of
-                        // interest: GN passes the source root itself as an
-                        // argument (round 35's ../../../.. hit the upload
-                        // cap, which is the cap doing its job). Require a
-                        // named component after the climb.
-                        && rebase_post_cd(&cd_dir, &arg)
-                            .components()
-                            .any(|c| matches!(c, std::path::Component::Normal(_)))
-                        && same_project_tree(
-                            &self.config.build_dir,
-                            &normalize_build_path_lexical(
-                                &self.config.build_dir.join(rebase_post_cd(&cd_dir, &arg)),
-                            ),
-                        )
-                        && self
-                            .config
-                            .build_dir
-                            .join(rebase_post_cd(&cd_dir, &arg))
-                            .is_dir()
+                    } else if let Some(dir) = (!proto_roots.contains(&arg))
+                        .then(|| source_dir_arg(&self.config.build_dir, &cd_dir, &arg))
+                        .flatten()
                     {
                         // A relative arg naming a real SOURCE-TREE directory
                         // is the command asking for that directory's
@@ -4337,7 +4309,7 @@ impl Runner {
                         let carried = match upload_referenced_dir(
                             &self.rpc_client,
                             &self.config.build_dir,
-                            &self.config.build_dir.join(rebase_post_cd(&cd_dir, &arg)),
+                            &dir,
                         ) {
                             Err(e) if transform_operand_refused(&transform_operands, arg_i, &e) => {
                                 Vec::new()
@@ -14750,6 +14722,78 @@ fn rebase_post_cd(cd_dir: &Path, arg: &str) -> PathBuf {
         PathBuf::from(arg)
     } else {
         lexical_join(cd_dir, Path::new(arg))
+    }
+}
+
+/// A relative argument naming a SOURCE-TREE directory outside the build dir,
+/// resolved against the directory the command runs in: the directory the
+/// argv loop carries whole, or `None`.
+///
+/// REBASED ONTO THE `cd`, as the file arm is. qmlcachegen's `-I <build>/bin/`
+/// after `cd src/qmlcontrols/graphicaleffects` arrives as `../../../bin/`;
+/// read against the build dir it is the HOST's /bin, the round carried
+/// `/bin/sh` and deepened the task one level, and every source input then
+/// landed one name too deep (kdeclarative 6.30.0, KDE round 2026-10-19, task
+/// jmvma7pp). A pure `../` chain names a ROOT, not a directory of interest:
+/// GN passes the source root itself (round 35's `../../../..` hit the upload
+/// cap), so a named component must follow the climb.
+pub fn source_dir_arg(build_dir: &Path, cd_dir: &Path, arg: &str) -> Option<PathBuf> {
+    if arg.starts_with('-') || arg.starts_with('/') {
+        return None;
+    }
+    let rel = rebase_post_cd(cd_dir, arg);
+    let dir = build_dir.join(&rel);
+    (rel.starts_with("..")
+        && rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::Normal(_)))
+        && same_project_tree(build_dir, &normalize_build_path_lexical(&dir))
+        && dir.is_dir())
+    .then_some(dir)
+}
+
+#[cfg(test)]
+mod source_dir_arg_tests {
+    use super::{source_dir_arg, Scratch};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_dir_argument_is_read_against_the_directory_the_command_runs_in() {
+        let s = Scratch::new(format!("nn-source-dir-arg-{}", std::process::id()));
+        let bd = s.join("build");
+        for d in [
+            "build/bin",
+            "build/src/qmlcontrols/graphicaleffects",
+            "src/qml",
+        ] {
+            std::fs::create_dir_all(s.join(d)).unwrap();
+        }
+        let cd = Path::new("src/qmlcontrols/graphicaleffects");
+        let none = Path::new("");
+
+        // kdeclarative 6.30.0: `-I <build>/bin/` after the `cd` is the
+        // BUILD dir's bin, the task's own output space, never carried.
+        assert_eq!(source_dir_arg(&bd, cd, "../../../bin/"), None);
+        // A source dir above the build dir, spelled from the `cd`.
+        assert_eq!(
+            source_dir_arg(&bd, cd, "../../../../src/qml"),
+            Some(bd.join("../src/qml"))
+        );
+        // The same dir with no `cd`.
+        assert_eq!(
+            source_dir_arg(&bd, none, "../src/qml"),
+            Some(bd.join("../src/qml"))
+        );
+        // A pure climb names a root, not a directory of interest.
+        assert_eq!(source_dir_arg(&bd, cd, "../../../.."), None);
+        // Flags, absolute paths and absent dirs are not this arm's.
+        assert_eq!(source_dir_arg(&bd, none, "-I"), None);
+        assert_eq!(source_dir_arg(&bd, none, "/usr/include"), None);
+        assert_eq!(source_dir_arg(&bd, none, "../src/absent"), None);
+        // A climb out of the project tree to a host directory.
+        let depth = bd.components().count() - 1;
+        let host = format!("{}bin", "../".repeat(depth));
+        assert_eq!(source_dir_arg(&bd, none, &host), None::<PathBuf>);
     }
 }
 
