@@ -1572,8 +1572,8 @@ echo "protoc_wrapper top.proto(floor)=$PW_DECL import=$PW_DEP root sentinel=$PW_
 # exit 127. Fixed in a343cbf (`gcc_toolchain_tools_named`, its call site in
 # `build_task_derivation`). The predicate has unit tests; bypassing the call
 # site survived every driver test, so only a drive sees the wiring. The
-# subject is the orig-cc package in inputs.srcs (it is on the emitted PATH
-# with it); the declared object is the floor.
+# subject is the orig-cc package in inputs.srcs AND its bin on the emitted
+# PATH (either half lost fails at run time); the declared object is the floor.
 S34=$D/gccar; mkdir -p "$S34/build/tests/libtrees.a.p"
 : > "$S34/build/tests/libtrees.a.p/trees.S.o"
 GA_ORIG=$(cat "$CC/nix-support/orig-cc" 2>/dev/null)
@@ -1588,7 +1588,15 @@ drive "$NN" "$TASK" "$S34/build" tests/libtrees.a > "$D/gccar.json" || {
   echo "NO ANSWER: the gcc-ar drive did not emit a derivation"; tail -3 "$S34/build/drive.err"; exit 2; }
 GA_DECL=$(carries_inputs "$D/gccar.json" 'trees.S.o')
 GA_SRC=$(srcs_has "$D/gccar.json" "$GA_ORIG")
-echo "gcc-ar trees.S.o(floor)=$GA_DECL orig-cc in srcs=$GA_SRC"
+# path_has <json> <dir>: derivations whose emitted PATH holds DIR as a whole
+# element. An input that never reaches PATH still fails at run time.
+path_has() { python3 -c "
+import json,sys
+try: d=json.load(open('$1'))
+except Exception: print(0); sys.exit()
+print(sum('$2' in v.get('env',{}).get('PATH','').split(':') for v in d.values()))"; }
+GA_PATH=$(path_has "$D/gccar.json" "$GA_ORIG/bin")
+echo "gcc-ar trees.S.o(floor)=$GA_DECL orig-cc in srcs=$GA_SRC orig-cc bin on PATH=$GA_PATH"
 
 # ---- THE PIN CONTROLS: the same fixtures against the pin's driver -------
 if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; then
@@ -1814,6 +1822,7 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
   drive "$GAR_DRV" "$GAR_TASK" "$S34/build" tests/libtrees.a > "$D/gccar.pin.json" 2>/dev/null || true
   [ -s "$D/gccar.pin.json" ] || { echo "NO ANSWER: a343cbf^ emitted no derivation for the gcc-ar fixture, so its 0 is not a reading"; exit 2; }
   GA_PIN_SRC=$(srcs_has "$D/gccar.pin.json" "$GA_ORIG")
+  GA_PIN_PATH=$(path_has "$D/gccar.pin.json" "$GA_ORIG/bin")
 else
   echo "NO ANSWER: the pin's binaries are not resident, so the control cannot run"; exit 2
 fi
@@ -2336,9 +2345,13 @@ if [ "${GA_SRC:-0}" -lt 1 ]; then
   echo "FAIL: an archive command naming gcc-ar did not carry the package that ships it"
   exit 1
 fi
-echo "gcc-ar control (a343cbf^) orig-cc in srcs=${GA_PIN_SRC:-unread}"
-if [ "${GA_PIN_SRC:-0}" -ge 1 ]; then
+if [ "${GA_PATH:-0}" -lt 1 ]; then
+  echo "FAIL: an archive command naming gcc-ar carried the package but not its bin on the emitted PATH"
+  exit 1
+fi
+echo "gcc-ar control (a343cbf^) orig-cc in srcs=${GA_PIN_SRC:-unread} bin on PATH=${GA_PIN_PATH:-unread}"
+if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, and an archive command naming gcc-ar carries the package that ships it"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, and an archive command naming gcc-ar carries the package that ships it and its bin on PATH"
