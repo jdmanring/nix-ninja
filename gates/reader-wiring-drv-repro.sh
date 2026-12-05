@@ -1529,6 +1529,37 @@ MP_CAT=$(carries_inputs "$D/meinproc.json" 'customization/catalog.xml')
 MP_SRC=$(srcs_has "$D/meinproc.json" "$MP_STORE")
 echo "meinproc docbook(floor)=$MP_DECL catalog=$MP_CAT dtd store path in srcs=$MP_SRC"
 
+# ---- ARM 33: protoc_wrapper.py's include roots are not data directories -
+# MEASURED on qtwebengine (fixed in 6e2ccd3): `--proto-in-dir <dir>` and
+# `--import-dir <dir>` are protoc include roots, and the directory argument
+# arm took them as directories to carry whole, refusing third_party/perfetto/
+# and the Chromium root over the upload cap. The exclusion is the
+# `import_roots` argument of `source_dir_arg`, and its unit tests pass it by
+# hand: replacing `&proto_roots` at the call site with `&[]` survived every
+# test, so only a drive through the driver sees the wiring. A small root
+# carries whole instead of refusing, so the sentinel beside the protos is the
+# subject: carried means the root went down the directory arm. The import
+# the reader resolves through the same root is the floor that the root is
+# still read at all.
+S33=$D/protowrap; B33=$S33/build
+mkdir -p "$B33/tools" "$S33/tools" "$S33/src/protos"
+printf '#!/bin/sh\nexit 0\n' > "$B33/tools/python3"; chmod +x "$B33/tools/python3"
+: > "$S33/tools/protoc_wrapper.py"; : > "$B33/protoc"
+printf 'syntax = "proto2";\nimport "protos/dep.proto";\n' > "$S33/src/protos/top.proto"
+printf 'syntax = "proto2";\n' > "$S33/src/protos/dep.proto"
+: > "$S33/src/rootmark.txt"
+cat > "$B33/build.ninja" <<EOF
+rule pw
+  command = $B33/tools/python3 ../tools/protoc_wrapper.py protos/top.proto --protoc ./protoc --proto-in-dir ../src/ --cpp-out-dir gen
+build gen/protos/top.pb.h: pw ../src/protos/top.proto
+EOF
+drive "$NN" "$TASK" "$B33" gen/protos/top.pb.h > "$D/protowrap.json" || {
+  echo "NO ANSWER: the protoc_wrapper drive did not emit a derivation"; tail -3 "$B33/drive.err"; exit 2; }
+PW_DECL=$(carries_inputs "$D/protowrap.json" 'protos/top.proto')
+PW_DEP=$(carries_inputs "$D/protowrap.json" 'protos/dep.proto')
+PW_ROOT=$(carries_inputs "$D/protowrap.json" 'rootmark.txt')
+echo "protoc_wrapper top.proto(floor)=$PW_DECL import=$PW_DEP root sentinel=$PW_ROOT"
+
 # ---- THE PIN CONTROLS: the same fixtures against the pin's driver -------
 if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; then
   drive "$PIN_DRV" "$PIN_TASK" "$S1/build" nvme_wrap.c > "$D/swig.pin.json" 2>/dev/null || true
@@ -1747,6 +1778,9 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
   [ -s "$D/meinproc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the meinproc fixture, so its 0 is not a reading"; exit 2; }
   MP_PIN_CAT=$(carries_inputs "$D/meinproc.pin.json" 'customization/catalog.xml')
   MP_PIN_SRC=$(srcs_has "$D/meinproc.pin.json" "$MP_STORE")
+  drive "$PIN_DRV" "$PIN_TASK" "$B33" gen/protos/top.pb.h > "$D/protowrap.pin.json" 2>/dev/null || true
+  [ -s "$D/protowrap.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the protoc_wrapper fixture, so its 0 is not a reading"; exit 2; }
+  PW_PIN_ROOT=$(carries_inputs "$D/protowrap.pin.json" 'rootmark.txt')
 else
   echo "NO ANSWER: the pin's binaries are not resident, so the control cannot run"; exit 2
 fi
@@ -2245,4 +2279,19 @@ if [ "${MP_PIN_CAT:-0}" -ge 1 ] || [ "${MP_PIN_SRC:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries meinproc's customization tree or its DTD's store path, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, and meinproc carries its customization tree and the store paths it names"
+# ARM 33: the declared proto is the fixture's floor and the import the
+# reader's; the root's sentinel rides only at the pin, whose directory arm
+# carries any climbing directory argument whole.
+if [ "${PW_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the protoc_wrapper fixture does not carry its DECLARED proto, so it is broken"; exit 2
+fi
+if [ "${PW_DEP:-0}" -lt 1 ] || [ "${PW_ROOT:-0}" -ge 1 ]; then
+  echo "FAIL: a protoc_wrapper include root was carried whole or its import was not resolved through it (import=${PW_DEP:-?}, root sentinel=${PW_ROOT:-?})"
+  exit 1
+fi
+echo "protoc_wrapper pin root sentinel=${PW_PIN_ROOT:-unread}"
+if [ "${PW_PIN_ROOT:-0}" -lt 1 ]; then
+  echo "FAIL: the pin does not carry the include root whole, so the fixture does not model the class"
+  exit 1
+fi
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, and protoc_wrapper's include roots are never carried whole"
