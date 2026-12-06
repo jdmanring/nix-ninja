@@ -1566,7 +1566,9 @@ pub const PLACEMENT_WIDTH_ENV: &str = "NIX_NINJA_PLACEMENT_WIDTH";
 /// the cgroup 20 GiB from its limit. The consumer knows the ceiling and sizes
 /// its packages; unset keeps the pool's width. Not forwarded to tasks
 /// (`forwarded_to_every_task` names no NIX_NINJA_ key), so setting it re-keys
-/// nothing.
+/// no task. A package that sets it in its own environment still moves its
+/// own derivation: removing it from qtwebengine's preBuild moved that
+/// package's drvPath.
 ///
 /// Zero or a non-number is refused rather than read as unset: a typo would
 /// otherwise run at full width while the consumer believes it is bounded.

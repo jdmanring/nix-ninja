@@ -889,8 +889,9 @@ pub const INPUTS_PER_WEIGHT_ENV: &str = "NIX_NINJA_INPUTS_PER_WEIGHT";
 /// qtwebengine relaunch (2026-12-05) 32 of 39 permit waits were at weight 6
 /// of 6, with the nested driver at one core. A variable rather than a memory
 /// reading for `placement_width`'s reason: a builder cannot see the cgroup it
-/// is charged to. Not forwarded to tasks, so setting it re-keys nothing. Zero
-/// or a non-number is refused rather than read as unset.
+/// is charged to. Not forwarded to tasks, so setting it re-keys no task; a
+/// package that sets it in its own environment still moves its own
+/// derivation. Zero or a non-number is refused rather than read as unset.
 pub fn inputs_per_weight(raw: Option<&str>) -> std::result::Result<usize, String> {
     let Some(raw) = raw else {
         return Ok(INPUTS_PER_WEIGHT);
