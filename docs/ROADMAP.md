@@ -542,8 +542,9 @@ which needs a round log and reads a retained store path.
 
 87 of 105 development-corpus paths are symlinked to published tools under
 `gates/`; the private repository holds 18 scripts of its own and those 87
-symlinks. `gates/` carries 88, because `gate-repo-lookup.sh` was written in the
-public tree and has no private counterpart. Its `REASONS.md` has one row per
+symlinks. `gates/` carries 89, because `gate-repo-lookup.sh` was written in the
+public tree and has no private counterpart, and `emission-price-knob.sh` is
+published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
 
 The published set is every private script that carries no consumer path, no
@@ -566,22 +567,23 @@ writes that file itself. A recorder standing in for the driver received the
 same edge, arguments and environment both ways, apart from the drop-in's
 own marker variable, which only a `ninja` program word reads.
 `qt-cmake-script-census.sh` was written for publication: it reads a target
-derivation named on its command line and carries no path of its own. 15 are
-held back.
+derivation named on its command line and carries no path of its own. On 2026-12-06
+`emission-price-knob.sh` was published as a copy that requires its base
+revision. Its private file stays held back as a wrapper that keeps this
+machine's nix-work lock and supplies the consumer's pin.
 
 Publishing is a copy and a symlink, and the copy is verified byte for byte. The
 standalone probe in `roadmap-numbers.sh` is unaffected by the new arrivals: it
 skips any gate that invokes nix or is an `-inner.sh` helper, and every one of
 the 71 gates added by the bulk copy is one or the other.
 
-Of the coupled scripts that remain, one more takes a fixture:
-`emission-price-knob.sh` defaults its base revision to the consumer's pin,
-and an argument can carry it. The rest are about the consumer or one
+The coupled scripts that remain are about the consumer or one
 machine by design, so a fixture would change their subject: two test the
 consumer's own drop-ins, one drives a package through the consumer's ninja
 drop-in, three read the consumer's pin or the daemon's sandbox mapping on
-the machine that runs them, and one checks the instructions file against
-its private mirror. Those stay private.
+the machine that runs them, one checks the instructions file against
+its private mirror, and one is the knob pricer's wrapper, which supplies
+the consumer's pin. Those stay private.
 
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.

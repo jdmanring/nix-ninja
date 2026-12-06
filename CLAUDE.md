@@ -73,7 +73,8 @@ a tool the host resolves outside the store (`which pkg-config` =
 sandbox-gated effect: `local/gates/emission-price-b.sh [BASE_REV]`
 (recursive-nix, both sides at one build path); a task-binary move reads as
 GLOBAL RE-KEY unknobbed: price under the knob with
-`emission-price-knob.sh [BASE_REV]` (unknobbed control and an ABI change
+`local/gates/emission-price-knob.sh [BASE_REV]` (base defaults to the
+consumer's pin; the published copy requires it; unknobbed control and an ABI change
 must move, then the subject decides).
 
 Price against the CURRENT tree's base, never a remembered HEAD, never
