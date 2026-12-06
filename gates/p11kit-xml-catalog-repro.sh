@@ -80,7 +80,7 @@ echo "catalog in outer env: ${XML_CATALOG_FILES:-<unset>}"
 echo "exit $rc"
 if [ "$rc" = 0 ] && [ -s "$D/probe.1" ]; then
   echo "VERDICT    the stylesheet resolved locally and the page was transformed"
-elif printf '%s' "$out" | grep -qi 'network entity\|failed to load'; then
+elif printf '%s' "$out" | grep -i 'network entity\|failed to load' >/dev/null; then
   echo "VERDICT    REPRODUCED - the task reached for the network"
 else
   echo "VERDICT    failed for some other reason; read the output above"

@@ -77,7 +77,7 @@ echo "exit $rc"
 if [ "$rc" = 0 ] && [ "$(cat "$D/table.txt" 2>/dev/null)" = "abc" ]; then
   echo "VERDICT    the bare script resolved, its sibling was carried, output correct"
   exit 0
-elif printf '%s' "$out" | grep -q 'read_dir() for python closure'; then
+elif printf '%s' "$out" | grep 'read_dir() for python closure' >/dev/null; then
   echo "VERDICT    REPRODUCED - a bare parent reached a directory read"
   exit 1
 else

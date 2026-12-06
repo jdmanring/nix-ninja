@@ -123,7 +123,7 @@ if [ "$present" = 3 ]; then
     echo "FAIL: libfec.so resolves to '$real', not to the versioned library."
     fail=1
   fi
-  if ! nm -D --defined-only "$D/bin/Release/libfec.so" 2>/dev/null | grep -q fec_symbol; then
+  if ! nm -D --defined-only "$D/bin/Release/libfec.so" 2>/dev/null | grep fec_symbol >/dev/null; then
     echo "FAIL: the alias does not reach the library's symbols, so the chain"
     echo "  is placed but broken - which is what install would hit."
     fail=1

@@ -109,7 +109,7 @@ else
     die "the working tree is clean and equals $BASE_REV; there is no edit to price"
   fi
 fi
-git -C "$REPO" ls-files --others --exclude-standard -- 'crates' 'vendor-n2' 'Cargo.lock' 'Cargo.toml' | grep -q . \
+git -C "$REPO" ls-files --others --exclude-standard -- 'crates' 'vendor-n2' 'Cargo.lock' 'Cargo.toml' | grep . >/dev/null \
   && say "WARNING: untracked files under the crates; run 'git add' or they are invisible to the evaluation"
 
 WT=$D/base-tree

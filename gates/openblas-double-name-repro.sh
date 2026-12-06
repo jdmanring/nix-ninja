@@ -96,7 +96,7 @@ echo "exit $rc"
 # A double name is a store-name whose own basename already carries a 32-char
 # hash: <hash>-<hash>-<file>. Read for it directly rather than only for the
 # failure, because the name can be minted on a run that still succeeds.
-if printf '%s' "$out" | grep -Eq '[0-9a-z]{32}-[0-9a-z]{32}-'; then
+if printf '%s' "$out" | grep -E '[0-9a-z]{32}-[0-9a-z]{32}-' >/dev/null; then
   echo "VERDICT    REPRODUCED - a name was minted over a store basename"
 elif [ "$rc" = 0 ]; then
   echo "VERDICT    no double-named add, and the build completed"

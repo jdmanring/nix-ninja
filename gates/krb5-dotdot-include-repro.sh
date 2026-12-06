@@ -84,7 +84,7 @@ echo "exit $rc"
 if [ "$rc" = 0 ] && [ -e "$TOP/src/util/support/threads.${OBJSUF:-o}" ]; then
   echo "VERDICT    resolved through the dotdot -I and compiled - not reproduced here"
   exit 0
-elif printf '%s' "$out" | grep -q 'k5-platform.h: No such file'; then
+elif printf '%s' "$out" | grep 'k5-platform.h: No such file' >/dev/null; then
   echo "VERDICT    REPRODUCED - the header was not materialized into the task"
   exit 1
 else

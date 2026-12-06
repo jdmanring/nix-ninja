@@ -91,7 +91,7 @@ task_log() {
 }
 
 if [ -n "$CONTROL_REV" ]; then
-  if [ "$rc" != 0 ] && task_log | grep -q "cannot open linker script file"; then
+  if [ "$rc" != 0 ] && task_log | grep "cannot open linker script file" >/dev/null; then
     echo "CONTROL PASS: the pre-fix driver fails to declare the map, and the"
     echo "  link dies on a file present in the outer tree the whole time."
     rm -rf "$D"; exit 0
@@ -109,8 +109,8 @@ fi
 # would also link, so assert the script TOOK EFFECT: one symbol global, the
 # other hidden. Without this the gate passes on a fix that declares nothing
 # and merely stops passing the flag.
-if nm -D --defined-only "$D/build/libfoo.so" | grep -q ' T shown' &&
-   ! nm -D --defined-only "$D/build/libfoo.so" | grep -q ' T hidden'; then
+if nm -D --defined-only "$D/build/libfoo.so" | grep ' T shown' >/dev/null &&
+   ! nm -D --defined-only "$D/build/libfoo.so" | grep ' T hidden' >/dev/null; then
   echo "PASS: the quoted version script was declared, materialized and APPLIED"
   echo "  (shown is global, hidden is not)."
   rm -rf "$D"; exit 0
