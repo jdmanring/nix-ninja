@@ -2930,8 +2930,8 @@ impl Runner {
             // REALISED UNDER THE PERMIT, so the build runs at `-j` with the
             // scheduler's admission weights and a consumer starts over valid
             // inputs. A failure is this task's failure: placement would have
-            // failed on the same derivation, naming only the batch.
-            let mut derived_files = derived_files;
+            // failed on the same derivation, naming only the batch. The
+            // derivation exists, so `derived_path` stays for the FAILED line.
             if err.is_none() && realise_at_task_enabled(&config) {
                 let built: Vec<DerivedFile> = derived_files
                     .iter()
@@ -2945,8 +2945,6 @@ impl Runner {
                         err = Some(e.context(format!(
                             "realising the outputs of {label} under its job permit ({REALISE_AT_TASK_ENV})"
                         )));
-                        derived_path = None;
-                        derived_files = Vec::new();
                     }
                 }
             }
