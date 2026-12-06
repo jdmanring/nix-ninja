@@ -1513,8 +1513,11 @@ echo "kate index(floor)=$KT_IDX tree=$KT_TREE"
 # the DTD names must ride `inputs.srcs`. The store path is the fixture's own
 # (`nix store add`), so nothing else in the derivation can name it.
 S32=$D/meinproc; B32=$S32/build
-mkdir -p "$B32/bin" "$B32/src/customization/dtd" "$B32/po/nl/docs" "$S32/dbx"
-printf '#!/bin/sh\nexit 0\n' > "$B32/bin/meinproc6"; chmod +x "$B32/bin/meinproc6"
+# A store-path program, as ARM 30's (the control cannot resolve a build-dir
+# tool named after a cd).
+MP6=$(px 'writeShellScriptBin "meinproc6" "exit 0"')
+[ -x "$MP6/bin/meinproc6" ] || { echo "NO ANSWER: the meinproc6 stand-in did not build"; exit 2; }
+mkdir -p "$B32/src/customization/dtd" "$B32/po/nl/docs" "$S32/dbx"
 printf 'docbook-xml stand-in\n' > "$S32/dbx/docbookx.dtd"
 MP_STORE=$(nix --extra-experimental-features "$FEAT" store add --name docbook-xml-standin "$S32/dbx")
 [ -n "$MP_STORE" ] || { echo "NO ANSWER: nix store add produced no path for arm 32"; exit 2; }
@@ -1523,17 +1526,20 @@ printf '<!ENTITY %% db SYSTEM "%s/docbookx.dtd">\n' "$MP_STORE" > "$B32/src/cust
 : > "$B32/po/nl/docs/index.docbook"
 cat > "$B32/build.ninja" <<EOF
 rule meinproc
-  command = cd $B32/po/nl/docs && $B32/bin/meinproc6 --check --srcdir=$B32/src --cache index.cache.bz2 index.docbook
+  command = cd $B32/po/nl/docs && $MP6/bin/meinproc6 --check --srcdir=$B32/src --cache index.cache.bz2 index.docbook
 build po/nl/docs/index.cache.bz2: meinproc po/nl/docs/index.docbook
 EOF
 drive "$NN" "$TASK" "$B32" po/nl/docs/index.cache.bz2 > "$D/meinproc.json" || {
   echo "NO ANSWER: the meinproc drive did not emit a derivation"; tail -3 "$B32/drive.err"; exit 2; }
 # srcs_has <json> <store path>: the path is in some derivation's inputs.srcs.
+# BY BASENAME: this nix's derivation JSON lists srcs without the store dir
+# (`0xcf...-docbook-xml-standin`), so a full-path match never held.
 srcs_has() { python3 -c "
-import json,sys
+import json,os,sys
 try: d=json.load(open('$1'))
 except Exception: print(0); sys.exit()
-print(sum('$2' in v.get('inputs',{}).get('srcs',[]) for v in d.values()))"; }
+want=os.path.basename('$2')
+print(sum(want in [os.path.basename(s) for s in v.get('inputs',{}).get('srcs',[])] for v in d.values()))"; }
 MP_DECL=$(carries_inputs "$D/meinproc.json" 'index.docbook')
 MP_CAT=$(carries_inputs "$D/meinproc.json" 'customization/catalog.xml')
 MP_SRC=$(srcs_has "$D/meinproc.json" "$MP_STORE")
@@ -1552,15 +1558,17 @@ echo "meinproc docbook(floor)=$MP_DECL catalog=$MP_CAT dtd store path in srcs=$M
 # the reader resolves through the same root is the floor that the root is
 # still read at all.
 S33=$D/protowrap; B33=$S33/build
-mkdir -p "$B33/tools" "$S33/tools" "$S33/src/protos"
-printf '#!/bin/sh\nexit 0\n' > "$B33/tools/python3"; chmod +x "$B33/tools/python3"
+# A store-path interpreter, as the real edge's python3 is.
+PY3=$(px 'writeShellScriptBin "python3" "exit 0"')
+[ -x "$PY3/bin/python3" ] || { echo "NO ANSWER: the python3 stand-in did not build"; exit 2; }
+mkdir -p "$B33" "$S33/tools" "$S33/src/protos"
 : > "$S33/tools/protoc_wrapper.py"; : > "$B33/protoc"
 printf 'syntax = "proto2";\nimport "protos/dep.proto";\n' > "$S33/src/protos/top.proto"
 printf 'syntax = "proto2";\n' > "$S33/src/protos/dep.proto"
 : > "$S33/src/rootmark.txt"
 cat > "$B33/build.ninja" <<EOF
 rule pw
-  command = $B33/tools/python3 ../tools/protoc_wrapper.py protos/top.proto --protoc ./protoc --proto-in-dir ../src/ --cpp-out-dir gen
+  command = $PY3/bin/python3 ../tools/protoc_wrapper.py protos/top.proto --protoc ./protoc --proto-in-dir ../src/ --cpp-out-dir gen
 build gen/protos/top.pb.h: pw ../src/protos/top.proto
 EOF
 drive "$NN" "$TASK" "$B33" gen/protos/top.pb.h > "$D/protowrap.json" || {
