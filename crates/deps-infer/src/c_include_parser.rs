@@ -464,7 +464,15 @@ pub fn scan_stats() -> (u64, u64) {
     (SCAN_HITS.load(Relaxed), SCAN_MISSES.load(Relaxed))
 }
 
-fn file_key(path: &Path) -> Option<(u64, u128)> {
+/// What the scanner asks of a path's metadata: directory, length, mtime.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Meta {
+    is_dir: bool,
+    len: u64,
+    mtime: u128,
+}
+
+fn read_meta(path: &Path) -> Option<Meta> {
     let md = std::fs::metadata(path).ok()?;
     let mtime = md
         .modified()
@@ -472,7 +480,44 @@ fn file_key(path: &Path) -> Option<(u64, u128)> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    Some((md.len(), mtime))
+    Some(Meta {
+        is_dir: md.is_dir(),
+        len: md.len(),
+        mtime,
+    })
+}
+
+const STORE_PREFIX: &str = "/nix/store/";
+
+type MetaCache = RwLock<rustc_hash::FxHashMap<PathBuf, Meta>>;
+static STORE_META: LazyLock<MetaCache> = LazyLock::new(Default::default);
+
+/// Metadata for `path`, read once per process when it lies under `prefix`.
+///
+/// A valid store path never changes, and the nested driver asked the same
+/// realised headers again for every unit: statx was 34% of a QtWebEngineCore
+/// driver's samples, is_dir alone 20% (perf on the live round, 2026-12-05).
+/// Only a successful read is kept: a store path that does not exist yet can
+/// become valid later in the run, and must be asked again. Anything outside
+/// the prefix is asked every time, since the build dir changes under the run.
+fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> {
+    if !path_bytes(path).starts_with(prefix.as_bytes()) {
+        return read_meta(path);
+    }
+    if let Some(m) = cache.read().unwrap().get(path) {
+        return Some(*m);
+    }
+    let m = read_meta(path)?;
+    cache.write().unwrap().insert(path.to_path_buf(), m);
+    Some(m)
+}
+
+fn meta(path: &Path) -> Option<Meta> {
+    meta_under(path, STORE_PREFIX, &STORE_META)
+}
+
+fn file_key(path: &Path) -> Option<(u64, u128)> {
+    meta(path).map(|m| (m.len, m.mtime))
 }
 
 /// Strip `#\s*<kw>\s+` from a directive line, returning the trimmed rest.
@@ -1366,7 +1411,7 @@ fn virtual_answer(
     // the directory in an include still arrives here, which is why the
     // refusal belongs at the resolution point rather than only at the seed.
     fn virtual_hit(actual_path: &Path) -> Option<PathBuf> {
-        (!actual_path.is_dir()).then(|| actual_path.to_path_buf())
+        (!meta(actual_path).is_some_and(|m| m.is_dir)).then(|| actual_path.to_path_buf())
     }
 
     // Check virtual paths first if provided. Keyed lookup, not a pairwise
@@ -2201,6 +2246,53 @@ mod tests {
         assert!(
             super::extract_includes(&absent, &absent, std::slice::from_ref(&d), None).is_err(),
             "and with no virtual map at all"
+        );
+
+        std::fs::remove_dir_all(&d).ok();
+    }
+    /// Under the prefix a successful read is kept: the file is deleted after
+    /// the first read and the second still answers. Outside it every call
+    /// reads the disk. A miss under the prefix is not kept, so a path that
+    /// appears later is found. Dropping the prefix test, the cache, or the
+    /// success-only rule each fails one assertion here.
+    #[test]
+    fn store_metadata_is_read_once_and_only_on_success() {
+        let scratch = Scratch::new("nnstoremeta");
+        let d = scratch.0.clone();
+        let store = d.join("store");
+        let tree = d.join("tree");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&tree).unwrap();
+        let prefix = format!("{}/", store.display());
+        let cache = super::MetaCache::default();
+
+        let kept = store.join("kept.h");
+        std::fs::write(&kept, "x").unwrap();
+        let first = super::meta_under(&kept, &prefix, &cache).expect("present");
+        assert!(!first.is_dir);
+        std::fs::remove_file(&kept).unwrap();
+        assert_eq!(
+            super::meta_under(&kept, &prefix, &cache),
+            Some(first),
+            "a store path is asked once"
+        );
+
+        let live = tree.join("live.h");
+        std::fs::write(&live, "x").unwrap();
+        assert!(super::meta_under(&live, &prefix, &cache).is_some());
+        std::fs::remove_file(&live).unwrap();
+        assert_eq!(
+            super::meta_under(&live, &prefix, &cache),
+            None,
+            "a path outside the prefix is asked every time"
+        );
+
+        let later = store.join("later.h");
+        assert_eq!(super::meta_under(&later, &prefix, &cache), None);
+        std::fs::create_dir(&later).unwrap();
+        assert!(
+            super::meta_under(&later, &prefix, &cache).is_some_and(|m| m.is_dir),
+            "a miss is not kept, and a directory reads as one"
         );
 
         std::fs::remove_dir_all(&d).ok();
