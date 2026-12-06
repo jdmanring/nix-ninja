@@ -1456,14 +1456,19 @@ echo "schema bundle events.json(floor)=$SB_DECL default=$SB_DEF implemented_in=$
 # against the build dir lands on $D/bin, a stand-in for the host's, which the
 # pin carries. The positive half is a source dir the command names from its
 # `cd` (dawn's --template-dir shape), absent when read against the build dir.
+# THE PROGRAM IS A STORE PATH, as qmlcachegen is in production. A tool under
+# the build dir named after the `cd` is a shape the control revision cannot
+# resolve ("Failed to find ../../../tools/qmlcachegen"), so the pin emitted
+# nothing and the arm could only answer NO ANSWER.
 S30=$D/w/s; B30=$S30/build
-mkdir -p "$B30/tools" "$B30/bin" "$B30/src/qmlcontrols/graphicaleffects" "$S30/src/data" "$D/bin"
-printf '#!/bin/sh\nexit 0\n' > "$B30/tools/qmlcachegen"; chmod +x "$B30/tools/qmlcachegen"
+QMLC=$(px 'writeShellScriptBin "qmlcachegen" "exit 0"')
+[ -x "$QMLC/bin/qmlcachegen" ] || { echo "NO ANSWER: the qmlcachegen stand-in did not build"; exit 2; }
+mkdir -p "$B30/bin" "$B30/src/qmlcontrols/graphicaleffects" "$S30/src/data" "$D/bin"
 : > "$S30/src/data/floor.qml"; : > "$S30/src/data/sibling.js"
 : > "$B30/bin/buildmark"; : > "$D/bin/hostmark"
 cat > "$B30/build.ninja" <<EOF
 rule qmlc
-  command = cd $B30/src/qmlcontrols/graphicaleffects && $B30/tools/qmlcachegen -I ../../../bin/ --template-dir ../../../../src/data -o ../../../out.qmlc ../../../../src/data/floor.qml
+  command = cd $B30/src/qmlcontrols/graphicaleffects && $QMLC/bin/qmlcachegen -I ../../../bin/ --template-dir ../../../../src/data -o ../../../out.qmlc ../../../../src/data/floor.qml
 build out.qmlc: qmlc ../src/data/floor.qml
 EOF
 drive "$NN" "$TASK" "$B30" out.qmlc > "$D/dirarg.json" || {
