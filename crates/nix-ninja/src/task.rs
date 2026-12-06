@@ -825,6 +825,47 @@ fn budget_for_memory(cap: usize, avail_gib: u64, reserve_gib: u64, full_gib: u64
     scaled.clamp(1, cap)
 }
 
+/// The variable that makes a local-mode task realise its own outputs before
+/// it releases its job permit. See `realise_at_task`.
+pub const REALISE_AT_TASK_ENV: &str = "NIX_NINJA_REALISE_AT_TASK";
+
+/// Whether a task realises its outputs inside its own job permit.
+///
+/// Local mode emits each task derivation and builds nothing until the
+/// placement realise, which under `NIX_NINJA_MATERIALIZE_ALL` asks for every
+/// task output in depth waves at the placement width. At width 1 that is one
+/// compile at a time: qtwebengine's QtWebEngineCore placement spent 37,518 s
+/// of 45,366 s inside 1,881 requests that ran 3,011 compiles. Realised here,
+/// the same derivations build during the build phase at the scheduler's `-j`,
+/// each over inputs its producers already realised (the property the waves
+/// exist for), and placement finds them in the client's realise memo.
+///
+/// Only with `NIX_NINJA_MATERIALIZE_ALL`, which places every task output
+/// anyway: the knob then moves when the work happens, never what is built.
+/// Never in an output derivation (nothing realises there) or a `-t drv`
+/// query (a query must not build). Emission is untouched: the derivation is
+/// written before this runs, and no `NIX_NINJA_` variable reaches a task.
+pub fn realise_at_task(
+    knob: bool,
+    materialize_all: bool,
+    is_output_derivation: bool,
+    emit_only: bool,
+) -> bool {
+    knob && materialize_all && !is_output_derivation && !emit_only
+}
+
+/// `realise_at_task` for this process's environment, read once.
+fn realise_at_task_enabled(config: &RunnerConfig) -> bool {
+    static KNOBS: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+    let (knob, all) = *KNOBS.get_or_init(|| {
+        (
+            std::env::var(REALISE_AT_TASK_ENV).as_deref() == Ok("1"),
+            std::env::var_os("NIX_NINJA_MATERIALIZE_ALL").is_some(),
+        )
+    });
+    realise_at_task(knob, all, config.is_output_derivation, config.emit_only)
+}
+
 /// Weight for a task declaring `inputs` inputs, clamped to `budget`.
 ///
 /// Pure so the curve can be tested without a scheduler: the failure that
@@ -1913,6 +1954,11 @@ impl Runner {
         let (tx, rx) = mpsc::channel();
         let permits = JobPermits::new(config.jobs.max(1)).with_load_limit(config.load_limit);
         let pool_permits = pool_permits_from_depths(&config.pools);
+        if realise_at_task_enabled(&config) {
+            eprintln!(
+                "nix-ninja: {REALISE_AT_TASK_ENV}: each task realises its outputs under its job permit"
+            );
+        }
         Ok(Runner {
             derived_files: HashMap::new(),
             build_dir_inputs: HashMap::new(),
@@ -2880,6 +2926,30 @@ impl Runner {
             } else {
                 Vec::new()
             };
+
+            // REALISED UNDER THE PERMIT, so the build runs at `-j` with the
+            // scheduler's admission weights and a consumer starts over valid
+            // inputs. A failure is this task's failure: placement would have
+            // failed on the same derivation, naming only the batch.
+            let mut derived_files = derived_files;
+            if err.is_none() && realise_at_task_enabled(&config) {
+                let built: Vec<DerivedFile> = derived_files
+                    .iter()
+                    .filter(|df| matches!(df.derived_path, SingleDerivedPath::Built { .. }))
+                    .cloned()
+                    .collect();
+                if !built.is_empty() {
+                    if let Err(e) =
+                        local::build_derived_files(&rpc_client, &config.store_dir, &built)
+                    {
+                        err = Some(e.context(format!(
+                            "realising the outputs of {label} under its job permit ({REALISE_AT_TASK_ENV})"
+                        )));
+                        derived_path = None;
+                        derived_files = Vec::new();
+                    }
+                }
+            }
 
             if let Some(dp) = derived_path
                 .as_ref()
@@ -27371,6 +27441,29 @@ mod link_task_tests {
             ),
             super::admission_weight(2, 8)
         );
+    }
+}
+
+#[cfg(test)]
+mod realise_at_task_tests {
+    use super::realise_at_task;
+
+    /// On only with both variables, in local mode, outside a query. Each
+    /// clause has a case where it alone turns the answer off, so dropping
+    /// any one of them fails here.
+    #[test]
+    fn needs_knob_materialize_all_local_mode_and_no_query() {
+        assert!(realise_at_task(true, true, false, false));
+        assert!(!realise_at_task(false, true, false, false), "knob unset");
+        assert!(
+            !realise_at_task(true, false, false, false),
+            "without MATERIALIZE_ALL it would build outputs nothing places"
+        );
+        assert!(
+            !realise_at_task(true, true, true, false),
+            "output derivation"
+        );
+        assert!(!realise_at_task(true, true, false, true), "-t drv query");
     }
 }
 
