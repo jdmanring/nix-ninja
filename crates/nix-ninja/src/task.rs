@@ -872,8 +872,35 @@ fn realise_at_task_enabled(config: &RunnerConfig) -> bool {
 /// matters is a weight of 0 (admits unboundedly) or a weight above the budget
 /// (never admits, hanging the round), and neither shows up as anything but a
 /// stall.
-fn admission_weight(inputs: usize, budget: usize) -> usize {
-    (1 + inputs / INPUTS_PER_WEIGHT).clamp(1, budget.max(1))
+fn admission_weight(inputs: usize, budget: usize, per_weight: usize) -> usize {
+    (1 + inputs / per_weight.max(1)).clamp(1, budget.max(1))
+}
+
+/// The variable that sets inputs per unit of admission weight.
+pub const INPUTS_PER_WEIGHT_ENV: &str = "NIX_NINJA_INPUTS_PER_WEIGHT";
+
+/// Inputs per weight unit from `NIX_NINJA_INPUTS_PER_WEIGHT`, or
+/// `INPUTS_PER_WEIGHT` when unset.
+///
+/// The constant was set on a 30.45 GiB machine (2026-08-20). The weight is
+/// absolute while the budget is the consumer's `-j`, so at a budget of 6
+/// every task declaring 2,560 inputs or more takes the whole budget and the
+/// build phase runs one task at a time: on the
+/// qtwebengine relaunch (2026-12-05) 32 of 39 permit waits were at weight 6
+/// of 6, with the nested driver at one core. A variable rather than a memory
+/// reading for `placement_width`'s reason: a builder cannot see the cgroup it
+/// is charged to. Not forwarded to tasks, so setting it re-keys nothing. Zero
+/// or a non-number is refused rather than read as unset.
+pub fn inputs_per_weight(raw: Option<&str>) -> std::result::Result<usize, String> {
+    let Some(raw) = raw else {
+        return Ok(INPUTS_PER_WEIGHT);
+    };
+    match raw.trim().parse::<usize>() {
+        Ok(n) if n >= 1 => Ok(n),
+        _ => Err(format!(
+            "{INPUTS_PER_WEIGHT_ENV}={raw:?} is not a count: give a whole number of at least 1, or unset it"
+        )),
+    }
 }
 
 /// Admission weight for a task: links take the whole budget so a heavy final
@@ -889,11 +916,12 @@ fn task_admission_weight<'a>(
     outs: impl Iterator<Item = &'a str>,
     inputs: usize,
     budget: usize,
+    per_weight: usize,
 ) -> usize {
     if is_link_task(cmdline, outs) {
         budget.max(1)
     } else {
-        admission_weight(inputs, budget)
+        admission_weight(inputs, budget, per_weight)
     }
 }
 
@@ -1857,6 +1885,8 @@ pub struct Runner {
     wrapper_store_paths: HashMap<String, Vec<StorePath>>,
     store_regex: Regex,
     permits: JobPermits,
+    /// Inputs per unit of admission weight (`inputs_per_weight`).
+    inputs_per_weight: usize,
     /// One semaphore per declared ninja pool, by name. Absent name or depth 0
     /// means unbounded, matching ninja.
     pool_permits: HashMap<String, JobPermits>,
@@ -1954,6 +1984,14 @@ impl Runner {
         let (tx, rx) = mpsc::channel();
         let permits = JobPermits::new(config.jobs.max(1)).with_load_limit(config.load_limit);
         let pool_permits = pool_permits_from_depths(&config.pools);
+        let inputs_per_weight =
+            inputs_per_weight(std::env::var(INPUTS_PER_WEIGHT_ENV).ok().as_deref())
+                .map_err(|e| anyhow!(e))?;
+        if inputs_per_weight != INPUTS_PER_WEIGHT {
+            eprintln!(
+                "nix-ninja: {inputs_per_weight} inputs per admission weight unit ({INPUTS_PER_WEIGHT_ENV})"
+            );
+        }
         if realise_at_task_enabled(&config) {
             eprintln!(
                 "nix-ninja: {REALISE_AT_TASK_ENV}: each task realises its outputs under its job permit"
@@ -1979,6 +2017,7 @@ impl Runner {
             path_defines: HashMap::new(),
             runtime_lib_deps: HashMap::new(),
             permits,
+            inputs_per_weight,
             pool_permits,
             drop_in_ninja: std::env::var_os("NN_NIX_NINJA")
                 .filter(|v| !v.is_empty())
@@ -2682,6 +2721,7 @@ impl Runner {
                     task.outputs.iter().filter_map(|p| p.to_str()),
                     task.inputs.len(),
                     self.permits.cap,
+                    self.inputs_per_weight,
                 ),
                 &pool_label,
             )
@@ -27426,7 +27466,8 @@ mod link_task_tests {
                 Some("c++ a.o b.o -o libfoo.so"),
                 ["libfoo.so"].into_iter(),
                 2,
-                8
+                8,
+                super::INPUTS_PER_WEIGHT
             ),
             8
         );
@@ -27435,10 +27476,53 @@ mod link_task_tests {
                 Some("gcc -c threads.c -o threads.so"),
                 ["threads.so"].into_iter(),
                 2,
-                8
+                8,
+                super::INPUTS_PER_WEIGHT
             ),
-            super::admission_weight(2, 8)
+            super::admission_weight(2, 8, super::INPUTS_PER_WEIGHT)
         );
+    }
+
+    /// THE KNOB'S WIRING. A 3,000-input compile takes the whole budget of 6
+    /// at the default and weight 2 at 1,600 inputs per unit, so a call site
+    /// that drops `per_weight` fails the second assertion.
+    #[test]
+    fn inputs_per_weight_reaches_a_compile_and_not_a_link() {
+        let compile = |per| {
+            task_admission_weight(
+                Some("g++ -c big.cc -o big.o"),
+                ["big.o"].into_iter(),
+                3000,
+                6,
+                per,
+            )
+        };
+        assert_eq!(compile(super::INPUTS_PER_WEIGHT), 6);
+        assert_eq!(compile(1600), 2);
+        assert_eq!(
+            task_admission_weight(
+                Some("c++ a.o -o libfoo.so"),
+                ["libfoo.so"].into_iter(),
+                3000,
+                6,
+                1600
+            ),
+            6,
+            "a link keeps the whole budget whatever the knob says"
+        );
+    }
+
+    /// Unset keeps the constant; zero, a sign or a word is refused rather
+    /// than read as unset.
+    #[test]
+    fn inputs_per_weight_parses_or_refuses() {
+        use super::{inputs_per_weight, INPUTS_PER_WEIGHT};
+        assert_eq!(inputs_per_weight(None), Ok(INPUTS_PER_WEIGHT));
+        assert_eq!(inputs_per_weight(Some("1600")), Ok(1600));
+        assert_eq!(inputs_per_weight(Some(" 1600 ")), Ok(1600));
+        for bad in ["0", "-5", "", "many", "1.5"] {
+            assert!(inputs_per_weight(Some(bad)).is_err(), "{bad:?} accepted");
+        }
     }
 }
 
@@ -27681,11 +27765,19 @@ mod job_permits_tests {
     /// and both present only as a stall, so the boundaries are pinned.
     #[test]
     fn weight_tracks_input_count_and_stays_inside_the_budget() {
-        assert_eq!(admission_weight(0, 24), 1, "a leaf task must be weight 1");
-        assert_eq!(admission_weight(20, 24), 1, "tens of inputs is still 1");
+        assert_eq!(
+            admission_weight(0, 24, super::INPUTS_PER_WEIGHT),
+            1,
+            "a leaf task must be weight 1"
+        );
+        assert_eq!(
+            admission_weight(20, 24, super::INPUTS_PER_WEIGHT),
+            1,
+            "tens of inputs is still 1"
+        );
         // The 6,134-input realise measured in round 87: heavy enough that only
         // a few run together, not so heavy that it serializes the machine.
-        let deep = admission_weight(6134, 24);
+        let deep = admission_weight(6134, 24, super::INPUTS_PER_WEIGHT);
         assert!(
             (8..=16).contains(&deep),
             "a 6,134-input task weighed {deep}, outside the intended band"
@@ -27693,7 +27785,7 @@ mod job_permits_tests {
         // Never zero, never past the budget - the two stalling failures.
         for inputs in [0, 1, 511, 512, 513, 100_000] {
             for budget in [1, 2, 24] {
-                let w = admission_weight(inputs, budget);
+                let w = admission_weight(inputs, budget, super::INPUTS_PER_WEIGHT);
                 assert!(w >= 1, "weight 0 for {inputs}/{budget} admits unboundedly");
                 assert!(w <= budget, "weight {w} exceeds budget {budget}");
             }
