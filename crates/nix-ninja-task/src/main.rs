@@ -230,7 +230,18 @@ fn main() -> Result<()> {
     // script must name the file in an `ARCHIVE_CREATE ... PATHS` call, and the
     // file must be one this task received. Measured on the failing task: of 466
     // inputs exactly two are named on the command line and one is archived.
-    let archive_copy = archived_by_cmake_script(&cli.cmdline, &inputs, &build_dir, &cli.store_dir);
+    let mut archive_copy =
+        archived_by_cmake_script(&cli.cmdline, &inputs, &build_dir, &cli.store_dir);
+    // XKEYBOARD-CONFIG'S RULES GENERATOR RESOLVES EVERY DATA ENTRY THAT IS A
+    // LINK AND REOPENS IT BY THE RESOLVED NAME (`Option.resolve`), so a store
+    // link reads as a file named for its store path. Every input is placed as
+    // a copy; an alias input is itself a link object and `copy_not_link` keeps
+    // it as link text. Measured on 2.48 with the real generator: copies with
+    // the aliases as link text reproduce the plain tree's rules byte for byte;
+    // store links fail, and so does a directory placed by `link_tree`.
+    if runs_xkb_rules_generator(&cli.cmdline) {
+        archive_copy.extend(inputs.iter().map(|i| i.build_path.clone()));
+    }
     create_symlinks_with(&build_dir, &cli.store_dir, inputs, false, &archive_copy)?;
     for tree in &edit_in_place {
         let dst = build_dir.join(&tree.build_path);
@@ -1398,6 +1409,27 @@ fn cmake_p_script(cmdline: &str) -> Option<String> {
     Some(script.to_string())
 }
 
+/// Whether the command runs `python* [flags] -m rules.generator`, after any
+/// `env` or `NAME=value` prefix.
+fn runs_xkb_rules_generator(cmdline: &str) -> bool {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    toks.iter().enumerate().any(|(i, t)| {
+        if !t
+            .rsplit('/')
+            .next()
+            .is_some_and(|b| b.starts_with("python"))
+        {
+            return false;
+        }
+        let rest = &toks[i + 1..];
+        let flags = rest
+            .iter()
+            .take_while(|f| f.starts_with('-') && **f != "-m")
+            .count();
+        rest.get(flags) == Some(&"-m") && rest.get(flags + 1) == Some(&"rules.generator")
+    })
+}
+
 /// `-DNAME=VALUE` pairs from the command line, in order.
 fn cmake_d_definitions(cmdline: &str) -> Vec<(String, String)> {
     cmdline
@@ -1960,5 +1992,28 @@ mod cmake_archive_tests {
     fn a_call_body_ends_at_the_first_parenthesis() {
         let bodies = cmake_call_bodies("file(A B)\nfile(C D)", "file");
         assert_eq!(bodies, vec!["A B".to_string(), "C D".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod xkb_rules_generator_tests {
+    use super::runs_xkb_rules_generator as runs;
+
+    #[test]
+    fn the_generator_invocation_is_recognised_in_its_real_shapes() {
+        assert!(runs(
+            "env PYTHONPATH=/build/source python3 -m rules.generator rules --ruleset evdev"
+        ));
+        assert!(runs(
+            "/nix/store/x-python3/bin/python3.13 -B -m rules.generator symbols /build/out"
+        ));
+    }
+
+    #[test]
+    fn another_module_a_script_or_another_interpreter_is_not() {
+        assert!(!runs("python3 -m rules.other rules"));
+        assert!(!runs("python3 rules/generator/__main__.py rules"));
+        assert!(!runs("perl -m rules.generator"));
+        assert!(!runs("python3 script.py -m rules.generator"));
     }
 }

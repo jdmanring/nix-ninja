@@ -4088,6 +4088,46 @@ impl Runner {
                         py_module_dirs.push(parent_dir_or_here(&rel));
                     }
                 }
+                // XKEYBOARD-CONFIG'S RULES GENERATOR READS ITS DATA BY ITS OWN
+                // LOCATION, and the edge declares only `rules/rules.in`. See
+                // `xkb_rules_generator_reads`. Its links ride as aliases, never
+                // as content: carried as content they exit 0 with different
+                // rules. DEFER(a second generator that reopens its inputs by
+                // their resolved name): generalize to a driver-emitted copy list.
+                if module == "rules.generator" {
+                    let mut content: Vec<PathBuf> = Vec::new();
+                    for root in &roots {
+                        let root = rebase_post_cd(&cd_dir, root);
+                        for p in xkb_rules_generator_reads(&self.config.build_dir.join(&root)) {
+                            let name = relative_from(&p, &self.config.build_dir).unwrap_or(p);
+                            match declared_source_alias(
+                                &self.config.build_dir,
+                                &name.to_string_lossy(),
+                                true,
+                                is_gcc_task,
+                            ) {
+                                Some((links, target)) => {
+                                    content.push(target);
+                                    source_aliases.extend(links);
+                                }
+                                None => content.push(name),
+                            }
+                        }
+                    }
+                    content.sort();
+                    content.dedup();
+                    if !content.is_empty() {
+                        for df in new_opaque_files_because(
+                            &self.rpc_client,
+                            &self.config.build_dir,
+                            content,
+                            "xkb rules generator data",
+                        )? {
+                            self.add_derived_file(files, df.clone());
+                            input_set.insert(df.build_path.clone(), df);
+                        }
+                    }
+                }
             }
             // json_schema_compiler resolves a cross-namespace type
             // (extensionTypes.InjectDetails from web_view_internal.json) by
@@ -32914,6 +32954,56 @@ fn python_module_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
     None
 }
 
+/// What xkeyboard-config's `rules.generator` reads under a `PYTHONPATH` root:
+/// every entry of its five section directories, recursively (vendor
+/// subdirectories included), `rules/base.xml`, `rules/base.extras.xml` and the
+/// three `rules/compat` mapping lists. Empty unless `root` holds the
+/// generator package, so another `rules.generator` module reads nothing here.
+///
+/// The generator finds this data from `Path(__file__)`, so no edge declares
+/// it, and `Option.resolve` reopens `resolve().name` of any section entry that
+/// is a link. Links are listed as links (not followed): upstream's eight
+/// `symbols/` aliases must reach the task as link text. Measured on 2.48 with
+/// the real generator (local/tools/xkb-placement-arms.py): only copies with
+/// the aliases as link text reproduce the plain tree's rules byte for byte.
+pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
+    if !root.join("rules/generator/__init__.py").is_file() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut stack: Vec<PathBuf> = ["keycodes", "compat", "geometry", "symbols", "types"]
+        .iter()
+        .map(|s| root.join(s))
+        .collect();
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            match fs::symlink_metadata(&p) {
+                Ok(md) if md.is_dir() => stack.push(p),
+                Ok(md) if md.is_file() || md.file_type().is_symlink() => out.push(p),
+                _ => {}
+            }
+        }
+    }
+    for f in [
+        "rules/base.xml",
+        "rules/base.extras.xml",
+        "rules/compat/layoutsMapping.lst",
+        "rules/compat/variantsMapping.lst",
+        "rules/compat/variantsMapping-vendors.lst",
+    ] {
+        let p = root.join(f);
+        if p.is_file() {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Where `a.b.c` can live under each root: the module file or the package's
 /// `__init__.py`, as build-directory-relative paths.
 fn python_module_candidates(module: &str, roots: &[String]) -> Vec<String> {
@@ -41718,5 +41808,91 @@ mod autogen_closure_tests {
         let err = autogen_reached_under(&plan, &list(&d), &[d.join("build/gen")])
             .expect_err("a missing plan file refuses");
         assert!(err.to_string().contains("not_yet.h"), "{err:#}");
+    }
+}
+
+#[cfg(test)]
+mod xkb_rules_generator_reads_tests {
+    use super::{declared_source_alias, xkb_rules_generator_reads, Scratch};
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+
+    fn fixture(tag: &str, with_generator: bool) -> Scratch {
+        let d = Scratch::new(format!("nn-xkb-reads-{tag}-{}", std::process::id()));
+        for sub in [
+            "build",
+            "rules/generator",
+            "rules/compat",
+            "symbols/macintosh_vndr",
+            "keycodes",
+        ] {
+            fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        if with_generator {
+            fs::write(d.join("rules/generator/__init__.py"), "").unwrap();
+        }
+        fs::write(
+            d.join("symbols/capslock"),
+            "xkb_symbols \"backspace\" {};\n",
+        )
+        .unwrap();
+        symlink("capslock", d.join("symbols/caps")).unwrap();
+        fs::write(
+            d.join("symbols/macintosh_vndr/apple"),
+            "xkb_symbols \"x\" {};\n",
+        )
+        .unwrap();
+        fs::write(d.join("keycodes/evdev"), "xkb_keycodes \"evdev\" {};\n").unwrap();
+        fs::write(d.join("rules/base.xml"), "<xkbConfigRegistry/>\n").unwrap();
+        fs::write(d.join("rules/compat/variantsMapping-vendors.lst"), "\n").unwrap();
+        fs::write(d.join("README"), "not read\n").unwrap();
+        d
+    }
+
+    #[test]
+    fn the_read_set_holds_sections_vendor_dirs_aliases_and_registries_only() {
+        let d = fixture("set", true);
+        let got: Vec<PathBuf> = xkb_rules_generator_reads(&d.join(""))
+            .into_iter()
+            .map(|p| p.strip_prefix(d.join("")).unwrap().to_path_buf())
+            .collect();
+        for want in [
+            "keycodes/evdev",
+            "symbols/caps",
+            "symbols/capslock",
+            "symbols/macintosh_vndr/apple",
+            "rules/base.xml",
+            "rules/compat/variantsMapping-vendors.lst",
+        ] {
+            assert!(
+                got.contains(&PathBuf::from(want)),
+                "{want} missing from {got:?}"
+            );
+        }
+        assert!(!got.contains(&PathBuf::from("README")), "{got:?}");
+        assert!(
+            !got.iter().any(|p| p.starts_with("rules/generator")),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn the_alias_rides_as_link_text_and_the_file_it_names_as_content() {
+        let d = fixture("alias", true);
+        let build = d.join("build");
+        let (links, target) = declared_source_alias(&build, "../symbols/caps", true, false)
+            .expect("an in-tree alias in the read set is carried as an alias");
+        assert_eq!(
+            links,
+            vec![("../symbols/caps".to_string(), "capslock".to_string())]
+        );
+        assert_eq!(target, PathBuf::from("../symbols/capslock"));
+    }
+
+    #[test]
+    fn a_root_without_the_generator_package_reads_nothing() {
+        let d = fixture("other", false);
+        assert!(xkb_rules_generator_reads(&d.join("")).is_empty());
     }
 }
