@@ -5091,16 +5091,40 @@ impl Runner {
                             referenced.push(f);
                         }
                     }
-                    for d in cmake_autogen_referenced_dirs(&text) {
-                        let p = Path::new(&d);
-                        if p.starts_with(&self.config.store_dir)
-                            || !same_project_tree(&self.config.build_dir, p)
-                        {
-                            continue;
+                    let plan_dirs: Vec<PathBuf> = cmake_autogen_referenced_dirs(&text)
+                        .into_iter()
+                        .map(PathBuf::from)
+                        .filter(|p| {
+                            !p.starts_with(&self.config.store_dir)
+                                && same_project_tree(&self.config.build_dir, p)
+                                && p.is_dir()
+                        })
+                        .collect();
+                    // AN EDGE THE CAP REFUSED CARRIES WHAT ITS HEADERS REACH.
+                    // See `autogen_closure_dirs` for which directories and why
+                    // no edge that emitted before is touched.
+                    let closure =
+                        autogen_closure_dirs(&plan_dirs, &self.config.build_dir, dir_exceeds_files);
+                    if !closure.is_empty() {
+                        let reached = autogen_reached_under(
+                            &cmake_autogen_referenced_files(&text),
+                            &cmake_autogen_referenced_dirs(&text),
+                            &closure,
+                        )?;
+                        let carried = upload_dropping_vanished(&closure[0], reached, |v| {
+                            new_opaque_files_because(
+                                &self.rpc_client,
+                                &self.config.build_dir,
+                                v,
+                                "autogen include closure",
+                            )
+                        })?;
+                        for input in carried {
+                            self.add_derived_file(files, input.clone());
+                            input_set.insert(input.build_path.clone(), input);
                         }
-                        if !p.is_dir() {
-                            continue;
-                        }
+                    }
+                    for p in plan_dirs.iter().filter(|p| !closure.contains(p)) {
                         for input in
                             upload_referenced_dir(&self.rpc_client, &self.config.build_dir, p)?
                         {
@@ -20714,6 +20738,102 @@ pub fn cmake_autogen_referenced_files(text: &str) -> Vec<String> {
     out
 }
 
+/// Which of an autogen plan's include directories carry the include closure
+/// (`autogen_reached_under`) instead of their own tree.
+///
+/// NONE, UNLESS THE PLAN NAMES A BUILD-DIR DIRECTORY OVER `DATA_DIR_CAP`. Such
+/// a plan refused the edge outright before this existed, so its tasks were
+/// never emitted and nothing banked keys on them; every other plan keeps the
+/// whole-tree route unchanged. The gate is per emission, read from the tree the
+/// driver sees then: a directory that grows past the cap between passes makes
+/// the same edge refuse under the old route, so it also takes this one.
+///
+/// THEN EVERY DIRECTORY OVER `DIR_UPLOAD_CAP`, source or build. moc exits 0 on
+/// an include it cannot resolve and omits it from its dependency file, so a
+/// missing header changes the generated code rather than failing the task: a
+/// `#if BUILDFLAG(...)` reads differently without the buildflags header, and
+/// `BUILDFLAG` itself is defined in Chromium's SOURCE tree
+/// (`build/buildflag.h`). qtwebengine 6.140.0's WebEngineCore plan names both
+/// the GN `gen` dir (65,226 files) and `src/3rdparty/chromium` (267,614
+/// files, which the whole-tree route reduces to its python packages), and its
+/// headers reach into both.
+pub fn autogen_closure_dirs(
+    plan_dirs: &[PathBuf],
+    build_dir: &Path,
+    exceeds: impl Fn(&Path, usize) -> bool,
+) -> Vec<PathBuf> {
+    let refused = plan_dirs
+        .iter()
+        .any(|d| d.starts_with(build_dir) && exceeds(d, DATA_DIR_CAP));
+    if !refused {
+        return Vec::new();
+    }
+    plan_dirs
+        .iter()
+        .filter(|d| exceeds(d, DIR_UPLOAD_CAP))
+        .cloned()
+        .collect()
+}
+
+/// The files under any of `unders` that an autogen plan's files reach by
+/// include resolution through its `MOC_INCLUDES`, followed transitively.
+///
+/// THE WALK IS THE COMPILE DISCOVERY'S OWN (`retrieve_c_includes_checked`),
+/// handed the include list as `-I` flags rather than re-implemented: quoted
+/// names from the including file's directory first, then the list in order.
+/// A DIRECTIVE THE SCANNER CANNOT EXPAND REFUSES, and so does a plan file
+/// absent from disk: either leaves a header it may need uncarried, and moc
+/// would drop that header in silence and generate different code; the sibling
+/// callers confirm with the compiler, which an autogen edge does not run.
+/// Measured on the WebEngineCore plan: no directive needs expansion, every plan
+/// file exists, and the walk reaches 98 files under the GN `gen` dir.
+///
+/// DEFER(an autogen edge whose moc output differs from real ninja's for a
+/// header this walk left unresolved): a plain directive no include dir
+/// resolves is dropped, as on the compile route, and does not refuse: an arm
+/// for another platform (`<TargetConditionals.h>`) and the `moc_<x>.cpp` this
+/// edge itself writes are such directives, so refusing on them would refuse
+/// the edge this exists to carry.
+pub fn autogen_reached_under(
+    plan_files: &[String],
+    moc_includes: &[String],
+    unders: &[PathBuf],
+) -> Result<Vec<PathBuf>> {
+    let cmd = shell_words::join(
+        std::iter::once("moc".to_string()).chain(moc_includes.iter().map(|d| format!("-I{d}"))),
+    );
+    let seeds: Vec<PathBuf> = plan_files.iter().map(PathBuf::from).collect();
+    if let Some(gone) = seeds.iter().find(|p| !p.is_file()) {
+        anyhow::bail!(
+            "autogen plan file {} is not on disk, so the include closure it \
+             starts is missing and moc would drop those headers in silence",
+            gone.display()
+        );
+    }
+    let scan = deps_infer::c_include_parser::retrieve_c_includes_checked(&cmd, seeds, None)
+        .context("autogen include closure")?;
+    if scan.incomplete {
+        anyhow::bail!(
+            "autogen include closure is incomplete (a directive needs macro \
+             expansion), so the headers it carries under {} are a lower bound \
+             and moc would drop the rest in silence",
+            unders
+                .iter()
+                .map(|u| u.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    let mut out: Vec<PathBuf> = scan
+        .includes
+        .into_iter()
+        .filter(|p| unders.iter().any(|u| p.starts_with(u)) && p.is_file())
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 /// Source directories a `meson --internal gtkdoc` run reads that no edge
 /// declares: its doc directory `<sourcedir>/<subdir>` (meson's gtkdochelper
 /// copies the `--mainfile` and `<module>-sections.txt`/`-overrides.txt` from
@@ -22789,6 +22909,11 @@ fn upload_python_closure(
     );
     Ok(())
 }
+
+/// The package cap of `upload_referenced_dir`: an importable package carried
+/// whole up to this many files. 1024, raised from 512 on 2026-08-20 (v8/tools,
+/// 823 files); see that function for the history.
+const DIR_UPLOAD_CAP: usize = 1024;
 
 /// The data-directory cap of `upload_referenced_dir`: a directory argument
 /// with no python package in it is carried whole up to this many files.
@@ -26036,7 +26161,6 @@ fn upload_referenced_dir_uncached(
     // over-cap parent fallback below, and the round-66 hard error asked
     // for exactly this deliberate raise. 512 covered dawn's jinja2
     // (~60 files); the cap still refuses a mistaken source-tree match.
-    const DIR_UPLOAD_CAP: usize = 1024;
     match walk_dir_capped(rpc_client, build_dir, dir, DIR_UPLOAD_CAP)? {
         Some(mut files) => {
             // A package dir uploaded wholesale may import SIBLING
@@ -41433,5 +41557,137 @@ mod licenses_reader_tests {
             .collect::<String>()
             .into_bytes();
         fs::write(&out, bytes).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod autogen_closure_tests {
+    //! An autogen edge the cap refused carries what its plan reaches through
+    //! every over-cap include directory; any other edge keeps its old route.
+    use super::{
+        autogen_closure_dirs, autogen_reached_under, Scratch, DATA_DIR_CAP, DIR_UPLOAD_CAP,
+    };
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn tree(tag: &str) -> Scratch {
+        let d = Scratch::new(format!("nn-autogen-reach-{tag}-{}", std::process::id()));
+        for sub in ["src", "build/gen/base"] {
+            fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        d
+    }
+
+    fn list(d: &Scratch) -> Vec<String> {
+        vec![
+            d.join("src").display().to_string(),
+            d.join("build/gen").display().to_string(),
+        ]
+    }
+
+    #[test]
+    fn carries_what_the_plan_reaches_through_a_source_header_and_no_more() {
+        let d = tree("reach");
+        // a.h -> mid.h (own dir) -> <base/flags.h> (gen) -> "base/inner.h" (gen)
+        fs::write(d.join("src/a.h"), "#include \"mid.h\"\n").unwrap();
+        fs::write(d.join("src/mid.h"), "#include <base/flags.h>\n").unwrap();
+        fs::write(
+            d.join("build/gen/base/flags.h"),
+            "#include \"base/inner.h\"\n",
+        )
+        .unwrap();
+        fs::write(d.join("build/gen/base/inner.h"), "#define INNER 1\n").unwrap();
+        fs::write(d.join("build/gen/other.h"), "#define OTHER 1\n").unwrap();
+        let plan = vec![d.join("src/a.h").display().to_string()];
+        let got = autogen_reached_under(&plan, &list(&d), &[d.join("build/gen")]).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                d.join("build/gen/base/flags.h"),
+                d.join("build/gen/base/inner.h")
+            ],
+            "exactly the two gen headers on the include chain"
+        );
+        // Both directories asked for: the source headers on the chain come too.
+        let both =
+            autogen_reached_under(&plan, &list(&d), &[d.join("src"), d.join("build/gen")]).unwrap();
+        assert!(both.contains(&d.join("src/mid.h")), "{both:?}");
+        assert!(!both.contains(&d.join("build/gen/other.h")), "{both:?}");
+    }
+
+    #[test]
+    fn a_quoted_include_found_beside_its_includer_is_not_taken_from_gen() {
+        let d = tree("own-dir");
+        fs::write(d.join("src/a.h"), "#include \"local.h\"\n").unwrap();
+        fs::write(d.join("src/local.h"), "#define LOCAL 1\n").unwrap();
+        fs::write(d.join("build/gen/local.h"), "#define SHADOW 1\n").unwrap();
+        let plan = vec![d.join("src/a.h").display().to_string()];
+        let got = autogen_reached_under(&plan, &list(&d), &[d.join("build/gen")]).unwrap();
+        assert!(got.is_empty(), "own-directory resolution wins: {got:?}");
+    }
+
+    // The sizes the decision sees, without writing thousands of files.
+    fn sizes<'a>(big: &'a [(&'a str, usize)]) -> impl Fn(&Path, usize) -> bool + 'a {
+        move |d: &Path, cap: usize| big.iter().any(|(name, n)| d.ends_with(name) && *n > cap)
+    }
+
+    #[test]
+    fn a_plan_with_no_refusing_build_dir_keeps_every_directory_on_its_old_route() {
+        let build = PathBuf::from("/b/source/build");
+        let dirs = vec![
+            PathBuf::from("/b/source/src/3rdparty/chromium"),
+            build.join("gen"),
+        ];
+        // Source dir over the package cap, gen under the data cap: this plan
+        // emitted before, so nothing changes.
+        let big = [("chromium", 9_028), ("gen", DATA_DIR_CAP)];
+        assert!(autogen_closure_dirs(&dirs, &build, sizes(&big)).is_empty());
+        // Over the data cap but OUTSIDE the build dir never refused this way.
+        let outside = vec![PathBuf::from("/b/source/src/huge")];
+        let big = [("huge", DATA_DIR_CAP + 1)];
+        assert!(autogen_closure_dirs(&outside, &build, sizes(&big)).is_empty());
+    }
+
+    #[test]
+    fn a_refusing_plan_takes_every_directory_over_the_package_cap() {
+        let build = PathBuf::from("/b/source/build");
+        let chromium = PathBuf::from("/b/source/src/3rdparty/chromium");
+        let small = PathBuf::from("/b/source/src/core");
+        let gen = build.join("gen");
+        let dirs = vec![chromium.clone(), small, gen.clone()];
+        let big = [
+            ("chromium", 9_028),
+            ("core", DIR_UPLOAD_CAP),
+            ("gen", 65_226),
+        ];
+        assert_eq!(
+            autogen_closure_dirs(&dirs, &build, sizes(&big)),
+            vec![chromium, gen]
+        );
+    }
+
+    #[test]
+    fn a_directive_that_needs_expansion_refuses_rather_than_dropping_a_header() {
+        let d = tree("incomplete");
+        // FLAGS_HEADER is defined in no file the walk reads.
+        fs::write(d.join("src/a.h"), "#include FLAGS_HEADER\n").unwrap();
+        let plan = vec![d.join("src/a.h").display().to_string()];
+        let err = autogen_reached_under(&plan, &list(&d), &[d.join("build/gen")])
+            .expect_err("an unexpandable directive refuses");
+        assert!(err.to_string().contains("incomplete"), "{err:#}");
+    }
+
+    #[test]
+    fn a_plan_file_absent_from_disk_refuses_rather_than_shrinking_the_walk() {
+        let d = tree("ungenerated");
+        fs::write(d.join("src/a.h"), "#include <base/flags.h>\n").unwrap();
+        fs::write(d.join("build/gen/base/flags.h"), "#define F 1\n").unwrap();
+        let plan = vec![
+            d.join("src/a.h").display().to_string(),
+            d.join("build/gen/base/not_yet.h").display().to_string(),
+        ];
+        let err = autogen_reached_under(&plan, &list(&d), &[d.join("build/gen")])
+            .expect_err("a missing plan file refuses");
+        assert!(err.to_string().contains("not_yet.h"), "{err:#}");
     }
 }
