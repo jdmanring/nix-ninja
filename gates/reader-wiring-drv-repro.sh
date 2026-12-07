@@ -62,6 +62,12 @@ GAR_TASK=${NN_GAR_TASK:-$(b "git+file://$REPO?rev=$GAR_REV#nix-ninja-task")}
 AGC_REV=$(git -C "$REPO" rev-parse "${NN_AGC_REV:-0256459^}") || exit 2
 AGC_DRV=${NN_AGC_DRV:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja")}
 AGC_TASK=${NN_AGC_TASK:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja-task")}
+# ARM 35's control is the parent of 749d4ce, the commit that reads a response
+# file's quoted tokens and scans every @file of an edge; there neither the
+# quoted object nor the second file's archive is carried.
+RSPQ_REV=$(git -C "$REPO" rev-parse "${NN_RSPQ_REV:-749d4ce^}") || exit 2
+RSPQ_DRV=${NN_RSPQ_DRV:-$(b "git+file://$REPO?rev=$RSPQ_REV#nix-ninja")}
+RSPQ_TASK=${NN_RSPQ_TASK:-$(b "git+file://$REPO?rev=$RSPQ_REV#nix-ninja-task")}
 px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 SRC=${NN_GATE_SRC:-$REPO}
@@ -2412,6 +2418,47 @@ if [ "${PW_PIN_ROOT:-0}" -lt 1 ]; then
   echo "FAIL: the pin does not carry the include root whole, so the fixture does not model the class"
   exit 1
 fi
+# ---- ARM 35: a link's objects named only through GN response files --------
+# MEASURED on qtwebengine 6.140.0 (round 6fd3wbd5): the libQt6WebEngineCore
+# link passes @objects.rsp @archives.rsp @ldir.rsp @lflags.rsp @libs.rsp, and
+# the objects come from a nested ninja graph, so no edge declares them. GN
+# quotes each token, and the scan split on whitespace ("6516 token(s), 0 dir(s),
+# 0 file(s) uploaded"); the scan also shared the single rewritten-copy slot's
+# guard, so archives.rsp was never read. ld then reported 7,831 missing files.
+# objects.rsp here holds a QUOTED path (the tokenizer's subject); archives.rsp
+# holds an UNQUOTED one (the every-@file subject), so each fix fails its own
+# assertion when reverted. Nothing declares either file, and the blanket is
+# off, so only the scan can carry them. The control is 749d4ce^, which must
+# carry neither, or the fixture does not model the class.
+S35=$D/rspquoted; B35=$S35/build
+mkdir -p "$B35/obj"
+: > "$B35/obj/a.o"; : > "$B35/obj/b.a"
+printf '"%s/obj/a.o"\n' "$B35" > "$B35/objects.rsp"
+printf '%s/obj/b.a\n' "$B35" > "$B35/archives.rsp"
+cat > "$B35/build.ninja" <<EOF
+rule ld
+  command = $CC/bin/gcc -shared -o \$out @$B35/objects.rsp @$B35/archives.rsp
+build libx.so: ld
+EOF
+drive "$NN" "$TASK" "$B35" libx.so > "$D/rspquoted.json" \
+  || { echo "NO ANSWER: the response-file link drive did not emit a derivation"; tail -3 "$B35/drive.err"; exit 2; }
+R35_OBJ=$(carries_inputs "$D/rspquoted.json" 'obj/a.o')
+R35_AR=$(carries_inputs "$D/rspquoted.json" 'obj/b.a')
+drive "$RSPQ_DRV" "$RSPQ_TASK" "$B35" libx.so > "$D/rspquoted.ctl.json" \
+  || { echo "NO ANSWER: the control driver did not emit the response-file link"; tail -3 "$B35/drive.err"; exit 2; }
+R35_CTL_OBJ=$(carries_inputs "$D/rspquoted.ctl.json" 'obj/a.o')
+R35_CTL_AR=$(carries_inputs "$D/rspquoted.ctl.json" 'obj/b.a')
+echo "response-file link carries quoted=$R35_OBJ second-file=$R35_AR  control($RSPQ_REV): quoted=$R35_CTL_OBJ second-file=$R35_CTL_AR"
+if [ "${R35_CTL_OBJ:-0}" -ge 1 ] || [ "${R35_CTL_AR:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $RSPQ_REV already carries a response file's objects, so the fixture does not model the class"; exit 2
+fi
+if [ "${R35_OBJ:-0}" -lt 1 ]; then
+  echo "FAIL: a quoted response-file token is not carried"; exit 1
+fi
+if [ "${R35_AR:-0}" -lt 1 ]; then
+  echo "FAIL: the second @file of an edge is not scanned"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -2430,4 +2477,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, and an autogen plan dir over the data-dir cap carries its include closure and not the dir"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects and every @file its response files name"
