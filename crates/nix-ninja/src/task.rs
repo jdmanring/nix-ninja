@@ -4209,7 +4209,6 @@ impl Runner {
                             && !rsp_rel.starts_with('-')
                             && !rsp_rel.starts_with("../")
                             && build.rspfile.is_none()
-                            && extra_rspfile.is_none()
                             && self.config.build_dir.join(rsp_rel).is_file()
                         {
                             if let Ok(raw) = fs::read_to_string(self.config.build_dir.join(rsp_rel))
@@ -4224,7 +4223,8 @@ impl Runner {
                                 let is_syncqt = cmdline.contains("syncqt");
                                 let mut syncqt_headers: Vec<FileId> = Vec::new();
                                 let mut prev_tok = "";
-                                for tok in root_view.split_whitespace() {
+                                let tokens = rsp_tokens(&root_view, rsp_rel);
+                                for tok in &tokens {
                                     let flag = std::mem::replace(&mut prev_tok, tok);
                                     // BUILD-DIR-RELATIVE TOKENS COUNT TOO.
                                     // The `../` requirement admits only paths
@@ -4365,10 +4365,12 @@ impl Runner {
                                 // round 74 attempt 2). The @ argument keeps
                                 // its (already cd-compensated) spelling plus
                                 // the suffix, so nothing reads the original.
-                                extra_rspfile =
-                                    Some((PathBuf::from(format!("{rsp_rel}.nn-rsp")), content));
-                                arg_rewrites.push((arg.clone(), format!("{arg}.nn-rsp")));
-                                rewritten_idx.push(argc - arg_i);
+                                if extra_rspfile.is_none() {
+                                    extra_rspfile =
+                                        Some((PathBuf::from(format!("{rsp_rel}.nn-rsp")), content));
+                                    arg_rewrites.push((arg.clone(), format!("{arg}.nn-rsp")));
+                                    rewritten_idx.push(argc - arg_i);
+                                }
                             }
                         }
                         continue;
@@ -11385,6 +11387,17 @@ fn upload_temp_done(upload_src: Option<PathBuf>) {
 /// deep enough for whatever "../" chains this emits.
 fn rewrite_ancestor_paths(cmdline: &str, build_dir: &Path) -> String {
     rewrite_ancestor_paths_ups(cmdline, build_dir, 0)
+}
+
+/// The tokens of a response file. GN quotes every token
+/// (`"/build/source/build/obj/x.o"`), and a whitespace split keeps the
+/// quotes, so no token names a file. Unbalanced quoting falls back to the
+/// whitespace split, said once on stderr.
+pub fn rsp_tokens(content: &str, rsp_rel: &str) -> Vec<String> {
+    shell_words::split(content).unwrap_or_else(|_| {
+        eprintln!("nix-ninja: rspfile {rsp_rel}: unbalanced quoting, split on whitespace");
+        content.split_whitespace().map(str::to_string).collect()
+    })
 }
 
 /// The whole-command rewrite. A CMake custom command opens with
@@ -41894,5 +41907,33 @@ mod xkb_rules_generator_reads_tests {
     fn a_root_without_the_generator_package_reads_nothing() {
         let d = fixture("other", false);
         assert!(xkb_rules_generator_reads(&d.join("")).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod rspfile_scan_tests {
+    use super::*;
+
+    /// The libQt6WebEngineCore link's objects.rsp, as GN writes it: every
+    /// token double-quoted. A whitespace split left the quotes on, and all
+    /// 6,516 tokens failed `is_file`.
+    #[test]
+    fn a_gn_response_file_tokenizes_to_bare_paths() {
+        let content = "\"/build/source/build/obj/a.o\"\n\"/build/source/build/obj/b c.o\"\n";
+        assert_eq!(
+            rsp_tokens(content, "objects.rsp"),
+            vec![
+                "/build/source/build/obj/a.o".to_string(),
+                "/build/source/build/obj/b c.o".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn unbalanced_quoting_keeps_the_whitespace_split() {
+        assert_eq!(
+            rsp_tokens("a.o \"b.o", "x.rsp"),
+            vec!["a.o".to_string(), "\"b.o".to_string()]
+        );
     }
 }
