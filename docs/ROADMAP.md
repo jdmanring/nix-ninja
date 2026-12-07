@@ -24,7 +24,7 @@ is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
 The state of the tree today, class by class, is a table of 208 rows. It remains
-in the private development repository, and the gate inventory beyond the published 82 is still
+in the private development repository, and the gate inventory beyond the published 89 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -940,7 +940,7 @@ None is hypothetical: the first three are why upstream is dormant.
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
 - **The verification apparatus is private.** The 208-row class table and the
-  whole gate corpus, all 99 scripts, live outside this repository. `0.5` and
+  18 of the gate corpus's 105 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, every claim here is
   checkable only by its
   author, which is the property that made upstream's work hard to continue.
