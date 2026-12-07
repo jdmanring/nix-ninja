@@ -23,7 +23,7 @@ counts verified deliverables inside the milestone, so 105 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
-The state of the tree today, class by class, is a table of 207 rows. It remains
+The state of the tree today, class by class, is a table of 208 rows. It remains
 in the private development repository, and the gate inventory beyond the published 82 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
@@ -148,7 +148,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-207-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+208-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -467,8 +467,14 @@ nothing is outstanding.
   no round.
 - **A memory-cgroup kill can end a long recursive build with no task failed.
   OPEN.** One qtwebengine round ended this way: the kernel killed a daemon
-  process and the client reported a daemon disconnect. What grew that process
-  is not measured, so no cause is named here.
+  process and the client reported a daemon disconnect. What grew it was then
+  measured on a later round: one placement request over a closure that was not
+  yet built took a daemon worker to about six times that request's input
+  derivation bytes, and the driver's watchdog re-sent the request while the
+  first copy still ran. The driver now waits on a silent realise instead of
+  re-sending it, and places outputs in waves by graph depth so each request
+  covers a closure already built. No round has reached placement with both
+  changes, so the class stays open until one does.
 - **Heavy links could exhaust the box.** Final link steps admitted alongside
   compiles with no deterministic isolation, so a bounded round still met
   a cgroup kill. Item 12 serializes them, now landed.
@@ -616,9 +622,11 @@ original environment before the second depends on it.
   read the RAW value, not the message. Then it is either the split already fixed
   or a build-directory-relative spelling, which is a different fix.
 - **A generator that execs a tool by bare name.** One member is closed. Members
-  are found by driving real packages, so the action is a sweep of a round's
-  failures for `command not found`, not a code change. Widening the emitted
-  PATH has a measured re-key bill and is a batching decision, not a default.
+  are found by driving real packages, and the sweep of every recorded round log
+  for `command not found` found no other: each such line came from a package's
+  own configure or install step, not from a task. A new member waits on a round
+  that fails this way. Widening the emitted PATH has a measured re-key bill and
+  is a batching decision, not a default.
 - **A generator reading data by its own location.** The design question is
   ANSWERED, and the answer is in the code already: a symlinked input stays a
   link by design (`copy_not_link` is `!source_path.is_symlink()` first, in
@@ -931,7 +939,7 @@ None is hypothetical: the first three are why upstream is dormant.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 207-row class table and the
+- **The verification apparatus is private.** The 208-row class table and the
   whole gate corpus, all 99 scripts, live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, every claim here is
   checkable only by its
