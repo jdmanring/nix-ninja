@@ -57,6 +57,11 @@ AAE_TASK=${NN_AAE_TASK:-$(b "git+file://$REPO?rev=$AAE_REV#nix-ninja-task")}
 GAR_REV=$(git -C "$REPO" rev-parse "${NN_GAR_REV:-a343cbf^}") || exit 2
 GAR_DRV=${NN_GAR_DRV:-$(b "git+file://$REPO?rev=$GAR_REV#nix-ninja")}
 GAR_TASK=${NN_GAR_TASK:-$(b "git+file://$REPO?rev=$GAR_REV#nix-ninja-task")}
+# ARM 18d's control is the parent of 0256459, the commit that carries an
+# over-cap autogen plan dir's include closure; there the edge is refused.
+AGC_REV=$(git -C "$REPO" rev-parse "${NN_AGC_REV:-0256459^}") || exit 2
+AGC_DRV=${NN_AGC_DRV:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja")}
+AGC_TASK=${NN_AGC_TASK:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja-task")}
 px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 SRC=${NN_GATE_SRC:-$REPO}
@@ -813,6 +818,64 @@ fi
 if [ "${C18_VER:-0}" -ge 1 ] || [ "${C18_STG:-0}" -ge 1 ]; then
   echo "FAIL: a syncqt edge carries its own earlier output as an input (alias=$C18_VER staging=$C18_STG) - syncqt cannot rewrite a store link"
   exit 1
+fi
+
+# ---- ARM 18d: an autogen plan dir inside the build dir over DATA_DIR_CAP --
+# MEASURED on qtwebengine 6.14.0 (round 6fd3wbd5, iter1.log:105060-105062):
+# the WebEngineCore autogen edge ABORTED the round, "dir arg .../src/core/
+# Release/x86_64/gen holds more than 8192 files and contains no importable
+# python package": the plan's MOC_INCLUDES names the 65,226-file gn output
+# dir. Since 0256459 such a plan carries the transitive include closure of its
+# HEADERS/SOURCES under every over-cap plan dir instead. The source header is
+# the floor; the two headers it reaches through the big dir (one directly, one
+# transitively) are the subject; a filler file nothing includes must NOT be
+# carried (the closure, not the dir). The control is 0256459^, which must
+# refuse the edge with that message, or the fixture does not model the class.
+S18D=$D/autogen3; B18D=$S18D/build; G18D=$B18D/gen; A18D=$B18D/CMakeFiles/W_autogen.dir
+mkdir -p "$S18D/src/w" "$G18D" "$A18D" "$B18D/W_autogen"
+printf '#include "reach_a.h"\n' > "$S18D/src/w/w.h"
+printf '#include "reach_b.h"\n' > "$G18D/reach_a.h"
+printf '#pragma once\n' > "$G18D/reach_b.h"
+i=0; while [ "$i" -lt 8200 ]; do : > "$G18D/f$i.h"; i=$((i + 1)); done
+cat > "$A18D/AutogenInfo.json" <<EOF
+{
+  "HEADERS": [["$S18D/src/w/w.h", "Mu", "X/moc_w.cpp", null]],
+  "MOC_INCLUDES": ["$G18D", "$S18D/src/w"],
+  "CMAKE_SOURCE_DIR": "$S18D",
+  "CMAKE_BINARY_DIR": "$B18D"
+}
+EOF
+cat > "$B18D/build.ninja" <<EOF
+rule ag
+  command = cd $B18D && $CMAKE_BIN -E cmake_autogen $A18D/AutogenInfo.json Release && $CMAKE_BIN -E touch $B18D/W_autogen/timestamp
+build W_autogen/timestamp W_autogen/mocs_compilation.cpp: ag CMakeFiles/W_autogen.dir/AutogenInfo.json
+EOF
+AGC_REFUSAL='holds more than [0-9]* files and contains no importable python package'
+if ! drive "$NN" "$TASK" "$B18D" W_autogen/timestamp > "$D/autogen3.json"; then
+  if command grep -q "$AGC_REFUSAL" "$B18D/drive.err"; then
+    echo "FAIL: an autogen plan dir over DATA_DIR_CAP still refuses the edge"; tail -3 "$B18D/drive.err"; exit 1
+  fi
+  echo "NO ANSWER: the over-cap autogen drive did not emit a derivation"; tail -3 "$B18D/drive.err"; exit 2
+fi
+D18_SRC=$(carries_inputs "$D/autogen3.json" 'src/w/w.h')
+D18_A=$(carries_inputs "$D/autogen3.json" 'gen/reach_a.h')
+D18_B=$(carries_inputs "$D/autogen3.json" 'gen/reach_b.h')
+D18_FILL=$(carries_inputs "$D/autogen3.json" 'gen/f')
+drive "$AGC_DRV" "$AGC_TASK" "$B18D" W_autogen/timestamp > "$D/autogen3.ctl.json"; D18_CTL_RC=$?
+D18_CTL_REF=$(command grep -c "$AGC_REFUSAL" "$B18D/drive.err" 2>/dev/null); D18_CTL_REF=${D18_CTL_REF:-0}
+echo "autogen over-cap carries w.h(floor)=$D18_SRC reach_a=$D18_A reach_b=$D18_B filler=$D18_FILL  control($AGC_REV): rc=$D18_CTL_RC refused=$D18_CTL_REF"
+# Scored HERE, beside its drive, like ARM 18c.
+if [ "$D18_CTL_RC" -eq 0 ] || [ "$D18_CTL_REF" -lt 1 ]; then
+  echo "NO ANSWER: the control driver did not refuse the over-cap plan dir, so the fixture does not model the class"; exit 2
+fi
+if [ "${D18_SRC:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the over-cap autogen fixture does not carry its HEADERS file, so it is broken"; exit 2
+fi
+if [ "${D18_A:-0}" -lt 1 ] || [ "${D18_B:-0}" -lt 1 ]; then
+  echo "FAIL: a header the plan reaches through an over-cap dir is not carried (direct=$D18_A transitive=$D18_B)"; exit 1
+fi
+if [ "${D18_FILL:-0}" -ge 1 ]; then
+  echo "FAIL: the over-cap dir is carried past the include closure ($D18_FILL filler file(s))"; exit 1
 fi
 
 # ---- ARM 19: a `cmake -P` script's COMPOSED includes, read in order -------
@@ -2367,4 +2430,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, and an archive command naming gcc-ar carries the package that ships it and its bin on PATH"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, and an autogen plan dir over the data-dir cap carries its include closure and not the dir"
