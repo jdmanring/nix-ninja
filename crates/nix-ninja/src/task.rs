@@ -9345,7 +9345,9 @@ fn report_progress(n_tasks: u64) {
          \"outer_stage_placed\":{},\"outer_stage_restored\":{},\"rss_mib\":{},\
          \"drv_entries\":{},\"drv_bytes\":{},\"reaped\":{},\"recycled\":{},\
          \"total_tasks\":{},\"dyn_scan_ms\":{},\"dyn_macro_arm_ms\":{},\
-         \"dyn_defer_walk_ms\":{},\"dyn_upload_ms\":{}}}",
+         \"dyn_defer_walk_ms\":{},\"dyn_upload_ms\":{},\"dyn_fallback_ms\":{},\
+         \"dyn_fallback_ok\":{},\"dyn_fallback_failed\":{},\"dyn_scan_inputs_ms\":{},\
+         \"dyn_through_trees_ms\":{}}}",
         n_tasks,
         RESOLVE_MS.load(Ordering::Relaxed),
         DYN_MS.load(Ordering::Relaxed),
@@ -9369,6 +9371,11 @@ fn report_progress(n_tasks: u64) {
         DYN_MACRO_ARM_MS.load(Ordering::Relaxed),
         DYN_DEFER_WALK_MS.load(Ordering::Relaxed),
         DYN_UPLOAD_MS.load(Ordering::Relaxed),
+        DYN_FALLBACK_MS.load(Ordering::Relaxed),
+        DYN_FALLBACK_OK_N.load(Ordering::Relaxed),
+        DYN_FALLBACK_FAILED_N.load(Ordering::Relaxed),
+        DYN_SCAN_INPUTS_MS.load(Ordering::Relaxed),
+        DYN_THROUGH_TREES_MS.load(Ordering::Relaxed),
     );
     // Persist resolve-cache entries computed since the last tick;
     // a killed driver loses at most one tick's worth.
@@ -24982,6 +24989,20 @@ static DYN_SCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 static DYN_MACRO_ARM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_DEFER_WALK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_UPLOAD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// THE REST OF `dyn_discover_ms` HAD NO NAME. On qtwebengine 6.14.0's core
+// graph (round 6fd3wbd5, 24,334 tasks) discover was 12,360 s of thread time
+// and the four timers above summed to 4,752 s. These name the three steps
+// outside them: the preprocessor fallback (counted ok and failed apart,
+// because a failed run keeps the scan's answer and so bought nothing: 2,099
+// of that round's 2,576 runs failed), the input-map expansion and the walk
+// through carried trees with its upload.
+static DYN_FALLBACK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_FALLBACK_OK_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_FALLBACK_FAILED_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static DYN_SCAN_INPUTS_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+pub(crate) static DYN_THROUGH_TREES_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 static DYN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -24990,13 +25011,13 @@ static DYN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 /// both upload sites, counted the first elapsed twice, and printed 35,261 ms
 /// inside a 13,277 ms span on a live round. The invariant the comment above
 /// states is the one this type enforces.
-struct PhaseTimer(std::time::Instant, &'static std::sync::atomic::AtomicU64);
+pub(crate) struct PhaseTimer(std::time::Instant, &'static std::sync::atomic::AtomicU64);
 
 impl PhaseTimer {
-    fn new(counter: &'static std::sync::atomic::AtomicU64) -> Self {
+    pub(crate) fn new(counter: &'static std::sync::atomic::AtomicU64) -> Self {
         Self(std::time::Instant::now(), counter)
     }
-    fn report(self) {
+    pub(crate) fn report(self) {
         self.1.fetch_add(
             self.0.elapsed().as_millis() as u64,
             std::sync::atomic::Ordering::Relaxed,
@@ -32148,7 +32169,15 @@ pub fn discover_c_includes(
                     );
                     scanned
                 } else {
-                    match deps_infer::gcc_depfile::retrieve_c_includes(cmdline) {
+                    let t_fallback = PhaseTimer::new(&DYN_FALLBACK_MS);
+                    let preprocessed = deps_infer::gcc_depfile::retrieve_c_includes(cmdline);
+                    t_fallback.report();
+                    if preprocessed.is_ok() {
+                        DYN_FALLBACK_OK_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    } else {
+                        DYN_FALLBACK_FAILED_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    match preprocessed {
                         Ok(deps) => {
                             // THE PREPROCESSOR ADDS TO THE SCAN, IT DOES NOT REPLACE IT.
                             // `-MM` (include_system_headers: false) omits every header gcc

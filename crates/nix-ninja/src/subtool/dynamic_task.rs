@@ -313,8 +313,12 @@ pub fn discover_dynamic_dependencies(
     let cmdline = std::str::from_utf8(cmdline_bytes)?;
     let drv_name = drv.name.clone();
 
+    let t_inputs = crate::task::PhaseTimer::new(&crate::task::DYN_SCAN_INPUTS_MS);
     let (files, built_paths) = scan_inputs(built_paths);
+    t_inputs.report();
+    let t_trees = crate::task::PhaseTimer::new(&crate::task::DYN_THROUGH_TREES_MS);
     let through_trees = through_tree_headers(drv, build_dir, store_dir.to_path(), &built_paths);
+    t_trees.report();
 
     let (mut found, defer) = discover_c_includes(
         rpc_client,
@@ -340,9 +344,10 @@ pub fn discover_dynamic_dependencies(
         },
     )?;
     if !through_trees.is_empty() {
-        found
-            .deps
-            .extend(new_opaque_files(rpc_client, build_dir, through_trees)?);
+        let t_trees = crate::task::PhaseTimer::new(&crate::task::DYN_THROUGH_TREES_MS);
+        let uploaded = new_opaque_files(rpc_client, build_dir, through_trees)?;
+        t_trees.report();
+        found.deps.extend(uploaded);
     }
     Ok((found, defer))
 }
