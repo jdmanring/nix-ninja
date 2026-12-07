@@ -5151,7 +5151,12 @@ impl Runner {
                             &cmake_autogen_referenced_dirs(&text),
                             &closure,
                         )?;
-                        let carried = upload_dropping_vanished(&closure[0], reached, |v| {
+                        let found_by = format!(
+                            "the autogen include closure ({} dir(s), first {})",
+                            closure.len(),
+                            closure[0].display()
+                        );
+                        let carried = upload_dropping_vanished(&found_by, reached, |v| {
                             new_opaque_files_because(
                                 &self.rpc_client,
                                 &self.config.build_dir,
@@ -24079,7 +24084,7 @@ mod closure_step_tests {
         let listed = vec![d.join("a"), d.join("stf6eVPQ"), d.join("b")];
         std::fs::rename(d.join("stf6eVPQ"), d.join("lib.a")).unwrap();
         assert_eq!(
-            super::upload_dropping_vanished(&d, listed.clone(), upload).unwrap(),
+            super::upload_dropping_vanished("the walk", listed.clone(), upload).unwrap(),
             2
         );
         assert_eq!(
@@ -24100,14 +24105,15 @@ mod closure_step_tests {
             Err(anyhow::anyhow!("permission denied"))
         };
         let present = vec![d.join("a"), d.join("b")];
-        let e = super::upload_dropping_vanished(&d, present, denied).unwrap_err();
+        let e = super::upload_dropping_vanished("the walk", present, denied).unwrap_err();
         assert!(format!("{e:#}").contains("permission denied"), "{e:#}");
+        assert!(format!("{e:#}").contains("found by the walk"), "{e:#}");
         assert_eq!(calls.borrow().len(), 1, "no retry when nothing vanished");
 
         // A vanish and then a real failure: one retry, then the failure.
         calls.borrow_mut().clear();
         let gone = vec![d.join("a"), d.join("stf6eVPQ")];
-        assert!(super::upload_dropping_vanished(&d, gone, denied).is_err());
+        assert!(super::upload_dropping_vanished("the walk", gone, denied).is_err());
         assert_eq!(calls.borrow().len(), 2, "exactly one retry");
 
         // One file at a time (read_build_dir): gone is skipped, present fails.
@@ -26538,7 +26544,8 @@ fn walk_dir_capped_uncached(
     // different defect from a file DISCOVERY resolved, in different code. The
     // scan side gained this after svt-av1 died with a chain that could not be
     // attributed; this is its sibling, and it had none.
-    upload_dropping_vanished(dir, paths, |p| {
+    let found_by = format!("the build-directory walk of {}", dir.display());
+    upload_dropping_vanished(&found_by, paths, |p| {
         new_opaque_files_because(rpc_client, build_dir, p, "build-dir walk")
     })
     .map(Some)
@@ -26557,8 +26564,10 @@ fn walk_dir_capped_uncached(
 /// DEFER(a carried directory that a parallel job writes into on a stable
 /// graph): such a carry is timing-dependent with or without this; branch
 /// include-operand-gate removes the cmake case and waits on a re-key batch.
+/// `found_by` names what listed the files ("the build-directory walk of
+/// <dir>"): the message is the only attribution a vanish gets.
 fn upload_dropping_vanished<T>(
-    dir: &Path,
+    found_by: &str,
     paths: Vec<PathBuf>,
     upload: impl Fn(Vec<PathBuf>) -> Result<T>,
 ) -> Result<T> {
@@ -26569,24 +26578,15 @@ fn upload_dropping_vanished<T>(
     };
     let kept = still_present(paths);
     if kept.len() == count {
-        return Err(e.context(format!(
-            "uploading {count} file(s) found by the build-directory walk of {}",
-            dir.display()
-        )));
+        return Err(e.context(format!("uploading {count} file(s) found by {found_by}")));
     }
     let n = kept.len();
     eprintln!(
-        "nix-ninja: {} of {count} file(s) found by the build-directory walk of {} \
+        "nix-ninja: {} of {count} file(s) found by {found_by} \
          vanished before upload; uploading the {n} still present",
         count - n,
-        dir.display(),
     );
-    upload(kept).with_context(|| {
-        format!(
-            "uploading {n} file(s) still present after the build-directory walk of {}",
-            dir.display()
-        )
-    })
+    upload(kept).with_context(|| format!("uploading {n} file(s) still present after {found_by}"))
 }
 
 /// An upload of one walk-found file that failed because the file is gone (a
