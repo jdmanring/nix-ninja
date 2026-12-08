@@ -45,6 +45,10 @@ fn main() {
         serial(args);
         return;
     }
+    if mode == "twin-fail" {
+        twin_fail(args);
+        return;
+    }
     // `drv <path.drv> <output>...`: ask build_paths for ALREADY STORED
     // derivations, byte for byte the ones the driver submitted, so the only
     // variable left is this client's request path. Several outputs of one
@@ -179,6 +183,61 @@ fn main() {
         Ok(paths) => println!("UNEXPECTED SUCCESS: {paths:?}"),
         Err(e) => println!("build_paths returned an error, as it should: {e}"),
     }
+}
+
+/// `twin-fail <bash-store-path>`: two `build_paths` calls on ONE client for
+/// one derivation that fails after five seconds, started together. The
+/// client's in-flight claim makes the second wait and then fail from the
+/// failure memo (`failed earlier in this run, not built again`); without it
+/// both reach the daemon and the derivation is built twice. Exit 0 JOINED,
+/// 1 BUILT TWICE, 2 anything else (a success, or no failure memo text and no
+/// daemon failure either).
+fn twin_fail(mut args: impl Iterator<Item = String>) {
+    let bash = args.next().expect("a bash store path");
+    let store_dir = StoreDir::new(std::path::Path::new("/nix/store")).unwrap();
+    let client = BuilderRpcClient::connect_from_env(Some(4)).expect("connect");
+    // Busy-waits: the sandbox has bash and nothing else, and `sleep` is not
+    // a builtin. The salt keeps every run a derivation the daemon never saw.
+    let script = format!(
+        "SECONDS=0; while [ $SECONDS -lt 5 ]; do :; done; echo twin {}; exit 1",
+        now_ms()
+    );
+    let drv = mint_ca_task(&client, &store_dir, &bash, "twin-fail", script, &[], 0);
+    let want = built_out(&drv);
+    let gate = std::sync::Barrier::new(2);
+    let results: Vec<String> = std::thread::scope(|s| {
+        let h: Vec<_> = (0..2)
+            .map(|_| {
+                s.spawn(|| {
+                    gate.wait();
+                    match client.build_paths(
+                        &store_dir,
+                        std::slice::from_ref(&want),
+                        Patience::Single,
+                    ) {
+                        Ok(p) => format!("OK {p:?}"),
+                        Err(e) => format!("ERR {e}"),
+                    }
+                })
+            })
+            .collect();
+        h.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    for r in &results {
+        println!("{r}");
+    }
+    let joined = results
+        .iter()
+        .filter(|r| r.contains("failed earlier in this run"))
+        .count();
+    let errs = results.iter().filter(|r| r.starts_with("ERR")).count();
+    let (verdict, code) = match (errs, joined) {
+        (2, 1) => ("JOINED", 0),
+        (2, 0) => ("BUILT TWICE", 1),
+        _ => ("NO ANSWER", 2),
+    };
+    println!("{verdict}: {errs} failed, {joined} from the failure memo, drv {drv:?}");
+    std::process::exit(code);
 }
 
 fn now_ms() -> u128 {

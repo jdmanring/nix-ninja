@@ -1422,6 +1422,17 @@ pub struct BuilderRpcClient {
     /// before.
     failed: Mutex<HashMap<String, String>>,
 
+    /// Derivations a request of this client is realising right now. `failed`
+    /// only stops a request sent AFTER a failure; two requests for one
+    /// derivation sent together went to two daemon workers, the second waited
+    /// on the output lock and then built the derivation again. The
+    /// QtWebEngineCore link failed in 16 minutes and was then rebuilt for a
+    /// second waiter that had been in flight beside it from the same minute
+    /// (qtwebengine, 2026-12-08). A success is not rebuilt (the outputs are
+    /// valid by then), so the cost is a failure paid once per concurrent
+    /// waiter.
+    in_flight: InFlight,
+
     /// Canonical path -> (size, mtime_ns, store path) for NAR uploads.
     ///
     /// Dependency discovery uploads a store object per discovered include,
@@ -1454,10 +1465,13 @@ pub struct BuilderRpcClient {
 /// `(asked, sent)` realise paths so far: what callers requested, and what
 /// actually reached the daemon. Reported by the driver's progress tick,
 /// because a memo whose saving is never printed is a claim nobody can check.
-pub fn realise_stats() -> (u64, u64) {
+/// The third is requests that waited for another in flight on the same
+/// derivation (`in_flight`), a saving nothing else prints.
+pub fn realise_stats() -> (u64, u64, u64) {
     (
         REALISE_ASKED.load(std::sync::atomic::Ordering::Relaxed),
         REALISE_SENT.load(std::sync::atomic::Ordering::Relaxed),
+        REALISE_JOINED.load(std::sync::atomic::Ordering::Relaxed),
     )
 }
 
@@ -1579,6 +1593,56 @@ pub fn placement_width(raw: Option<&str>, pool_max: usize) -> std::result::Resul
         _ => Err(format!(
             "{PLACEMENT_WIDTH_ENV}={raw:?} is not a width: give a whole number of at least 1, or unset it"
         )),
+    }
+}
+
+/// The derivations being realised by this client's requests in flight. A
+/// request claims all of its derivations or none, and waits only while
+/// holding none, so two requests cannot each hold what the other waits for.
+#[derive(Default)]
+pub struct InFlight {
+    held: Mutex<std::collections::HashSet<String>>,
+    released: std::sync::Condvar,
+}
+
+/// What `InFlight::claim` did.
+pub enum Claim<'a> {
+    /// Every derivation asked for is now this request's until the guard drops.
+    Held(InFlightGuard<'a>),
+    /// Another request held one of them; it has released it, and nothing is
+    /// claimed. The caller asks again from the top: the outputs are realised
+    /// by now, or the failure is recorded.
+    Waited,
+}
+
+impl InFlight {
+    pub fn claim(&self, drvs: Vec<String>) -> Claim<'_> {
+        let mut held = self.held.lock().unwrap();
+        if drvs.iter().any(|d| held.contains(d)) {
+            while drvs.iter().any(|d| held.contains(d)) {
+                held = self.released.wait(held).unwrap();
+            }
+            return Claim::Waited;
+        }
+        held.extend(drvs.iter().cloned());
+        Claim::Held(InFlightGuard { owner: self, drvs })
+    }
+}
+
+/// Releases a claim on drop, unwinding included, and wakes every waiter.
+pub struct InFlightGuard<'a> {
+    owner: &'a InFlight,
+    drvs: Vec<String>,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut held = self.owner.held.lock().unwrap();
+        for d in &self.drvs {
+            held.remove(d);
+        }
+        drop(held);
+        self.owner.released.notify_all();
     }
 }
 
@@ -1723,6 +1787,8 @@ fn merge_hits_and_misses<T>(
 /// its benefit; a hit count alone says nothing about what was avoided.
 static REALISE_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static REALISE_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Requests that waited for another request realising the same derivation.
+static REALISE_JOINED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Derivations to report if the daemon builds or substitutes them (a later
 /// pass's reused tasks, whose outputs should already be valid), and those
@@ -2108,6 +2174,7 @@ impl BuilderRpcClient {
             uploaded_drvs: Default::default(),
             realised: Default::default(),
             failed: Default::default(),
+            in_flight: Default::default(),
             nar_uploads: Default::default(),
         })
     }
@@ -2536,6 +2603,25 @@ impl BuilderRpcClient {
             miss_slots = reorder_misses(&miss_slots, paths.len());
             misses = miss_slots.iter().map(|&i| paths[i].clone()).collect();
         }
+
+        // A derivation another request is realising is waited for, not sent
+        // again; see `in_flight`. Before the counters, so a restart counts once.
+        // Only on a miss: the hit path is the hot one and takes no lock here.
+        let _claim = if misses.is_empty() {
+            None
+        } else {
+            let drvs = misses
+                .iter()
+                .filter_map(|m| built_drv(store_dir, m))
+                .collect();
+            match self.in_flight.claim(drvs) {
+                Claim::Held(guard) => Some(guard),
+                Claim::Waited => {
+                    REALISE_JOINED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return self.build_paths(store_dir, paths, patience);
+                }
+            }
+        };
 
         REALISE_ASKED.fetch_add(paths.len() as u64, std::sync::atomic::Ordering::Relaxed);
         REALISE_SENT.fetch_add(misses.len() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -3455,7 +3541,80 @@ mod failure_memo_tests {
 
 #[cfg(test)]
 mod realise_memo_tests {
-    use super::{merge_hits_and_misses, reorder_misses};
+    use super::{merge_hits_and_misses, reorder_misses, Claim, InFlight};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn owned(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A second request for a derivation in flight returns only once the first
+    /// releases it, holding nothing, so its restart sees the first's outcome.
+    /// Without the wait it would be sent at once: the duplicate build.
+    #[test]
+    fn a_request_for_a_derivation_in_flight_waits_for_it() {
+        let f = &InFlight::default();
+        let Claim::Held(first) = f.claim(owned(&["x.drv"])) else {
+            panic!("an idle derivation is claimed");
+        };
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            s.spawn(move || {
+                tx.send(matches!(f.claim(owned(&["x.drv"])), Claim::Waited))
+                    .unwrap()
+            });
+            assert!(
+                rx.recv_timeout(Duration::from_millis(300)).is_err(),
+                "returned while the first request still held the derivation"
+            );
+            drop(first);
+            assert!(
+                rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+                "a waiter returns Waited"
+            );
+        });
+        assert!(
+            matches!(f.claim(owned(&["x.drv"])), Claim::Held(_)),
+            "the waiter claimed nothing"
+        );
+    }
+
+    /// A waiter holds none of its derivations while it waits: one it shares
+    /// with nobody stays claimable. Holding it would let two requests that
+    /// overlap in opposite orders each hold what the other waits for.
+    #[test]
+    fn a_waiting_request_holds_none_of_its_derivations() {
+        let f = &InFlight::default();
+        let Claim::Held(first) = f.claim(owned(&["a.drv"])) else {
+            panic!("an idle derivation is claimed");
+        };
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            s.spawn(move || {
+                tx.send(matches!(f.claim(owned(&["b.drv", "a.drv"])), Claim::Waited))
+                    .unwrap()
+            });
+            assert!(
+                rx.recv_timeout(Duration::from_millis(300)).is_err(),
+                "the waiter returned early"
+            );
+            assert!(
+                matches!(f.claim(owned(&["b.drv"])), Claim::Held(_)),
+                "b.drv was held by a request that was only waiting"
+            );
+            drop(first);
+            assert!(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+        });
+    }
+
+    /// Requests for different derivations never wait on each other.
+    #[test]
+    fn disjoint_requests_do_not_wait() {
+        let f = InFlight::default();
+        let _a = f.claim(owned(&["a.drv"]));
+        assert!(matches!(f.claim(owned(&["b.drv"])), Claim::Held(_)));
+    }
 
     /// The function was extracted because THIS is where a bug would hide, and
     /// then nothing tested it. A demotion pushes a slot AFTER the original

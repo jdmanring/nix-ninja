@@ -9471,7 +9471,7 @@ fn report_progress(n_tasks: u64) {
     // the total, unlike the other two, which are (hits, count) and
     // need summing. The original argument list encoded that
     // difference positionally and it is easy to lose in a rename.
-    let (rl_asked, rl_sent) = nix_builder_rpc_client::realise_stats();
+    let (rl_asked, rl_sent, rl_joined) = nix_builder_rpc_client::realise_stats();
     let (nar_hits, nar_sent) = nix_builder_rpc_client::nar_upload_stats();
     // UPSTREAM #18's premise, which was a suspicion with no instrument behind
     // it: the milliseconds derivation generation spends adding input files to
@@ -9558,7 +9558,7 @@ fn report_progress(n_tasks: u64) {
              (worklist {} s, cmdline {} s, py {} s, grd {} s), \
              dyn {} s (realise {} s, discover {} s, update {} s/{} calls, adddrv {} s/{} calls, \
              plain adddrv {} s/{} calls, sandbox adddrv {} s/{} calls), \
-             realise {}/{} sent, nar {}/{} sent, \
+             realise {}/{} sent ({} joined), nar {}/{} sent, \
              file adds {} s/{} calls ({} s on cache hits), \
              scan {}/{} parsed, \
              discovery cache {}/{} hits, \
@@ -9581,6 +9581,7 @@ fn report_progress(n_tasks: u64) {
         DYN_SANDBOX_ADDDRV_N.load(Ordering::Relaxed),
         rl_sent,
         rl_asked,
+        rl_joined,
         nar_sent,
         nar_hits + nar_sent,
         file_add_ms / 1000,
