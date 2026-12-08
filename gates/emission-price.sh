@@ -185,17 +185,19 @@ for t in gcc sh nix nix-ninja-task patchelf; do
 done
 
 # --- the corpus ------------------------------------------------------------
-# Four shapes, because the classes of edit this gate exists to catch reach
+# Several shapes, because the classes of edit this gate exists to catch reach
 # them differently: a compile route, the cc-route's `deps = gcc` edge (which
 # alone carries the compiler wrapper and skips the implicit-input blanket), a
-# link (the only shape reading shared-library inputs) and a generator (the
-# only one running a shell command with the text-filter PATH).
+# link (the only shape reading shared-library inputs), a generator (the only
+# one running a shell command with the text-filter PATH), and the two named
+# where SHAPES is set below.
 mk() {
   local dir=$1
   mkdir -p "$dir/build" "$dir/src"
   printf 'int inner(void){return 7;}\n' > "$dir/src/inner.c"
   printf 'int inner(void);\nint outer(void){return inner();}\n' > "$dir/src/outer.c"
   printf 'int inner(void);\nint main(void){return inner();}\n' > "$dir/src/main.c"
+  printf '#include "gen.h"\nint g(void){return V;}\n' > "$dir/src/usegen.c"
   # A CONFIGURE-TIME SONAME ALIAS, because a corpus with none in it cannot
   # see a change that is gated on them, and "identical" from a fixture the
   # change cannot reach is not a free verdict. The link is made here rather
@@ -229,22 +231,45 @@ rule exe
   command = gcc $in -o $out -Wl,-rpath-link,lib
 rule gen
   command = sh -c 'printf "#define V 1\n" > $out'
+rule ccdepI
+  command = gcc -I. -MD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
 build plain.o: cc ../src/inner.c
 build dep.o: ccdep ../src/main.c
+build depgen.o: ccdepI ../src/usegen.c || gen.h
 build app: exe dep.o lib/libouter.so.1.0.0
 build prog: link plain.o dep.o
 build gen.h: gen
 NINJA
 }
 
-emit() { # emit DRIVER DIR TARGET
-  local out
-  out=$(cd "$2/build" && env -i HOME="$D" PATH="$1/bin:$GATE_PATH" \
+emit() { # emit DRIVER DIR TARGET [NAME=VALUE ...]: extra words join the env
+  local out drv=$1 dir=$2 tgt=$3
+  shift 3
+  out=$(cd "$dir/build" && env -i HOME="$D" PATH="$drv/bin:$GATE_PATH" \
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $F" \
     NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
-    "$1/bin/nix-ninja" -t drv "$3" 2>>"$D/emit.err")
+    "$@" \
+    "$drv/bin/nix-ninja" -t drv "$tgt" 2>>"$D/emit.err")
   printf '%s' "$out"
+}
+
+# THE RAW ARM NEEDS ITS OWN SHAPE. Every other shape runs under `env -i`
+# with no outer output and no LTO assumption, so a change confined to the
+# LTO raw arm (what an LTO compile keys on) read FREE here while it re-keyed
+# every compile of a consumer whose wrapper injects -flto. `lto.o` is the
+# `deps = gcc` compile emitted as such a consumer's build would: an outer
+# `$out` (32-char hash, so the placeholder map takes it), the stdenv
+# self-rpath in NIX_LDFLAGS, and NIX_NINJA_ASSUME_LTO=1.
+PRICE_OUT=/nix/store/11111111111111111111111111111111-price-outer
+RAW_ENV=(out="$PRICE_OUT" outputs=out "NIX_LDFLAGS=-rpath $PRICE_OUT/lib" NIX_NINJA_ASSUME_LTO=1)
+shape_emit() { # shape_emit DRIVER DIR SHAPE
+  case $3 in
+    lto.o) emit "$1" "$2" dep.o "${RAW_ENV[@]}" ;;
+    *) emit "$1" "$2" "$3" ;;
+  esac
 }
 
 # gen.h IS THE DISCRIMINATOR FOR THE SONAME NARROWING, not decoration: a
@@ -252,7 +277,9 @@ emit() { # emit DRIVER DIR TARGET
 # every task moves it while one gated on a shared-library link does not.
 # lib/libfoo.so.1.2.3 is the positive side, the only shape here that may move
 # when such a fix lands.
-SHAPES="plain.o dep.o prog gen.h app"
+# depgen.o is a discovering compile with a BUILT input (gen.h, produced by an
+# edge), whose order a merge can get wrong; lto.o is the raw arm, above.
+SHAPES="plain.o dep.o prog gen.h app depgen.o lto.o"
 
 # --- arm: sensitivity ------------------------------------------------------
 mk "$D/sens"
@@ -289,8 +316,8 @@ fi
 moved=0
 for s in $SHAPES; do
   mk "$D/b-$s"; mk "$D/h-$s"
-  a=$(emit "$DRV_BASE" "$D/b-$s" "$s")
-  b=$(emit "$DRV_HEAD" "$D/h-$s" "$s")
+  a=$(shape_emit "$DRV_BASE" "$D/b-$s" "$s")
+  b=$(shape_emit "$DRV_HEAD" "$D/h-$s" "$s")
   if [ -z "$a" ] || [ -z "$b" ]; then
     say "EMISSION $s: NO ANSWER (an emission was empty)"
     moved=2
