@@ -7961,24 +7961,9 @@ fn build_task_derivation(
     } else {
         Vec::new()
     };
-    for (key, value) in &task.wrapper_vars {
-        let value = &if lto_raw {
-            rewrite_str(value, &env_restore)
-        } else {
-            value.clone()
-        };
-        let final_value = if key.starts_with("NIX_CFLAGS_COMPILE") {
-            // Also add a deterministic random seed based on the task's
-            // cmdline for reproducible builds.
-            let deterministic_seed = generate_frandom_seed(cmdline);
-            format!("{value} -frandom-seed={deterministic_seed}")
-        } else {
-            value.clone()
-        };
-        drv.env.insert(
-            key.clone().into_bytes().into(),
-            final_value.into_bytes().into(),
-        );
+    for (key, value) in task_wrapper_env(&task.wrapper_vars, lto_raw, cmdline, &env_restore) {
+        drv.env
+            .insert(key.into_bytes().into(), value.into_bytes().into());
     }
 
     // Ambient environment a build system deliberately hands its tools:
@@ -10369,6 +10354,108 @@ pub fn outer_rewrite_map() -> Vec<(String, String)> {
             Some((real.clone(), format!("{store_dir}/{fake}-{rest}")))
         })
         .collect()
+}
+
+/// The wrapper variables a task derivation carries, as (key, value).
+///
+/// On the raw arm each value is restored to the real outer paths, EXCEPT
+/// the linker flags of a command that provably never links. The cc wrapper
+/// reads `NIX_LDFLAGS*` only when it links (`dontLink` is set by `-c`), so
+/// for a plain compile they reach nothing the task produces, yet restored
+/// they put the outer `$out` (the stdenv self-rpath) in the key of every
+/// LTO compile: any change to the outer derivation re-keyed all of them
+/// (qtwebengine rounds 224742 and 070457, 297 of 300 sampled compile pairs
+/// differing in that one value). Kept placeholdered there, the key is
+/// stable across outer changes. Anything not provably a lone compile keeps
+/// the old restore, which is the safe direction: a link that saw the
+/// placeholder would ship it in an output this arm does not restore.
+pub(crate) fn task_wrapper_env(
+    wrapper_vars: &HashMap<String, String>,
+    lto_raw: bool,
+    cmdline: &str,
+    restore: &[(String, String)],
+) -> Vec<(String, String)> {
+    let lone_compile = lto_raw && command_never_links(cmdline);
+    wrapper_vars
+        .iter()
+        .map(|(key, value)| {
+            let value = if lto_raw && !(lone_compile && key.starts_with("NIX_LDFLAGS")) {
+                rewrite_str(value, restore)
+            } else {
+                value.clone()
+            };
+            let value = if key.starts_with("NIX_CFLAGS_COMPILE") {
+                // Also add a deterministic random seed based on the task's
+                // cmdline for reproducible builds.
+                format!("{value} -frandom-seed={}", generate_frandom_seed(cmdline))
+            } else {
+                value
+            };
+            (key.clone(), value)
+        })
+        .collect()
+}
+
+/// One compiler invocation with `-c`: no shell list, pipe or substitution
+/// that could hold a second, linking command.
+fn command_never_links(cmdline: &str) -> bool {
+    const SEQUENCING: [&str; 7] = ["&&", "||", ";", "|", "\n", "`", "$("];
+    command_is_compile(Some(cmdline)) && !SEQUENCING.iter().any(|s| cmdline.contains(s))
+}
+
+#[cfg(test)]
+mod task_wrapper_env_tests {
+    use super::task_wrapper_env;
+    use std::collections::HashMap;
+
+    const REAL: &str = "/nix/store/y5xhc2d75121ba3xjjla2qvfc08sjaai-qtwebengine-6.140.0";
+    const FAKE: &str = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-qtwebengine-6.140.0";
+
+    fn env(cmdline: &str, lto_raw: bool) -> HashMap<String, String> {
+        let vars = HashMap::from([
+            ("NIX_LDFLAGS".to_string(), format!("-rpath {FAKE}/lib -L/x")),
+            (
+                "NIX_CFLAGS_COMPILE".to_string(),
+                format!("-I{FAKE}/include"),
+            ),
+        ]);
+        let restore = vec![(FAKE.to_string(), REAL.to_string())];
+        task_wrapper_env(&vars, lto_raw, cmdline, &restore)
+            .into_iter()
+            .collect()
+    }
+
+    /// THE SUBJECT AND ITS CONTROL IN ONE CALL: the linker flags of a lone
+    /// compile keep the placeholder, while the compile flags beside them are
+    /// still restored, so a function that stopped restoring altogether
+    /// fails the second assertion.
+    #[test]
+    fn a_lone_compile_keys_on_no_outer_path_through_its_linker_flags() {
+        let e = env("g++ -flto=4 -c a.cc -o a.o", true);
+        assert_eq!(e["NIX_LDFLAGS"], format!("-rpath {FAKE}/lib -L/x"));
+        assert!(e["NIX_CFLAGS_COMPILE"].starts_with(&format!("-I{REAL}/include ")));
+    }
+
+    #[test]
+    fn a_command_that_can_link_restores_its_linker_flags() {
+        for cmd in [
+            "g++ -c a.cc -o a.o && g++ a.o -o prog",
+            "g++ -c a.cc -o a.o; g++ a.o -o prog",
+            "g++ a.cc -o prog",
+            "sh -c 'g++ a.cc -o prog'",
+            "g++ -c $(cat files) -o a.o",
+        ] {
+            let e = env(cmd, true);
+            assert_eq!(e["NIX_LDFLAGS"], format!("-rpath {REAL}/lib -L/x"), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn off_the_raw_arm_nothing_is_restored() {
+        let e = env("g++ -c a.cc -o a.o", false);
+        assert_eq!(e["NIX_LDFLAGS"], format!("-rpath {FAKE}/lib -L/x"));
+        assert!(e["NIX_CFLAGS_COMPILE"].starts_with(&format!("-I{FAKE}/include ")));
+    }
 }
 
 /// Apply `map` (from -> to) to `s`; a no-op where nothing matches.
