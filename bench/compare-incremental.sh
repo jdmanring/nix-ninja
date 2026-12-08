@@ -20,6 +20,9 @@
 # not change are already valid and are not built. Work done is counted from
 # the nix log's `building '...'` lines, the instrument bench/e2e.sh uses,
 # split into task builds (derivations named ninja-build) and the rest.
+# Configure's try_compile probes are task builds too, and CMake names each
+# probe directory at random, so every configure (every edit) builds them
+# afresh: on zlib 17 of the edit's 20 task builds were `cmTC_*` probes.
 #
 # THE TWO WALL CLOCKS DO NOT COVER THE SAME STEPS, and the record says so:
 # the driver's includes the package's configure and install, which a plain
@@ -29,6 +32,12 @@
 # THE EDIT APPENDS A COMMENT. If the object comes out byte for byte the same,
 # content addressing can stop the driver from relinking while ninja relinks
 # anyway. Both counts are recorded; neither is adjusted.
+#
+# THE COMMENT CARRIES A PER-RUN NONCE. With a fixed comment a second run's
+# edited source was byte for byte the first run's, so the driver built
+# nothing at all and the comparison was empty. The store also keeps the
+# first run's tasks, so a later run's "cold" step reuses them; the record
+# says so (`notes`) rather than reading as the cost of a cold build.
 #
 # Usage: bench/compare-incremental.sh [out.json]
 #   NN_REV      driver revision (default HEAD; by revision, never by path)
@@ -67,7 +76,8 @@ unpack() {  # unpack <dest>: the subject's source, writable
   if [ -d "$SRC" ]; then cp -r "$SRC"/. "$1"/; else tar -xf "$SRC" -C "$1" --strip-components=1; fi
   chmod -R u+w "$1"
 }
-edit() { printf '\n/* compare-incremental edit */\n' >> "$1/$EDIT"; }
+NONCE=$(date +%s%N)
+edit() { printf '\n/* compare-incremental edit %s */\n' "$NONCE" >> "$1/$EDIT"; }
 
 # ---- plain ninja ----------------------------------------------------------
 P=$W/plain; unpack "$P/src"
@@ -151,6 +161,8 @@ if rec["driver"]["derivations_built"]["edit"] == 0:
     problems.append("driver edit built nothing: the edit did not reach the build")
 if problems:
     rec["control_failures"] = problems
+if rec["driver"]["task_derivations_built"]["cold"] < rec["plain"]["objects_compiled"]["cold"]:
+    rec["notes"] = ["driver cold step reused tasks an earlier run left in this store; it is not a cold build"]
 failed = int(prc) != 0 or int(drc) != 0
 path = out + (".failed" if failed else "")
 with open(path, "w") as fh:
