@@ -4223,7 +4223,10 @@ impl Runner {
                                 let is_syncqt = cmdline.contains("syncqt");
                                 let mut syncqt_headers: Vec<FileId> = Vec::new();
                                 let mut prev_tok = "";
-                                let tokens = rsp_tokens(&root_view, rsp_rel);
+                                let tokens: Vec<String> = rsp_tokens(&raw, rsp_rel)
+                                    .iter()
+                                    .map(|t| rsp_token_rebased(t, &self.config.build_dir))
+                                    .collect();
                                 for tok in &tokens {
                                     let flag = std::mem::replace(&mut prev_tok, tok);
                                     // BUILD-DIR-RELATIVE TOKENS COUNT TOO.
@@ -4370,6 +4373,30 @@ impl Runner {
                                         Some((PathBuf::from(format!("{rsp_rel}.nn-rsp")), content));
                                     arg_rewrites.push((arg.clone(), format!("{arg}.nn-rsp")));
                                     rewritten_idx.push(argc - arg_i);
+                                } else if files
+                                    .lookup(rsp_rel)
+                                    .is_none_or(|f| files.by_id[f].input.is_none())
+                                {
+                                    // A LATER @file IS READ AS WRITTEN. Only
+                                    // the slot holder's argument is respelled
+                                    // to the shipped copy; every other @file
+                                    // is opened by the tool at its own path,
+                                    // so one no edge produces must be
+                                    // uploaded or the tool cannot read it.
+                                    // GN writes qtwebengine's lflags.rsp
+                                    // outside its declared outputs, and gcc
+                                    // passed `@.../lflags.rsp` to ld unread.
+                                    // The build-dir walk has already given
+                                    // such a file a node, so "no node" is
+                                    // the wrong test: "no producer" is.
+                                    for input in upload_referenced_file(
+                                        &self.rpc_client,
+                                        &self.config.build_dir,
+                                        PathBuf::from(rsp_rel),
+                                    )? {
+                                        self.add_derived_file(files, input.clone());
+                                        input_set.insert(input.build_path.clone(), input);
+                                    }
                                 }
                             }
                         }
@@ -11398,6 +11425,39 @@ pub fn rsp_tokens(content: &str, rsp_rel: &str) -> Vec<String> {
         eprintln!("nix-ninja: rspfile {rsp_rel}: unbalanced quoting, split on whitespace");
         content.split_whitespace().map(str::to_string).collect()
     })
+}
+
+/// One response-file token made build-dir-relative at its LEADING ancestor
+/// only, under the same floor as `rewrite_ancestor_paths` (an ancestor of
+/// fewer than 3 components is never rewritten). The whole-content rewrite
+/// also replaces an ancestor in the middle of a token, and GN spells an
+/// object built from a source outside its root as
+/// `obj/ABS_PATH/<absolute source path>.o`, so
+/// `/build/source/build/obj/ABS_PATH/build/source/src/x.o` became
+/// `obj/ABS_PATH../src/x.o`, which names nothing, and the link lost the
+/// object (qtwebengine, 2 of 6516 objects).
+pub fn rsp_token_rebased(tok: &str, build_dir: &Path) -> String {
+    let mut ups = 0usize;
+    let mut ancestor = Some(build_dir);
+    while let Some(dir) = ancestor {
+        if dir.components().count() < 3 {
+            break;
+        }
+        if let Some(d) = dir.to_str() {
+            if tok == d {
+                return match ups {
+                    0 => ".".to_string(),
+                    n => "../".repeat(n).trim_end_matches('/').to_string(),
+                };
+            }
+            if let Some(rest) = tok.strip_prefix(d).and_then(|r| r.strip_prefix('/')) {
+                return format!("{}{rest}", "../".repeat(ups));
+            }
+        }
+        ups += 1;
+        ancestor = dir.parent();
+    }
+    tok.to_string()
 }
 
 /// The whole-command rewrite. A CMake custom command opens with
@@ -41935,5 +41995,26 @@ mod rspfile_scan_tests {
             rsp_tokens("a.o \"b.o", "x.rsp"),
             vec!["a.o".to_string(), "\"b.o".to_string()]
         );
+    }
+
+    /// GN's spelling for an object whose source sits outside its root
+    /// repeats an ancestor of the build dir mid-token; only the leading
+    /// one is relativized.
+    #[test]
+    fn a_token_is_rebased_at_its_leading_ancestor_only() {
+        let bd = Path::new("/build/source/build");
+        assert_eq!(
+            rsp_token_rebased("/build/source/build/obj/ABS_PATH/build/source/src/x.o", bd),
+            "obj/ABS_PATH/build/source/src/x.o"
+        );
+        assert_eq!(rsp_token_rebased("/build/source/src/y.h", bd), "../src/y.h");
+        assert_eq!(rsp_token_rebased("/build/source", bd), "..");
+        assert_eq!(rsp_token_rebased("/build/source/build", bd), ".");
+        assert_eq!(rsp_token_rebased("/build/other/z", bd), "/build/other/z");
+        assert_eq!(
+            rsp_token_rebased("/build/sourcex/z", bd),
+            "/build/sourcex/z"
+        );
+        assert_eq!(rsp_token_rebased("obj/a.o", bd), "obj/a.o");
     }
 }

@@ -68,6 +68,13 @@ AGC_TASK=${NN_AGC_TASK:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja-task")}
 RSPQ_REV=$(git -C "$REPO" rev-parse "${NN_RSPQ_REV:-749d4ce^}") || exit 2
 RSPQ_DRV=${NN_RSPQ_DRV:-$(b "git+file://$REPO?rev=$RSPQ_REV#nix-ninja")}
 RSPQ_TASK=${NN_RSPQ_TASK:-$(b "git+file://$REPO?rev=$RSPQ_REV#nix-ninja-task")}
+# Its second control is c627aa8, the parent of the commit that rebases a
+# response-file token at its leading ancestor only and uploads an undeclared
+# later @file; there the quoted object rides but neither the ABS_PATH object
+# nor lflags.rsp does.
+RSPA_REV=$(git -C "$REPO" rev-parse "${NN_RSPA_REV:-c627aa8}") || exit 2
+RSPA_DRV=${NN_RSPA_DRV:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja")}
+RSPA_TASK=${NN_RSPA_TASK:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja-task")}
 px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 SRC=${NN_GATE_SRC:-$REPO}
@@ -2431,13 +2438,21 @@ fi
 # off, so only the scan can carry them. The control is 749d4ce^, which must
 # carry neither, or the fixture does not model the class.
 S35=$D/rspquoted; B35=$S35/build
-mkdir -p "$B35/obj"
-: > "$B35/obj/a.o"; : > "$B35/obj/b.a"
-printf '"%s/obj/a.o"\n' "$B35" > "$B35/objects.rsp"
+# The relaunch on 32625b9 then failed the same link on two more shapes, each
+# asserted below against $RSPA_REV (the last revision without their fix):
+# GN spells an object whose source sits outside its root
+# `obj/ABS_PATH/<absolute source path>.o`, which repeats an ancestor of the
+# build dir mid-token, and the whole-content ancestor rewrite mangled it
+# (6514 of 6516 objects); and lflags.rsp, a later @file no edge produces, was
+# scanned but never itself uploaded, so gcc passed `@.../lflags.rsp` to ld.
+mkdir -p "$B35/obj" "$B35/obj/ABS_PATH$S35/src"
+: > "$B35/obj/a.o"; : > "$B35/obj/b.a"; : > "$B35/obj/ABS_PATH$S35/src/c.o"
+printf '"%s/obj/a.o"\n"%s/obj/ABS_PATH%s/src/c.o"\n' "$B35" "$B35" "$S35" > "$B35/objects.rsp"
 printf '%s/obj/b.a\n' "$B35" > "$B35/archives.rsp"
+printf '%s\n' '-Wl,-O1' > "$B35/lflags.rsp"
 cat > "$B35/build.ninja" <<EOF
 rule ld
-  command = $CC/bin/gcc -shared -o \$out @$B35/objects.rsp @$B35/archives.rsp
+  command = $CC/bin/gcc -shared -o \$out @$B35/objects.rsp @$B35/archives.rsp @$B35/lflags.rsp
 build libx.so: ld
 EOF
 drive "$NN" "$TASK" "$B35" libx.so > "$D/rspquoted.json" \
@@ -2458,6 +2473,26 @@ fi
 if [ "${R35_AR:-0}" -lt 1 ]; then
   echo "FAIL: the second @file of an edge is not scanned"; exit 1
 fi
+R35_ABS=$(carries_inputs "$D/rspquoted.json" 'obj/ABS_PATH/')
+R35_LF=$(carries_inputs "$D/rspquoted.json" 'lflags.rsp')
+drive "$RSPA_DRV" "$RSPA_TASK" "$B35" libx.so > "$D/rspquoted.ctla.json" \
+  || { echo "NO ANSWER: the $RSPA_REV driver did not emit the response-file link"; tail -3 "$B35/drive.err"; exit 2; }
+R35_CA_ABS=$(carries_inputs "$D/rspquoted.ctla.json" 'obj/ABS_PATH/')
+R35_CA_LF=$(carries_inputs "$D/rspquoted.ctla.json" 'lflags.rsp')
+R35_CA_OBJ=$(carries_inputs "$D/rspquoted.ctla.json" 'obj/a.o')
+echo "response-file link carries abs-path-object=$R35_ABS undeclared-rsp=$R35_LF  control($RSPA_REV): abs-path-object=$R35_CA_ABS undeclared-rsp=$R35_CA_LF quoted=$R35_CA_OBJ"
+if [ "${R35_CA_OBJ:-0}" -lt 1 ]; then
+  echo "NO ANSWER: $RSPA_REV does not carry the quoted object it already fixed, so its drive is broken"; exit 2
+fi
+if [ "${R35_CA_ABS:-0}" -ge 1 ] || [ "${R35_CA_LF:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $RSPA_REV already carries the ABS_PATH object or the undeclared @file, so the fixture does not model the class"; exit 2
+fi
+if [ "${R35_ABS:-0}" -lt 1 ]; then
+  echo "FAIL: a response-file token repeating a build-dir ancestor mid-path is not carried"; exit 1
+fi
+if [ "${R35_LF:-0}" -lt 1 ]; then
+  echo "FAIL: a later @file no edge produces is not itself carried"; exit 1
+fi
 
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
@@ -2477,4 +2512,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects and every @file its response files name"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file"
