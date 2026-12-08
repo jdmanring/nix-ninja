@@ -18,7 +18,8 @@ mk() {
   printf 'int inner(void){return 7;}\n' > "$dir/src/inner.c"
   printf 'int inner(void);\nint outer(void){return inner();}\n' > "$dir/src/outer.c"
   printf 'int inner(void);\nint main(void){return inner();}\n' > "$dir/src/main.c"
-  printf '#include "gen.h"\nint g(void){return V;}\n' > "$dir/src/usegen.c"
+  printf '#include "gen.h"\n#include "usegen.h"\nint g(void){return V + W;}\n' > "$dir/src/usegen.c"
+  printf '#define W 2\n' > "$dir/src/usegen.h"
   ( cd "$dir/build" \
     && gcc -fPIC -shared -Wl,-soname,libinner.so.1 -o lib/libinner.so.1.0.0 ../src/inner.c \
     && ln -sf libinner.so.1.0.0 lib/libinner.so.1 \
@@ -44,7 +45,7 @@ rule ccdepI
   deps = gcc
 build plain.o: cc ../src/inner.c
 build dep.o: ccdep ../src/main.c
-build depgen.o: ccdepI ../src/usegen.c
+build depgen.o: ccdepI ../src/usegen.c || gen.h
 build prog: link plain.o dep.o
 build app: exe dep.o lib/libouter.so.1.0.0
 build gen.h: gen

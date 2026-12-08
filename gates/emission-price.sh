@@ -197,7 +197,8 @@ mk() {
   printf 'int inner(void){return 7;}\n' > "$dir/src/inner.c"
   printf 'int inner(void);\nint outer(void){return inner();}\n' > "$dir/src/outer.c"
   printf 'int inner(void);\nint main(void){return inner();}\n' > "$dir/src/main.c"
-  printf '#include "gen.h"\nint g(void){return V;}\n' > "$dir/src/usegen.c"
+  printf '#include "gen.h"\n#include "usegen.h"\nint g(void){return V + W;}\n' > "$dir/src/usegen.c"
+  printf '#define W 2\n' > "$dir/src/usegen.h"
   # A CONFIGURE-TIME SONAME ALIAS, because a corpus with none in it cannot
   # see a change that is gated on them, and "identical" from a fixture the
   # change cannot reach is not a free verdict. The link is made here rather
@@ -237,7 +238,7 @@ rule ccdepI
   deps = gcc
 build plain.o: cc ../src/inner.c
 build dep.o: ccdep ../src/main.c
-build depgen.o: ccdepI ../src/usegen.c
+build depgen.o: ccdepI ../src/usegen.c || gen.h
 build app: exe dep.o lib/libouter.so.1.0.0
 build prog: link plain.o dep.o
 build gen.h: gen
@@ -279,9 +280,13 @@ shape_emit() { # shape_emit DRIVER DIR SHAPE
 # when such a fix lands.
 # depgen.o is a discovering compile with a BUILT input (gen.h, produced by an
 # edge), whose order a merge can get wrong; lto.o is the raw arm, above.
-# gen.h IS NOT DECLARED ON depgen.o's EDGE, not even order-only: a declared
-# input already claims its build path, discovery then adds nothing, and the
-# merge that orders the list never runs, so the shape could not move.
+# THE SHAPE OF THE DEFECT, not a simplification of it: gen.h is DECLARED
+# (order-only, so it reaches the list as a built entry keyed by its
+# producer), and usegen.h is reached only by discovery. Discovery adding
+# something is what makes the merge re-sort the list; a list holding no
+# built entry, or a merge with nothing new, orders the same either way.
+# Without the declaration gen.h is neither declared nor on disk and the
+# edge defers instead.
 SHAPES="plain.o dep.o prog gen.h app depgen.o lto.o"
 
 # --- arm: sensitivity ------------------------------------------------------
