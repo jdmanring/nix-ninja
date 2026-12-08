@@ -13,16 +13,19 @@
 # is counted from .ninja_log: ninja appends one line per command it runs, so
 # the lines a build adds are the commands it ran.
 #
-# DRIVER SIDE: the same source through mkRecursivePackage, which is the
-# consumer's route (B: local mode inside recursive-nix). An edit changes the
+# DRIVER SIDE: the same source through mkRecursivePackage (B: local mode
+# inside recursive-nix, the consumer's configuration). An edit changes the
 # package's source, so the package derivation runs again, configure included,
 # and the driver inside it re-derives every task; tasks whose derivation did
 # not change are already valid and are not built. Work done is counted from
 # the nix log's `building '...'` lines, the instrument bench/e2e.sh uses,
 # split into task builds (derivations named ninja-build) and the rest.
-# Configure's try_compile probes are task builds too, and CMake names each
-# probe directory at random, so every configure (every edit) builds them
-# afresh: on zlib 17 of the edit's 20 task builds were `cmTC_*` probes.
+# Configure's try_compile probes are task builds too on this route, and CMake
+# names each probe directory at random, so every configure (every edit)
+# builds them afresh: on zlib 17 of the edit's 20 task builds were `cmTC_*`
+# probes. A ninja shim that hands `cmTC_*` targets to real ninja never makes
+# them derivations, so the record counts them apart (`probe_task_builds`,
+# read from each built task's .drv) and a reader can take them out.
 #
 # THE TWO WALL CLOCKS DO NOT COVER THE SAME STEPS, and the record says so:
 # the driver's includes the package's configure and install, which a plain
@@ -107,7 +110,17 @@ done
 
 # ---- driver, route B ------------------------------------------------------
 D=$W/driver; unpack "$D/src"
-declare -A DW DT DA
+# probe_count <log>: task builds whose .drv names a `cmTC_` output. A drv
+# gone before it is read is no answer (status 2), never a zero.
+probe_count() {
+  local n=0 d
+  for d in $(command grep -o "^building '[^']*-ninja-build\.drv'" "$1" | cut -d"'" -f2); do
+    [ -f "$d" ] || { echo "NO ANSWER: $d gone before it was read" >&2; return 2; }
+    if command grep -q 'cmTC_' "$d"; then n=$((n + 1)); fi
+  done
+  echo "$n"
+}
+declare -A DW DT DA DP
 drc=0
 for step in cold noop edit; do
   [ "$step" = edit ] && edit "$D/src"
@@ -124,13 +137,14 @@ for step in cold noop edit; do
   # grep -c prints 0 and exits 1 on no match: keep the count, drop the status.
   DT[$step]=$(command grep -c "^building '.*-ninja-build\.drv'" "$W/driver-$step.log") || true
   DA[$step]=$(command grep -c "^building '" "$W/driver-$step.log") || true
+  DP[$step]=$(probe_count "$W/driver-$step.log") || exit 2
 done
 
 python3 - "$OUT" "$REV" "$SUBJECT" "$SRC" "$TARGET" "$EDIT" "$prc" "$drc" \
   "${PW[cold]}" "${PW[noop]}" "${PW[edit]}" "${PC[cold]}" "${PC[noop]}" "${PC[edit]}" \
   "${PO[cold]}" "${PO[noop]}" "${PO[edit]}" \
   "${DW[cold]}" "${DW[noop]}" "${DW[edit]}" "${DT[cold]}" "${DT[noop]}" "${DT[edit]}" \
-  "${DA[cold]}" "${DA[noop]}" "${DA[edit]}" <<'PY'
+  "${DA[cold]}" "${DA[noop]}" "${DA[edit]}" "${DP[cold]}" "${DP[noop]}" "${DP[edit]}" <<'PY'
 import json, sys
 a = sys.argv[1:]
 out, rev, subject, src, target, edit, prc, drc = a[:8]
@@ -148,7 +162,8 @@ rec = {
                "exit_code": int(drc),
                "wall_seconds": dict(zip(steps, n[9:12])),
                "task_derivations_built": dict(zip(steps, map(int, n[12:15]))),
-               "derivations_built": dict(zip(steps, map(int, n[15:18])))},
+               "derivations_built": dict(zip(steps, map(int, n[15:18]))),
+               "probe_task_builds": dict(zip(steps, map(int, n[18:21])))},
 }
 problems = []
 if rec["plain"]["commands_run"]["noop"] != 0:
