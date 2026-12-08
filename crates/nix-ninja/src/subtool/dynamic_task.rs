@@ -12,7 +12,8 @@ use std::{
 };
 
 use crate::task::{
-    discover_c_includes, encoded_build_path, new_opaque_files, tree_reached_headers,
+    discover_c_includes, encoded_build_path, new_opaque_files, sort_encoded_inputs,
+    tree_reached_headers,
 };
 
 pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
@@ -447,9 +448,15 @@ pub fn update_derivation_with_discoveries(
     }
 
     if !new_deps.is_empty() {
-        // Update NIX_NINJA_INPUTS with sorted list
+        // BY BUILD PATH, as at both emission sites (`sort_encoded_inputs`).
+        // A Built entry here still opens with its producer's placeholder, so
+        // a whole-string sort orders it by the producer's drv hash: a
+        // producer that re-keys with identical output reorders this list,
+        // the resolved derivation differs, and early cutoff never fires
+        // (qtwebengine rounds 224742 and 070457: one 6,108-entry set, 585
+        // entries moved).
         let mut inputs: Vec<String> = input_set.into_iter().collect();
-        inputs.sort();
+        sort_encoded_inputs(&mut inputs);
         drv.env.insert(
             b"NIX_NINJA_INPUTS"[..].into(),
             inputs.join(ENCODED_LIST_SEP).into_bytes().into(),
@@ -673,6 +680,64 @@ mod tests {
         assert!(
             emitted.contains(raw),
             "the declared claimant is the one kept: {emitted}"
+        );
+    }
+
+    /// THE MERGE ORDERS BY BUILD PATH, NEVER BY PLACEHOLDER. The two Built
+    /// entries carry placeholders that sort opposite to their build paths,
+    /// which is what a producer re-key does to them, and the discovered
+    /// opaque upload sorts after both as a whole string. A whole-string
+    /// sort yields last, first, mid; the build-path order is first, mid,
+    /// last whatever the placeholders say.
+    #[test]
+    fn the_merged_inputs_are_ordered_by_build_path() {
+        let store_dir = StoreDir::new(std::path::Path::new("/nix/store")).unwrap();
+        let mut drv = Derivation::new(
+            "ninja-build".parse().unwrap(),
+            b"x86_64-linux"[..].into(),
+            b"/nn-task/bin/nix-ninja-task"[..].into(),
+        );
+        drv.env.insert(
+            b"NIX_NINJA_INPUTS"[..].into(),
+            [
+                "/1zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz:gen/a/first.h:",
+                "/1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:gen/z/last.h:",
+            ]
+            .join(ENCODED_LIST_SEP)
+            .into_bytes()
+            .into(),
+        );
+        let mid = DerivedFile {
+            derived_path: SingleDerivedPath::Opaque(
+                store_dir
+                    .parse("/nix/store/fixs6b76qaj5m5h3xbyjzkgwlqcd5480-mid.h")
+                    .unwrap(),
+            ),
+            build_path: PathBuf::from("gen/m/mid.h"),
+            rel_path: None,
+        };
+
+        let new_deps =
+            update_derivation_with_discoveries(&mut drv, vec![mid], Vec::new(), &store_dir)
+                .unwrap();
+        assert_eq!(new_deps.len(), 1, "the offer must reach the merge");
+
+        let emitted = std::str::from_utf8(
+            drv.env
+                .iter()
+                .find(|(k, _)| k.as_ref() == b"NIX_NINJA_INPUTS")
+                .map(|(_, v)| v.as_ref())
+                .expect("NIX_NINJA_INPUTS"),
+        )
+        .unwrap()
+        .to_owned();
+        let order: Vec<&str> = split_encoded_list(&emitted)
+            .map(encoded_build_path)
+            .collect();
+        assert_eq!(
+            order,
+            vec!["gen/a/first.h", "gen/m/mid.h", "gen/z/last.h"],
+            "{emitted}"
         );
     }
 
