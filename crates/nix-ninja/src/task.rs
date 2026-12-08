@@ -10396,11 +10396,16 @@ pub(crate) fn task_wrapper_env(
         .collect()
 }
 
-/// One compiler invocation with `-c`: no shell list, pipe or substitution
-/// that could hold a second, linking command.
+/// One compiler invocation with `-c`: no shell list, background job, pipe or
+/// substitution that could hold a second, linking command, and no `--`. The
+/// cc wrapper stops reading flags at `--`, so a `-c` after it is a file name,
+/// `dontLink` stays unset and the wrapper links with these linker flags.
 fn command_never_links(cmdline: &str) -> bool {
-    const SEQUENCING: [&str; 7] = ["&&", "||", ";", "|", "\n", "`", "$("];
-    command_is_compile(Some(cmdline)) && !SEQUENCING.iter().any(|s| cmdline.contains(s))
+    const SEQUENCING: [&str; 8] = ["&", "|", ";", "\n", "`", "$(", "<(", ">("];
+    let no_end_of_flags = shell_words::split(cmdline).is_ok_and(|a| !a.iter().any(|t| t == "--"));
+    command_is_compile(Some(cmdline))
+        && no_end_of_flags
+        && !SEQUENCING.iter().any(|s| cmdline.contains(s))
 }
 
 #[cfg(test)]
@@ -10444,6 +10449,9 @@ mod task_wrapper_env_tests {
             "g++ a.cc -o prog",
             "sh -c 'g++ a.cc -o prog'",
             "g++ -c $(cat files) -o a.o",
+            "g++ -- -c a.cc -o a.o",
+            "g++ -c a.cc -o a.o & g++ a.o -o prog",
+            "g++ -c a.cc -o a.o <(true)",
         ] {
             let e = env(cmd, true);
             assert_eq!(e["NIX_LDFLAGS"], format!("-rpath {REAL}/lib -L/x"), "{cmd}");
