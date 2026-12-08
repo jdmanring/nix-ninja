@@ -9421,7 +9421,8 @@ fn report_progress(n_tasks: u64) {
          \"total_tasks\":{},\"dyn_scan_ms\":{},\"dyn_macro_arm_ms\":{},\
          \"dyn_defer_walk_ms\":{},\"dyn_upload_ms\":{},\"dyn_fallback_ms\":{},\
          \"dyn_fallback_ok\":{},\"dyn_fallback_failed\":{},\"dyn_scan_inputs_ms\":{},\
-         \"dyn_through_trees_ms\":{}}}",
+         \"dyn_through_trees_ms\":{},\"dyn_defer_find_ms\":{},\"dyn_defer_confirm_ms\":{},\
+         \"dyn_defer_confirm_calls\":{},\"dyn_classify_ms\":{},\"dyn_discover_calls\":{}}}",
         n_tasks,
         RESOLVE_MS.load(Ordering::Relaxed),
         DYN_MS.load(Ordering::Relaxed),
@@ -9450,6 +9451,11 @@ fn report_progress(n_tasks: u64) {
         DYN_FALLBACK_FAILED_N.load(Ordering::Relaxed),
         DYN_SCAN_INPUTS_MS.load(Ordering::Relaxed),
         DYN_THROUGH_TREES_MS.load(Ordering::Relaxed),
+        DYN_DEFER_FIND_MS.load(Ordering::Relaxed),
+        DYN_DEFER_CONFIRM_MS.load(Ordering::Relaxed),
+        DYN_DEFER_CONFIRM_N.load(Ordering::Relaxed),
+        DYN_CLASSIFY_MS.load(Ordering::Relaxed),
+        DYN_DISCOVER_N.load(Ordering::Relaxed),
     );
     // Persist resolve-cache entries computed since the last tick;
     // a killed driver loses at most one tick's worth.
@@ -9834,6 +9840,7 @@ fn handle_derivation_result(
                 t_discover.elapsed().as_millis() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            DYN_DISCOVER_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
             // THE REMAINDER OF dyn WAS UNNAMED, AND AT TASK 15,500 OF ROUND 90
             // IT WAS 33% OF IT: realise 3172 s + discover 750 s against dyn
@@ -25122,6 +25129,19 @@ pub(crate) static DYN_SCAN_INPUTS_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 pub(crate) static DYN_THROUGH_TREES_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+// AND THOSE THREE NAMED 1,547 s. On round 152907 (pin 32625b9, the first to
+// carry them) discover was 12,474 s and every timer above summed to about
+// 6,960 s, so 5,517 s still had no name. These name the steps left inside
+// `discover_c_includes`: the deferral search, the deferral confirmation
+// (the task's input view built, the compiler run, the view removed, once
+// per edge with candidates), and the per-include classification loop.
+// `dyn_discover_calls` counts discovery runs, so a deferred edge's second
+// run reads as a second call rather than as a heavier first one.
+static DYN_DEFER_FIND_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_DEFER_CONFIRM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_DEFER_CONFIRM_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_CLASSIFY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_DISCOVER_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 static DYN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -32468,6 +32488,7 @@ pub fn discover_c_includes(
         let t_walk = PhaseTimer::new(&DYN_DEFER_WALK_MS);
         let walk = defer_walk(&files, &c_includes, store_dir.to_path());
         t_walk.report();
+        let t_find = PhaseTimer::new(&DYN_DEFER_FIND_MS);
         let candidates = find_unresolved_miss(
             idx,
             &walk,
@@ -32476,16 +32497,22 @@ pub fn discover_c_includes(
             virtual_declared.as_ref(),
             carried_trees,
         );
+        t_find.report();
         if candidates.is_empty() {
             return None;
         }
+        let t_confirm = PhaseTimer::new(&DYN_DEFER_CONFIRM_MS);
+        DYN_DEFER_CONFIRM_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // NIX_NINJA_DEBUG_DEFER=1 names each candidate and what the
         // preprocessor confirmed; off, nothing is printed.
         let debug = std::env::var_os("NIX_NINJA_DEBUG_DEFER").is_some();
         let names: Vec<String> = candidates.iter().map(|c| c.header.clone()).collect();
         // No input view (DRV mode, or the realise failed): nothing is
         // confirmed, the emission of before.
-        let view = (view.task_view)()?;
+        let Some(view) = (view.task_view)() else {
+            t_confirm.report();
+            return None;
+        };
         let live = preprocessor_confirmed(cmdline, build_dir, Some(&view), candidates);
         if debug {
             let why = match preprocessor_deps(cmdline, build_dir, Some(&view)) {
@@ -32511,6 +32538,7 @@ pub fn discover_c_includes(
             );
         }
         let _ = std::fs::remove_dir_all(&view);
+        t_confirm.report();
         let (header, at) = live.first().map(|m| (m.header.clone(), m.at.clone()))?;
         let mut fids: Vec<FileId> = live.into_iter().flat_map(|m| m.fids).collect();
         fids.sort_by_key(n2::densemap::Index::index);
@@ -32536,6 +32564,7 @@ pub fn discover_c_includes(
     // past its denominator.
     let mut used_declared: HashSet<PathBuf> = HashSet::new();
 
+    let t_classify = PhaseTimer::new(&DYN_CLASSIFY_MS);
     for include in c_includes {
         // Skip input files - we only want to discover new dependencies
         if input_files.contains(&include) {
@@ -32680,6 +32709,7 @@ pub fn discover_c_includes(
     // qtwebengine 2026-11-12 driver spent 35 minutes here with no line in the
     // log, and only strace could see it. The watchdog names the phase; the
     // upload line above names the size.
+    t_classify.report();
     resolve_section("upload: discovered includes");
     let t_upload = PhaseTimer::new(&DYN_UPLOAD_MS);
     discovered_deps.extend(
