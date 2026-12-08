@@ -237,7 +237,7 @@ rule ccdepI
   deps = gcc
 build plain.o: cc ../src/inner.c
 build dep.o: ccdep ../src/main.c
-build depgen.o: ccdepI ../src/usegen.c || gen.h
+build depgen.o: ccdepI ../src/usegen.c
 build app: exe dep.o lib/libouter.so.1.0.0
 build prog: link plain.o dep.o
 build gen.h: gen
@@ -279,6 +279,9 @@ shape_emit() { # shape_emit DRIVER DIR SHAPE
 # when such a fix lands.
 # depgen.o is a discovering compile with a BUILT input (gen.h, produced by an
 # edge), whose order a merge can get wrong; lto.o is the raw arm, above.
+# gen.h IS NOT DECLARED ON depgen.o's EDGE, not even order-only: a declared
+# input already claims its build path, discovery then adds nothing, and the
+# merge that orders the list never runs, so the shape could not move.
 SHAPES="plain.o dep.o prog gen.h app depgen.o lto.o"
 
 # --- arm: sensitivity ------------------------------------------------------

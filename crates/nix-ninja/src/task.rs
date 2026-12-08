@@ -10452,6 +10452,7 @@ mod task_wrapper_env_tests {
             "g++ -- -c a.cc -o a.o",
             "g++ -c a.cc -o a.o & g++ a.o -o prog",
             "g++ -c a.cc -o a.o <(true)",
+            "g++ -c a.cc -o a.o >(true)",
         ] {
             let e = env(cmd, true);
             assert_eq!(e["NIX_LDFLAGS"], format!("-rpath {REAL}/lib -L/x"), "{cmd}");

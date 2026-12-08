@@ -1,5 +1,5 @@
 # Runs INSIDE the derivation, on configuration B. Two drivers, one fixture,
-# five shapes, whole-derivation compare. The verdict crosses as $out because
+# the shapes in SHAPES, whole-derivation compare. The verdict crosses as $out because
 # a task's stdout reaches no stream of the caller.
 #
 # NO `env -i` HERE, and that is not style: scrubbing the environment removes
@@ -18,6 +18,7 @@ mk() {
   printf 'int inner(void){return 7;}\n' > "$dir/src/inner.c"
   printf 'int inner(void);\nint outer(void){return inner();}\n' > "$dir/src/outer.c"
   printf 'int inner(void);\nint main(void){return inner();}\n' > "$dir/src/main.c"
+  printf '#include "gen.h"\nint g(void){return V;}\n' > "$dir/src/usegen.c"
   ( cd "$dir/build" \
     && gcc -fPIC -shared -Wl,-soname,libinner.so.1 -o lib/libinner.so.1.0.0 ../src/inner.c \
     && ln -sf libinner.so.1.0.0 lib/libinner.so.1 \
@@ -37,8 +38,13 @@ rule exe
   command = gcc $in -o $out -Wl,-rpath-link,lib
 rule gen
   command = sh -c 'printf "#define V 1\n" > $out'
+rule ccdepI
+  command = gcc -I. -MD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
 build plain.o: cc ../src/inner.c
 build dep.o: ccdep ../src/main.c
+build depgen.o: ccdepI ../src/usegen.c
 build prog: link plain.o dep.o
 build app: exe dep.o lib/libouter.so.1.0.0
 build gen.h: gen
@@ -55,14 +61,28 @@ NINJA
 # but leaving the driver to find it makes this arm depend on a lookup that the
 # A pricer does not depend on, and a difference between the two instruments is
 # a difference in what their numbers mean.
-emit() { # emit DRIVER DIR TARGET
-  ( cd "$2/build" \
-    && NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
+emit() { # emit DRIVER DIR TARGET [NAME=VALUE ...]: extra words join the env
+  local drv=$1 dir=$2 tgt=$3
+  shift 3
+  ( cd "$dir/build" \
+    && env NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
        NIX_NINJA_TASK="$(command -v nix-ninja-task)" \
-       "$1" -t drv "$3" )
+       "$@" \
+       "$drv" -t drv "$tgt" )
 }
 
-SHAPES="plain.o dep.o prog gen.h app"
+# The two shapes emission-price.sh explains where its SHAPES is set: depgen.o
+# (a discovering compile whose built input no edge declares) and lto.o (the
+# deps = gcc compile on the LTO raw arm). This derivation's own `out` is the
+# outer output, so the raw arm needs only the self-rpath and the assumption.
+shape_emit() { # shape_emit DRIVER DIR SHAPE
+  case $3 in
+    lto.o) emit "$1" "$2" dep.o "NIX_LDFLAGS=-rpath $out/lib" NIX_NINJA_ASSUME_LTO=1 ;;
+    *) emit "$1" "$2" "$3" ;;
+  esac
+}
+
+SHAPES="plain.o dep.o prog gen.h app depgen.o lto.o"
 moved=0; answered=0
 {
   echo "configuration B, build dir under $PWD"
@@ -96,10 +116,10 @@ moved=0; answered=0
     n=$(printf '%s' "$s" | tr '/.' '__')
     one="$PWD/shape_$n"
     mk "$one"
-    x=$(emit "$NN_BASE" "$one" "$s")
+    x=$(shape_emit "$NN_BASE" "$one" "$s")
     rm -rf "$one"
     mk "$one"
-    y=$(emit "$NN_HEAD" "$one" "$s")
+    y=$(shape_emit "$NN_HEAD" "$one" "$s")
     if [ -z "$x" ] || [ -z "$y" ]; then echo "EMISSION $s NO-ANSWER"; moved=2; continue; fi
     answered=$((answered+1))
     if [ "$x" = "$y" ]; then
