@@ -24887,11 +24887,22 @@ pub(crate) static DISCOVERY_CACHE_HITS: std::sync::atomic::AtomicU64 =
 /// intersect - and not a finding of 100% dead weight. It fails loud rather
 /// than quiet, which is worse: a spectacular number is the one that gets
 /// quoted. Refuse to print a ratio on it and say why.
+///
+/// MORE USED THAN DECLARED IS THE SAME SIGNATURE FROM THE OTHER SIDE, and it
+/// is live, not hypothetical: on qtwebengine every stats line from task
+/// 15,000 on read used above declared (round 070457 ended at 68,434,759 used
+/// against 59,492,054 declared), because the numerator is counted in
+/// `discover_c_includes` at all three of its callers and the denominator at
+/// one, over Built inputs only. Clamped, that printed `0 prunable` on every
+/// round while a compile's own depfile showed it reading under a tenth of
+/// what it carried. Two populations have no ratio; say so.
 fn prune_line(declared: u64, kept: u64) -> String {
     if declared == 0 {
         String::new()
     } else if kept == 0 {
         ", hdrs SUPPRESSED (0 used / nonzero declared - disjoint sets?)".to_string()
+    } else if kept > declared {
+        format!(", hdrs SUPPRESSED ({kept} used > {declared} declared - two populations)")
     } else {
         format!(
             ", hdrs {kept} used / {declared} declared ({} prunable)",
@@ -34572,9 +34583,17 @@ mod prune_gate_tests {
             prune_line(900, 300),
             ", hdrs 300 used / 900 declared (600 prunable)"
         );
-        // kept can never exceed declared, but the arithmetic must not panic
-        // if a future edit breaks that invariant.
-        assert!(prune_line(10, 40).contains("(0 prunable)"));
+        // Used above declared happens on real builds (the two counters are
+        // drawn at different sites), so it must refuse the ratio rather than
+        // clamp to a reassuring `0 prunable`.
+        let over = prune_line(10, 40);
+        assert!(over.contains("SUPPRESSED"), "{over}");
+        assert!(!over.contains("prunable"), "{over}");
+        assert_eq!(
+            prune_line(40, 40),
+            ", hdrs 40 used / 40 declared (0 prunable)",
+            "equal is a real ratio: nothing prunable"
+        );
     }
 
     /// THE STRUCTURAL GATE, and the reason it reads source rather than
