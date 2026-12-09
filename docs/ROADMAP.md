@@ -687,8 +687,10 @@ original environment before the second depends on it.
   reading was a build with them enabled. The first such build reached the edge
   that produces the spaced path and stopped short of the compile that reads it,
   on a `sassc` `@import` the driver did not read. With that reader, gtk+3
-  3.24.52 with examples built on B, and the store holds the object compiled
-  from bloatpad's generated resources and the linked example. That reading is
+  3.24.52 with examples built on B: the theme edge's derivation carries one
+  input more than the failing one, the partial it imports, and the store holds
+  the object compiled from bloatpad's generated resources and the linked
+  example. That reading is
   about B: the consumer's route builds gtk+3 through the compiler drop-in, and
   dropping its examples override is the consumer's decision.
 - **A generator that execs a tool by bare name.** One member is closed. Members
