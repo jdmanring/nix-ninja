@@ -86,7 +86,10 @@ interactively outside Nix.
 ### Key insight: when dynamic dependencies are needed
 
 Dynamic dependency handling is triggered when **both** conditions are met:
-1. The task has `deps = "gcc"` (indicating it needs C include scanning)
+1. The task wants discovery (`wants_dependency_discovery`): it is a compile
+   (its outputs are not link-shaped, or `command_is_compile` reads its command
+   as one) and carries `deps = gcc` or a declared `depfile`, or it consumes
+   preprocessed Fortran (`consumes_preprocessed_fortran`)
 2. The task depends on outputs from built derivations (`SingleDerivedPath::Built`)
 
 Static tasks with only opaque file inputs (`SingleDerivedPath::Opaque`) can perform
@@ -102,7 +105,12 @@ The implementation centers around two key functions in `crates/nix-ninja/src/tas
 1. **`build_task_derivation`** - Generates the base task derivation with static
    dependencies and discovered dependencies for opaque inputs.
 2. **`handle_derivation_result`** - Decides whether to use the derivation
-   directly or wrap it with a dynamic task derivation.
+   directly or wrap it with a dynamic task derivation. Its gate is
+   `wants_dependency_discovery`, the same predicate the static scan uses.
+3. **`build_dynamic_task_derivation`** - Builds the wrapper. Its builder is the
+   driver (`nix-ninja -t dynamic-task`), it requires the `builder-rpc-v0`
+   system feature, and the plain task derivation rides along as a
+   `drv-<name>.json` text object in the store.
 
 ## Example walkthrough
 
@@ -125,6 +133,9 @@ build main: LINK main.c main.p/generated.c.o
 ### Derivation mode execution (`is_output_derivation = true`)
 
 **Step 1:** nix-ninja generates task derivations
+
+The names below are illustrative. Every plain task derivation is named
+`ninja-build`, and its dynamic wrapper `ninja-build.drv`.
 
 ```
 generated.c.drv:

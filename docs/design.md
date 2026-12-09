@@ -161,6 +161,13 @@ tracks mtime so we can get derivation generation incrementality as well.
 I'm imagining that CI in your out-of-nixpkgs repository can keep these caches
 persisted betwen runs, but then inside nixpkgs it'll just use `mkMesonPackage`.
 
+NOTE: As built, only mode (1) produces dynamic derivations. Mode (2), local
+mode (`NIX_NINJA_DRV` unset or false), discovers a task's generated inputs in the
+driver and updates the plain task derivation before submitting it; see
+[dynamic dependencies]. The depfile skip proposed here exists as
+`depfile_read_back`, and a later pass reuses each recorded derivation whose
+inputs are unchanged (`configure_state`).
+
 ### Dependency inference on generated source files
 
 NOTE: This is now done and we have removed `$NIX_NINJA_EXTRA_INPUTS`, please
@@ -181,7 +188,8 @@ build src/libexpr/libnixexpr.so.p/meson-generated_.._parser-tab.cc.o: cpp_COMPIL
  ARGS = -Isrc/libexpr/libnixexpr.so.p -Isrc/libexpr -I../src/libexpr -Isrc/libutil -I../src/libutil -I../src/libutil/widecharwidth -Isrc/libutil/linux -I../src/libutil/linux -Isrc/libutil/unix -I../src/libutil/unix -Isrc/libstore -I../src/libstore -I../src/libstore/build -Isrc/libstore/linux -I../src/libstore/linux -Isrc/libstore/unix -I../src/libstore/unix -I../src/libstore/unix/build -Isrc/libfetchers -I../src/libfetchers -I/nix/store/c303g1m646jv9rir4zv49q1ggphsh9b5-nlohmann_json-3.11.3/include -I/nix/store/6mn1mdcvv6rgyj8q2wh5q3v0riv3z3z1-boehm-gc-8.2.8-dev/include -I/nix/store/47zbszclyyy55nb5z7dvpcki4x5g99v4-libarchive-3.7.7-dev/include -flto=auto -fdiagnostics-color=always -D_GLIBCXX_ASSERTIONS=1 -D_FILE_OFFSET_BITS=64 -Wall -Winvalid-pch -std=c++2a -O3 -include config-util.hh -include config-store.hh -include config-expr.hh -Wdeprecated-copy -Werror=suggest-override -Werror=switch -Werror=switch-enum -Werror=unused-result -Wignored-qualifiers -Wimplicit-fallthrough -Wno-deprecated-declarations -fPIC -DBOOST_CONTAINER_DYN_LINK=1 -DBOOST_CONTEXT_DYN_LINK=1 -DBOOST_ALL_NO_LIB -std=c++2a -std=c++2a -std=c++2a -pthread
 ```
 
-This hasn't been implemented yet, but would require `nix-ninja` to generate a
+When this was written it had not been implemented; the NOTE above points to
+how it now is. It requires `nix-ninja` to generate a
 derivation that depends on `src/libexpr/parser-tab.cc` derivation output. That
 derivation needs to do dependency inference and write out another derivation
 that finally runs the ninja build rule with the discovered inputs. Note that
@@ -300,9 +308,16 @@ that fell back to the default ran with the blanket on, so a gate that sets it
 to `0` to test a discovery mechanism would exercise the blanket instead and
 report a pass either way.
 
-The remaining `NIX_NINJA_` names in the source are not settings. They carry
-the driver's own arguments into a task derivation's environment, and the task
-binary reads them back inside the sandbox.
+The table is a selection, not the full set. The names both binaries read
+(`NIX_NINJA_ALIASES`, `NIX_NINJA_INPUTS`, `NIX_NINJA_MAKE_DIRS`,
+`NIX_NINJA_MKDIRS`, `NIX_NINJA_OUTPUTS`, `NIX_NINJA_RSPFILE_CONTENT`,
+`NIX_NINJA_RSPFILE_PATH`, `NIX_NINJA_VERBOSE_LOG`) are not settings: they
+carry the driver's own arguments into a task derivation's environment, and
+the task binary reads them back inside the sandbox. The driver and the rpc
+client read further names that this table does not cover, settings among
+them (`NIX_NINJA_LOCAL_EDGE_JOBS`, `NIX_NINJA_HEAP_LIMIT_MIB`,
+`NIX_NINJA_RPC_HOST_ROUTE`, `NIX_NINJA_MATERIALIZE_ALL` and others); each is
+documented where it is read.
 
 ### Explicit /nix/store references
 
