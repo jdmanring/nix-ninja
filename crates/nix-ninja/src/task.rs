@@ -16774,19 +16774,25 @@ fn flatc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
 /// `_colors-hc.scss` sits beside the includer and no edge declares it.
 /// Load roots are `-I`/`--load-path` in separated and attached spellings
 /// (separated first, so a root never falls through to the positional
-/// branch), each split on `:` as libsass's `collect_include_paths` does. The
-/// sources are the positional `.scss`/`.sass` arguments; `-t`, `-P` and
-/// `-p` take a value, which is skipped so it never reads as a source.
+/// branch), each split on `:` as libsass's `collect_include_paths` does.
+/// Only the arguments after the `sassc` token are read, so a token of a
+/// command chained before it is neither a root nor a source. The sources are
+/// sassc's INPUT, its first positional argument whatever its extension
+/// (libsass compiles a `.css` or extensionless input too), plus any other
+/// positional `.scss`/`.sass`; the OUTPUT, the second positional, is not.
+/// `-t`, `-P` and `-p` take a value, which is skipped so it never reads as a
+/// source.
 fn sassc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    if !args.iter().any(|a| a.rsplit('/').next() == Some("sassc")) {
-        return None;
-    }
+    let at = args
+        .iter()
+        .position(|a| a.rsplit('/').next() == Some("sassc"))?;
     const VALUE_OPTS: [&str; 6] = ["-t", "--style", "-P", "--plugin-path", "-p", "--precision"];
     let (mut files, mut incs) = (Vec::new(), Vec::new());
     let mut roots = |v: &str| {
         incs.extend(v.split(':').filter(|r| !r.is_empty()).map(str::to_string));
     };
-    let mut it = args.iter();
+    let mut positional = 0;
+    let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         if a == "-I" || a == "--load-path" {
             if let Some(v) = it.next() {
@@ -16798,8 +16804,11 @@ fn sassc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
             roots(v);
         } else if VALUE_OPTS.contains(&a.as_str()) {
             it.next();
-        } else if !a.starts_with('-') && (a.ends_with(".scss") || a.ends_with(".sass")) {
-            files.push(a.clone());
+        } else if !a.starts_with('-') {
+            positional += 1;
+            if positional == 1 || a.ends_with(".scss") || a.ends_with(".sass") {
+                files.push(a.clone());
+            }
         }
     }
     if files.is_empty() {
@@ -16858,8 +16867,9 @@ fn sassc_import_names(text: &str) -> Vec<String> {
         if !rest.starts_with(|c: char| c.is_whitespace() || c == '"' || c == '\'') {
             continue;
         }
-        // The directive ends at `;`, or at a newline after a name that is
-        // not followed by `,` (the indented syntax has no `;`).
+        // The directive ends at `;`, or at a newline after a name when no
+        // `,` closes that line or opens the next (the indented syntax has no
+        // `;`; `@import "a"\n  , "b";` is one directive to libsass).
         let mut end = rest.len();
         let mut q: Option<char> = None;
         for (i, c) in rest.char_indices() {
@@ -16873,7 +16883,9 @@ fn sassc_import_names(text: &str) -> Vec<String> {
                 }
                 None if c == '\n' && {
                     let before = rest[..i].trim();
-                    !before.is_empty() && !before.ends_with(',')
+                    !before.is_empty()
+                        && !before.ends_with(',')
+                        && !rest[i..].trim_start().starts_with(',')
                 } =>
                 {
                     end = i;
@@ -16898,7 +16910,11 @@ fn sassc_import_names(text: &str) -> Vec<String> {
                 Some(_) => item.split_whitespace().next().unwrap_or(""),
                 None => continue,
             };
+            // DEFER(a package whose @import interpolates, `@import "#{$n}"`):
+            // the name needs Sass evaluation, so it is skipped and the task
+            // fails loudly `File to import not found`, never silently.
             if name.is_empty()
+                || name.contains("#{")
                 || name.starts_with("url(")
                 || name.ends_with(".css")
                 || name.starts_with("//")
@@ -16967,7 +16983,12 @@ fn sassc_resolve_in(root: &Path, name: &str, on_disk: &dyn Fn(&Path) -> bool) ->
 /// ORDER IS libsass's (`Context::find_includes`): the importing file's own
 /// directory, then each load root in the order given, stopping at the first
 /// root with a match; the working directory is NOT a root (Sass 3.4 dropped
-/// it). Spellings are relative to the post-`cd` cwd, which
+/// it). The roots are the command's own: sassc also appends `$SASS_PATH`,
+/// which no task receives (it is not forwarded), so a build that sets it
+/// fails `File to import not found` whatever this declares.
+/// DEFER(a package whose build exports SASS_PATH): forward it to sassc tasks
+/// as a command-scoped key and read its roots here.
+/// Spellings are relative to the post-`cd` cwd, which
 /// `referenced_file_rel` rebases once; `seen` is keyed lexically, as
 /// flatc's is, so two spellings linked to one store file are both carried.
 fn sassc_referenced_paths(
@@ -18499,6 +18520,14 @@ mod its_and_swig_reader_tests {
             Some((v(&["a", "b", "c", "d", "e"]), v(&["top.sass"])))
         );
         assert_eq!(super::sassc_invocation(&v(&["sass", "top.scss"])), None);
+        // The INPUT is the first positional whatever its extension; a token
+        // of a command chained before `sassc` is neither source nor root.
+        assert_eq!(
+            super::sassc_invocation(&v(&[
+                "cp", "x.scss", "-Ino", "y", "&&", "sassc", "-I", "r", "in.css", "out.css",
+            ])),
+            Some((v(&["r"]), v(&["in.css"])))
+        );
     }
 
     /// THE DIRECTIVE AS LIBSASS PARSES IT: several names per directive and
@@ -18512,9 +18541,56 @@ mod its_and_swig_reader_tests {
                  // @import 'no1';\n/* @import 'no2'; */\n@import 'e'; // tail\n\
                  @import url(foo.css);\n@import 'x.css';\n@import 'http://h/y';\n\
                  @import '//h/z';\n@import 'print' screen;\n@importer 'no3';\n\
-                 a { b: 'see // not a comment'; }\n@import f\n"
+                 a { b: 'see // not a comment'; }\n@import f\n\
+                 @import \"g\"\n  , \"h\";\n@import \"#{$n}\";\n"
             ),
-            vec!["a", "b", "c", "d", "e", "f"]
+            vec!["a", "b", "c", "d", "e", "f", "g", "h"]
+        );
+    }
+
+    /// THE WIRING, not just the reader: a production-shaped command with a
+    /// leading `cd`, rewritten and split as the driver does, its candidates
+    /// passed through `referenced_file_rel`. Each must survive as the
+    /// build-dir-relative path of the partial, the `../` climb included.
+    #[test]
+    fn a_sassc_import_survives_the_cd_rebase_into_build_relative_inputs() {
+        use super::{referenced_file_rel, rewrite_cmdline, rewritten_cd_dir, Scratch, StoreDir};
+        let d = Scratch::new(format!("nn-sassc-wired-{}", std::process::id()));
+        let src = d.join("source");
+        let bd = src.join("build");
+        let hc = src.join("gtk/theme/HighContrast");
+        std::fs::create_dir_all(bd.join("gtk/theme")).unwrap();
+        std::fs::create_dir_all(&hc).unwrap();
+        std::fs::create_dir_all(src.join("gtk/theme/Adwaita")).unwrap();
+        std::fs::write(
+            hc.join("gtk-contained.scss"),
+            "@import 'colors-hc';\n@import '../Adwaita/drawing';\n",
+        )
+        .unwrap();
+        std::fs::write(hc.join("_colors-hc.scss"), "").unwrap();
+        std::fs::write(src.join("gtk/theme/Adwaita/_drawing.scss"), "").unwrap();
+        let cmd = format!(
+            "cd {}/gtk/theme && /nix/store/x-sassc-3.6.2/bin/sassc -a -M -t compact \
+             ../../../gtk/theme/HighContrast/gtk-contained.scss HighContrast/gtk-contained.css",
+            bd.display()
+        );
+        let args = shell_words::split(&rewrite_cmdline(&cmd, &bd)).unwrap();
+        let cd_dir = rewritten_cd_dir(&args);
+        assert_eq!(cd_dir, Path::new("gtk/theme"));
+        let (incs, files) = super::sassc_invocation(&args).unwrap();
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let mut wired: Vec<String> = super::sassc_referenced_paths(&bd, &cd_dir, &incs, &files)
+            .iter()
+            .filter_map(|c| referenced_file_rel(&bd, &store, &cd_dir, c))
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        wired.sort();
+        assert_eq!(
+            wired,
+            vec![
+                "../gtk/theme/Adwaita/_drawing.scss",
+                "../gtk/theme/HighContrast/_colors-hc.scss",
+            ]
         );
     }
 
