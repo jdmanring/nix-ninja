@@ -201,6 +201,35 @@ F_DECL=$(carries_inputs "$D/flatc.json" 'chromium/x/top.fbs')
 # closure rather than the reader.
 F_NESTED=$(carries_inputs "$D/flatc.json" 'common/nested.fbs')
 
+# ---- ARM 36: gtk's sassc `@import`, resolved beside each importer ----------
+# MEASURED on gtk 3.24.52 on configuration B (task `lri4k6m1...-ninja-build.drv`):
+# the theme edge declares only `gtk-contained.scss`, which imports the sibling
+# partial `_colors-hc.scss` and `../Adwaita/_drawing.scss`, and the run died
+# `File to import not found or unreadable: colors-hc`. The argv is the
+# production one; the tool is a stub, since the drive only parses argv. The
+# nested import (`colors` from Adwaita) must resolve beside ITS importer:
+# HighContrast's `_colors.scss` is a decoy that must not be carried.
+S36=$D/sassc; mkdir -p "$S36/build/tools" "$S36/build/gtk/theme/HighContrast" \
+  "$S36/gtk/theme/HighContrast" "$S36/gtk/theme/Adwaita"
+printf '#!/bin/sh\nexit 0\n' > "$S36/build/tools/sassc"; chmod +x "$S36/build/tools/sassc"
+printf "@import 'colors-hc';\n@import '../Adwaita/drawing';\n" > "$S36/gtk/theme/HighContrast/gtk-contained.scss"
+printf '$hc: 1;\n' > "$S36/gtk/theme/HighContrast/_colors-hc.scss"
+printf '$decoy: 1;\n' > "$S36/gtk/theme/HighContrast/_colors.scss"
+printf "@import 'colors';\n" > "$S36/gtk/theme/Adwaita/_drawing.scss"
+printf '$ad: 1;\n' > "$S36/gtk/theme/Adwaita/_colors.scss"
+cat > "$S36/build/build.ninja" <<EOF
+rule sassc
+  command = $S36/build/tools/sassc -a -M -t compact \$in \$out
+build gtk/theme/HighContrast/gtk-contained.css: sassc ../gtk/theme/HighContrast/gtk-contained.scss
+EOF
+drive "$NN" "$TASK" "$S36/build" gtk/theme/HighContrast/gtk-contained.css > "$D/sassc.json" 2>"$D/sassc.rc.err" || {
+  echo "NO ANSWER: the sassc drive did not emit a derivation"; tail -3 "$S36/build/drive.err"; exit 2; }
+SC_HC=$(carries_inputs "$D/sassc.json" 'HighContrast/_colors-hc.scss')
+SC_DRAW=$(carries_inputs "$D/sassc.json" 'Adwaita/_drawing.scss')
+SC_NESTED=$(carries_inputs "$D/sassc.json" 'Adwaita/_colors.scss')
+SC_DECOY=$(carries_inputs "$D/sassc.json" 'HighContrast/_colors.scss')
+SC_DECL=$(carries_inputs "$D/sassc.json" 'HighContrast/gtk-contained.scss')
+
 # ---- ARM 2: colord's msgfmt ITS lookup through --datadirs --------------
 S2=$D/its; mkdir -p "$S2/build" "$S2/data/profiles/its"
 printf '<locatingRules>\n  <locatingRule pattern="*.iccprofile.xml">\n    <documentRule localName="profile" target="colord.its"/>\n  </locatingRule>\n</locatingRules>\n' \
@@ -1694,6 +1723,10 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   F_PIN=$(carries_inputs "$D/flatc.pin.json" 'common/inc.fbs')
   F_PIN_NESTED=$(carries_inputs "$D/flatc.pin.json" 'common/nested.fbs')
   [ -s "$D/flatc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the flatc fixture, so its 0 is not a reading"; exit 2; }
+  drive "$PIN_DRV" "$PIN_TASK" "$S36/build" gtk/theme/HighContrast/gtk-contained.css > "$D/sassc.pin.json" 2>/dev/null || true
+  [ -s "$D/sassc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the sassc fixture, so its 0 is not a reading"; exit 2; }
+  SC_PIN=$(carries_inputs "$D/sassc.pin.json" 'HighContrast/_colors-hc.scss')
+  SC_PIN_DRAW=$(carries_inputs "$D/sassc.pin.json" 'Adwaita/_drawing.scss')
   drive "$PIN_DRV" "$PIN_TASK" "$S2/build" out.xml > "$D/its.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S3/build" upb/util/def_to_proto_test.upbdefs.h > "$D/proto.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S8/build" out.gir > "$D/girinc.pin.json" 2>/dev/null || true
@@ -1930,6 +1963,7 @@ echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (p
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
 echo "vapi  out=$AV_VAPI_OUT touch=$AV_TOUCH vala-out=$AV_VALA_OUT  (floor gir=$AV_GIR; pin: outs=${AV_PIN_OUTS:-?} touch=${AV_PIN_TOUCH:-?})"
 echo "flatc include here=${F_HERE:-?} nested=${F_NESTED:-?} declared=${F_DECL:-?}  (pin include=${F_PIN:-?} nested=${F_PIN_NESTED:-?})"
+echo "sassc import colors-hc=${SC_HC:-?} drawing=${SC_DRAW:-?} nested=${SC_NESTED:-?} decoy=${SC_DECOY:-?} (must be 0) declared=${SC_DECL:-?}  (pin colors-hc=${SC_PIN:-?} drawing=${SC_PIN_DRAW:-?})"
 
 # A DECLARED FILE MISSING HERE MEANS THE FIXTURE IS BROKEN, not that the reader
 # is: the edge names it, so it must be carried whatever the reader does.
@@ -1955,6 +1989,23 @@ fi
 # zero there is a broken fixture rather than a reader finding.
 if [ "${F_DECL:-0}" -lt 1 ]; then
   echo "NO ANSWER: the flatc fixture does not carry its OWN declared top.fbs, so it is broken"; exit 2
+fi
+# ARM 36: declared floor first, then the three imports here, the decoy nowhere,
+# and the imports absent at the pin.
+if [ "${SC_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the sassc fixture does not carry its OWN declared gtk-contained.scss, so it is broken"; exit 2
+fi
+if [ "${SC_HC:-0}" -lt 1 ] || [ "${SC_DRAW:-0}" -lt 1 ] || [ "${SC_NESTED:-0}" -lt 1 ]; then
+  echo "FAIL: a sassc import did not reach the emitted derivation (colors-hc=${SC_HC:-?}, drawing=${SC_DRAW:-?}, nested=${SC_NESTED:-?})"
+  exit 1
+fi
+if [ "${SC_DECOY:-0}" -ge 1 ]; then
+  echo "FAIL: the sassc reader carried HighContrast/_colors.scss, which libsass never opens (a nested import resolved beside the wrong importer)"
+  exit 1
+fi
+if [ "${SC_PIN:-0}" -ge 1 ] || [ "${SC_PIN_DRAW:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries a sassc import, so the fixture does not model the class"
+  exit 1
 fi
 # ARM 27: the deferral is the only route, so the defer line is scored; and the
 # declared manifest is the floor that makes the member's absence the defect.
