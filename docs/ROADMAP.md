@@ -516,10 +516,11 @@ that unblocks the most:
    pricers of item 4 before it lands, and the corpus passes on both
    configurations, with the machine to itself, before the consumer is told the
    boundary is ready. This is the standing rhythm the rest happens inside.
-2. **Item 2's encoded entry**, the one open class in `0.3` with a first action
-   that needs no new failure: one raw value read decides which of two fixes it
-   needs. The other two open classes wait on a round that fails in their
-   shape, and are not scheduled.
+2. **Item 2's encoded entry**, the one open class in `0.3` whose next step
+   needs no new failure: one gtk+3 build with its examples enabled on
+   configuration B, which either reaches the masked edge and closes the class
+   or shows the fix missed it. The other two open classes wait on a round that
+   fails in their shape, and are not scheduled.
 3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
    witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
    also retires the risk that only the author can check a claim here.
@@ -673,9 +674,14 @@ original environment before the second depends on it.
   here rather than carried. Reopening it needs one concrete thing: a failing
   round whose kept build directory shows an edge consuming the alias.
 - **An encoded entry that is not an absolute store path.** Two mechanisms print
-  the same text and the derivation name cannot tell them apart. First action:
-  read the RAW value, not the message. Then it is either the split already fixed
-  or a build-directory-relative spelling, which is a different fix.
+  the same text and the derivation name cannot tell them apart. The raw value
+  that would separate them is in no retained log, so the mechanism was read
+  from the source instead: the failing task is gtk+3's `bloatpad` example,
+  whose meson resource target yields a build path containing a space, the
+  same shape as an earlier split already fixed and carried by every pin since.
+  It is not closed, because the consumer builds gtk+3 with its examples
+  disabled, which masks the edge. Closing it is one gtk+3 build with examples
+  enabled on configuration B at the current pin.
 - **A generator that execs a tool by bare name.** One member is closed. Members
   are found by driving real packages, and the sweep of every recorded round log
   for `command not found` found no other: each such line came from a package's
