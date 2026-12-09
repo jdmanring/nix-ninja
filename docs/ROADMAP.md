@@ -49,6 +49,7 @@ The milestones, in order, each with its claim and exit criterion:
 And the supporting sections:
 
 - [What does not work today](#what-does-not-work-today), the open list
+- [The order of work](#the-order-of-work), which items come next and why
 - [The next concrete work, item by item](#the-next-concrete-work-item-by-item),
   15 items with a first action each
 - [What could stop this](#what-could-stop-this), the risks
@@ -179,9 +180,13 @@ measured before anything lands:
   embed the plain one.
 - **The emission axis.** A driver-only edit is free only if it does not change
   what the driver emits: `drv.inputs`, the emitted `$PATH`, `passAsFile`, the
-  forwarded environment, the discovered input set. Five shapes are priced
-  because one cannot answer it: a plain compile, a `deps = gcc` compile, a link,
-  a generator and an app.
+  forwarded environment, the discovered input set. Seven shapes are priced
+  on both configurations because one cannot answer it: a plain compile, a
+  `deps = gcc` compile, a link, a generator, an app, a discovering compile with
+  a generated input, and an LTO compile. All seven are emitted without building
+  anything, which stops short of the merge where a discovering compile's inputs
+  become final, so configuration B also drives one discovering compile for real
+  and prices the derivation it records after that merge.
 
 Both binaries sit in every task derivation as the builder string and again among
 the inputs, while neither is an ingredient of the result. A knob takes both out
@@ -294,16 +299,28 @@ moment someone chooses it rather than reaching for it out of curiosity.
 THE CLAIM: nix-ninja is competitive with other resumable build systems, and the
 comparison is measured rather than asserted.
 
-Nothing in this file or in `README.md` compares this project to any other
-builder. The design notes compare two internal variants of the include scan and
-nothing else. `bench/records/README.md` says of the one end-to-end record set:
-"no comparison against plain ninja, which is the comparison a performance claim
-actually wants. Anyone quoting a speedup from this file is quoting something
-that was not measured."
+One axis has a harness and one subject's numbers; the other three have
+neither. `bench/records/README.md` still says of the older end-to-end record
+set: "no comparison against plain ninja, which is the comparison a performance
+claim actually wants. Anyone quoting a speedup from this file is quoting
+something that was not measured."
 
-So the milestone begins by admitting it has no numbers, which is why it is a
-milestone and not a section. Four claims, each measured on its own axis, each
-against a named baseline, because one number cannot answer "is it better".
+The first axis, an incremental edit, is measured by
+`bench/compare-incremental.sh` on zlib 1.3.2 with `adler32.c` edited. Plain
+ninja in a persistent build directory ran 4 commands and compiled 1 object in
+0.10 s. The driver on configuration B, through `mkRecursivePackage`, built 20
+task derivations in 9.1 s: 1 compile, the link, the soname link step, and 17
+CMake `try_compile` probes, because that route runs configure again in a new
+derivation and CMake names its probe directories at random. Both rebuild one
+translation unit, so the mechanism's claim holds, and on wall clock the driver
+loses by about ninety times on this edit. The consumer's route sends the
+probes to real ninja instead (its ninja shim), so the 17 are this route's cost
+rather than every user's. Two runs, on different driver revisions, gave the
+same counts. It is one small subject on one machine, so it is a first reading
+of the axis, not the recorded number the exit criterion asks for.
+
+Four claims, each measured on its own axis, each against a named baseline,
+because one number cannot answer "is it better".
 
 - **A source edit rebuilds one translation unit.** Against plain ninja on the
   same tree, same machine. This is the mechanism's central claim: one edge
@@ -440,13 +457,15 @@ nothing is outstanding.
   measurement before landing, so neither is proposed again. Settling it needs
   root and a stopped daemon. The README therefore does not offer this example as
   a command to run.
-- **Nothing here has been compared to another builder.** Not on any axis. This
-  is the largest gap on this page and the one a reader is most likely to assume
-  away, because the mechanism sounds like it must be faster and no number
-  contradicts them. `0.7` names the four axes and item 7 says how each is
-  measured. Until then the honest statement is that the granularity is per
-  translation unit by construction, which is a fact about the design, and that
-  no measurement here says what that is worth.
+- **One axis of four has been compared to another builder, on one small
+  subject.** This is the largest gap on this page and the one a reader is most
+  likely to assume away, because the mechanism sounds like it must be faster.
+  The one reading, an incremental edit to zlib against plain ninja, has both
+  rebuilding one translation unit and the driver losing on wall clock (`0.7`
+  gives the numbers). Resume, cross-machine substitution and total wall clock
+  are unmeasured. Until they are, the granularity is per translation unit by
+  construction, which is a fact about the design, and no measurement here says
+  what that is worth.
 - **Three open classes in `0.3`**, whose first actions item 2 below names, and
   **three inherited items** carried with no diagnosis, in item 6.
 - **The driver has not been run at 30,000 translation units.** Its largest
@@ -484,6 +503,35 @@ nothing is outstanding.
   compiles with no deterministic isolation, so a bounded round still met
   a cgroup kill. Item 12 serializes them, now landed.
 
+## The order of work
+
+The items below are numbered in the order they were written, which is not the
+order to do them. Eight are finished: 3, 4, 10, and 11 to 15. Their sections
+stay as the record of how each was done and measured. The rest, in the order
+that unblocks the most:
+
+1. **Every boundary is priced and then run.** Driver work reaches the consumer
+   only when the consumer moves its pin, and the move re-keys whatever the
+   batch re-keys. So changes are batched to a boundary, each is priced by the
+   pricers of item 4 before it lands, and the corpus passes on both
+   configurations, with the machine to itself, before the consumer is told the
+   boundary is ready. This is the standing rhythm the rest happens inside.
+2. **Item 2's encoded entry**, the one open class in `0.3` with a first action
+   that needs no new failure: one raw value read decides which of two fixes it
+   needs. The other two open classes wait on a round that fails in their
+   shape, and are not scheduled.
+3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
+   witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
+   also retires the risk that only the author can check a claim here.
+4. **Item 9, a remote builder.** One afternoon, and the second machine it
+   needs is the one `0.7`'s cross-machine axis needs too.
+5. **Item 7's remaining axes**, resume first, because resuming a killed build
+   is the claim the consumer depends on most; then cross-machine substitution,
+   on item 9's machine; then total wall clock, last as `0.7` says.
+6. **Items 6 and 8**, the inherited issues and the two measured slopes, are
+   read from real qtwebengine rounds as they happen rather than scheduled.
+   Item 5 waits on hardware.
+
 ## The next concrete work, item by item
 
 Each item names the artifact it changes and the first action that makes it
@@ -496,15 +544,17 @@ The instrument that verifies every closed class is not in this repository. A
 triage over the whole corpus, measured rather than asserted, splits 105 gate
 scripts three ways:
 
-1. **Gates that reach for a store path that can be collected.** ONE script,
-   and it is a documented exception rather than a defect. A first pass counted
-   ten scripts here by matching `/nix/store/<hash>-` in the code, and nine of
-   those hold synthetic fixture paths (`aaaa…-fixture-1.0`) that never exist in
-   a store and cannot be collected. The one real literal is
-   `round-intercept-sweep.sh`'s retained round's leaf log, which is NOT
-   derivable: resolving the same subject by attribute returns a different
-   derivation. It stays, and fails loud when the path is gone.
-2. **Gates that are self-contained.** 96 scripts. A copy into the repository,
+1. **Gates whose subject is a resident store path.** None now. Ten scripts
+   spell a `/nix/store/<hash>-` path, and the group is decided by whether that
+   path exists, not by the spelling: synthetic fixture paths
+   (`aaaa…-fixture-1.0`) never do. The one that did was
+   `round-intercept-sweep.sh`'s retained round's leaf derivation, which is NOT
+   derivable (resolving the same subject by attribute returns a different
+   derivation). It was collected with the rest of that round's leftovers, so
+   the script's sweep mode now answers NO ANSWER, as it was written to, while
+   its self-test, the mode the corpus runs, needs no store path. That moves it
+   to the next group.
+2. **Gates that are self-contained.** 97 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
 3. **Gates coupled to a private tree on the executable path.** 8 scripts,
@@ -513,7 +563,7 @@ scripts three ways:
    turned into a fixture first. Two read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 105 paths: 1 + 96 + 8 = 105, and no
+The split is exact and exhaustive over the 105 paths: 0 + 97 + 8 = 105, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
@@ -673,10 +723,22 @@ Priced FREE by `emission-price.sh d7357cd`, verified by `run-all.sh`, and record
 
 ### 4. The cost-of-a-change instruments
 
-`0.4` states the claim and the priced shapes. What it does not yet have is a
-pricing instrument in the repository: the pricer lives in the development
-directory with the rest of the corpus. It belongs in group 1 above, and the
-first action is the same as that group's.
+LANDED as instruments. The pricers are in the repository:
+`gates/emission-price.sh` (configuration A, with the fileset question),
+`gates/emission-price-b.sh` (configuration B, the consumer's route),
+`gates/emission-price-knob.sh` (a task-binary move under the stable-builder
+knob) and `gates/forwarded-env-price.sh` (a newly forwarded variable). The
+first three run their controls before they print a price; the fourth
+reports what the variable adds to the emitted bytes and input paths against an
+emission with it unset, and asserts nothing.
+
+What remains is their blind spots, each a shape no priced fixture carries:
+swig, msgfmt, gir and nasm edges, and a tool the host resolves outside the
+store. The last one found was the merge: every shape was emitted without
+building, so a change to how discovery's findings are merged read identical
+while it re-keyed real compiles, until configuration B gained a shape it
+drives for real. A blind spot is closed by a fixture of the shape that
+production has, with a control that reads identical on the revision before.
 
 ### 5. Multi-arch
 
@@ -734,8 +796,12 @@ The inherited item on aarch64 hardware is item 5 above.
 
 ### 7. Build the comparison harness
 
-`0.7` states four axes and has no instrument for any of them. The first action is
-not a build change, it is a harness: take a real project, build it identically
+Axis 1 has its harness, `bench/compare-incremental.sh`, and one subject's
+reading (`0.7`). Its next step is subjects beyond zlib, and a record kept in
+the repository beside the machine and store state. Axes 2 to 4 have no
+instrument yet. What follows was written before any of it existed, and is
+still the order. The first action was
+not a build change but a harness: take a real project, build it identically
 under plain ninja and under the driver, on the same machine with the same store
 state recorded beside each, and record both. `bench/e2e.sh` already produces the
 driver's half of such a record and says in its own comments what it does not

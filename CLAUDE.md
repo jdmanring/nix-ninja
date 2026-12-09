@@ -62,10 +62,13 @@ decide whether an edit spends them; passing the first is not enough.
 never by reasoning.** It holds both questions and the controls; the bare
 `nix eval` it wraps does not.
 `local/gates/emission-price.sh [BASE_REV]` asks both questions against a
-revision (A): the task `drvPath` plus the emitted derivation for five shapes
-(compile, `deps = gcc` compile, link, generator, app); three control arms
-(sensitivity, determinism, fileset-ctl) run before any price prints. Blind
-spots, each with its instrument: shapes none of the five carries (swig,
+revision (A): the task `drvPath` plus the emitted derivation for seven shapes
+(compile, `deps = gcc` compile, link, generator, app, discovering compile
+with a generated input, LTO compile); three control arms (sensitivity,
+determinism, fileset-ctl) run before any price prints. All seven are `-t drv`
+emissions, blind to discovery's merge: `emission-price-b.sh` adds
+`discgen.o@built`, driven for real and read from `emitted.v1`. Blind
+spots, each with its instrument: shapes none of the seven carries (swig,
 msgfmt, gir, nasm): unit tests plus real-edge runs; a newly forwarded
 variable (drivers run under `env -i`): `local/gates/forwarded-env-price.sh`;
 a tool the host resolves outside the store (`which pkg-config` =
@@ -489,7 +492,7 @@ The status table (every class, fix commits, gate, measurements) is
 re-diagnosing or "fixing" a class (log line to row: the detail file's error
 signatures). Every entry has a gate arm or a named reason it cannot.
 "Verified" names a configuration; "free" means driver only, task `drvPath`
-unmoved, five priced shapes identical; "B full" is
+unmoved, every priced shape identical; "B full" is
 `generator-edge-execution-b.sh` full mode. A "fixed" row covers the half its
 gate MODELS until a package says otherwise; ancestry says whether a fix is
 in the pin, never whether the package builds.
