@@ -161,7 +161,8 @@ probe (a BUILD with a nonce, so in a gap); never by `ps` on a pid or
 children existing. Mapped targets are read at daemon
 start: collecting one makes EVERY sandbox setup fail (`getting attributes
 of path ...: No such file or directory`) until repointed AND restarted, so
-never collect while the mapping names a path worth keeping. A stub line
+both mapped targets stay rooted (`~/.cache/nix-ninja-mapping-roots/`);
+rooted, a collect is safe. A stub line
 (any resident pair) is safe to build under, not correct long-term (gate
 reads `STALE`); replacing it is a conf edit plus restart between rounds.
 Dated readings go in `local/pending/next-rekey-batch.md`.
@@ -186,7 +187,13 @@ only `/nn-task`. Never assume the fileset axis is quiet: read the task
 `drvPath`.
 
 **Batch every re-keying change and pay once**; landing them one at a time
-has lost days. Do not garbage collect while a re-key is unproven. Never
+has lost days. Build leftovers are DISPOSABLE and the disk has a budget:
+at every boundary measure the store, its database and any binary cache in
+ON-DISK bytes (`du -x`; a NAR sum counts every hard-linked file once per
+path and overstated the store by 1.7 TiB) and collect. Nix's whole-store
+collector walks a dead component whole before deleting any of it, and
+`keep-outputs = true` fuses the per-TU graph into one component: 22 GB of
+RSS and zero deletions (`local/incidents/2026-12-08-store-bloat.md`). Never
 start a build without stating its cost and that it has started; never build
 without first establishing you are ready. THE WORK LANDS ON `main`; no
 batch branch. Record every price, both before landing, in
