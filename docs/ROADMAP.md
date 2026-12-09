@@ -449,12 +449,13 @@ nothing is outstanding.
   no measurement here says what that is worth.
 - **Three open classes in `0.3`**, whose first actions item 2 below names, and
   **three inherited items** carried with no diagnosis, in item 6.
-- **The driver has never been run at distribution scale on hardware it owns.**
-  The two slopes in item 6, `dyn` at 0.084 s per task and retention at 0.074 MiB
-  per task, both project to large numbers at 30,000 translation units, and
-  neither has been observed at that size, because the machine that would run it
-  is the one the consumer builds on. `0.8` states what has to be true; nothing
-  here has tested it.
+- **The driver has not been run at 30,000 translation units.** Its largest
+  graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
+  repeatedly on the consumer's route (the logs are the consumer's and are not
+  in this repository). There `dyn` cost 0.64 s of thread time per resolved
+  task, against the 0.084 s that smaller builds gave, and one reading of the
+  driver's peak resident memory was 8.2 GiB; item 6 carries both. `0.8` states what has to be true
+  at 30,000; nothing here has tested that size.
 - **Nothing here has ever been built on more than one machine.** The capability
   is expected to come free from Nix, and an expectation is not a measurement.
   Item 9 is one afternoon that settles it.
@@ -466,15 +467,19 @@ nothing is outstanding.
   directory. The consumer's build does not set it, so the cache has served
   no round.
 - **A memory-cgroup kill can end a long recursive build with no task failed.
-  OPEN.** One qtwebengine round ended this way: the kernel killed a daemon
+  CLOSED on the condition below.** One qtwebengine round ended this way: the kernel killed a daemon
   process and the client reported a daemon disconnect. What grew it was then
   measured on a later round: one placement request over a closure that was not
   yet built took a daemon worker to about six times that request's input
   derivation bytes, and the driver's watchdog re-sent the request while the
   first copy still ran. The driver now waits on a silent realise instead of
-  re-sending it, and places outputs in waves by graph depth so each request
-  covers a closure already built. No round has reached placement with both
-  changes, so the class stays open until one does.
+  re-sending it (`ecbe9d9`), and places outputs in waves by graph depth so
+  each request covers a closure already built (`5edf8d6`). The class was held
+  open until a round reached placement with both. A qtwebengine round with
+  both changes in the driver has since placed all 80,267 of its outputs in
+  235 waves and gone on to the final link, and none of the six newest
+  qtwebengine round logs records a kill or a daemon disconnect. A round that
+  ends in a kill reopens it.
 - **Heavy links could exhaust the box.** Final link steps admitted alongside
   compiles with no deterministic isolation, so a bounded round still met
   a cgroup kill. Item 12 serializes them, now landed.
@@ -690,24 +695,40 @@ carried here so that the inherited list is not the only record of them.
   deps log, and the scheduler does no mtime dirtying. First action: decide
   whether the local route is worth a cache at all, since the consumer's route
   is inside a derivation and never sees it.
-- **Where a campaign's wall clock goes.** `dyn` read 82 percent of it and its
+- **Where a campaign's wall clock goes.** In the distribution builds recorded
+  in `docs/todo.md`, `dyn` read 82 percent of it and its
   instrument named none of that, because three `add_drv_to_store` call sites
   were untimed. The timers now exist and print `plain adddrv` and
-  `sandbox adddrv`, and no build has produced a number from them yet, so the
-  0.084 s per task figure remains an elimination rather than a measurement.
-  First action: read that number on a real build. Do not choose between the
-  memo and the batch before reading it; this project has twice tuned the wrong
-  one by picking first.
+  `sandbox adddrv`, and one qtwebengine round on the consumer's route has
+  read them (a graph of 23,428 edges; the log is the consumer's and is not in
+  this repository). The figures are summed thread time, not wall clock: of
+  15,542 s of `dyn`, the three `add_drv_to_store` sites took 713 s, about 4.6
+  percent, and dependency discovery took 12,474 s, 80 percent. On that build
+  neither the memo nor the batch is the lever. About 5,500 s of the discovery
+  time fell outside every timer that round carried. Timers for the deferral
+  search, the deferral confirmation and the per-include classification were
+  added after that round, so the first round that carries them is the first
+  to measure that remainder; naming it comes before designing anything.
+  The 0.084 s per task figure comes from the distribution builds and remains
+  an elimination there.
 - **Driver memory that is retained and never released.** Measured at a clean
-  0.074 MiB per task, linear, continuing after NAR uploads and scanning have
-  stopped; about 2.2 GiB projected at 30,000 translation units, in the user
-  session where no cgroup bounds it. Not diagnosed. First action: profile
-  before writing anything, because the named candidates are guesses.
+  0.074 MiB per task, linear, on the distribution builds, which projected to
+  about 2.2 GiB at 30,000 translation units. QtWebEngineCore went far past
+  that projection: a live heap of 14.82 GiB at about 21,000 tasks. Profiling
+  found one holder, a Python import-closure memo that walked each nested
+  package once per nesting level, fixed in `15a67d4`. On the newest round one
+  reading of the process's peak resident memory was 8.2 GiB at about 24,000
+  resolved tasks; resident memory is not live heap, so that figure and the
+  14.82 GiB above are different instruments and do not make a trend. Growth
+  coincides with the discovery phase; what holds the rest is not identified. First action: a heap profile of the discovery phase, not
+  another named candidate.
 
-Both figures above come from the distribution builds recorded in `docs/todo.md`,
-which is a development note rather than a `bench/records/` run, so they are
-reproducible from this repository but not from a benchmark record; the README
-says which of its own numbers trace to a record and which do not.
+The 0.084 s and 0.074 MiB figures come from the distribution builds recorded
+in `docs/todo.md`, which is a development note rather than a `bench/records/`
+run, so they are reproducible from this repository but not from a benchmark
+record. The qtwebengine figures come from the consumer's round logs, which
+this repository does not hold. The README says which of its own numbers
+trace to a record and which do not.
 
 The inherited item on aarch64 hardware is item 5 above.
 
@@ -808,9 +829,23 @@ After it, in order of measured saving, each measured before it is designed:
 - Driver CPU during emission (about one core): a flat profile of the second
   pass puts 28% in lossy UTF-8 path conversion and 7% in
   `discover_c_includes`; the call graph that names the callers is owed.
-- Input narrowing to depfile dependencies: the size of every emitted
-  `NIX_NINJA_INPUTS` and what narrowing saves per derivation. It re-keys
-  every banked task, so it is decided at a boundary.
+- Input narrowing to what a compile reads. Measured on one qtwebengine
+  round: a heavy compile carries up to 32,677 inputs and its own depfile
+  lists a few hundred of them, and in end-of-run placement the daemon's cost
+  per build rose with the input count (inputs up 5.1 times from one wave to
+  the next, cost up 4.5 times). Two gates were run against that round's own
+  derivations. The driver's include scan covered every file the compiler
+  read in 1,494 of 1,494 compiles (a random 1,500 of the round's 14,491
+  built tasks, 6 of them not compiles). Compiling with only what the scan
+  reaches gave byte-identical objects in all 47 compiles measured, 8 chosen
+  for carrying over 5,000 inputs and 39 drawn at random; those 8 kept a
+  median of about one input in 24. Narrowing headers alone, keeping every
+  other input, was identical in 8 more heavy compiles and kept 25 to 57
+  percent of their inputs. One
+  hazard the gates found: a header missing from a task can compile silently
+  against a copy elsewhere on the include path (a store abseil), so a scan
+  miss would not always fail loudly. It re-keys every banked compile, so it
+  is decided at a boundary.
 - Materialization into the build tree: its share of a re-check, and whether
   placement can be lazy or use hard links (`copy_not_link` names what must
   stay a copy; hard links across the store are EXDEV).
