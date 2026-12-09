@@ -19,8 +19,18 @@
 # `$HERE=$(cd "$(dirname "$0")" && pwd)` and then wrote `$HERE/../..`, which a
 # `dirname`-only pattern does not see.
 #
-#   PASS       every gate resolves the repository by walking to Cargo.toml
-#   FAIL       a gate climbs a fixed depth
+# A SECOND WAY TO FIND THE WRONG TREE: `builtins.getFlake (toString $DIR)`.
+# A path, unlike a git+file reference, copies the whole directory, untracked
+# and ignored files included, and the shared crane source globs every `.rs`
+# and `Cargo.toml` in it. Measured: on a checkout holding an untracked probe
+# crate, that form built a task binary and a driver that no revision produces,
+# while `git+file://` on the same tree built the revision's pair. A gate that
+# tests binaries built that way passes a fix living in a file nobody added,
+# and the consumer, which fetches by revision, never receives it.
+#
+#   PASS       every gate resolves the repository by walking to Cargo.toml,
+#              and none evaluates it as a path flake
+#   FAIL       a gate climbs a fixed depth, or evaluates the tree as a path
 #   NO ANSWER  there is no gates/ directory to read, or it holds no scripts
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -43,15 +53,22 @@ for f in gates/*.sh; do
     printf '%s\n' "$hits" | sed 's/^/    /' | head -2
     bad=$((bad + 1))
   fi
+  hits=$(command grep -vE '^[[:space:]]*#' "$f" | command grep -nE 'getFlake[[:space:]]*\([[:space:]]*toString')
+  if [ -n "$hits" ]; then
+    echo "FAIL path-flake eval      $(basename "$f")"
+    printf '%s\n' "$hits" | sed 's/^/    /' | head -2
+    bad=$((bad + 1))
+  fi
 done
 
 [ "$seen" -gt 0 ] || { echo "NO ANSWER: read 0 scripts under gates/"; exit 2; }
 if [ "$bad" -gt 0 ]; then
   echo
-  echo "FAIL: $bad of $seen published gate(s) climb a fixed depth, so they"
-  echo "  cannot run in a clone. Walk up to the directory holding Cargo.toml."
+  echo "FAIL: $bad finding(s) over $seen published gate(s). A fixed-depth climb"
+  echo "  cannot run in a clone: walk up to the directory holding Cargo.toml. A"
+  echo "  path-flake eval builds untracked files: use getFlake \"git+file://\$DIR\"."
   exit 1
 fi
 echo
-echo "PASS: every published gate locates the repository from any depth ($seen read)."
+echo "PASS: every published gate locates the repository from any depth and evaluates it as its git tree ($seen read)."
 exit 0

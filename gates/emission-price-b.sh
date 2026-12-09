@@ -63,7 +63,7 @@ NN_HEAD=$(b "$REPO#nix-ninja"); [ -x "$NN_HEAD/bin/nix-ninja" ] || { echo "NO AN
 
 EXPR="
 let
-  f = builtins.getFlake (toString $REPO);
+  f = builtins.getFlake \"git+file://$REPO\";
   sys = builtins.currentSystem;
   p = f.inputs.nixpkgs.legacyPackages.\${sys};
 in p.stdenv.mkDerivation {

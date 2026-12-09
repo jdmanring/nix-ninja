@@ -57,7 +57,7 @@ INNER="$HERE/emission-determinism-sandbox-inner.sh"
 
 EXPR="
 let
-  f = builtins.getFlake (toString $REPO);
+  f = builtins.getFlake \"git+file://$REPO\";
   sys = builtins.currentSystem;
   p = f.inputs.nixpkgs.legacyPackages.\${sys};
   task = f.packages.\${sys}.nix-ninja-task;

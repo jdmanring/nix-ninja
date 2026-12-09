@@ -45,7 +45,7 @@ if [ -n "${NN_PROBE_REV:-}" ]; then
 fi
 
 expr="
-let f = builtins.getFlake (toString $FLAKE); sys = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${sys};
+let f = builtins.getFlake \"git+file://$FLAKE\"; sys = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${sys};
 in p.stdenv.mkDerivation {
   pname = \"nn-outer-header\"; version = \"0\";
   requiredSystemFeatures = [ \"recursive-nix\" ];

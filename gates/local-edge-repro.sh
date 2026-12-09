@@ -89,7 +89,7 @@ SETUP_FILE=$(mktemp -t nn-localedge-setup-XXXXXX); printf '%s\n' "$SETUP" > "$SE
 trap 'rm -f "$SETUP_FILE"; [ -n "${W:-}" ] && git -C "$REPO" worktree remove --force "$W" >/dev/null 2>&1; true' EXIT
 
 EXPR="
-let f = builtins.getFlake (toString $FLAKE); sys = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${sys};
+let f = builtins.getFlake \"git+file://$FLAKE\"; sys = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${sys};
 in p.stdenv.mkDerivation {
   pname = \"nn-local-edge-b\"; version = \"0\";
   requiredSystemFeatures = [ \"recursive-nix\" ];

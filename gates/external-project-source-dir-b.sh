@@ -59,7 +59,7 @@ printf 'marker=original\n' > "$DATAF"
 PATCHF=$(mktemp -t nn-epsrc-patch-XXXXXX); TMP_CLEAN+=("$PATCHF")
 printf -- '--- a/data.txt\n+++ b/data.txt\n@@ -1 +1 @@\n-marker=original\n+marker=patched\n' > "$PATCHF"
 EXPR="
-let f = builtins.getFlake (toString $FLAKE); sys = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${sys};
+let f = builtins.getFlake \"git+file://$FLAKE\"; sys = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${sys};
   dataTxt = builtins.path { path = $DATAF; name = \"data.txt\"; };
   depPatch = builtins.path { path = $PATCHF; name = \"dep.patch\"; };
   cmakelists = builtins.path { path = $CML; name = \"CMakeLists.txt\"; };
