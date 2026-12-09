@@ -4002,6 +4002,7 @@ impl Runner {
             let msgfmt_dirs = msgfmt_invocation(&args);
             let swig_i = swig_invocation(&args);
             let flatc = flatc_invocation(&args);
+            let sassc = sassc_invocation(&args);
             let licenses = licenses_invocation(&args);
             let licenses_args = args.clone();
             // A SCANNER MESON PICKLED names nothing on the command line; the
@@ -4767,6 +4768,17 @@ impl Runner {
                 for p in flatc_referenced_paths(&self.config.build_dir, &cd_dir, incs, files) {
                     referenced.push(p);
                 }
+            }
+            // A SASSC RUN RESOLVES ITS OWN `@import` TARGETS beside the
+            // importer and through its load roots: gtk's theme edge declares
+            // `gtk-contained.scss` and libsass opens `_colors-hc.scss`.
+            if let Some((incs, files)) = &sassc {
+                referenced.extend(sassc_referenced_paths(
+                    &self.config.build_dir,
+                    &cd_dir,
+                    incs,
+                    files,
+                ));
             }
             // A CREDITS RUN WALKS THE CHROMIUM ROOT for third_party metadata
             // and opens every README and license file it finds. The sandbox
@@ -16754,6 +16766,254 @@ fn flatc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     Some((incs, files))
 }
 
+/// A SASSC RUN READS ITS OWN `@import` TARGETS. Same family as the flatc
+/// `include` reader: the edge declares the top stylesheet and libsass opens
+/// the partials it imports. gtk 3.24.52's theme edge
+/// `sassc -a -M -t compact ../gtk/theme/HighContrast/gtk-contained.scss ...`
+/// died `File to import not found or unreadable: colors-hc` in the sandbox:
+/// `_colors-hc.scss` sits beside the includer and no edge declares it.
+/// Load roots are `-I`/`--load-path` in separated and attached spellings
+/// (separated first, so a root never falls through to the positional
+/// branch), each split on `:` as libsass's `collect_include_paths` does. The
+/// sources are the positional `.scss`/`.sass` arguments; `-t`, `-P` and
+/// `-p` take a value, which is skipped so it never reads as a source.
+fn sassc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    if !args.iter().any(|a| a.rsplit('/').next() == Some("sassc")) {
+        return None;
+    }
+    const VALUE_OPTS: [&str; 6] = ["-t", "--style", "-P", "--plugin-path", "-p", "--precision"];
+    let (mut files, mut incs) = (Vec::new(), Vec::new());
+    let mut roots = |v: &str| {
+        incs.extend(v.split(':').filter(|r| !r.is_empty()).map(str::to_string));
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "-I" || a == "--load-path" {
+            if let Some(v) = it.next() {
+                roots(v);
+            }
+        } else if let Some(v) = a.strip_prefix("--load-path=") {
+            roots(v);
+        } else if let Some(v) = a.strip_prefix("-I") {
+            roots(v);
+        } else if VALUE_OPTS.contains(&a.as_str()) {
+            it.next();
+        } else if !a.starts_with('-') && (a.ends_with(".scss") || a.ends_with(".sass")) {
+            files.push(a.clone());
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    Some((incs, files))
+}
+
+/// The names a stylesheet's `@import` directives load, as libsass parses
+/// them: comments removed, one directive may list several comma-separated
+/// names and span lines, and the indented syntax writes a name unquoted
+/// with no `;`. A plain-CSS import loads nothing and is skipped, as
+/// libsass's `import_url` treats it: a `url(...)` argument, a name ending
+/// `.css`, a protocol or `//` name, or a quoted name followed by a media
+/// query.
+fn sassc_import_names(text: &str) -> Vec<String> {
+    // Comments out, strings kept: `//` inside a quoted name or after a `:`
+    // (an unquoted `url(http://...)`) is not a comment.
+    let mut clean = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            clean.push(c);
+            if c == q {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            clean.push(c);
+        } else if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            let mut prev = ' ';
+            for d in chars.by_ref() {
+                if prev == '*' && d == '/' {
+                    break;
+                }
+                prev = d;
+            }
+            clean.push(' ');
+        } else if c == '/' && chars.peek() == Some(&'/') && !clean.ends_with(':') {
+            for d in chars.by_ref() {
+                if d == '\n' {
+                    clean.push('\n');
+                    break;
+                }
+            }
+        } else {
+            clean.push(c);
+        }
+    }
+    let mut out = Vec::new();
+    let mut rest = clean.as_str();
+    while let Some(at) = rest.find("@import") {
+        rest = &rest[at + "@import".len()..];
+        if !rest.starts_with(|c: char| c.is_whitespace() || c == '"' || c == '\'') {
+            continue;
+        }
+        // The directive ends at `;`, or at a newline after a name that is
+        // not followed by `,` (the indented syntax has no `;`).
+        let mut end = rest.len();
+        let mut q: Option<char> = None;
+        for (i, c) in rest.char_indices() {
+            match q {
+                Some(open) if c == open => q = None,
+                Some(_) => {}
+                None if c == '"' || c == '\'' => q = Some(c),
+                None if c == ';' => {
+                    end = i;
+                    break;
+                }
+                None if c == '\n' && {
+                    let before = rest[..i].trim();
+                    !before.is_empty() && !before.ends_with(',')
+                } =>
+                {
+                    end = i;
+                    break;
+                }
+                None => {}
+            }
+        }
+        let directive = &rest[..end];
+        rest = &rest[end..];
+        for item in sassc_split_commas(directive) {
+            let item = item.trim();
+            let name = match item.chars().next() {
+                Some(q @ ('"' | '\'')) => {
+                    let inner = &item[1..];
+                    let Some(close) = inner.find(q) else { continue };
+                    if !inner[close + 1..].trim().is_empty() {
+                        continue; // a media query: a plain-CSS import
+                    }
+                    &inner[..close]
+                }
+                Some(_) => item.split_whitespace().next().unwrap_or(""),
+                None => continue,
+            };
+            if name.is_empty()
+                || name.starts_with("url(")
+                || name.ends_with(".css")
+                || name.starts_with("//")
+                || name.contains("://")
+            {
+                continue;
+            }
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// Split an `@import` argument list on commas outside quotes and parens.
+fn sassc_split_commas(s: &str) -> Vec<&str> {
+    let (mut out, mut start, mut depth, mut q) = (Vec::new(), 0, 0i32, None::<char>);
+    for (i, c) in s.char_indices() {
+        match q {
+            Some(open) if c == open => q = None,
+            Some(_) => {}
+            None => match c {
+                '"' | '\'' => q = Some(c),
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ',' if depth == 0 => {
+                    out.push(&s[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            },
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// The files libsass's `resolve_includes` finds for one import name in one
+/// root, in its order: the name as given, `_name`, `_name.<ext>`,
+/// `name.<ext>`, and only when none exists and the name carries no
+/// extension, `name/_index.<ext>` and `name/index.<ext>`. libsass keeps
+/// EVERY match in the root (it reports two as ambiguous), so all are
+/// returned and the extension order cannot change the answer. Joins are
+/// LEXICAL, as libsass's `join_paths` is, so `../Adwaita/drawing` from
+/// `../gtk/theme/HighContrast` reads `../gtk/theme/Adwaita/_drawing.scss`.
+fn sassc_resolve_in(root: &Path, name: &str, on_disk: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    const EXTS: [&str; 3] = [".scss", ".sass", ".css"];
+    let p = lexical_join(root, Path::new(name));
+    let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
+        return Vec::new();
+    };
+    let mut cands = vec![p.clone(), dir.join(format!("_{base}"))];
+    cands.extend(EXTS.iter().map(|e| dir.join(format!("_{base}{e}"))));
+    cands.extend(EXTS.iter().map(|e| dir.join(format!("{base}{e}"))));
+    let mut found: Vec<PathBuf> = cands.into_iter().filter(|c| on_disk(c)).collect();
+    if found.is_empty() && !EXTS.iter().any(|e| base.ends_with(e)) {
+        let idx = EXTS
+            .iter()
+            .map(|e| p.join(format!("_index{e}")))
+            .chain(EXTS.iter().map(|e| p.join(format!("index{e}"))));
+        found.extend(idx.filter(|c| on_disk(c)));
+    }
+    found
+}
+
+/// The closure of files a sassc run opens through `@import`. RESOLUTION
+/// ORDER IS libsass's (`Context::find_includes`): the importing file's own
+/// directory, then each load root in the order given, stopping at the first
+/// root with a match; the working directory is NOT a root (Sass 3.4 dropped
+/// it). Spellings are relative to the post-`cd` cwd, which
+/// `referenced_file_rel` rebases once; `seen` is keyed lexically, as
+/// flatc's is, so two spellings linked to one store file are both carried.
+fn sassc_referenced_paths(
+    build_dir: &Path,
+    cd_dir: &Path,
+    incs: &[String],
+    files: &[String],
+) -> Vec<String> {
+    let root = build_dir.join(cd_dir);
+    let abs = |p: &Path| {
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            root.join(p)
+        }
+    };
+    let on_disk = |p: &Path| abs(p).is_file();
+    let mut queue: Vec<PathBuf> = files
+        .iter()
+        .map(PathBuf::from)
+        .filter(|p| on_disk(p))
+        .collect();
+    let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|p| abs(p)).collect();
+    let mut out: Vec<String> = Vec::new();
+    while let Some(doc) = queue.pop() {
+        let Ok(text) = std::fs::read_to_string(abs(&doc)) else {
+            continue;
+        };
+        let doc_dir = doc.parent().unwrap_or(Path::new("")).to_path_buf();
+        for name in sassc_import_names(&text) {
+            let found = std::iter::once(doc_dir.clone())
+                .chain(incs.iter().map(PathBuf::from))
+                .map(|r| sassc_resolve_in(&r, &name, &on_disk))
+                .find(|f| !f.is_empty())
+                .unwrap_or_default();
+            for spelled in found {
+                if seen.insert(abs(&spelled)) {
+                    out.push(spelled.to_string_lossy().into_owned());
+                    queue.push(spelled);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The modelled `licenses.py credits` options: every one is accepted in `=`
 /// and space forms, and anything else is refused. Shared by the trigger,
 /// which must skip a value that could be mistaken for the `credits`
@@ -18197,6 +18457,174 @@ mod its_and_swig_reader_tests {
             std::path::PathBuf::from("../src/inc/i.fbs"),
             "one rebase lands the include in the tree the top schema sits in"
         );
+    }
+
+    fn sorted(mut v: Vec<String>) -> Vec<String> {
+        v.sort();
+        v
+    }
+
+    /// THE PRODUCTION ARGV, read from gtk 3.24.52's failing theme edge, plus
+    /// every load-root spelling sassc accepts and a value-taking flag whose
+    /// value looks like a source.
+    #[test]
+    fn a_sassc_invocation_reads_its_sources_and_load_roots() {
+        let v = |s: &[&str]| s.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            super::sassc_invocation(&v(&[
+                "/nix/store/x-sassc-3.6.2/bin/sassc",
+                "-a",
+                "-M",
+                "-t",
+                "compact",
+                "../gtk/theme/HighContrast/gtk-contained.scss",
+                "gtk/theme/HighContrast/gtk-contained.css",
+            ])),
+            Some((vec![], v(&["../gtk/theme/HighContrast/gtk-contained.scss"])))
+        );
+        assert_eq!(
+            super::sassc_invocation(&v(&[
+                "sassc",
+                "-I",
+                "a:b",
+                "--load-path=c",
+                "-Id",
+                "--load-path",
+                "e",
+                "-t",
+                "x.scss",
+                "top.sass",
+                "out.css",
+            ])),
+            Some((v(&["a", "b", "c", "d", "e"]), v(&["top.sass"])))
+        );
+        assert_eq!(super::sassc_invocation(&v(&["sass", "top.scss"])), None);
+    }
+
+    /// THE DIRECTIVE AS LIBSASS PARSES IT: several names per directive and
+    /// across lines, both quotes, comments removed, the indented syntax's
+    /// unquoted name, and every plain-CSS form skipped.
+    #[test]
+    fn a_sassc_import_directive_is_read_as_libsass_parses_it() {
+        assert_eq!(
+            super::sassc_import_names(
+                "@import 'a', \"b\";\n@import\n  'c',\n  'd';\n\
+                 // @import 'no1';\n/* @import 'no2'; */\n@import 'e'; // tail\n\
+                 @import url(foo.css);\n@import 'x.css';\n@import 'http://h/y';\n\
+                 @import '//h/z';\n@import 'print' screen;\n@importer 'no3';\n\
+                 a { b: 'see // not a comment'; }\n@import f\n"
+            ),
+            vec!["a", "b", "c", "d", "e", "f"]
+        );
+    }
+
+    /// gtk 3.24.52's geometry: the top stylesheet imports a partial beside it
+    /// and one in `../Adwaita/`, and that one imports `colors`, which libsass
+    /// resolves beside IT (Adwaita), not beside the top file. Spellings stay
+    /// relative and lexically clean, or the wiring drops them in silence.
+    #[test]
+    fn a_sassc_import_closure_resolves_each_partial_beside_its_importer() {
+        use super::Scratch;
+        let d = Scratch::new(format!("nn-sassc-gtk-{}", std::process::id()));
+        let bd = d.join("build");
+        let hc = d.join("gtk/theme/HighContrast");
+        let ad = d.join("gtk/theme/Adwaita");
+        for p in [&bd, &hc, &ad] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        std::fs::write(
+            hc.join("gtk-contained.scss"),
+            "@import 'colors-hc';\n@import '../Adwaita/drawing';\n",
+        )
+        .unwrap();
+        std::fs::write(hc.join("_colors-hc.scss"), "$a: 1;\n").unwrap();
+        std::fs::write(hc.join("_colors.scss"), "$wrong: 1;\n").unwrap();
+        std::fs::write(ad.join("_drawing.scss"), "@import 'colors';\n").unwrap();
+        std::fs::write(ad.join("_colors.scss"), "$b: 2;\n").unwrap();
+        let got = super::sassc_referenced_paths(
+            &bd,
+            Path::new(""),
+            &[],
+            &["../gtk/theme/HighContrast/gtk-contained.scss".into()],
+        );
+        assert_eq!(
+            sorted(got),
+            vec![
+                "../gtk/theme/Adwaita/_colors.scss",
+                "../gtk/theme/Adwaita/_drawing.scss",
+                "../gtk/theme/HighContrast/_colors-hc.scss",
+            ]
+        );
+    }
+
+    /// libsass's ROOT ORDER: beside the importer first, then the load roots
+    /// in the order given, stopping at the first root with a match; every
+    /// match within that root is kept. The `index` form applies only when no
+    /// other form exists.
+    #[test]
+    fn a_sassc_import_resolves_in_libsass_root_order() {
+        use super::Scratch;
+        let d = Scratch::new(format!("nn-sassc-order-{}", std::process::id()));
+        let bd = d.join("build");
+        for p in ["build/s", "build/r1", "build/r2/pkg", "build/r2/mod"] {
+            std::fs::create_dir_all(d.join(p)).unwrap();
+        }
+        std::fs::write(
+            bd.join("s/top.scss"),
+            "@import 'dup', 'deep', 'pkg', 'mod';\n",
+        )
+        .unwrap();
+        std::fs::write(bd.join("s/_dup.scss"), "").unwrap();
+        std::fs::write(bd.join("r1/dup.scss"), "").unwrap();
+        std::fs::write(bd.join("r2/_deep.scss"), "").unwrap();
+        std::fs::write(bd.join("r2/deep.sass"), "").unwrap();
+        std::fs::write(bd.join("r2/pkg/_index.scss"), "").unwrap();
+        std::fs::write(bd.join("r2/_mod.scss"), "").unwrap();
+        std::fs::write(bd.join("r2/mod/_index.scss"), "").unwrap();
+        let got = super::sassc_referenced_paths(
+            &bd,
+            Path::new(""),
+            &["r1".into(), "r2".into()],
+            &["s/top.scss".into()],
+        );
+        assert_eq!(
+            sorted(got),
+            vec![
+                "r2/_deep.scss",
+                "r2/_mod.scss",
+                "r2/deep.sass",
+                "r2/pkg/_index.scss",
+                "s/_dup.scss",
+            ]
+        );
+    }
+
+    /// A cycle terminates, and under a leading `cd` existence is asked of the
+    /// directory the command runs in, the spelling staying as that cwd sees it.
+    #[test]
+    fn a_sassc_import_cycle_under_a_cd_terminates() {
+        use super::Scratch;
+        let d = Scratch::new(format!("nn-sassc-cycle-{}", std::process::id()));
+        let bd = d.join("build");
+        std::fs::create_dir_all(bd.join("sub")).unwrap();
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("src/top.scss"), "@import 'a';\n").unwrap();
+        std::fs::write(d.join("src/_a.scss"), "@import 'b';\n").unwrap();
+        std::fs::write(d.join("src/_b.scss"), "@import 'a';\n").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bd2 = bd.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::sassc_referenced_paths(
+                &bd2,
+                Path::new("sub"),
+                &[],
+                &["../../src/top.scss".into()],
+            ));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the import walk did not terminate on a cycle");
+        assert_eq!(sorted(got), vec!["../../src/_a.scss", "../../src/_b.scss"]);
     }
 
     /// obs-studio's wrapper edge, driven through the production path: the
