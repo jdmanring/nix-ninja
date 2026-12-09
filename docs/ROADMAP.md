@@ -466,7 +466,7 @@ nothing is outstanding.
   are unmeasured. Until they are, the granularity is per translation unit by
   construction, which is a fact about the design, and no measurement here says
   what that is worth.
-- **Three open classes in `0.3`**, whose first actions item 2 below names, and
+- **Two open classes in `0.3`**, whose first actions item 2 below names, and
   **three inherited items** carried with no diagnosis, in item 6.
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
@@ -517,11 +517,10 @@ that measurement opened. The rest, in the order that unblocks the most:
    pricers of item 4 before it lands, and the corpus passes on both
    configurations, with the machine to itself, before the consumer is told the
    boundary is ready. This is the standing rhythm the rest happens inside.
-2. **Item 2's encoded entry**, the one open class in `0.3` whose next step
-   needs no new failure: a `sassc` `@import` reader, which the gtk+3 build
-   that should close it found missing, then that build again. The other two
-   open classes wait on a round that fails in their shape, and are not
-   scheduled.
+2. **Item 2's remaining classes** are not scheduled: both wait on a round
+   that fails in their shape. The encoded entry, the one whose next step
+   needed no new failure, closed with a `sassc` `@import` reader and a gtk+3
+   build with its examples enabled.
 3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
    witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
    also retires the risk that only the author can check a claim here.
@@ -654,7 +653,7 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the three open classes
+### 2. Close the two open classes
 
 - **A macro arm.** CLOSED, and it took four axes rather than the one this item
   named. The reader now accepts the delimiter a body is spelled with
@@ -677,19 +676,21 @@ original environment before the second depends on it.
   reaches the code, is a hypothesis rather than an open defect, and it is closed
   here rather than carried. Reopening it needs one concrete thing: a failing
   round whose kept build directory shows an edge consuming the alias.
-- **An encoded entry that is not an absolute store path.** Two mechanisms print
-  the same text and the derivation name cannot tell them apart. The raw value
-  that would separate them is in no retained log, so the mechanism was read
-  from the source instead: the failing task is gtk+3's `bloatpad` example,
-  whose meson resource target yields a build path containing a space, the
-  same shape as an earlier split already fixed, below the pin floor and so in
-  every pin the consumer may take.
-  It is not closed, because the consumer builds gtk+3 with its examples
-  disabled, which masks the edge. One build with examples enabled has run on
-  configuration B: the edge that produces the spaced path builds, and the
-  compile that reads it was not reached, because a `sassc` edge earlier in
-  gtk's theme fails on an `@import` the driver does not yet read. That reader,
-  then the same build, closes it.
+- **An encoded entry that is not an absolute store path.** CLOSED on
+  configuration B. Two mechanisms print the same text and the derivation name
+  cannot tell them apart, and the raw value that would separate them is in no
+  retained log, so the mechanism was read from the source: the failing task is
+  gtk+3's `bloatpad` example, whose meson resource target yields a build path
+  containing a space, the same shape as an earlier split already fixed, below
+  the pin floor and so in every pin the consumer may take. The consumer builds
+  gtk+3 with its examples disabled, which masks the edge, so the closing
+  reading was a build with them enabled. The first such build reached the edge
+  that produces the spaced path and stopped short of the compile that reads it,
+  on a `sassc` `@import` the driver did not read. With that reader, gtk+3
+  3.24.52 with examples built on B, and the store holds the object compiled
+  from bloatpad's generated resources and the linked example. That reading is
+  about B: the consumer's route builds gtk+3 through the compiler drop-in, and
+  dropping its examples override is the consumer's decision.
 - **A generator that execs a tool by bare name.** One member is closed. Members
   are found by driving real packages, and the sweep of every recorded round log
   for `command not found` found no other: each such line came from a package's
