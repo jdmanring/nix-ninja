@@ -20,6 +20,8 @@ mk() {
   printf 'int inner(void);\nint main(void){return inner();}\n' > "$dir/src/main.c"
   printf '#include "gen.h"\n#include "usegen.h"\nint g(void){return V + W;}\n' > "$dir/src/usegen.c"
   printf '#define W 2\n' > "$dir/src/usegen.h"
+  printf '#include "disc.h"\nint d(void){return D;}\n' > "$dir/src/disc.c"
+  printf '#define D 3\n' > "$dir/src/discsrc.h"
   ( cd "$dir/build" \
     && gcc -fPIC -shared -Wl,-soname,libinner.so.1 -o lib/libinner.so.1.0.0 ../src/inner.c \
     && ln -sf libinner.so.1.0.0 lib/libinner.so.1 \
@@ -45,10 +47,18 @@ rule ccdepI
   deps = gcc
 build plain.o: cc ../src/inner.c
 build dep.o: ccdep ../src/main.c
+rule gendisc
+  command = sh -c 'printf "#include \"discsrc.h\"\n" > $out'
+rule ccdepS
+  command = gcc -I. -I../src -MD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
 build depgen.o: ccdepI ../src/usegen.c || gen.h
 build prog: link plain.o dep.o
 build app: exe dep.o lib/libouter.so.1.0.0
 build gen.h: gen
+build disc.h: gendisc
+build discgen.o: ccdepS ../src/disc.c || disc.h
 NINJA
 }
 
@@ -132,6 +142,56 @@ moved=0; answered=0
     printf '%s' "$x" > "$out/base-$n.drv.json"
     printf '%s' "$y" > "$out/head-$n.drv.json"
   done
+
+  # A BUILT SHAPE, because `-t drv` stops before the merge. The emission of a
+  # discovering compile is final only after its built inputs are realised and
+  # `update_derivation_with_discoveries` folds in what discovery found, and
+  # `-t drv` builds nothing, so every shape above is priced before that point
+  # and a change to the merge (the input order of 2359061) reads identical
+  # there however it moves the real derivation. discgen.o's only route to
+  # discsrc.h is through disc.h, which an edge generates, so the static scan
+  # cannot reach it and the merge has something to add. The edge is driven
+  # for real and its derivation read from the task record the driver writes
+  # after the merge (`note_task`, emitted.v1). A drv path hashes the whole
+  # derivation, so equal paths are identical emission. Each side starts with
+  # no state, at the same build path, as above.
+  built_drv() { # built_drv DRIVER DIR TARGET: the recorded drv path of TARGET
+    local f
+    rm -rf "$NIX_BUILD_TOP/.nix-ninja-state"
+    ( cd "$2/build" \
+      && env NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
+         NIX_NINJA_TASK="$(command -v nix-ninja-task)" \
+         "$1" "$3" >&2 ) || return 0
+    # A key is the edge's outputs joined by NUL; any one of them naming
+    # TARGET identifies the edge.
+    for f in "$NIX_BUILD_TOP"/.nix-ninja-state/*/emitted.v1; do
+      [ -f "$f" ] || continue
+      tr '\0' ' ' < "$f" | awk -F'\t' -v t="$3" '{
+        m = split($1, o, " ")
+        for (i = 1; i <= m; i++) { n = split(o[i], k, "/"); if (k[n] == t) { print $2; break } }
+      }'
+    done
+    return 0
+  }
+  one="$PWD/shape_built"
+  mk "$one"
+  x=$(built_drv "$NN_BASE" "$one" discgen.o)
+  rm -rf "$one"
+  mk "$one"
+  y=$(built_drv "$NN_HEAD" "$one" discgen.o)
+  if [ -z "$x" ] || [ -z "$y" ] || [ "$(printf '%s\n' "$x" | wc -l)" -ne 1 ] || [ "$(printf '%s\n' "$y" | wc -l)" -ne 1 ]; then
+    echo "EMISSION discgen.o@built NO-ANSWER (base [$x] head [$y])"; moved=2
+  else
+    answered=$((answered+1))
+    cat "$x" > "$out/base-discgen_o_built.drv" 2>/dev/null
+    cat "$y" > "$out/head-discgen_o_built.drv" 2>/dev/null
+    if [ "$x" = "$y" ]; then
+      echo "EMISSION discgen.o@built identical $x"
+    else
+      echo "EMISSION discgen.o@built MOVED $x $y"
+      [ $moved -eq 0 ] && moved=1
+    fi
+  fi
   echo "SHAPES ANSWERED $answered"
   case $moved in
     0) echo "VERDICT FREE" ;;
