@@ -506,9 +506,10 @@ nothing is outstanding.
 ## The order of work
 
 The items below are numbered in the order they were written, which is not the
-order to do them. Eight are finished: 3, 4, 10, and 11 to 15. Their sections
-stay as the record of how each was done and measured. The rest, in the order
-that unblocks the most:
+order to do them. Seven are finished: 3, 4, and 11 to 15. Their sections stay
+as the record of how each was done and measured. Item 10's goal, an install
+pass that reuses the build pass, is met, and its section lists the follow-ons
+that measurement opened. The rest, in the order that unblocks the most:
 
 1. **Every boundary is priced and then run.** Driver work reaches the consumer
    only when the consumer moves its pin, and the move re-keys whatever the
@@ -517,10 +518,10 @@ that unblocks the most:
    configurations, with the machine to itself, before the consumer is told the
    boundary is ready. This is the standing rhythm the rest happens inside.
 2. **Item 2's encoded entry**, the one open class in `0.3` whose next step
-   needs no new failure: one gtk+3 build with its examples enabled on
-   configuration B, which either reaches the masked edge and closes the class
-   or shows the fix missed it. The other two open classes wait on a round that
-   fails in their shape, and are not scheduled.
+   needs no new failure: a `sassc` `@import` reader, which the gtk+3 build
+   that should close it found missing, then that build again. The other two
+   open classes wait on a round that fails in their shape, and are not
+   scheduled.
 3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
    witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
    also retires the risk that only the author can check a claim here.
@@ -529,9 +530,10 @@ that unblocks the most:
 5. **Item 7's remaining axes**, resume first, because resuming a killed build
    is the claim the consumer depends on most; then cross-machine substitution,
    on item 9's machine; then total wall clock, last as `0.7` says.
-6. **Items 6 and 8**, the inherited issues and the two measured slopes, are
-   read from real qtwebengine rounds as they happen rather than scheduled.
-   Item 5 waits on hardware.
+6. **Items 6 and 8, and item 10's follow-ons**, are read from real
+   qtwebengine rounds as they happen rather than scheduled: the inherited
+   issues, the two measured slopes, and the re-check costs item 10 ranked by
+   measured saving. Item 5 waits on hardware.
 
 ## The next concrete work, item by item
 
@@ -545,17 +547,19 @@ The instrument that verifies every closed class is not in this repository. A
 triage over the whole corpus, measured rather than asserted, splits 105 gate
 scripts three ways:
 
-1. **Gates whose subject is a resident store path.** None now. Ten scripts
-   spell a `/nix/store/<hash>-` path, and the group is decided by whether that
-   path exists, not by the spelling: synthetic fixture paths
-   (`aaaa…-fixture-1.0`) never do. The one that did was
-   `round-intercept-sweep.sh`'s retained round's leaf derivation, which is NOT
-   derivable (resolving the same subject by attribute returns a different
-   derivation). It was collected with the rest of that round's leftovers, so
-   the script's sweep mode now answers NO ANSWER, as it was written to, while
-   its self-test, the mode the corpus runs, needs no store path. That moves it
-   to the next group.
-2. **Gates that are self-contained.** 97 scripts. A copy into the repository,
+1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
+   the spelling in their code rather than by whether the path exists, since a
+   collection changes the second and not the first; synthetic fixture paths
+   (`aaaa…-fixture-1.0`) are excluded by their hash.
+   `round-intercept-sweep.sh` reads the build log of a retained round's leaf
+   derivation, which is NOT derivable (resolving the same subject by
+   attribute returns a different derivation). The derivation has since been
+   collected, but nix keeps build logs apart from the store, so the self-test
+   the corpus runs still reads it and passes; it fails loud if the log goes.
+   `glslang-sibling-local-repro.sh` is published for its fixture shape rather
+   than as a runnable arm, and answers NO ANSWER until given a derivation of
+   the reader's own.
+2. **Gates that are self-contained.** 95 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
 3. **Gates coupled to a private tree on the executable path.** 8 scripts,
@@ -564,7 +568,7 @@ scripts three ways:
    turned into a fixture first. Two read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 105 paths: 0 + 97 + 8 = 105, and no
+The split is exact and exhaustive over the 105 paths: 2 + 95 + 8 = 105, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
@@ -678,10 +682,14 @@ original environment before the second depends on it.
   that would separate them is in no retained log, so the mechanism was read
   from the source instead: the failing task is gtk+3's `bloatpad` example,
   whose meson resource target yields a build path containing a space, the
-  same shape as an earlier split already fixed and carried by every pin since.
+  same shape as an earlier split already fixed, below the pin floor and so in
+  every pin the consumer may take.
   It is not closed, because the consumer builds gtk+3 with its examples
-  disabled, which masks the edge. Closing it is one gtk+3 build with examples
-  enabled on configuration B at the current pin.
+  disabled, which masks the edge. One build with examples enabled has run on
+  configuration B: the edge that produces the spaced path builds, and the
+  compile that reads it was not reached, because a `sassc` edge earlier in
+  gtk's theme fails on an `@import` the driver does not yet read. That reader,
+  then the same build, closes it.
 - **A generator that execs a tool by bare name.** One member is closed. Members
   are found by driving real packages, and the sweep of every recorded round log
   for `command not found` found no other: each such line came from a package's
@@ -733,10 +741,11 @@ LANDED as instruments. The pricers are in the repository:
 `gates/emission-price.sh` (configuration A, with the fileset question),
 `gates/emission-price-b.sh` (configuration B, the consumer's route),
 `gates/emission-price-knob.sh` (a task-binary move under the stable-builder
-knob) and `gates/forwarded-env-price.sh` (a newly forwarded variable). The
-first three run their controls before they print a price; the fourth
-reports what the variable adds to the emitted bytes and input paths against an
-emission with it unset, and asserts nothing.
+knob), `gates/emission-price-outer-write.sh` (an output declared inside the
+outer output) and `gates/forwarded-env-price.sh` (a newly forwarded
+variable). The first four run their controls before they print a price; the
+last reports what the variable adds to the emitted bytes and input paths
+against an emission with it unset, and asserts nothing.
 
 What remains is their blind spots, each a shape no priced fixture carries:
 swig, msgfmt, gir and nasm edges, and a tool the host resolves outside the

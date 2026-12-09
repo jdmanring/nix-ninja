@@ -27,6 +27,9 @@
 # while `git+file://` on the same tree built the revision's pair. A gate that
 # tests binaries built that way passes a fix living in a file nobody added,
 # and the consumer, which fetches by revision, never receives it.
+# The CLI form `nix build "$DIR#attr"` is not flagged: the CLI resolves a
+# path inside a git repository as git+file, and every gate's directory is
+# this repository. Only `getFlake` on a path string takes the path form.
 #
 #   PASS       every gate resolves the repository by walking to Cargo.toml,
 #              and none evaluates it as a path flake
