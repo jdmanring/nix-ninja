@@ -4083,6 +4083,16 @@ impl Runner {
                     })
                 })
                 .unwrap_or_else(|| self.config.build_dir.clone());
+            // XKEYBOARD-CONFIG'S RULES TOOLS READ THEIR DATA BY THEIR OWN
+            // LOCATION, and no edge declares it: `python -m rules.generator`
+            // (2.48 on; `xkb_rules_generator_reads`) and the
+            // `rules/compat/map-variants.py` program (2.47;
+            // `xkb_map_variants_reads`). Links ride as aliases, never as
+            // content: carried as content the generator exits 0 with
+            // different rules. DEFER(a second generator that reopens its
+            // inputs by their resolved name): generalize to a driver-emitted
+            // copy list.
+            let mut xkb_reads = xkb_map_variants_reads(&self.config.build_dir, &cd_dir, &args);
             if let Some((module, roots)) = python_module_invocation(&args) {
                 for rel in python_module_candidates(&module, &roots) {
                     let rel = rebase_post_cd(&cd_dir, &rel);
@@ -4090,44 +4100,43 @@ impl Runner {
                         py_module_dirs.push(parent_dir_or_here(&rel));
                     }
                 }
-                // XKEYBOARD-CONFIG'S RULES GENERATOR READS ITS DATA BY ITS OWN
-                // LOCATION, and the edge declares only `rules/rules.in`. See
-                // `xkb_rules_generator_reads`. Its links ride as aliases, never
-                // as content: carried as content they exit 0 with different
-                // rules. DEFER(a second generator that reopens its inputs by
-                // their resolved name): generalize to a driver-emitted copy list.
                 if module == "rules.generator" {
-                    let mut content: Vec<PathBuf> = Vec::new();
                     for root in &roots {
                         let root = rebase_post_cd(&cd_dir, root);
-                        for p in xkb_rules_generator_reads(&self.config.build_dir.join(&root)) {
-                            let name = relative_from(&p, &self.config.build_dir).unwrap_or(p);
-                            match declared_source_alias(
-                                &self.config.build_dir,
-                                &name.to_string_lossy(),
-                                true,
-                                is_gcc_task,
-                            ) {
-                                Some((links, target)) => {
-                                    content.push(target);
-                                    source_aliases.extend(links);
-                                }
-                                None => content.push(name),
-                            }
-                        }
+                        xkb_reads.extend(xkb_rules_generator_reads(
+                            &self.config.build_dir.join(&root),
+                        ));
                     }
-                    content.sort();
-                    content.dedup();
-                    if !content.is_empty() {
-                        for df in new_opaque_files_because(
-                            &self.rpc_client,
-                            &self.config.build_dir,
-                            content,
-                            "xkb rules generator data",
-                        )? {
-                            self.add_derived_file(files, df.clone());
-                            input_set.insert(df.build_path.clone(), df);
+                }
+            }
+            if !xkb_reads.is_empty() {
+                let mut content: Vec<PathBuf> = Vec::new();
+                for p in xkb_reads {
+                    let name = relative_from(&p, &self.config.build_dir).unwrap_or(p);
+                    match declared_source_alias(
+                        &self.config.build_dir,
+                        &name.to_string_lossy(),
+                        true,
+                        is_gcc_task,
+                    ) {
+                        Some((links, target)) => {
+                            content.push(target);
+                            source_aliases.extend(links);
                         }
+                        None => content.push(name),
+                    }
+                }
+                content.sort();
+                content.dedup();
+                if !content.is_empty() {
+                    for df in new_opaque_files_because(
+                        &self.rpc_client,
+                        &self.config.build_dir,
+                        content,
+                        "xkb rules data",
+                    )? {
+                        self.add_derived_file(files, df.clone());
+                        input_set.insert(df.build_path.clone(), df);
                     }
                 }
             }
@@ -33718,24 +33727,10 @@ pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
     if !root.join("rules/generator/__init__.py").is_file() {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    let mut stack: Vec<PathBuf> = ["keycodes", "compat", "geometry", "symbols", "types"]
-        .iter()
-        .map(|s| root.join(s))
-        .collect();
-    while let Some(d) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&d) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            match fs::symlink_metadata(&p) {
-                Ok(md) if md.is_dir() => stack.push(p),
-                Ok(md) if md.is_file() || md.file_type().is_symlink() => out.push(p),
-                _ => {}
-            }
-        }
-    }
+    let mut out = xkb_tree_entries(
+        root,
+        &["keycodes", "compat", "geometry", "symbols", "types"],
+    );
     for f in [
         "rules/base.xml",
         "rules/base.extras.xml",
@@ -33750,6 +33745,61 @@ pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+/// Every entry under ROOT's DIRS, recursively. A link is listed as a link
+/// and not followed, so an alias can reach the task as link text.
+fn xkb_tree_entries(root: &Path, dirs: &[&str]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack: Vec<PathBuf> = dirs.iter().map(|s| root.join(s)).collect();
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            match fs::symlink_metadata(&p) {
+                Ok(md) if md.is_dir() => stack.push(p),
+                Ok(md) if md.is_file() || md.file_type().is_symlink() => out.push(p),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// What xkeyboard-config's `rules/compat/map-variants.py` reads when ARGS
+/// runs it: every entry of the source root's `symbols/` tree, the root
+/// being the script's own grandparent's parent (`Path(__file__)` three
+/// levels up). The script asserts `symbols/` is a directory, and in its
+/// non-vendor and `--symbols` modes asks `is_file()` of `symbols/<layout>`
+/// and reads it, so a partial set yields different rules without failing.
+/// 2.47 runs it from meson as a program; it has no `rules.generator`
+/// package. Empty for any other command, or when the root has no
+/// `symbols/` directory.
+pub fn xkb_map_variants_reads(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec<PathBuf> {
+    for a in args {
+        let p = Path::new(a);
+        if p.file_name().is_none_or(|n| n != "map-variants.py")
+            || !p.parent().is_some_and(|d| d.ends_with("rules/compat"))
+        {
+            continue;
+        }
+        let script = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            build_dir.join(rebase_post_cd(cd_dir, a))
+        };
+        let Some(root) = script.ancestors().nth(3) else {
+            continue;
+        };
+        if script.is_file() {
+            let mut out = xkb_tree_entries(root, &["symbols"]);
+            out.sort();
+            return out;
+        }
+    }
+    Vec::new()
 }
 
 /// Where `a.b.c` can live under each root: the module file or the package's
@@ -42569,9 +42619,13 @@ mod autogen_closure_tests {
 
 #[cfg(test)]
 mod xkb_rules_generator_reads_tests {
-    use super::{declared_source_alias, xkb_rules_generator_reads, Scratch};
+    use super::{
+        declared_source_alias, relative_from, xkb_map_variants_reads, xkb_rules_generator_reads,
+        Scratch,
+    };
     use std::fs;
     use std::os::unix::fs::symlink;
+    use std::path::Path;
     use std::path::PathBuf;
 
     fn fixture(tag: &str, with_generator: bool) -> Scratch {
@@ -42650,6 +42704,77 @@ mod xkb_rules_generator_reads_tests {
     fn a_root_without_the_generator_package_reads_nothing() {
         let d = fixture("other", false);
         assert!(xkb_rules_generator_reads(&d.join("")).is_empty());
+    }
+
+    /// The argv of the failing 2.47 edge (task derivation `073nz40z`), with
+    /// the source root moved to the fixture.
+    fn map_variants_args(script: &str) -> Vec<String> {
+        shell_words::split(&format!(
+            "{script} --has-variant --number=1 --vendor rules/0141-ml1v1_s.part \
+             ../rules/compat/variantsMapping-vendors.lst"
+        ))
+        .unwrap()
+    }
+
+    /// The names the call site uploads: each read relative to the build dir.
+    fn names(build: &Path, got: Vec<PathBuf>) -> Vec<PathBuf> {
+        got.iter()
+            .map(|p| relative_from(p, build).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_map_variants_program_reads_its_roots_symbols_tree_only() {
+        let d = fixture("mv", false);
+        fs::write(d.join("rules/compat/map-variants.py"), "").unwrap();
+        let build = d.join("build");
+        for script in [
+            d.join("rules/compat/map-variants.py").display().to_string(),
+            "../rules/compat/map-variants.py".to_string(),
+        ] {
+            let got = names(
+                &build,
+                xkb_map_variants_reads(&build, Path::new(""), &map_variants_args(&script)),
+            );
+            assert_eq!(
+                got,
+                [
+                    "../symbols/caps",
+                    "../symbols/capslock",
+                    "../symbols/macintosh_vndr/apple"
+                ]
+                .map(PathBuf::from)
+                .to_vec(),
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_command_or_a_root_without_symbols_reads_nothing() {
+        let d = fixture("mv-no", false);
+        fs::write(d.join("rules/compat/map-variants.py"), "").unwrap();
+        // Two levels below the root, so its root would read symbols/.
+        fs::create_dir_all(d.join("tools/x")).unwrap();
+        fs::write(d.join("tools/x/map-variants.py"), "").unwrap();
+        let build = d.join("build");
+        let none = |script: &str| {
+            xkb_map_variants_reads(&build, Path::new(""), &map_variants_args(script)).is_empty()
+        };
+        assert!(
+            none("../tools/x/map-variants.py"),
+            "a same-named script elsewhere"
+        );
+        assert!(none("../rules/compat/map-variant.py"), "another name");
+        assert!(
+            none("../rules/compat/absent/map-variants.py"),
+            "no such script"
+        );
+        fs::remove_dir_all(d.join("symbols")).unwrap();
+        assert!(
+            none("../rules/compat/map-variants.py"),
+            "a root without symbols/"
+        );
     }
 }
 
