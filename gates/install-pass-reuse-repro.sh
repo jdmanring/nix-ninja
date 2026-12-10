@@ -204,13 +204,27 @@ arm() {  # arm <name> <executable to run after the passes>
 # configure file (here meta/d/meta.json). The install pass after it must still
 # read configure's version.
 P2TARGET=app arm ninja ./app
+# EACH PASS IS JUDGED ON ITS OWN LINE. A bare `tail -1` reads the previous
+# pass's line when a pass prints none, and an arm wanting ", 0 stale: " then
+# passes on its predecessor; read_pass sets l only when exactly one line was
+# added since the last read, and empty otherwise, which every arm fails.
+seen=$(command grep -a -c 'later-pass reused' "$D/ninja.log")
+read_pass() {
+  local n; n=$(command grep -a -c 'later-pass reused' "$D/ninja.log")
+  if [ "$n" -eq $((seen + 1)) ]; then
+    l=$(command grep -a 'later-pass reused' "$D/ninja.log" | tail -1)
+  else
+    l=""
+  fi
+  seen=$n
+}
 # THE FALLBACK COUNT CAN LEAVE ZERO: one recorded task pointed at a
 # derivation not in the store is derived again, and counted.
 st=$(find .nix-ninja-state -mindepth 1 -maxdepth 1 -type d -print -quit)
 awk 'NR==2{sub(/\t\/nix\/store\/[a-z0-9]+-/, "\t/nix/store/00000000000000000000000000000000-")}1' \
   "$st/emitted.v1" > "$st/emitted.v1.t" && mv "$st/emitted.v1.t" "$st/emitted.v1"
 run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || { echo "  ninja: the fallback pass failed"; fails=$((fails + 1)); }
-l=$(command grep -a 'later-pass reused' "$D/ninja.log" | tail -1)
+read_pass
 case $l in
   *", 1 fallback, "*": /nix/store/00000000000000000000000000000000-"*) ;;
   *) echo "  ninja: a recorded task not in the store: $l"; fails=$((fails + 1)) ;;
@@ -223,7 +237,7 @@ esac
 # wanted to see had no way to appear on the line.
 printf '/* edited */\n' >> foo.c
 run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || { echo "  ninja: the stale pass failed"; fails=$((fails + 1)); }
-l=$(command grep -a 'later-pass reused' "$D/ninja.log" | tail -1)
+read_pass
 case $l in
   *"; re-derived "[1-9]*": "*) ;;
   *|"") echo "  ninja: an edited source re-derived no recorded edge: $l"; fails=$((fails + 1)) ;;
@@ -233,14 +247,18 @@ esac
 mv main.c main.c.away
 run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || true
 mv main.c.away main.c
-l=$(command grep -a 'later-pass reused' "$D/ninja.log" | tail -1)
-case $l in
-  *", 0 stale: "*|"") echo "  ninja: a removed source counted no stale edge: $l"; fails=$((fails + 1)) ;;
+read_pass
+# The count is READ, not matched for zero: a line of any other shape (no
+# line, a reworded field) is a failure, never a pass.
+stale_count() { printf '%s\n' "$1" | sed -nE 's/.* fallback, ([0-9]+) stale: .*/\1/p'; }
+case $(stale_count "$l") in
+  [1-9]*) ;;
+  *) echo "  ninja: a removed source counted no stale edge: $l"; fails=$((fails + 1)) ;;
 esac
 # later <what> <want> <target>: one more pass; its line must hold <want>.
 later() {
   run "$NN/bin/nix-ninja" "$3" >> "$D/ninja.log" 2>&1 || { echo "  ninja: the $1 pass failed"; fails=$((fails + 1)); }
-  l=$(command grep -a 'later-pass reused' "$D/ninja.log" | tail -1)
+  read_pass
   case $l in *"$2"*) ;; *) echo "  ninja: $1: wanted '$2': $l"; fails=$((fails + 1)) ;; esac
 }
 # WITH THE SOURCE PUT BACK NOTHING IS STALE, and a hook that rewrites a
@@ -255,9 +273,10 @@ later unchanged ', 0 fallback, 0 stale: ' all
 cp gen/x.h "$D/x.h"
 printf '/* hook */\n' >> gen/x.h
 run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || { echo "  ninja: the generated-edit pass failed"; fails=$((fails + 1)); }
-l=$(command grep -a 'later-pass reused' "$D/ninja.log" | tail -1)
-case $l in
-  *", 0 stale: "*|"") echo "  ninja: an edited generated file counted no stale edge: $l"; fails=$((fails + 1)) ;;
+read_pass
+case $(stale_count "$l") in
+  [1-9]*) ;;
+  *) echo "  ninja: an edited generated file counted no stale edge: $l"; fails=$((fails + 1)) ;;
 esac
 # The hook puts the pass-1 bytes back (this pass places no gen/x.h, so the
 # edit stood until now).
@@ -310,7 +329,10 @@ command grep -aq 'has no task record (a first pass killed before its exit): this
   || { echo "  killed: the pass after the kill did not say it runs as the first"; fails=$((fails + 1)); }
 [ -e "$kst/emitted.v1" ] || { echo "  killed: the pass after the kill wrote no task record"; fails=$((fails + 1)); }
 run "$NN/bin/nix-ninja" all >> "$D/killed.log" 2>&1 || { echo "  killed: the pass after that failed"; fails=$((fails + 1)); }
-l=$(command grep -a 'later-pass reused' "$D/killed.log" | tail -1)
+# Only the last pass here is a later pass, so the log holds exactly its line.
+l=""
+[ "$(command grep -a -c 'later-pass reused' "$D/killed.log")" -eq 1 ] \
+  && l=$(command grep -a 'later-pass reused' "$D/killed.log")
 case $l in
   *"later-pass reused "[1-9]*" task(s), derived 0 fresh, 0 fallback, 0 stale: "*) ;;
   *) echo "  killed: the pass after the rerun is not a clean reuse: $l"; fails=$((fails + 1)) ;;
