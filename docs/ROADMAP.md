@@ -13,17 +13,17 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.141** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.142** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 141 says how much of `0.3`
+counts verified deliverables inside the milestone, so 142 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
-The state of the tree today, class by class, is a table of 213 rows. It remains
+The state of the tree today, class by class, is a table of 215 rows. It remains
 in the private development repository, and the gate inventory beyond the published 89 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
@@ -149,7 +149,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-213-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+215-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -466,7 +466,7 @@ nothing is outstanding.
   are unmeasured. Until they are, the granularity is per translation unit by
   construction, which is a fact about the design, and no measurement here says
   what that is worth.
-- **One open class in `0.3`**, whose first action item 2 below names, and
+- **Two open classes in `0.3`**, which action item 2 below names, and
   **three inherited items** carried with no diagnosis, in item 6.
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
@@ -653,7 +653,7 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the one open class
+### 2. Close the two open classes
 
 - **A macro arm.** CLOSED, and it took four axes rather than the one this item
   named. The reader now accepts the delimiter a body is spelled with
@@ -693,12 +693,15 @@ original environment before the second depends on it.
   example. That reading is
   about B: the consumer's route builds gtk+3 through the compiler drop-in, and
   dropping its examples override is the consumer's decision.
-- **A generator that execs a tool by bare name.** One member is closed. Members
-  are found by driving real packages, and the sweep of every recorded round log
-  for `command not found` found no other: each such line came from a package's
-  own configure or install step, not from a task. A new member waits on a round
-  that fails this way. Widening the emitted PATH has a measured re-key bill and
-  is a batching decision, not a default.
+- **A generator that execs a tool by bare name.** CLOSED on configuration B
+  for every member found. `a343cbf` carries `gcc-ar`, `gcc-nm` and
+  `gcc-ranlib`; `495b77d` carries a name read from an inline `sh -c` string
+  (zziplib's `tar`) or from a Python script's `subprocess` list (wayland's
+  `doxygen`). Each lands on the PATH of the edge that names it and nowhere
+  else, so the emitted PATH of every other task is unchanged; widening it for
+  all tasks keeps its measured re-key bill and stays a batching decision.
+  Driven on B from the fix, both failing edges ran. Members are found by
+  driving real packages, and a new one reopens this class.
 - **A generator reading data by its own location.** CLOSED on configuration
   B; the last paragraph below has the reading. The design question is
   ANSWERED, and the answer is in the code already: a symlinked input stays a
@@ -750,6 +753,22 @@ original environment before the second depends on it.
   rules equal the unrestricted generator's byte for byte. Arms 37 and 38 of
   `reader-wiring-drv-repro.sh` carry the alias as link text, a second section
   and a `*_vndr` file on both tools that reopen links.
+
+- **A command that renames the output inside its own path.** OPEN.
+  zziplib 0.13.80 makes `zzipmmapped.pc` with
+  `sed -e 's/zziplib/zzipmmapped/' zziplib.pc`, which also renames the
+  output inside its `prefix=` line. The restore swaps whole paths, so the
+  placeholder's hash survives and placement refuses the file. The upstream
+  output is wrong as well: plain nixpkgs ships a `prefix` naming a store path
+  that does not exist. A repair by path fragments was withdrawn once, after it
+  matched compiler output by chance, so the fix is not the obvious one.
+- **Undeclared writes that a later edge reads, silently.** OPEN. wayland
+  1.25.0's `xml-Client-doc` edge declares two outputs while doxygen writes
+  every per-struct XML file beside them, and the next edge's `xsltproc` reads
+  those through `document()`. The sandbox carries only declared outputs, so
+  the package builds and its Client and Server API appendices come out as
+  headers alone. Earlier members of this family (shaderc, compiler-rt) failed
+  loudly; this one passes, which makes it the more dangerous shape.
 
 Not a fifth class: the preprocessor fallback is now skipped when the TU is a
 declared-but-unwritten generated file (the confirming `gcc -M` would die on
@@ -1091,7 +1110,7 @@ None is hypothetical: the first three are why upstream is dormant.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 213-row class table and the
+- **The verification apparatus is private.** The 215-row class table and the
   18 of the gate corpus's 105 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, every claim here is
   checkable only by its

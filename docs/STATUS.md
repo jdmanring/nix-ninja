@@ -9,7 +9,7 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.141**, the one `Cargo.toml` carries and the
+The development version is **0.3.142**, the one `Cargo.toml` carries and the
 newest changelog row. The inherited `0.1` correctness and `0.2` performance
 milestones are complete; `0.3` real-package resilience is in progress. The
 first two numbers name the milestone and the third counts verified deliverables
@@ -74,7 +74,7 @@ narrative level. The class-by-class table, its per-class gates and their round
 logs are not in this repository, so a reader cannot audit an individual closed
 class here yet. Nothing on this page should be read as a per-class verdict.
 
-The private ledger is currently 213 rows. It includes closed classes, classes
+The private ledger is currently 215 rows. It includes closed classes, classes
 under investigation, and inherited issues. It is not copied into this page
 because copying it would create a second live record with different test
 preconditions, round logs and consumer details.
