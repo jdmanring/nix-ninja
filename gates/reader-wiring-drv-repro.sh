@@ -148,6 +148,13 @@ try: d=json.load(open('$1'))
 except Exception: print(0); sys.exit()
 print(sum(v.get('env',{}).get('NIX_NINJA_OUTPUTS','').count('$2') for v in d.values()))"; }
 
+# env_is_one <json> <KEY>: how many derivations set KEY to 1.
+env_is_one() { python3 -c "
+import json,sys
+try: d=json.load(open('$1'))
+except Exception: print(0); sys.exit()
+print(sum(v.get('env',{}).get('$2')=='1' for v in d.values()))"; }
+
 # ---- ARM 1: libnvme's swig `%include`, resolved by swig against the CWD ----
 S1=$D/swig; mkdir -p "$S1/build" "$S1/libnvme" "$S1/src/nvme"
 printf 'int types_seed(void);\n' > "$S1/src/nvme/types.h"
@@ -255,6 +262,7 @@ MV_DECL=$(carries_inputs "$D/xkbmv.json" 'variantsMapping-vendors.lst')
 MV_FILE=$(carries_inputs "$D/xkbmv.json" 'symbols/capslock')
 MV_VNDR=$(carries_inputs "$D/xkbmv.json" 'symbols/macintosh_vndr/apple')
 MV_DECOY=$(carries_inputs "$D/xkbmv.json" 'keycodes/evdev')
+MV_COPY=$(env_is_one "$D/xkbmv.json" NIX_NINJA_COPY_INPUTS)
 
 # ---- ARM 2: colord's msgfmt ITS lookup through --datadirs --------------
 S2=$D/its; mkdir -p "$S2/build" "$S2/data/profiles/its"
@@ -1709,6 +1717,50 @@ PW_DEP=$(carries_inputs "$D/protowrap.json" 'protos/dep.proto')
 PW_ROOT=$(carries_inputs "$D/protowrap.json" 'rootmark.txt')
 echo "protoc_wrapper top.proto(floor)=$PW_DECL import=$PW_DEP root sentinel=$PW_ROOT"
 
+# ---- ARM 38: the xkb tools that reopen a link by its resolved name -------
+# MEASURED on xkeyboard-config 2.47 on configuration B (leaf `kg891f1w`): meson
+# runs `rules/generate-options-symbols.py --xkb-config-root <source root>`,
+# which reads the five section trees and `rules/*.part` that no edge declares,
+# and the task died `AssertionError: Option ... does not resolve to any
+# section`. The script reopens a section entry that is a link by
+# `resolve().name`, as `python -m rules.generator` does, so a store link reads
+# as a file named for its store path: both tasks must carry
+# NIX_NINJA_COPY_INPUTS=1 for the task binary to place copies. Before the
+# driver emitted that key the task binary matched the generator's command
+# line itself, so the control revision sets it on neither edge. The argvs are
+# the production ones; the drive only parses them. `rules/compat/vendors.lst`
+# is a decoy for the options script, which never reads it.
+S38=$D/xkbopt
+mkdir -p "$S38/build/rules" "$S38/rules/generator" "$S38/rules/compat" "$S38/symbols" "$S38/types"
+: > "$S38/rules/generator/__init__.py"
+printf '#!/bin/sh\nexit 0\n' > "$S38/rules/generate-options-symbols.py"; chmod +x "$S38/rules/generate-options-symbols.py"
+printf '<xkbConfigRegistry/>\n' > "$S38/rules/base.xml"; cp "$S38/rules/base.xml" "$S38/rules/base.extras.xml"
+printf '! model = keycodes\n' > "$S38/rules/0000-hdr.part"
+: > "$S38/rules/rules.in"; : > "$S38/rules/compat/vendors.lst"
+printf 'xkb_symbols "backspace" {};\n' > "$S38/symbols/capslock"
+ln -s capslock "$S38/symbols/caps"
+printf 'xkb_types "basic" {};\n' > "$S38/types/basic"
+cat > "$S38/build/build.ninja" <<EOF
+rule gos
+  command = $MESON/bin/meson --internal exe --capture \$out -- $S38/rules/generate-options-symbols.py --rules-section=types --xkb-config-root $S38 ../rules/base.xml ../rules/base.extras.xml
+rule gen
+  command = env PYTHONPATH=$S38 $PY3/bin/python3 -m rules.generator rules --ruleset evdev --version v2 --output \$out --compat ../rules/rules.in
+build rules/0440-option_types.part: gos ../rules/base.xml ../rules/base.extras.xml
+build rules/evdev: gen ../rules/rules.in
+EOF
+drive "$NN" "$TASK" "$S38/build" rules/0440-option_types.part > "$D/xkbopt.json" || {
+  echo "NO ANSWER: the options-script drive did not emit a derivation"; tail -3 "$S38/build/drive.err"; exit 2; }
+drive "$NN" "$TASK" "$S38/build" rules/evdev > "$D/xkbgen.json" || {
+  echo "NO ANSWER: the rules.generator drive did not emit a derivation"; tail -3 "$S38/build/drive.err"; exit 2; }
+GO_DECL=$(carries_inputs "$D/xkbopt.json" 'rules/base.extras.xml')
+GO_SYM=$(carries_inputs "$D/xkbopt.json" 'symbols/capslock')
+GO_TYPES=$(carries_inputs "$D/xkbopt.json" 'types/basic')
+GO_PART=$(carries_inputs "$D/xkbopt.json" 'rules/0000-hdr.part')
+GO_DECOY=$(carries_inputs "$D/xkbopt.json" 'rules/compat/vendors.lst')
+GO_COPY=$(env_is_one "$D/xkbopt.json" NIX_NINJA_COPY_INPUTS)
+GG_DECL=$(carries_inputs "$D/xkbgen.json" 'rules/rules.in')
+GG_COPY=$(env_is_one "$D/xkbgen.json" NIX_NINJA_COPY_INPUTS)
+
 # ---- ARM 34: the gcc toolchain wrapper an archive command names by bare name
 # MEASURED on dtc (meson): the static library edge runs `gcc-ar`, which the
 # cc wrapper does not ship (it lives in the unwrapped gcc the wrapper names in
@@ -1756,6 +1808,13 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   drive "$PIN_DRV" "$PIN_TASK" "$S37/build" rules/0141-ml1v1_s.part > "$D/xkbmv.pin.json" 2>/dev/null || true
   [ -s "$D/xkbmv.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the map-variants fixture, so its 0 is not a reading"; exit 2; }
   MV_PIN=$(carries_inputs "$D/xkbmv.pin.json" 'symbols/capslock')
+  drive "$PIN_DRV" "$PIN_TASK" "$S38/build" rules/0440-option_types.part > "$D/xkbopt.pin.json" 2>/dev/null || true
+  drive "$PIN_DRV" "$PIN_TASK" "$S38/build" rules/evdev > "$D/xkbgen.pin.json" 2>/dev/null || true
+  [ -s "$D/xkbopt.pin.json" ] && [ -s "$D/xkbgen.pin.json" ] || {
+    echo "NO ANSWER: the pin emitted no derivation for an xkb fixture edge, so its 0 is not a reading"; exit 2; }
+  GO_PIN_SYM=$(carries_inputs "$D/xkbopt.pin.json" 'symbols/capslock')
+  GO_PIN_COPY=$(env_is_one "$D/xkbopt.pin.json" NIX_NINJA_COPY_INPUTS)
+  GG_PIN_COPY=$(env_is_one "$D/xkbgen.pin.json" NIX_NINJA_COPY_INPUTS)
   drive "$PIN_DRV" "$PIN_TASK" "$S2/build" out.xml > "$D/its.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S3/build" upb/util/def_to_proto_test.upbdefs.h > "$D/proto.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S8/build" out.gir > "$D/girinc.pin.json" 2>/dev/null || true
@@ -1992,7 +2051,8 @@ echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (p
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
 echo "vapi  out=$AV_VAPI_OUT touch=$AV_TOUCH vala-out=$AV_VALA_OUT  (floor gir=$AV_GIR; pin: outs=${AV_PIN_OUTS:-?} touch=${AV_PIN_TOUCH:-?})"
 echo "flatc include here=${F_HERE:-?} nested=${F_NESTED:-?} declared=${F_DECL:-?}  (pin include=${F_PIN:-?} nested=${F_PIN_NESTED:-?})"
-echo "xkb map-variants symbols file=${MV_FILE:-?} vendor=${MV_VNDR:-?} decoy=${MV_DECOY:-?} (must be 0) declared=${MV_DECL:-?}  (pin file=${MV_PIN:-?})"
+echo "xkb map-variants symbols file=${MV_FILE:-?} vendor=${MV_VNDR:-?} decoy=${MV_DECOY:-?} copy=${MV_COPY:-?} (both must be 0) declared=${MV_DECL:-?}  (pin file=${MV_PIN:-?})"
+echo "xkb options symbols=${GO_SYM:-?} types=${GO_TYPES:-?} part=${GO_PART:-?} copy=${GO_COPY:-?} decoy=${GO_DECOY:-?} (must be 0) declared=${GO_DECL:-?}; generator copy=${GG_COPY:-?} declared=${GG_DECL:-?}  (pin symbols=${GO_PIN_SYM:-?} copy=${GO_PIN_COPY:-?} generator copy=${GG_PIN_COPY:-?})"
 echo "sassc import colors-hc=${SC_HC:-?} drawing=${SC_DRAW:-?} nested=${SC_NESTED:-?} decoy=${SC_DECOY:-?} (must be 0) declared=${SC_DECL:-?}  (pin colors-hc=${SC_PIN:-?} drawing=${SC_PIN_DRAW:-?})"
 
 # A DECLARED FILE MISSING HERE MEANS THE FIXTURE IS BROKEN, not that the reader
@@ -2052,6 +2112,31 @@ if [ "${MV_DECOY:-0}" -ge 1 ]; then
 fi
 if [ "${MV_PIN:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries map-variants.py's symbols tree, so the fixture does not model the class"
+  exit 1
+fi
+if [ "${MV_COPY:-0}" -ge 1 ]; then
+  echo "FAIL: the map-variants task asks for copies, though the script opens its data by the spelled name"
+  exit 1
+fi
+# ARM 38: declared floors first; then the options script's sections and parts,
+# the copy key on both edges, the decoy nowhere, and none of it at the pin.
+if [ "${GO_DECL:-0}" -lt 1 ] || [ "${GG_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: an xkb fixture edge does not carry its OWN declared input, so it is broken"; exit 2
+fi
+if [ "${GO_SYM:-0}" -lt 1 ] || [ "${GO_TYPES:-0}" -lt 1 ] || [ "${GO_PART:-0}" -lt 1 ]; then
+  echo "FAIL: generate-options-symbols.py's data did not reach the emitted derivation (symbols=${GO_SYM:-?} types=${GO_TYPES:-?} part=${GO_PART:-?})"
+  exit 1
+fi
+if [ "${GO_COPY:-0}" -ne 1 ] || [ "${GG_COPY:-0}" -ne 1 ]; then
+  echo "FAIL: an xkb tool that reopens links by their resolved name does not ask for copies (options=${GO_COPY:-?} generator=${GG_COPY:-?})"
+  exit 1
+fi
+if [ "${GO_DECOY:-0}" -ge 1 ]; then
+  echo "FAIL: the options reader carried rules/compat/vendors.lst, which the script never reads"
+  exit 1
+fi
+if [ "${GO_PIN_SYM:-0}" -ge 1 ] || [ "${GO_PIN_COPY:-0}" -ge 1 ] || [ "${GG_PIN_COPY:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries the options data or the copy key, so the fixture does not model the class"
   exit 1
 fi
 # ARM 27: the deferral is the only route, so the defer line is scored; and the

@@ -235,6 +235,10 @@ struct Task {
     // (Runner::empty_dirs), and a compile gets every include directory its
     // command names that exists in the tree.
     make_dirs: Vec<String>,
+    /// The command reopens a link input by its resolved name, so the task
+    /// places every input as a copy (`NIX_NINJA_COPY_INPUTS`); set by the
+    /// xkb readers that see such a tool.
+    copy_inputs: bool,
     /// The producer index this task's discovery consults for misses. `Arc`
     /// so the shared read-only table is handed to the worker threads;
     /// `None` is the byte-identity case, which pays one `None` check.
@@ -3518,6 +3522,7 @@ impl Runner {
             verbose: self.config.verbose,
             alias_symlinks: Vec::new(),
             make_dirs: Vec::new(),
+            copy_inputs: false,
             producer_index: None,
             is_gcc_task: false,
             qrc_defer: None,
@@ -3982,6 +3987,7 @@ impl Runner {
         // Store paths a reader found inside the files it carries; they join
         // the task's `input_srcs` beside the command line's own.
         let mut reader_store_paths: Vec<StorePath> = Vec::new();
+        let mut copy_inputs = false;
         if let Some(cmdline) = &cmdline {
             let args = shell_words::split(cmdline)?;
             // Read before the loop consumes `args`: see the `cmake -P` pass
@@ -4087,12 +4093,18 @@ impl Runner {
             // LOCATION, and no edge declares it: `python -m rules.generator`
             // (2.48 on; `xkb_rules_generator_reads`) and the
             // `rules/compat/map-variants.py` program (2.47;
-            // `xkb_map_variants_reads`). Links ride as aliases, never as
+            // `xkb_map_variants_reads`), and 2.47's
+            // `rules/generate-options-symbols.py`
+            // (`xkb_options_symbols_reads`). Links ride as aliases, never as
             // content: carried as content the generator exits 0 with
-            // different rules. DEFER(a second generator that reopens its
-            // inputs by their resolved name): generalize to a driver-emitted
-            // copy list.
+            // different rules. The generator and the options script reopen
+            // a link by its resolved name, so their tasks place every input
+            // as a copy (`copy_inputs`); map-variants opens by the spelled
+            // name and keeps links.
             let mut xkb_reads = xkb_map_variants_reads(&self.config.build_dir, &cd_dir, &args);
+            let options_reads = xkb_options_symbols_reads(&self.config.build_dir, &cd_dir, &args);
+            copy_inputs |= !options_reads.is_empty();
+            xkb_reads.extend(options_reads);
             if let Some((module, roots)) = python_module_invocation(&args) {
                 for rel in python_module_candidates(&module, &roots) {
                     let rel = rebase_post_cd(&cd_dir, &rel);
@@ -4103,9 +4115,9 @@ impl Runner {
                 if module == "rules.generator" {
                     for root in &roots {
                         let root = rebase_post_cd(&cd_dir, root);
-                        xkb_reads.extend(xkb_rules_generator_reads(
-                            &self.config.build_dir.join(&root),
-                        ));
+                        let reads = xkb_rules_generator_reads(&self.config.build_dir.join(&root));
+                        copy_inputs |= !reads.is_empty();
+                        xkb_reads.extend(reads);
                     }
                 }
             }
@@ -6297,6 +6309,7 @@ impl Runner {
                 all
             },
             make_dirs,
+            copy_inputs,
             is_gcc_task,
             qrc_defer: qrc_defer_out,
             local_mode: !self.config.is_output_derivation,
@@ -8651,6 +8664,11 @@ fn build_task_derivation(
             b"NIX_NINJA_MAKE_DIRS"[..].into(),
             task.make_dirs.join(ENCODED_LIST_SEP).into_bytes().into(),
         );
+    }
+    // Inserted only where set, so every other task keeps its hash.
+    if task.copy_inputs {
+        drv.env
+            .insert(b"NIX_NINJA_COPY_INPUTS"[..].into(), b"1"[..].into());
     }
 
     // UPSTREAM #17, STEP ONE: the depfile becomes a declared output.
@@ -33731,10 +33749,7 @@ pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
     if !root.join("rules/generator/__init__.py").is_file() {
         return Vec::new();
     }
-    let mut out = xkb_tree_entries(
-        root,
-        &["keycodes", "compat", "geometry", "symbols", "types"],
-    );
+    let mut out = xkb_tree_entries(root, &XKB_SECTIONS);
     for f in ["rules/base.xml", "rules/base.extras.xml"] {
         let p = root.join(f);
         if p.is_file() {
@@ -33752,6 +33767,9 @@ pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
     out.sort();
     out
 }
+
+/// The xkb data directories, one per keymap section.
+const XKB_SECTIONS: [&str; 5] = ["keycodes", "compat", "geometry", "symbols", "types"];
 
 /// Every entry under ROOT's DIRS, recursively. A link is listed as a link
 /// and not followed, so an alias can reach the task as link text.
@@ -33806,6 +33824,51 @@ pub fn xkb_map_variants_reads(build_dir: &Path, cd_dir: &Path, args: &[String]) 
         }
     }
     Vec::new()
+}
+
+/// What xkeyboard-config 2.47's `rules/generate-options-symbols.py` reads
+/// when ARGS runs it: every entry of the five section directories under its
+/// `--xkb-config-root` (vendor subdirectories included) and the root's
+/// `rules/*.part`. For each option in the XML files it is given, it asks
+/// which section file holds it, reopening a link by `resolve().name`, and
+/// asserts that some section does: with no data the edge fails, with a
+/// partial set it may print different rules. The root defaults to `.`, the
+/// directory the command runs in. Empty for any other command.
+pub fn xkb_options_symbols_reads(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec<PathBuf> {
+    let runs = args.iter().any(|a| {
+        let p = Path::new(a);
+        p.file_name()
+            .is_some_and(|n| n == "generate-options-symbols.py")
+            && p.parent().is_some_and(|d| d.ends_with("rules"))
+    });
+    if !runs {
+        return Vec::new();
+    }
+    let given = args
+        .iter()
+        .position(|a| a == "--xkb-config-root")
+        .and_then(|i| args.get(i + 1).cloned())
+        .or_else(|| {
+            args.iter()
+                .find_map(|a| a.strip_prefix("--xkb-config-root=").map(str::to_string))
+        })
+        .unwrap_or_else(|| ".".to_string());
+    let root = if Path::new(&given).is_absolute() {
+        PathBuf::from(&given)
+    } else {
+        build_dir.join(rebase_post_cd(cd_dir, &given))
+    };
+    let mut out = xkb_tree_entries(&root, &XKB_SECTIONS);
+    if let Ok(entries) = fs::read_dir(root.join("rules")) {
+        out.extend(
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "part") && p.is_file()),
+        );
+    }
+    out.sort();
+    out
 }
 
 /// Where `a.b.c` can live under each root: the module file or the package's
@@ -42626,8 +42689,8 @@ mod autogen_closure_tests {
 #[cfg(test)]
 mod xkb_rules_generator_reads_tests {
     use super::{
-        declared_source_alias, relative_from, xkb_map_variants_reads, xkb_rules_generator_reads,
-        Scratch,
+        declared_source_alias, relative_from, xkb_map_variants_reads, xkb_options_symbols_reads,
+        xkb_rules_generator_reads, Scratch,
     };
     use std::fs;
     use std::os::unix::fs::symlink;
@@ -42790,6 +42853,88 @@ mod xkb_rules_generator_reads_tests {
         assert!(
             none("../rules/compat/map-variants.py"),
             "a root without symbols/"
+        );
+    }
+
+    /// The argv of the failing 2.47 edge (leaf `kg891f1w`), with the source
+    /// root moved to ROOT.
+    fn options_args(script: &str, root_flag: &[&str]) -> Vec<String> {
+        let mut a: Vec<String> = [
+            "meson",
+            "--internal",
+            "exe",
+            "--capture",
+            "rules/0440-option_types.part",
+            "--",
+            script,
+            "--rules-section=types",
+        ]
+        .map(String::from)
+        .to_vec();
+        a.extend(root_flag.iter().map(|s| s.to_string()));
+        a.extend(["../rules/base.xml", "../rules/base.extras.xml"].map(String::from));
+        a
+    }
+
+    fn options_fixture(tag: &str) -> Scratch {
+        let d = fixture(tag, false);
+        fs::create_dir_all(d.join("types")).unwrap();
+        fs::write(d.join("types/basic"), "xkb_types \"basic\" {};\n").unwrap();
+        fs::write(d.join("rules/generate-options-symbols.py"), "").unwrap();
+        fs::write(d.join("rules/0000-hdr.part"), "\n").unwrap();
+        fs::write(d.join("rules/0070-options_keycodes.part"), "\n").unwrap();
+        d
+    }
+
+    #[test]
+    fn the_options_script_reads_the_sections_and_parts_of_its_config_root() {
+        let d = options_fixture("opt");
+        let build = d.join("build");
+        let root = d.join("").display().to_string();
+        let root = root.trim_end_matches('/');
+        let script = format!("{root}/rules/generate-options-symbols.py");
+        let want: Vec<PathBuf> = [
+            "../keycodes/evdev",
+            "../rules/0000-hdr.part",
+            "../rules/0070-options_keycodes.part",
+            "../symbols/caps",
+            "../symbols/capslock",
+            "../symbols/macintosh_vndr/apple",
+            "../types/basic",
+        ]
+        .map(PathBuf::from)
+        .to_vec();
+        let eq_flag = format!("--xkb-config-root={root}");
+        for flag in [
+            vec!["--xkb-config-root", root],
+            vec![eq_flag.as_str()],
+            vec!["--xkb-config-root", ".."],
+        ] {
+            let got = names(
+                &build,
+                xkb_options_symbols_reads(&build, Path::new(""), &options_args(&script, &flag)),
+            );
+            assert_eq!(got, want, "{flag:?}");
+        }
+    }
+
+    #[test]
+    fn another_script_or_a_root_without_data_reads_nothing() {
+        let d = options_fixture("opt-no");
+        let build = d.join("build");
+        let none = |script: &str, flag: &[&str]| {
+            xkb_options_symbols_reads(&build, Path::new(""), &options_args(script, flag)).is_empty()
+        };
+        let root = ["--xkb-config-root", ".."];
+        assert!(
+            none("../tools/generate-options-symbols.py", &root),
+            "a same-named script outside rules/"
+        );
+        assert!(none("../rules/merge.py", &root), "another rules script");
+        // No flag: the root is the directory the command runs in.
+        assert!(
+            none("../rules/generate-options-symbols.py", &[]),
+            "the build dir holds no data"
         );
     }
 }
