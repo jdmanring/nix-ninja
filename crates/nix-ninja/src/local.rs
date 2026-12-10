@@ -943,6 +943,43 @@ mod scrub_runpath_tests {
         a.len() == b.len() && diff.last().is_some_and(|l| l - diff[0] < max)
     }
 
+    /// zziplib's `zzipmmapped.pc` through placement: upstream's `sed` renamed
+    /// the output inside its own path, so only the placeholder's hash is
+    /// whole. It is placed restored to the real hash, not refused.
+    #[test]
+    fn a_renamed_placeholder_path_is_placed_restored() {
+        let fake = placeholder();
+        let renamed = fake.replace("-wtest-1", "-zzipmmapped-1");
+        assert_ne!(renamed, fake, "control: the name part was renamed");
+        let d = scratch("renamed");
+        let store_root = d.join("store");
+        std::fs::create_dir_all(&store_root).unwrap();
+        let src = store_root.join("1ccccccccccccccccccccccccccccccc-ninja-build-renamed");
+        std::fs::write(&src, format!("prefix={renamed}\n")).unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let store_dir = StoreDir::new(&store_root).unwrap();
+        let df = DerivedFile::from_encoded(
+            &store_dir,
+            &format!("{}:zzip/zzipmmapped.pc:", src.display()),
+        )
+        .unwrap();
+        let SingleDerivedPath::Opaque(sp) = df.derived_path.clone() else {
+            unreachable!("an encoded store file is opaque")
+        };
+        let build = d.join("build");
+        std::fs::create_dir_all(&build).unwrap();
+        with_out(Some(OUT), || {
+            place_realised(&store_dir, &build, &[df], &[sp])
+        })
+        .expect("placed, not refused for residue");
+        let got = std::fs::read_to_string(build.join("zzip/zzipmmapped.pc")).unwrap();
+        assert_eq!(
+            got,
+            format!("prefix={}\n", OUT.replace("-wtest-1", "-zzipmmapped-1"))
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_placed_library_loses_the_build_tree_repeat_and_nothing_else() {
         if !have("gcc") || !have("readelf") {
