@@ -34018,14 +34018,6 @@ fn cc_lookup_is_implied<'a>(cmdline: &str, outs: impl Iterator<Item = &'a str>) 
         || generator_execs_cc_unnamed(cmdline)
 }
 
-/// Programs a shell script run by `cmdline` names in command position: the
-/// first word of each line or of each segment after `|`, `;`, `&&`, `||`,
-/// `$(` or a backtick, past `NAME=value` assignments, shell keywords and
-/// builtins. The script is the first `.sh` token that is the program or
-/// follows `sh`/`bash`, read where it is spelled (absolute, or relative to
-/// the directory the driver runs in).
-// ponytail: a lexical scan, not a shell parser; quoted separators yield junk
-// words, which resolve to no store binary and are dropped by the caller
 /// Programs a generator script is HANDED by bare name through a tool flag
 /// and execs itself: blink's `gperf.py` gets `--gperf gperf` and runs it,
 /// and the task died `Command not found` (exit 127; qtwebengine 6.11.2, task
@@ -34059,22 +34051,38 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
     out
 }
 
+/// Programs `cmdline` runs by BARE NAME through text the driver can read:
+/// - a shell script it runs: the first `.sh` token that is the program or
+///   follows `sh`/`bash`;
+/// - each inline `sh -c`/`bash -c` string: zziplib 0.13.80's `manpages.tar`
+///   edge chains `bash -c "tar cf manpages.tar man3"` after its python
+///   steps, and the task died `tar: command not found` (exit 127, B, task
+///   `yivaki6k`);
+/// - a Python script it runs (the program, or the operand of a `python*`):
+///   the first string of each `subprocess.<call>([...` list. wayland
+///   1.25.0's `gen-doxygen.py` runs `subprocess.Popen(['doxygen', '-'])`
+///   and the task died `FileNotFoundError: ... 'doxygen'` (B, task
+///   `04dzfyik`).
+///
+/// In shell text a program is the first word of each line or of each
+/// segment after `|`, `;`, `&&`, `||`, `$(` or a backtick, past
+/// `NAME=value` assignments, shell keywords and builtins. A script is read
+/// where it is spelled (absolute, or relative to the command's leading
+/// `cd`).
+// ponytail: a lexical scan, not a shell or Python parser; a junk word
+// resolves to no store binary and the caller drops it
 pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
-    const SKIP: &[&str] = &[
-        "if", "then", "else", "elif", "fi", "for", "do", "done", "while", "until", "case", "esac",
-        "in", "function", "echo", "test", "[", "[[", "cd", "export", "set", "unset", "exit",
-        "return", "local", "read", "shift", "eval", "exec", "true", "false", ":", ".", "source",
-        "trap", "wait", "printf", "sh", "bash", "!", "{", "}",
-    ];
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let script = toks.iter().enumerate().find_map(|(i, t)| {
-        let shell_before = i > 0
-            && matches!(
-                Path::new(toks[i - 1]).file_name().and_then(|n| n.to_str()),
-                Some("sh" | "bash")
-            );
-        (t.ends_with(".sh") && (i == 0 || shell_before || toks[i - 1] == "&&")).then_some(*t)
-    });
+    let script = |ext: &str, runner: fn(&str) -> bool| {
+        toks.iter().enumerate().find_map(|(i, t)| {
+            let runner_before = i > 0
+                && Path::new(toks[i - 1])
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(runner);
+            (t.ends_with(ext) && (i == 0 || runner_before || toks[i - 1] == "&&")).then_some(*t)
+        })
+    };
     // A RELATIVE SCRIPT RESOLVES AGAINST THE COMMAND'S `cd`, not this
     // process's cwd: kde-gtk-config 6.7.5 runs `cd <src>/kded/scss &&
     // ./build_decorations_css.sh <out>`, the read missed, and its task died
@@ -34084,17 +34092,111 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
         ["cd", d, "&&", ..] => Some(Path::new(d.trim_matches('"'))),
         _ => None,
     };
-    let Some(text) = script.and_then(|p| {
+    let read = |p: &str| {
         let p = Path::new(p.trim_matches('"'));
         let p = match cd {
             Some(d) if p.is_relative() => d.join(p),
             _ => p.to_path_buf(),
         };
         fs::read_to_string(p).ok()
-    }) else {
-        return Vec::new();
     };
     let mut out: Vec<String> = Vec::new();
+    if let Some(text) = script(".sh", |n| matches!(n, "sh" | "bash")).and_then(read) {
+        shell_programs(&text, &mut out);
+    }
+    for text in shell_c_strings(&toks) {
+        shell_programs(&text, &mut out);
+    }
+    if let Some(text) = script(".py", |n| n.starts_with("python")).and_then(read) {
+        python_subprocess_programs(&text, &mut out);
+    }
+    out
+}
+
+/// A word that can be a program's bare name: nothing a store lookup could
+/// not hold, no path separator.
+fn bare_program_word(w: &str) -> bool {
+    !w.is_empty()
+        && w.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+}
+
+/// The argument of each `-c` that follows a token whose file name is `sh` or
+/// `bash`, unquoted from its double or single quotes (a backslash escapes
+/// the next character inside double quotes); an unquoted argument is its
+/// one token.
+fn shell_c_strings(toks: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for i in 1..toks.len() {
+        let shell = Path::new(toks[i - 1])
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| matches!(n, "sh" | "bash"));
+        if !shell || toks[i] != "-c" || i + 1 >= toks.len() {
+            continue;
+        }
+        let rest = toks[i + 1..].join(" ");
+        let mut chars = rest.chars();
+        let Some(q @ ('"' | '\'')) = chars.next() else {
+            out.push(toks[i + 1].to_string());
+            continue;
+        };
+        let mut text = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if q == '"' => text.extend(chars.next()),
+                c if c == q => break,
+                c => text.push(c),
+            }
+        }
+        out.push(text);
+    }
+    out
+}
+
+/// The first string of each `subprocess.<call>(` list literal in a Python
+/// script, comment lines skipped: `subprocess.Popen(['doxygen', '-'])`
+/// names `doxygen`. A call handed a variable names nothing.
+fn python_subprocess_programs(text: &str, out: &mut Vec<String>) {
+    let code: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut rest = code.as_str();
+    while let Some(i) = rest.find("subprocess.") {
+        rest = &rest[i + "subprocess.".len()..];
+        let call = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        let Some(list) = rest[call..]
+            .trim_start()
+            .strip_prefix('(')
+            .and_then(|r| r.trim_start().strip_prefix('['))
+            .map(str::trim_start)
+        else {
+            continue;
+        };
+        let Some(q @ ('"' | '\'')) = list.chars().next() else {
+            continue;
+        };
+        let Some(w) = list[1..].split(q).next() else {
+            continue;
+        };
+        if bare_program_word(w) && !out.iter().any(|o| o == w) {
+            out.push(w.to_string());
+        }
+    }
+}
+
+/// Programs in command position in shell text; see `script_bare_programs`.
+fn shell_programs(text: &str, out: &mut Vec<String>) {
+    const SKIP: &[&str] = &[
+        "if", "then", "else", "elif", "fi", "for", "do", "done", "while", "until", "case", "esac",
+        "in", "function", "echo", "test", "[", "[[", "cd", "export", "set", "unset", "exit",
+        "return", "local", "read", "shift", "eval", "exec", "true", "false", ":", ".", "source",
+        "trap", "wait", "printf", "sh", "bash", "!", "{", "}",
+    ];
     for line in text.lines() {
         let line = line.trim_start();
         if line.starts_with('#') {
@@ -34109,15 +34211,11 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
                 .split_whitespace()
                 .find(|w| !w.contains('=') || w.starts_with('='));
             let Some(w) = word else { continue };
-            let ok = w
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b));
-            if ok && !SKIP.contains(&w) && !out.iter().any(|o| o == w) {
+            if bare_program_word(w) && !SKIP.contains(&w) && !out.iter().any(|o| o == w) {
                 out.push(w.to_string());
             }
         }
     }
-    out
 }
 
 /// A GENERATOR THAT SHELLS OUT TO THE COMPILER BY BARE NAME, writing
@@ -39506,6 +39604,49 @@ mod script_bare_programs_tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(got.iter().any(|w| w == "sass"), "{got:?}");
+    }
+
+    /// zziplib 0.13.80's `docs/manpages.tar` edge, argv verbatim from its task
+    /// drv (`yivaki6k`, B): `tar` sits inside a `bash -c` string, after
+    /// python steps. A `-c` that follows no shell is not shell text.
+    #[test]
+    fn an_inline_shell_string_names_the_tools_it_runs() {
+        let cmd = r#"cd /build/source/build/docs && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "test -d man3 && rm -rf man3; mkdir man3" && /nix/store/kp6p38x6zb21n7gdlnp9nsm2aagq7sg2-python3-3.13.17/bin/python3 /build/source/docs/zzipdoctool/dbk2man.py -o man3 man zziplib.xml -vv && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "test -d man3/man3 && mv man3 man3_; test -d man3_/man3 && mv man3_/man3 .; rm -rf man3_" && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "chmod 664 man3/*.3" && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "tar cf manpages.tar man3" && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "ls -l \`pwd\`/manpages.tar >&2 || true""#;
+        assert_eq!(
+            script_bare_programs(cmd),
+            ["rm", "mkdir", "mv", "chmod", "tar", "ls", "pwd"].map(String::from)
+        );
+        assert!(script_bare_programs(r#"/nix/store/x-python3/bin/python3 -c "tar""#).is_empty());
+    }
+
+    /// wayland 1.25.0's `gen-doxygen.py` (its lines around the call), run as
+    /// the program the way its task `04dzfyik` ran it, and as a python
+    /// operand. A commented call and `subprocess.PIPE` name nothing; a
+    /// script that is only an argument runs nothing.
+    #[test]
+    fn a_python_script_names_the_program_its_subprocess_list_runs() {
+        let dir = std::env::temp_dir().join(format!("nn-gendox-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("gen-doxygen.py");
+        std::fs::write(
+            &script,
+            "#!/usr/bin/env python3\nimport subprocess\n\
+             # subprocess.run(['commented'])\n\
+             # Run Doxygen with the generated doxyfile\n\
+             cmd = subprocess.Popen(['doxygen', '-'], stdin=subprocess.PIPE)\n\
+             cmd.stdin.write(''.join(conf).encode('utf-8'))\n",
+        )
+        .unwrap();
+        let args = "--builddir=doc/doxygen/xml/Server --section=Server --output-format=xml \
+                    doc/doxygen/wayland.doxygen ../doc/doxygen/../../src/wayland-util.h";
+        let s = script.display();
+        let direct = script_bare_programs(&format!("{s} {args}"));
+        let operand = script_bare_programs(&format!("/nix/store/x-python3/bin/python3 {s} {args}"));
+        let unrun = script_bare_programs(&format!("cat {s}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(direct, vec!["doxygen".to_string()]);
+        assert_eq!(operand, vec!["doxygen".to_string()]);
+        assert!(unrun.is_empty(), "{unrun:?}");
     }
 }
 
