@@ -180,11 +180,16 @@ esac
 # nothing. It asserts the MECHANISM (an input outrunning the build dir), not
 # only the path count: a pin that dropped `/etc/hosts` for some other reason
 # would satisfy the count and say nothing about this fix.
+# The reading always starts `etc=`, so each arm anchors there; an unparsed
+# reading (PARSE-FAIL, NO-BODY) is no answer, never a pass.
 case "$PE_" in
-  etc=0*)  echo "FAIL(control): the pin does not carry the host paths either, so the fixture"
-           echo "  did not reproduce the class and the head arm proves nothing"; exit 1 ;;
-  over=0*) echo "FAIL(control): the pin carries the paths but NO input outruns the build dir,"
-           echo "  so the guard the fix acts on is not the one this fixture exercises"; exit 1 ;;
+  "etc=0 "*)  echo "FAIL(control): the pin does not carry the host paths either, so the fixture"
+              echo "  did not reproduce the class and the head arm proves nothing"; exit 1 ;;
+  etc=[1-9]*" over=0 "*)
+              echo "FAIL(control): the pin carries the paths but NO input outruns the build dir,"
+              echo "  so the guard the fix acts on is not the one this fixture exercises"; exit 1 ;;
+  etc=[1-9]*" over="[1-9]*) : ;;
+  *)          echo "NO ANSWER: could not read the pin derivation ($PE_)"; exit 2 ;;
 esac
 
 echo "PASS: the host paths are dropped, no input outruns the build dir, the source is kept, and the pin shows both"
