@@ -372,17 +372,20 @@ binding rule; the long form is the detail file's mechanism notes.
   walker: includer's own dir BEFORE the `-I` roots, seen set keyed
   LEXICALLY). Enumerate by shape, never by count:
   `grep -nE 'let [a-z_]+ = [a-z_]+\(&args\)' crates/nix-ninja/src/task.rs`
-  plus `python_module_invocation` in the argv loop of `new_task`. The
-  grep is a lead, not the population: it matches non-readers and misses
-  readers called with other arguments or outside that loop, so read a
-  reader's call sites from the semantic index on the reader function
-  itself. Its wiring may be gated by an arm of `reader-wiring-drv-repro.sh`,
-  by its own gate in `gates/` or `local/gates/`, or by nothing; search
-  both directories for it. Readers rebase with a LEADING `cd` only and
-  resolve against the directory the command RUNS in. A trigger handles
-  every real flag spelling (a stripped flag can be empty: protoc's `-I .`)
-  and parses to the delimiter; count the real population before writing
-  the fixture, which uses the argv shape production passes.
+  plus `python_module_invocation`, bound by `if let` in `new_task`. The
+  grep is lexical, a lead and not the population: it matches non-readers
+  and misses readers bound another way (`if let`, more than one argument)
+  or called from other functions, so read a reader's call sites from the
+  semantic index on the reader function itself. Its wiring may be gated
+  by an arm of `reader-wiring-drv-repro.sh`, by its own gate in `gates/`
+  or `local/gates/`, or by nothing; a gate is named for the TOOL
+  (`tablegen-include-closure-repro.sh`), so search both directories for
+  the tool's name as well as the function's. Readers rebase with a
+  LEADING `cd` only and resolve against the directory the command RUNS in.
+  A trigger handles every real flag spelling (a stripped flag can be
+  empty: protoc's `-I .`) and parses to the delimiter; count the real
+  population before writing the fixture, which uses the argv shape
+  production passes.
 - **Reader WIRING, three steps; step two is the trap.** (1) a RELATIVE
   candidate is rebased by `rebase_post_cd`; (2) an ABSOLUTE one is dropped
   by `p.starts_with(store_dir)` and `!same_project_tree(build_dir, p)`;
