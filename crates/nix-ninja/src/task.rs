@@ -33713,9 +33713,13 @@ fn python_module_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
 
 /// What xkeyboard-config's `rules.generator` reads under a `PYTHONPATH` root:
 /// every entry of its five section directories, recursively (vendor
-/// subdirectories included), `rules/base.xml`, `rules/base.extras.xml` and the
-/// three `rules/compat` mapping lists. Empty unless `root` holds the
-/// generator package, so another `rules.generator` module reads nothing here.
+/// subdirectories included), `rules/base.xml`, `rules/base.extras.xml` and
+/// every `rules/compat/*.lst`. The lists are matched by extension because
+/// their names change by release: 2.48 opens `layoutsMapping.lst`,
+/// `variantsMapping.lst` and `variantsMapping-vendors.lst`, 2.49
+/// `migrations.lst` and `vendors.lst`, unguarded. Empty unless `root` holds
+/// the generator package, so another `rules.generator` module reads nothing
+/// here.
 ///
 /// The generator finds this data from `Path(__file__)`, so no edge declares
 /// it, and `Option.resolve` reopens `resolve().name` of any section entry that
@@ -33731,17 +33735,19 @@ pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
         root,
         &["keycodes", "compat", "geometry", "symbols", "types"],
     );
-    for f in [
-        "rules/base.xml",
-        "rules/base.extras.xml",
-        "rules/compat/layoutsMapping.lst",
-        "rules/compat/variantsMapping.lst",
-        "rules/compat/variantsMapping-vendors.lst",
-    ] {
+    for f in ["rules/base.xml", "rules/base.extras.xml"] {
         let p = root.join(f);
         if p.is_file() {
             out.push(p);
         }
+    }
+    if let Ok(entries) = fs::read_dir(root.join("rules/compat")) {
+        out.extend(
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "lst") && p.is_file()),
+        );
     }
     out.sort();
     out
@@ -42656,6 +42662,10 @@ mod xkb_rules_generator_reads_tests {
         fs::write(d.join("keycodes/evdev"), "xkb_keycodes \"evdev\" {};\n").unwrap();
         fs::write(d.join("rules/base.xml"), "<xkbConfigRegistry/>\n").unwrap();
         fs::write(d.join("rules/compat/variantsMapping-vendors.lst"), "\n").unwrap();
+        // 2.49's list names, and a file in the same directory that is not a list.
+        fs::write(d.join("rules/compat/migrations.lst"), "\n").unwrap();
+        fs::write(d.join("rules/compat/vendors.lst"), "\n").unwrap();
+        fs::write(d.join("rules/compat/notes.txt"), "not read\n").unwrap();
         fs::write(d.join("README"), "not read\n").unwrap();
         d
     }
@@ -42674,6 +42684,8 @@ mod xkb_rules_generator_reads_tests {
             "symbols/macintosh_vndr/apple",
             "rules/base.xml",
             "rules/compat/variantsMapping-vendors.lst",
+            "rules/compat/migrations.lst",
+            "rules/compat/vendors.lst",
         ] {
             assert!(
                 got.contains(&PathBuf::from(want)),
@@ -42681,6 +42693,10 @@ mod xkb_rules_generator_reads_tests {
             );
         }
         assert!(!got.contains(&PathBuf::from("README")), "{got:?}");
+        assert!(
+            !got.contains(&PathBuf::from("rules/compat/notes.txt")),
+            "{got:?}"
+        );
         assert!(
             !got.iter().any(|p| p.starts_with("rules/generator")),
             "{got:?}"
