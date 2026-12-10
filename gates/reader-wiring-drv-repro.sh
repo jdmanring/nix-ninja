@@ -230,6 +230,32 @@ SC_NESTED=$(carries_inputs "$D/sassc.json" 'Adwaita/_colors.scss')
 SC_DECOY=$(carries_inputs "$D/sassc.json" 'HighContrast/_colors.scss')
 SC_DECL=$(carries_inputs "$D/sassc.json" 'HighContrast/gtk-contained.scss')
 
+# ---- ARM 37: xkeyboard-config's map-variants.py reads symbols/ by its location
+# MEASURED on xkeyboard-config 2.47 on configuration B (task
+# `073nz40z...-ninja-build.drv`): meson runs `rules/compat/map-variants.py` as
+# a program, the script takes its root three levels above itself and asserts
+# `symbols/` is a directory, and the task died `AssertionError` with no
+# symbols/ input. The argv is the production one; the drive only parses it.
+# `keycodes/` is a decoy: this script never reads it, so it must not ride.
+S37=$D/xkbmv; mkdir -p "$S37/build/rules" "$S37/rules/compat" "$S37/symbols/macintosh_vndr" "$S37/keycodes"
+printf '#!/bin/sh\nexit 0\n' > "$S37/rules/compat/map-variants.py"; chmod +x "$S37/rules/compat/map-variants.py"
+printf '\n' > "$S37/rules/compat/variantsMapping-vendors.lst"
+printf 'xkb_symbols "backspace" {};\n' > "$S37/symbols/capslock"
+ln -s capslock "$S37/symbols/caps"
+printf 'xkb_symbols "x" {};\n' > "$S37/symbols/macintosh_vndr/apple"
+printf 'xkb_keycodes "evdev" {};\n' > "$S37/keycodes/evdev"
+cat > "$S37/build/build.ninja" <<EOF
+rule mv
+  command = $S37/rules/compat/map-variants.py --has-variant --number=1 --vendor \$out ../rules/compat/variantsMapping-vendors.lst
+build rules/0141-ml1v1_s.part: mv ../rules/compat/variantsMapping-vendors.lst
+EOF
+drive "$NN" "$TASK" "$S37/build" rules/0141-ml1v1_s.part > "$D/xkbmv.json" 2>"$D/xkbmv.rc.err" || {
+  echo "NO ANSWER: the map-variants drive did not emit a derivation"; tail -3 "$S37/build/drive.err"; exit 2; }
+MV_DECL=$(carries_inputs "$D/xkbmv.json" 'variantsMapping-vendors.lst')
+MV_FILE=$(carries_inputs "$D/xkbmv.json" 'symbols/capslock')
+MV_VNDR=$(carries_inputs "$D/xkbmv.json" 'symbols/macintosh_vndr/apple')
+MV_DECOY=$(carries_inputs "$D/xkbmv.json" 'keycodes/evdev')
+
 # ---- ARM 2: colord's msgfmt ITS lookup through --datadirs --------------
 S2=$D/its; mkdir -p "$S2/build" "$S2/data/profiles/its"
 printf '<locatingRules>\n  <locatingRule pattern="*.iccprofile.xml">\n    <documentRule localName="profile" target="colord.its"/>\n  </locatingRule>\n</locatingRules>\n' \
@@ -1727,6 +1753,9 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   [ -s "$D/sassc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the sassc fixture, so its 0 is not a reading"; exit 2; }
   SC_PIN=$(carries_inputs "$D/sassc.pin.json" 'HighContrast/_colors-hc.scss')
   SC_PIN_DRAW=$(carries_inputs "$D/sassc.pin.json" 'Adwaita/_drawing.scss')
+  drive "$PIN_DRV" "$PIN_TASK" "$S37/build" rules/0141-ml1v1_s.part > "$D/xkbmv.pin.json" 2>/dev/null || true
+  [ -s "$D/xkbmv.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the map-variants fixture, so its 0 is not a reading"; exit 2; }
+  MV_PIN=$(carries_inputs "$D/xkbmv.pin.json" 'symbols/capslock')
   drive "$PIN_DRV" "$PIN_TASK" "$S2/build" out.xml > "$D/its.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S3/build" upb/util/def_to_proto_test.upbdefs.h > "$D/proto.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S8/build" out.gir > "$D/girinc.pin.json" 2>/dev/null || true
@@ -1963,6 +1992,7 @@ echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (p
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
 echo "vapi  out=$AV_VAPI_OUT touch=$AV_TOUCH vala-out=$AV_VALA_OUT  (floor gir=$AV_GIR; pin: outs=${AV_PIN_OUTS:-?} touch=${AV_PIN_TOUCH:-?})"
 echo "flatc include here=${F_HERE:-?} nested=${F_NESTED:-?} declared=${F_DECL:-?}  (pin include=${F_PIN:-?} nested=${F_PIN_NESTED:-?})"
+echo "xkb map-variants symbols file=${MV_FILE:-?} vendor=${MV_VNDR:-?} decoy=${MV_DECOY:-?} (must be 0) declared=${MV_DECL:-?}  (pin file=${MV_PIN:-?})"
 echo "sassc import colors-hc=${SC_HC:-?} drawing=${SC_DRAW:-?} nested=${SC_NESTED:-?} decoy=${SC_DECOY:-?} (must be 0) declared=${SC_DECL:-?}  (pin colors-hc=${SC_PIN:-?} drawing=${SC_PIN_DRAW:-?})"
 
 # A DECLARED FILE MISSING HERE MEANS THE FIXTURE IS BROKEN, not that the reader
@@ -2005,6 +2035,23 @@ if [ "${SC_DECOY:-0}" -ge 1 ]; then
 fi
 if [ "${SC_PIN:-0}" -ge 1 ] || [ "${SC_PIN_DRAW:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries a sassc import, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 37: declared floor first, then the symbols tree here (a vendor subdir
+# included), the keycodes decoy nowhere, and the tree absent at the pin.
+if [ "${MV_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the map-variants fixture does not carry its OWN declared mapping list, so it is broken"; exit 2
+fi
+if [ "${MV_FILE:-0}" -lt 1 ] || [ "${MV_VNDR:-0}" -lt 1 ]; then
+  echo "FAIL: map-variants.py's symbols tree did not reach the emitted derivation (file=${MV_FILE:-?}, vendor=${MV_VNDR:-?})"
+  exit 1
+fi
+if [ "${MV_DECOY:-0}" -ge 1 ]; then
+  echo "FAIL: the map-variants reader carried keycodes/evdev, which the script never reads"
+  exit 1
+fi
+if [ "${MV_PIN:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries map-variants.py's symbols tree, so the fixture does not model the class"
   exit 1
 fi
 # ARM 27: the deferral is the only route, so the defer line is scored; and the
