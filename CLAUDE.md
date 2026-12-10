@@ -461,7 +461,10 @@ binding rule; the long form is the detail file's mechanism notes.
   aliases are asked BEFORE it; hard links are EXDEV. Add a member only on
   finding a consumer that resolves its own or a sibling's location (or
   needs a regular file); never answer with `LD_LIBRARY_PATH` or a wider
-  PATH.
+  PATH. A command that reopens a link by its RESOLVED name (the xkb
+  generators) needs every input as a copy: its reader sets `copy_inputs`
+  and the driver emits `NIX_NINJA_COPY_INPUTS`; the task binary matches
+  no command line, so a new such tool is a driver change only.
 - **Build-dir deepening** (`main.rs`, `escapes`): the task deepens until
   every climb stays under `/build`; a host path or store dir is dropped on
   the INPUT side, or every real input resolves one name too deep.

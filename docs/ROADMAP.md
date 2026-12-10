@@ -466,7 +466,7 @@ nothing is outstanding.
   are unmeasured. Until they are, the granularity is per translation unit by
   construction, which is a fact about the design, and no measurement here says
   what that is worth.
-- **Two open classes in `0.3`**, whose first actions item 2 below names, and
+- **One open class in `0.3`**, whose first action item 2 below names, and
   **three inherited items** carried with no diagnosis, in item 6.
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
@@ -653,7 +653,7 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the two open classes
+### 2. Close the one open class
 
 - **A macro arm.** CLOSED, and it took four axes rather than the one this item
   named. The reader now accepts the delimiter a body is spelled with
@@ -699,7 +699,8 @@ original environment before the second depends on it.
   own configure or install step, not from a task. A new member waits on a round
   that fails this way. Widening the emitted PATH has a measured re-key bill and
   is a batching decision, not a default.
-- **A generator reading data by its own location.** The design question is
+- **A generator reading data by its own location.** CLOSED on configuration
+  B; the last paragraph below has the reading. The design question is
   ANSWERED, and the answer is in the code already: a symlinked input stays a
   link by design (`copy_not_link` is `!source_path.is_symlink()` first, in
   `derived_file.rs`), so a generator seeing a link where it expects a file is
@@ -736,6 +737,19 @@ original environment before the second depends on it.
   xkeyboard-config is driven on configuration B and a gate arm carries an
   alias, a regular file in a second section and a file in a `*_vndr`
   subdirectory.
+
+  DRIVEN 2026-12-10 on configuration B, and closed. The drive found two more
+  members in 2.47, which has no `rules.generator`:
+  `rules/compat/map-variants.py` reads `symbols/` from its own location
+  (`2357c11`), and `rules/generate-options-symbols.py` reads every section
+  and `rules/*.part` under `--xkb-config-root`, reopening links by their
+  resolved name (`97985a6`, which also moves the copy decision into the
+  driver as `NIX_NINJA_COPY_INPUTS`); 2.49 opens two compat lists 2.48 did
+  not (`b4abd73`). With all three, 2.47 builds and its 293 installed data files
+  equal the plain nixpkgs build's, and 2.49's generated `base` and `evdev`
+  rules equal the unrestricted generator's byte for byte. Arms 37 and 38 of
+  `reader-wiring-drv-repro.sh` carry the alias as link text, a second section
+  and a `*_vndr` file on both tools that reopen links.
 
 Not a fifth class: the preprocessor fallback is now skipped when the TU is a
 declared-but-unwritten generated file (the confirming `gcc -M` would die on
