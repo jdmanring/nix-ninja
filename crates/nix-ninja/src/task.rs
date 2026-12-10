@@ -10075,7 +10075,7 @@ fn place_outer_stage_outputs(
 fn copy_restoring(src: &Path, dst: &Path, restore: &[(String, String)]) -> Result<()> {
     if !restore.is_empty() {
         let data = std::fs::read(src)?;
-        let rewritten = rewrite_bytes(&data, restore);
+        let rewritten = restore_outer_bytes(&data, restore);
         // Residue is refused rather than copied: a file carrying a placeholder
         // into the outer output is wrong in a way nothing downstream detects.
         let after = rewritten.as_deref().unwrap_or(&data);
@@ -10629,6 +10629,27 @@ fn store_hash(path: &str) -> Option<&[u8]> {
         .map(|(h, _)| h.as_bytes())
 }
 
+/// The outer outputs restored in a placed file: each whole placeholder path,
+/// then each placeholder HASH wherever one survives whole. zziplib 0.13.80
+/// writes `zzipmmapped.pc` with `sed -e 's/zziplib/zzipmmapped/' zziplib.pc`,
+/// which renames the output inside its own `prefix=` path, so the whole path
+/// no longer matches and placement refused the file (B, 2026-12-10). The hash
+/// is 32 characters of a SHA-256 digest: unlike the eight-character pieces a
+/// compiler leaves, which `placeholder_residue` still refuses, a whole one
+/// does not match by chance, and swapping it writes what a plain build ships,
+/// the real hash under upstream's renamed path.
+pub fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<Vec<u8>> {
+    let hashes: Vec<(String, String)> = restore
+        .iter()
+        .filter_map(|(p, r)| {
+            let h = |s: &str| std::str::from_utf8(store_hash(s)?).ok().map(str::to_string);
+            Some((h(p)?, h(r)?))
+        })
+        .collect();
+    let paths = rewrite_bytes(data, restore);
+    rewrite_bytes(paths.as_deref().unwrap_or(data), &hashes).or(paths)
+}
+
 /// The reverse map: placeholder -> real.
 pub fn outer_restore_map() -> Vec<(String, String)> {
     outer_rewrite_map()
@@ -10852,6 +10873,37 @@ mod placeholder_residue_tests {
         assert_eq!(placeholder_residue(FAKE.as_bytes(), &[]), None);
     }
 
+    /// zziplib 0.13.80's `zzipmmapped.pc`: upstream's `sed` renamed the output
+    /// inside its own prefix, so only the hash is left whole. Restored, it is
+    /// what the plain build ships: the real hash under the renamed path.
+    #[test]
+    fn a_renamed_placeholder_path_is_restored_by_its_whole_hash() {
+        let data = b"prefix=/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-zzipmmapped-0.13.80\n";
+        assert!(
+            rewrite_bytes(data, &restore()).is_none(),
+            "control: the whole-path swap misses it"
+        );
+        let restored = super::restore_outer_bytes(data, &restore()).expect("the hash is swapped");
+        assert_eq!(
+            restored,
+            b"prefix=/nix/store/krcfz8rs35zpkrbwhsgvhlnk7r4hgvdk-zzipmmapped-0.13.80\n"
+        );
+        assert_eq!(placeholder_residue(&restored, &restore()), None);
+    }
+
+    /// The whole-hash swap does not reach a compiler's pieces: llvm-config's
+    /// split placeholder is still residue after it.
+    #[test]
+    fn a_split_placeholder_survives_the_whole_hash_swap() {
+        let mut data = b"\x48\xb8/nix/store/hjbdq8s5j5dkn2a110sy8".to_vec();
+        data.extend_from_slice(b"\x48\x89\x44\x24\x08\x48\xb810sy8zlhfcs4lxsx-llvm-22.1.8/bin");
+        assert!(super::restore_outer_bytes(&data, &restore()).is_none());
+        assert_eq!(
+            placeholder_residue(&data, &restore()).as_deref(),
+            Some(FAKE)
+        );
+    }
+
     /// THE OUTER-STAGE COPY IS THE SECOND PLACEHOLDER PATH AND IT RESTORED
     /// NOTHING. These pin the restore, the refusal and the file mode; the
     /// first fails outright if `copy_restoring` is reverted to `fs::copy`.
@@ -10871,6 +10923,22 @@ mod placeholder_residue_tests {
             // the outer output.
             std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
             (d, src)
+        }
+
+        /// zziplib's renamed `.pc` prefix through the outer-stage copy: the
+        /// whole hash is swapped here as at placement, not refused.
+        #[test]
+        fn a_renamed_placeholder_path_is_restored_into_the_outer_output() {
+            let (d, src) = store_object(
+                "renamed",
+                b"prefix=/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-zzipmmapped-0.13.80\n",
+            );
+            let dst = d.join("zzipmmapped.pc");
+            copy_restoring(&src, &dst, &restore()).expect("restored, not refused");
+            assert_eq!(
+                std::fs::read_to_string(&dst).unwrap(),
+                "prefix=/nix/store/krcfz8rs35zpkrbwhsgvhlnk7r4hgvdk-zzipmmapped-0.13.80\n"
+            );
         }
 
         #[test]

@@ -324,8 +324,9 @@ fn place_realised(
         };
         if !restore.is_empty() && target.is_file() {
             let data = std::fs::read(&target)?;
-            let rewritten = crate::task::rewrite_bytes(&data, &restore);
-            // A PLACEHOLDER THE WHOLE-PATH SWAP COULD NOT REACH IS REFUSED,
+            let rewritten = crate::task::restore_outer_bytes(&data, &restore);
+            // A PLACEHOLDER THE WHOLE-PATH AND WHOLE-HASH SWAPS COULD NOT
+            // REACH IS REFUSED,
             // neither guessed at nor built again. The driver used to re-run
             // itself with every task keyed to the real outer paths, which
             // rebuilt the run a second time (a whole package on the ninja
