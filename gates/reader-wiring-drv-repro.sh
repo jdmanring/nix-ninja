@@ -155,6 +155,14 @@ try: d=json.load(open('$1'))
 except Exception: print(0); sys.exit()
 print(sum(v.get('env',{}).get('$2')=='1' for v in d.values()))"; }
 
+# carries_aliases <json> <substring>: matches inside NIX_NINJA_ALIASES only,
+# where an alias rides as link text (`link=target`).
+carries_aliases() { python3 -c "
+import json,sys
+try: d=json.load(open('$1'))
+except Exception: print(0); sys.exit()
+print(sum(v.get('env',{}).get('NIX_NINJA_ALIASES','').count('$2') for v in d.values()))"; }
+
 # ---- ARM 1: libnvme's swig `%include`, resolved by swig against the CWD ----
 S1=$D/swig; mkdir -p "$S1/build" "$S1/libnvme" "$S1/src/nvme"
 printf 'int types_seed(void);\n' > "$S1/src/nvme/types.h"
@@ -1731,7 +1739,7 @@ echo "protoc_wrapper top.proto(floor)=$PW_DECL import=$PW_DEP root sentinel=$PW_
 # the production ones; the drive only parses them. `rules/compat/vendors.lst`
 # is a decoy for the options script, which never reads it.
 S38=$D/xkbopt
-mkdir -p "$S38/build/rules" "$S38/rules/generator" "$S38/rules/compat" "$S38/symbols" "$S38/types"
+mkdir -p "$S38/build/rules" "$S38/rules/generator" "$S38/rules/compat" "$S38/symbols/macintosh_vndr" "$S38/types"
 : > "$S38/rules/generator/__init__.py"
 printf '#!/bin/sh\nexit 0\n' > "$S38/rules/generate-options-symbols.py"; chmod +x "$S38/rules/generate-options-symbols.py"
 printf '<xkbConfigRegistry/>\n' > "$S38/rules/base.xml"; cp "$S38/rules/base.xml" "$S38/rules/base.extras.xml"
@@ -1739,6 +1747,7 @@ printf '! model = keycodes\n' > "$S38/rules/0000-hdr.part"
 : > "$S38/rules/rules.in"; : > "$S38/rules/compat/vendors.lst"
 printf 'xkb_symbols "backspace" {};\n' > "$S38/symbols/capslock"
 ln -s capslock "$S38/symbols/caps"
+printf 'xkb_symbols "x" {};\n' > "$S38/symbols/macintosh_vndr/apple"
 printf 'xkb_types "basic" {};\n' > "$S38/types/basic"
 cat > "$S38/build/build.ninja" <<EOF
 rule gos
@@ -1760,6 +1769,14 @@ GO_DECOY=$(carries_inputs "$D/xkbopt.json" 'rules/compat/vendors.lst')
 GO_COPY=$(env_is_one "$D/xkbopt.json" NIX_NINJA_COPY_INPUTS)
 GG_DECL=$(carries_inputs "$D/xkbgen.json" 'rules/rules.in')
 GG_COPY=$(env_is_one "$D/xkbgen.json" NIX_NINJA_COPY_INPUTS)
+# The ROADMAP's closing reading for the class: an alias as link text, a
+# regular file in a second section and a file in a `*_vndr` subdirectory, on
+# both tools that reopen links by their resolved name.
+GO_ALIAS=$(carries_aliases "$D/xkbopt.json" 'symbols/caps=capslock')
+GO_VNDR=$(carries_inputs "$D/xkbopt.json" 'symbols/macintosh_vndr/apple')
+GG_ALIAS=$(carries_aliases "$D/xkbgen.json" 'symbols/caps=capslock')
+GG_VNDR=$(carries_inputs "$D/xkbgen.json" 'symbols/macintosh_vndr/apple')
+GG_TYPES=$(carries_inputs "$D/xkbgen.json" 'types/basic')
 
 # ---- ARM 34: the gcc toolchain wrapper an archive command names by bare name
 # MEASURED on dtc (meson): the static library edge runs `gcc-ar`, which the
@@ -1815,6 +1832,7 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   GO_PIN_SYM=$(carries_inputs "$D/xkbopt.pin.json" 'symbols/capslock')
   GO_PIN_COPY=$(env_is_one "$D/xkbopt.pin.json" NIX_NINJA_COPY_INPUTS)
   GG_PIN_COPY=$(env_is_one "$D/xkbgen.pin.json" NIX_NINJA_COPY_INPUTS)
+  GG_PIN_ALIAS=$(carries_aliases "$D/xkbgen.pin.json" 'symbols/caps=capslock')
   drive "$PIN_DRV" "$PIN_TASK" "$S2/build" out.xml > "$D/its.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S3/build" upb/util/def_to_proto_test.upbdefs.h > "$D/proto.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S8/build" out.gir > "$D/girinc.pin.json" 2>/dev/null || true
@@ -2052,7 +2070,7 @@ echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: 
 echo "vapi  out=$AV_VAPI_OUT touch=$AV_TOUCH vala-out=$AV_VALA_OUT  (floor gir=$AV_GIR; pin: outs=${AV_PIN_OUTS:-?} touch=${AV_PIN_TOUCH:-?})"
 echo "flatc include here=${F_HERE:-?} nested=${F_NESTED:-?} declared=${F_DECL:-?}  (pin include=${F_PIN:-?} nested=${F_PIN_NESTED:-?})"
 echo "xkb map-variants symbols file=${MV_FILE:-?} vendor=${MV_VNDR:-?} decoy=${MV_DECOY:-?} copy=${MV_COPY:-?} (both must be 0) declared=${MV_DECL:-?}  (pin file=${MV_PIN:-?})"
-echo "xkb options symbols=${GO_SYM:-?} types=${GO_TYPES:-?} part=${GO_PART:-?} copy=${GO_COPY:-?} decoy=${GO_DECOY:-?} (must be 0) declared=${GO_DECL:-?}; generator copy=${GG_COPY:-?} declared=${GG_DECL:-?}  (pin symbols=${GO_PIN_SYM:-?} copy=${GO_PIN_COPY:-?} generator copy=${GG_PIN_COPY:-?})"
+echo "xkb options symbols=${GO_SYM:-?} types=${GO_TYPES:-?} part=${GO_PART:-?} vndr=${GO_VNDR:-?} alias=${GO_ALIAS:-?} copy=${GO_COPY:-?} decoy=${GO_DECOY:-?} (must be 0) declared=${GO_DECL:-?}; generator types=${GG_TYPES:-?} vndr=${GG_VNDR:-?} alias=${GG_ALIAS:-?} copy=${GG_COPY:-?} declared=${GG_DECL:-?}  (pin symbols=${GO_PIN_SYM:-?} copy=${GO_PIN_COPY:-?} generator copy=${GG_PIN_COPY:-?} alias=${GG_PIN_ALIAS:-?})"
 echo "sassc import colors-hc=${SC_HC:-?} drawing=${SC_DRAW:-?} nested=${SC_NESTED:-?} decoy=${SC_DECOY:-?} (must be 0) declared=${SC_DECL:-?}  (pin colors-hc=${SC_PIN:-?} drawing=${SC_PIN_DRAW:-?})"
 
 # A DECLARED FILE MISSING HERE MEANS THE FIXTURE IS BROKEN, not that the reader
@@ -2127,6 +2145,10 @@ if [ "${GO_SYM:-0}" -lt 1 ] || [ "${GO_TYPES:-0}" -lt 1 ] || [ "${GO_PART:-0}" -
   echo "FAIL: generate-options-symbols.py's data did not reach the emitted derivation (symbols=${GO_SYM:-?} types=${GO_TYPES:-?} part=${GO_PART:-?})"
   exit 1
 fi
+if [ "${GO_VNDR:-0}" -lt 1 ] || [ "${GO_ALIAS:-0}" -lt 1 ] || [ "${GG_TYPES:-0}" -lt 1 ] || [ "${GG_VNDR:-0}" -lt 1 ] || [ "${GG_ALIAS:-0}" -lt 1 ]; then
+  echo "FAIL: an xkb tool's vendor entry, second section or alias link text is missing (options vndr=${GO_VNDR:-?} alias=${GO_ALIAS:-?}; generator types=${GG_TYPES:-?} vndr=${GG_VNDR:-?} alias=${GG_ALIAS:-?})"
+  exit 1
+fi
 if [ "${GO_COPY:-0}" -ne 1 ] || [ "${GG_COPY:-0}" -ne 1 ]; then
   echo "FAIL: an xkb tool that reopens links by their resolved name does not ask for copies (options=${GO_COPY:-?} generator=${GG_COPY:-?})"
   exit 1
@@ -2135,7 +2157,7 @@ if [ "${GO_DECOY:-0}" -ge 1 ]; then
   echo "FAIL: the options reader carried rules/compat/vendors.lst, which the script never reads"
   exit 1
 fi
-if [ "${GO_PIN_SYM:-0}" -ge 1 ] || [ "${GO_PIN_COPY:-0}" -ge 1 ] || [ "${GG_PIN_COPY:-0}" -ge 1 ]; then
+if [ "${GO_PIN_SYM:-0}" -ge 1 ] || [ "${GO_PIN_COPY:-0}" -ge 1 ] || [ "${GG_PIN_COPY:-0}" -ge 1 ] || [ "${GG_PIN_ALIAS:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries the options data or the copy key, so the fixture does not model the class"
   exit 1
 fi
