@@ -9,7 +9,7 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.107**, the one `Cargo.toml` carries and the
+The development version is **0.3.138**, the one `Cargo.toml` carries and the
 newest changelog row. The inherited `0.1` correctness and `0.2` performance
 milestones are complete; `0.3` real-package resilience is in progress. The
 first two numbers name the milestone and the third counts verified deliverables

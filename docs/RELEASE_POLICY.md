@@ -17,12 +17,20 @@ test or measured run that supports it.
 
 **The manifest and the newest row carry the same number**, so a reader who opens
 `Cargo.toml` learns where the tree actually is. `Cargo.{toml,lock}` sit inside
-`nix-ninja-task`'s fileset, so the bump is not free: measured 2026-11-17 and
-2026-11-18 by `emission-price.sh` in configuration A, `GLOBAL RE-KEY`, with the
-task `drvPath` moving and all five emission shapes byte identical. The bump is
-therefore batched with other re-keying work and taken when the consumer is not
-mid-build, and it is priced each time rather than assumed from that
-measurement.
+both binaries' sources, so a bump rebuilds both. Without the stable-builder knob
+that is a `GLOBAL RE-KEY`: measured 2026-11-17 and 2026-11-18 by
+`emission-price.sh` in configuration A, the task `drvPath` moving and all five
+emission shapes byte identical. The consumer sets the knob, and under it the
+`0.3.107` bump priced FREE with outputs identical (`emission-price-knob.sh`
+against the consumer's pin). The bump itself therefore costs the consumer,
+when it next takes the pin, a move of the stable-builder mapping with the
+daemon restart that move needs and one build of each binary; it re-keys no
+banked compile, though the commits a pin change carries may, and those are
+priced with their own rows. Before the pin change it costs nothing. So
+the bump lands on the default branch with its row as soon as the deliverable is
+verified, priced under the knob each time rather than assumed from the last
+reading, and is not held back for a batch. Only the consumer's pin change spends
+banked work.
 
 Tags mark intentional releases, not every version change in the working tree.
 Do not tag a milestone while its criterion is open. Before a release, run the

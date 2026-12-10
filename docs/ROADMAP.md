@@ -13,7 +13,7 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.107** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.138** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
@@ -724,6 +724,18 @@ original environment before the second depends on it.
   course, and it needs the failing round's build directory rather than the
   package. Until then the class is package-side, and the driver is behaving as
   designed.
+
+  READ 2026-12-06 from the generator's source, and it reverses both readings
+  above: `rules/generator/options.py` asks `is_symlink()` of every entry and
+  reopens a link under its resolved name, so each placed store link misreads,
+  in all five data sections, and the class is driver-side. An offline run of
+  the real 2.48 generator found one layout that matches the plain tree byte
+  for byte: regular files as copies, the eight upstream aliases as link text.
+  Aliases uploaded as content exit 0 with 192 lines of different rules.
+  `c9b06d1` places the data that way (0.3.131). The class stays open until
+  xkeyboard-config is driven on configuration B and a gate arm carries an
+  alias, a regular file in a second section and a file in a `*_vndr`
+  subdirectory.
 
 Not a fifth class: the preprocessor fallback is now skipped when the TU is a
 declared-but-unwritten generated file (the confirming `gcc -M` would die on
