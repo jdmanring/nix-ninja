@@ -42,15 +42,6 @@
 #   NN_GATE_SRC=<rev>                  driver/task from that revision (default: this tree)
 #   KEEP=1                             keep the fixture for inspection
 set -uo pipefail
-# NEVER GLOB /nix/store: zsh or bash expanding `/nix/store/*...` reads and
-# sorts every entry, and over 650k entries one expansion reached 77 GB RSS
-# and stalled a live round (2026-10-17). Stream it and stop at the first hit.
-store_find() {  # store_find NAME_PATTERN [SUBPATH]
-  find /nix/store -maxdepth 1 -name "$1" ! -name '*.drv' -print 2>/dev/null |
-    while IFS= read -r d; do
-      [ -e "$d${2:-}" ] && { printf '%s\n' "$d${2:-}"; break; }
-    done
-}
 
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -89,9 +80,13 @@ done
 D=$(mktemp -d -t nn-hostpath-XXXXXX); rm -rf "$D"
 [ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D"' EXIT
 
-# The real source, from the store by hash so the gate is reproducible.
-SRCTAR=$(store_find '*-c-ares-1.34.8.tar.gz')
-[ -n "$SRCTAR" ] || { echo "NO ANSWER: the c-ares source tarball is not resident"; exit 2; }
+# The real source, as a fixed-output fetch of the release the class was
+# measured on. It was found by name among resident paths, the store-glob
+# shape the tools above left on 2026-10-06, and read NO ANSWER once a collect
+# took the tarball; pinned by hash, a collect costs a refetch. This tree's
+# nixpkgs carries a later c-ares, so the fixture names its own release.
+SRCTAR=$(b --impure --expr "let f = builtins.getFlake \"$REPO\"; in f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}.fetchurl { url = \"https://github.com/c-ares/c-ares/releases/download/v1.34.8/c-ares-1.34.8.tar.gz\"; hash = \"sha256-wiK21oEJb5RE0sSGPSwRdAGeJ8rMoKSlwRTTbdfXv3g=\"; }" | tail -1)
+[ -n "$SRCTAR" ] || { echo "NO ANSWER: the c-ares 1.34.8 source tarball could not be fetched"; exit 2; }
 mkdir -p "$D"; tar xf "$SRCTAR" -C "$D"
 
 # `cc` on the PATH: the wrapper provides `gcc`, and the driver requires the
