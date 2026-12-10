@@ -2938,6 +2938,7 @@ impl Runner {
                         .chain(external_project_install_dir(&paths, &config.build_dir))
                         .chain(qrcalias_trees(c, &config.build_dir))
                         .chain(katehighlightingindexer_trees(c, &config.build_dir))
+                        .chain(doxygen_xml_trees(&paths))
                         .collect();
                 }
                 // UPSTREAM #17: record this task's depfile output. NOT
@@ -13361,6 +13362,35 @@ fn doxyfile_tag_value(text: &str, tag: &str) -> Option<String> {
     None
 }
 
+/// The XML tree doxygen writes when an edge declares only two of its files.
+/// wayland 1.25.0's `xml-Client-doc` declares `combine.xslt` and `index.xml`;
+/// doxygen writes one XML file per documented struct beside them, and the
+/// next edge's `xsltproc -o ClientAPI-combined.xml combine.xslt index.xml`
+/// reads those through `document()`. Undeclared, they stayed in the task's
+/// sandbox and the package built with its Client and Server API appendices
+/// reduced to headers (B, 2026-12-10). The pair is doxygen's XML signature,
+/// which no other generator writes together, so the directory holding both
+/// is declared as a tree and rides their co-outputs; an edge declaring one of
+/// them alone, or the pair at the build root or outside it, moves nothing.
+fn doxygen_xml_trees(declared: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for index in declared
+        .iter()
+        .filter(|p| p.file_name() == Some("index.xml".as_ref()))
+    {
+        let Some(dir) = index.parent() else { continue };
+        let inside = dir.is_relative()
+            && !dir.as_os_str().is_empty()
+            && !dir
+                .components()
+                .any(|c| c == std::path::Component::ParentDir);
+        if inside && declared.contains(&dir.join("combine.xslt")) && !out.iter().any(|o| o == dir) {
+            out.push(dir.to_path_buf());
+        }
+    }
+    out
+}
+
 /// The HTML tree a `doxygen` stamp edge writes but declares only its stamp.
 /// kdsoap-ws-discovery-client 0.4.0 (KDE round 2026-10-18): `doxygen_add_docs
 /// (docs ... ALL USE_STAMP_FILE)` runs `cmake -E make_directory <out> &&
@@ -13659,6 +13689,11 @@ fn undeclared_outputs(
             }
         }
         if let Some(dir) = doxygen_html_output(declared, c, build_dir) {
+            if !v.contains(&dir) {
+                v.push(dir);
+            }
+        }
+        for dir in doxygen_xml_trees(declared) {
             if !v.contains(&dir) {
                 v.push(dir);
             }
@@ -43194,5 +43229,56 @@ mod rspfile_scan_tests {
             "/build/sourcex/z"
         );
         assert_eq!(rsp_token_rebased("obj/a.o", bd), "obj/a.o");
+    }
+}
+
+#[cfg(test)]
+mod doxygen_xml_trees_tests {
+    use super::{doxygen_xml_trees, undeclared_outputs};
+    use std::path::{Path, PathBuf};
+
+    fn p(v: &[&str]) -> Vec<PathBuf> {
+        v.iter().map(PathBuf::from).collect()
+    }
+
+    /// wayland 1.25.0's `xml-Client-doc` outputs as its task carries them, and
+    /// its argv: the tree is the pair's directory, reached through
+    /// `undeclared_outputs` as well as the reader itself.
+    #[test]
+    fn a_declared_doxygen_xml_pair_carries_its_directory() {
+        let declared = p(&[
+            "doc/doxygen/xml/Client/combine.xslt",
+            "doc/doxygen/xml/Client/index.xml",
+        ]);
+        let want = vec![PathBuf::from("doc/doxygen/xml/Client")];
+        assert_eq!(doxygen_xml_trees(&declared), want);
+        let cmd =
+            "/build/wayland-1.25.0/doc/doxygen/gen-doxygen.py --builddir=doc/doxygen/xml/Client \
+                   --section=Client --output-format=xml doc/doxygen/wayland.doxygen \
+                   ../doc/doxygen/../../src/wayland-util.h";
+        assert!(
+            undeclared_outputs(
+                &declared,
+                Some(cmd),
+                Path::new("/build/wayland-1.25.0/build")
+            )
+            .contains(&want[0]),
+            "the task must carry the tree"
+        );
+    }
+
+    /// One file of the pair, the pair split across directories, the pair at
+    /// the build root, and a climb out of it each move nothing.
+    #[test]
+    fn anything_short_of_the_pair_in_one_tree_moves_nothing() {
+        for declared in [
+            p(&["doc/xml/index.xml"]),
+            p(&["doc/xml/combine.xslt"]),
+            p(&["doc/a/index.xml", "doc/b/combine.xslt"]),
+            p(&["index.xml", "combine.xslt"]),
+            p(&["../up/index.xml", "../up/combine.xslt"]),
+        ] {
+            assert!(doxygen_xml_trees(&declared).is_empty(), "{declared:?}");
+        }
     }
 }
