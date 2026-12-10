@@ -372,9 +372,13 @@ binding rule; the long form is the detail file's mechanism notes.
   walker: includer's own dir BEFORE the `-I` roots, seen set keyed
   LEXICALLY). Enumerate by shape, never by count:
   `grep -nE 'let [a-z_]+ = [a-z_]+\(&args\)' crates/nix-ninja/src/task.rs`
-  plus `python_module_invocation` in the argv loop of
-  `build_task_derivation`. Dispatch is caught only by
-  `reader-wiring-drv-repro.sh`. Readers rebase with a LEADING `cd` only and
+  plus `python_module_invocation` in the argv loop of `new_task`. The
+  grep is a lead, not the population: it matches non-readers and misses
+  readers called with other arguments or outside that loop, so read a
+  reader's call sites from the semantic index on the reader function
+  itself. Its wiring may be gated by an arm of `reader-wiring-drv-repro.sh`,
+  by its own gate in `gates/` or `local/gates/`, or by nothing; search
+  both directories for it. Readers rebase with a LEADING `cd` only and
   resolve against the directory the command RUNS in. A trigger handles
   every real flag spelling (a stripped flag can be empty: protoc's `-I .`)
   and parses to the delimiter; count the real population before writing

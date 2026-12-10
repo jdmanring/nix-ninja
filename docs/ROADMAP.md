@@ -750,13 +750,20 @@ variable). The first four run their controls before they print a price; the
 last reports what the variable adds to the emitted bytes and input paths
 against an emission with it unset, and asserts nothing.
 
-What remains is their blind spots, each a shape no priced fixture carries:
-swig, msgfmt, gir and nasm edges, and a tool the host resolves outside the
-store. The last one found was the merge: every shape was emitted without
-building, so a change to how discovery's findings are merged read identical
-while it re-keyed real compiles, until configuration B gained a shape it
-drives for real. A blind spot is closed by a fixture of the shape that
-production has, with a control that reads identical on the revision before.
+What remains is their blind spots, each a shape no priced fixture carries.
+The five pricers' fixtures run `gcc`, `printf`, and a `printf` generator
+under `sh -c`, so no price reaches an edge whose command a reader triggers on:
+swig, msgfmt, gir, nasm, flatc and sassc among them. For a reader change the
+pricers say only that the shapes they carry did not move. What it adds to its
+own edges is read from a gate that drives it, where one exists; a reader with
+none has what it adds ungated. The other blind spot is a tool the host
+resolves outside the store. The last one
+found was the merge:
+every shape was emitted without building, so a change to how discovery's
+findings are merged read identical while it re-keyed real compiles, until
+configuration B gained a shape it drives for real. A blind spot is closed by
+a fixture of the shape that production has, with a control that reads
+identical on the revision before.
 
 ### 5. Multi-arch
 
