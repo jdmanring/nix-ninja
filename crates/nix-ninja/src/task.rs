@@ -16805,6 +16805,10 @@ fn sassc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
         } else if VALUE_OPTS.contains(&a.as_str()) {
             it.next();
         } else if !a.starts_with('-') {
+            // DEFER(a package passing a `-`-led source after `--`): getopt's
+            // `--` is not honoured, so `sassc -- -x.scss out.css` reads the
+            // output in place of `-x.scss`, whose imports go undeclared and
+            // fail loudly `File to import not found`.
             positional += 1;
             if positional == 1 || a.ends_with(".scss") || a.ends_with(".sass") {
                 files.push(a.clone());
@@ -16825,8 +16829,9 @@ fn sassc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
 /// `.css`, a protocol or `//` name, or a quoted name followed by a media
 /// query.
 fn sassc_import_names(text: &str) -> Vec<String> {
-    // Comments out, strings kept: `//` inside a quoted name or after a `:`
-    // (an unquoted `url(http://...)`) is not a comment.
+    // Comments out, strings and `url(...)` kept: `//` inside a quoted name,
+    // inside a `url(...)` (a protocol-relative `url(//host/x.css)`) or after
+    // a `:` (an unquoted `http://...`) is not a comment.
     let mut clean = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let mut quote: Option<char> = None;
@@ -16849,6 +16854,20 @@ fn sassc_import_names(text: &str) -> Vec<String> {
                 prev = d;
             }
             clean.push(' ');
+        } else if c == '(' && clean.ends_with("url") {
+            // Copied whole to its `)`, a quoted `)` inside it included.
+            clean.push(c);
+            let mut q: Option<char> = None;
+            for d in chars.by_ref() {
+                clean.push(d);
+                match q {
+                    Some(open) if d == open => q = None,
+                    Some(_) => {}
+                    None if d == '"' || d == '\'' => q = Some(d),
+                    None if d == ')' => break,
+                    None => {}
+                }
+            }
         } else if c == '/' && chars.peek() == Some(&'/') && !clean.ends_with(':') {
             for d in chars.by_ref() {
                 if d == '\n' {
@@ -18486,7 +18505,8 @@ mod its_and_swig_reader_tests {
     }
 
     /// THE PRODUCTION ARGV, read from gtk 3.24.52's failing theme edge, plus
-    /// every load-root spelling sassc accepts and a value-taking flag whose
+    /// the separated, attached and `--load-path=` root spellings, a `:`
+    /// list split, and a value-taking flag whose
     /// value looks like a source.
     #[test]
     fn a_sassc_invocation_reads_its_sources_and_load_roots() {
@@ -18545,6 +18565,18 @@ mod its_and_swig_reader_tests {
                  @import \"g\"\n  , \"h\";\n@import \"#{$n}\";\n"
             ),
             vec!["a", "b", "c", "d", "e", "f", "g", "h"]
+        );
+        // A protocol-relative `url(//...)` is not a comment: sassc 3.6.2
+        // imports r1, x, r2, r3 and r4 from this text (measured).
+        assert_eq!(
+            super::sassc_import_names(
+                "@import url(//h/x.css), \"r1\";\n\
+                 @import \"x\"; @import url(//h/y.css); @import \"r2\";\n\
+                 .a{background:url(//h/x.png)} @import \"r3\";\n\
+                 .c{d:url( \"q//w)e\" )} .f{g:h}\n\
+                 .c{d:url(\"a)//b\")} @import \"r4\";\n"
+            ),
+            vec!["r1", "x", "r2", "r3", "r4"]
         );
     }
 
