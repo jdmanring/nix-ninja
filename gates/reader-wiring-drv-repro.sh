@@ -537,6 +537,30 @@ drive "$NN" "$TASK" "$S8/build" out.gir > "$D/girinc.json" \
 H_THUMB=$(carries "$D/girinc.json" 'thumb\.h')
 H_LISTED=$(carries "$D/girinc.json" 'bg\.h')
 
+# ---- ARM 51: the sources a g-ir-scanner run names POSITIONALLY ----------
+# Without `--filelist`, meson emits the sources as bare names after the
+# program behind a `cd` into the source tree (libayatana-appindicator, argv
+# read from `85mh8cgmszj3295m0q9vsh978ji03kbv-ninja-build.drv`:
+# `cd /build/source/src && g-ir-scanner app-indicator.c app-indicator.h
+# --add-include-path=... --output /build/source/build/src/...gir`). The
+# scanner resolves each against the `cd` target and no edge declares them.
+# No other arm asserted a positional source as an input: arm 7's edge names
+# `app.c` positionally but scores only the compiler (as an input and on
+# PATH), and arm 8 passes `--filelist`, so disabling this reader's dispatch
+# left the gate green. The program is arm 7's stub; `-t drv` never runs it.
+# Geometry as production: the `cd` target and the build dir are
+# SIBLINGS. Counted in NIX_NINJA_INPUTS only: the names are argv, so a
+# whole-derivation grep reads them carried on both sides.
+S51=$D/girpos; mkdir -p "$S51/source/src" "$S51/source/build"
+printf 'int posapp;\n' > "$S51/source/src/posapp.c"
+printf 'extern int posapp;\n' > "$S51/source/src/posapp.h"
+printf 'rule gir\n  command = cd %s/source/src && %s/g-ir-scanner posapp.c posapp.h --add-include-path=%s/source/build --output %s/source/build/Pos-0.1.gir\nbuild Pos-0.1.gir: gir\n' \
+  "$S51" "$S7" "$S51" "$S51" > "$S51/source/build/build.ninja"
+drive "$NN" "$TASK" "$S51/source/build" Pos-0.1.gir > "$D/girpos.json" \
+  || { echo "NO ANSWER: the positional gir drive did not emit a derivation"; tail -3 "$S51/source/build/drive.err"; exit 2; }
+GP_C=$(carries_inputs "$D/girpos.json" 'posapp.c')
+GP_H=$(carries_inputs "$D/girpos.json" 'posapp.h')
+
 # ---- ARM 9: an assembler's `%include`, resolved through its -I roots -----
 # MEASURED 2026-10-16 on gst-plugins-good 1.28.7 (task
 # `nid4161whsc19m3wdw8b27y88jrbqzg9`): `nasm -I../gst/deinterlace/x86/ ...
@@ -2227,6 +2251,9 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   drive "$PIN_DRV" "$PIN_TASK" "$S3/build" upb/util/def_to_proto_test.upbdefs.h > "$D/proto.pin.json" 2>/dev/null || true
   drive "$PIN_DRV" "$PIN_TASK" "$S8/build" out.gir > "$D/girinc.pin.json" 2>/dev/null || true
   H_PIN=$(carries "$D/girinc.pin.json" 'thumb\.h')
+  drive "$PIN_DRV" "$PIN_TASK" "$S51/source/build" Pos-0.1.gir > "$D/girpos.pin.json" 2>/dev/null || true
+  [ -s "$D/girpos.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the positional gir fixture, so its 0 is not a reading"; exit 2; }
+  GP_PIN=$(carries_inputs "$D/girpos.pin.json" 'posapp.c')
   drive "$PIN_DRV" "$PIN_TASK" "$S9/build" yadif.o > "$D/nasm.pin.json" 2>/dev/null || true
   N_PIN=$(carries "$D/nasm.pin.json" 'x86inc\.asm')
   drive "$PIN_DRV" "$PIN_TASK" "$S11/src/build" lib/pk.vapi > "$D/vapigen.pin.json" 2>/dev/null || true
@@ -2507,6 +2534,7 @@ echo "vapigen metadata here=${V_MD:-?} pin=${V_PIN:-?}  (gir: ${V_GIR:-?})"
 echo "soname libm.so.2 here=${L_SONAME:-?} pin=${L_PIN:-?} direct=${L_DIRECT:-?} (must be 0)  (real libm.so.2.17: ${L_REAL:-?}, direct ${L_DIRECT_REAL:-?})"
 echo "nasm  x86inc.asm here=${N_INC:-?} pin=${N_PIN:-?}"
 echo "girinc thumb.h here=${H_THUMB:-?} pin=${H_PIN:-?}  (listed bg.h: ${H_LISTED:-?})"
+echo "girpos posapp.c here=${GP_C:-?} pin=${GP_PIN:-?}  (posapp.h here: ${GP_H:-?})"
 echo "mkenums template=$M_TMPL header=$M_HDR  (cd above the build dir)"
 echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (pin: module=${C_PIN_MODULE:-?} vars=${C_PIN_VARS:-?})"
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
@@ -2651,6 +2679,15 @@ if [ "${H_THUMB:-0}" -lt 1 ]; then
 fi
 if [ "${H_PIN:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries the gir header closure, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 51: both positional sources HERE, the .c NOT at the pin.
+if [ "${GP_C:-0}" -lt 1 ] || [ "${GP_H:-0}" -lt 1 ]; then
+  echo "FAIL: a source g-ir-scanner names positionally did not reach the emitted derivation (posapp.c=${GP_C:-0} posapp.h=${GP_H:-0}) - the scanner will die on the missing file"
+  exit 1
+fi
+if [ "${GP_PIN:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries the positional gir sources, so the fixture does not model the class"
   exit 1
 fi
 # ARM 9: the assembler include, HERE and NOT at the pin.
@@ -3317,4 +3354,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, and kdwsdl2cpp's -import-path root rides with its imported schemas"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, and the sources a g-ir-scanner run names positionally ride"
