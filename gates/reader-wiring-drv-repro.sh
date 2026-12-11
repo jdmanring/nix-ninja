@@ -70,6 +70,11 @@ AGC_TASK=${NN_AGC_TASK:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja-task")}
 TRR_REV=$(git -C "$REPO" rev-parse "${NN_TRR_REV:-5a02e3d^}") || exit 2
 TRR_DRV=${NN_TRR_DRV:-$(b "git+file://$REPO?rev=$TRR_REV#nix-ninja")}
 TRR_TASK=${NN_TRR_TASK:-$(b "git+file://$REPO?rev=$TRR_REV#nix-ninja-task")}
+# ARM 41's control is the parent of 35bd0c8, the commit that carries qtwebengine's
+# gn ExternalProject configure inputs, composed source tree, and install dir.
+QGN_REV=$(git -C "$REPO" rev-parse "${NN_QGN_REV:-35bd0c8^}") || exit 2
+QGN_DRV=${NN_QGN_DRV:-$(b "git+file://$REPO?rev=$QGN_REV#nix-ninja")}
+QGN_TASK=${NN_QGN_TASK:-$(b "git+file://$REPO?rev=$QGN_REV#nix-ninja-task")}
 # ARM 35's control is the parent of 749d4ce, the commit that reads a response
 # file's quoted tokens and scans every @file of an edge; there neither the
 # quoted object nor the second file's archive is carried.
@@ -150,6 +155,15 @@ print(sum(v.get('env',{}).get('NIX_NINJA_INPUTS','').count('$2') for v in d.valu
 # for the same reason: the doxygen edge's own command names its html tree
 # (`cmake -E make_directory`), so a whole-derivation grep reads it carried
 # before any reader runs.
+# input_entry <json> <build-relative path>: how many NIX_NINJA_INPUTS entries
+# name exactly that path (normalized), where a substring count cannot tell a
+# directory from everything under it.
+input_entry() { python3 -c "
+import json,os,sys
+try: d=json.load(open('$1'))
+except Exception: print(0); sys.exit()
+print(sum(os.path.normpath(l.split(':')[1])==os.path.normpath('$2') for v in d.values() for l in v.get('env',{}).get('NIX_NINJA_INPUTS','').split(chr(10)) if l.count(':')>=2))"; }
+
 carries_outputs() { python3 -c "
 import json,sys
 try: d=json.load(open('$1'))
@@ -1698,6 +1712,68 @@ TS_TAR=$(carries_outputs "$D/tartree.json" ':docs/manpages.tar:')
 TS_TREE=$(carries_outputs "$D/tartree.json" ':docs/man3:')
 echo "tar tree archive(floor)=$TS_TAR tree=$TS_TREE"
 
+# ---- ARM 41: qtwebengine's gn ExternalProject carries its configure inputs, its
+# composed source tree, and its install dir (commits 35bd0c8, 0115c2b). The
+# fixture mirrors the gn shape: a source_dir stamp, a CMakeLists that takes the
+# root through REALPATH and appends its cmake dir to CMAKE_MODULE_PATH, a
+# src/3rdparty/gn tree it composes, and a tmp/gn-mkdirs.cmake naming the
+# install dir. Three edges: configure, build, install. The root holding the
+# build dir is the build step's negative. The conf and find module are the
+# configure step's subjects; the composed tree is the build step's subject; the
+# install dir is the install step's output subject.
+QGNS=$D/qgnep; mkdir -p "$QGNS/build/src/gn" "$QGNS/build/src/gn/tmp" "$QGNS/build/src/gn/src/gn-stamp" "$QGNS/src/gn" "$QGNS/cmake" "$QGNS/src/3rdparty/gn" "$QGNS/src/gn/src"
+printf 'cmake_minimum_required(VERSION 3.19)\n' > "$QGNS/src/gn/CMakeLists.txt"
+cat >> "$QGNS/src/gn/CMakeLists.txt" <<'QGN_EOF'
+if(NOT DEFINED WEBENGINE_ROOT_SOURCE_DIR)
+  set(path_mode REALPATH)
+  get_filename_component(WEBENGINE_ROOT_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." ${path_mode})
+endif()
+include(${WEBENGINE_ROOT_SOURCE_DIR}/.cmake.conf)
+set(GN_SOURCE_DIR ${WEBENGINE_ROOT_SOURCE_DIR}/src/3rdparty/gn)
+set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${WEBENGINE_ROOT_SOURCE_DIR}/cmake")
+find_package(Ninja 1.7.2 REQUIRED)
+QGN_EOF
+printf 'set(QT_REPO_MODULE_VERSION "6.11.2")\n' > "$QGNS/.cmake.conf"
+printf 'include(FindPackageHandleStandardArgs)\n' > "$QGNS/cmake/FindNinja.cmake"
+: > "$QGNS/src/3rdparty/gn/gen.py"
+printf 'method=source_dir\nsource_dir=%s/src/gn\n' "$QGNS" > "$QGNS/build/src/gn/src/gn-stamp/gn-source_dirinfo.txt"
+# The mkdirs script names the install dir as its second MAKE_DIRECTORY entry.
+cat > "$QGNS/build/src/gn/tmp/gn-mkdirs.cmake" <<EOF
+file(MAKE_DIRECTORY
+  "$QGNS/build/src/gn"
+  "$QGNS/build/install"
+  "$QGNS/build/src/gn/tmp"
+)
+EOF
+cat > "$QGNS/build/build.ninja" <<EOF
+rule cfg
+  command = cd $QGNS/build/src/gn && $CMAKE_BIN -GNinja -S $QGNS/src/gn -B $QGNS/build/src/gn && $CMAKE_BIN -E touch $QGNS/build/src/gn/src/gn-stamp/gn-configure
+build src/gn/src/gn-stamp/gn-configure: cfg
+rule bld
+  command = cd $QGNS/build/src/gn && $CMAKE_BIN --build . && $CMAKE_BIN -E touch $QGNS/build/src/gn/src/gn-stamp/gn-build
+build src/gn/src/gn-stamp/gn-build: bld src/gn/src/gn-stamp/gn-configure
+rule ins
+  command = cd $QGNS/build/src/gn && $CMAKE_BIN --build . --target install && $CMAKE_BIN -E touch $QGNS/build/src/gn/src/gn-stamp/gn-install
+build src/gn/src/gn-stamp/gn-install: ins src/gn/src/gn-stamp/gn-build
+EOF
+drive "$NN" "$TASK" "$QGNS/build" src/gn/src/gn-stamp/gn-configure > "$D/qgnep.cfg.json" || {
+  echo "NO ANSWER: the gn configure drive did not emit a derivation"; tail -3 "$QGNS/build/drive.err"; exit 2; }
+QGN_CONF=$(carries_inputs "$D/qgnep.cfg.json" '.cmake.conf')
+QGN_FIND=$(carries_inputs "$D/qgnep.cfg.json" 'cmake/FindNinja.cmake')
+QGN_CMAKELISTS=$(carries_inputs "$D/qgnep.cfg.json" 'src/gn/CMakeLists.txt')
+drive "$NN" "$TASK" "$QGNS/build" src/gn/src/gn-stamp/gn-build > "$D/qgnep.bld.json" || {
+  echo "NO ANSWER: the gn build drive did not emit a derivation"; tail -3 "$QGNS/build/drive.err"; exit 2; }
+QGN_COMPOSED=$(carries_inputs "$D/qgnep.bld.json" 'src/3rdparty/gn')
+QGN_ROOT=$(input_entry "$D/qgnep.bld.json" '..')
+# The negative's own floor: input_entry must find the build edge's declared
+# stamp in the same JSON, or a 0 for the root is the instrument, not a reading.
+QGN_ROOT_PROBE=$(input_entry "$D/qgnep.bld.json" 'src/gn/src/gn-stamp/gn-configure')
+drive "$NN" "$TASK" "$QGNS/build" src/gn/src/gn-stamp/gn-install > "$D/qgnep.ins.json" || {
+  echo "NO ANSWER: the gn install drive did not emit a derivation"; tail -3 "$QGNS/build/drive.err"; exit 2; }
+QGN_INSTALL=$(carries_outputs "$D/qgnep.ins.json" ':install:')
+QGN_INS_FLOOR=$(carries_outputs "$D/qgnep.ins.json" ':src/gn/src/gn-stamp/gn-install:')
+echo "gn configure conf=$QGN_CONF find=$QGN_FIND lists(floor)=$QGN_CMAKELISTS; build composed=$QGN_COMPOSED root(negative)=$QGN_ROOT stamp(probe)=$QGN_ROOT_PROBE; install(floor)=$QGN_INS_FLOOR dir=$QGN_INSTALL"
+
 # ---- ARM 32: meinproc's `<srcdir>/customization`, and the store paths in it -
 # MEASURED on kdoctools 6.30.0 (KDE round 2026-10-19): meinproc reads its
 # catalogs under `--srcdir`, which configure writes and no edge declares
@@ -2095,6 +2171,18 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
   drive "$TRR_DRV" "$TRR_TASK" "$S40/build" docs/manpages.tar > "$D/tartree.pin.json" 2>/dev/null || true
   [ -s "$D/tartree.pin.json" ] || { echo "NO ANSWER: 5a02e3d^ emitted no derivation for the tar tree fixture, so its 0 is not a reading"; exit 2; }
   TS_PIN_TREE=$(carries_outputs "$D/tartree.pin.json" ':docs/man3:')
+  # ARM 41's control: 35bd0c8^ must not carry the conf, find module, composed
+  # tree, or install dir. A missing derivation is NO ANSWER, never a 0.
+  drive "$QGN_DRV" "$QGN_TASK" "$QGNS/build" src/gn/src/gn-stamp/gn-configure > "$D/qgnep.cfg.ctl.json" 2>/dev/null || true
+  [ -s "$D/qgnep.cfg.ctl.json" ] || { echo "NO ANSWER: 35bd0c8^ emitted no derivation for the gn configure fixture, so its 0 is not a reading"; exit 2; }
+  QGN_CTL_CONF=$(carries_inputs "$D/qgnep.cfg.ctl.json" '.cmake.conf')
+  QGN_CTL_FIND=$(carries_inputs "$D/qgnep.cfg.ctl.json" 'cmake/FindNinja.cmake')
+  drive "$QGN_DRV" "$QGN_TASK" "$QGNS/build" src/gn/src/gn-stamp/gn-build > "$D/qgnep.bld.ctl.json" 2>/dev/null || true
+  [ -s "$D/qgnep.bld.ctl.json" ] || { echo "NO ANSWER: 35bd0c8^ emitted no derivation for the gn build fixture, so its 0 is not a reading"; exit 2; }
+  QGN_CTL_COMPOSED=$(carries_inputs "$D/qgnep.bld.ctl.json" 'src/3rdparty/gn')
+  drive "$QGN_DRV" "$QGN_TASK" "$QGNS/build" src/gn/src/gn-stamp/gn-install > "$D/qgnep.ins.ctl.json" 2>/dev/null || true
+  [ -s "$D/qgnep.ins.ctl.json" ] || { echo "NO ANSWER: 35bd0c8^ emitted no derivation for the gn install fixture, so its 0 is not a reading"; exit 2; }
+  QGN_CTL_INSTALL=$(carries_outputs "$D/qgnep.ins.ctl.json" ':install:')
   drive "$PIN_DRV" "$PIN_TASK" "$B32" po/nl/docs/index.cache.bz2 > "$D/meinproc.pin.json" 2>/dev/null || true
   [ -s "$D/meinproc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the meinproc fixture, so its 0 is not a reading"; exit 2; }
   MP_PIN_CAT=$(carries_inputs "$D/meinproc.pin.json" 'customization/catalog.xml')
@@ -2684,6 +2772,38 @@ if [ "${TS_PIN_TREE:-0}" -ge 1 ]; then
   echo "FAIL: 5a02e3d^ already declares the archived directory, so the fixture does not model the class"
   exit 1
 fi
+# ARM 41: floors, subjects, and the build step's root negative.
+if [ "${QGN_CMAKELISTS:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the gn configure fixture does not carry its CMakeLists, so it is broken"; exit 2
+fi
+if [ "${QGN_CONF:-0}" -lt 1 ] || [ "${QGN_FIND:-0}" -lt 1 ]; then
+  echo "FAIL: the gn configure step did not carry .cmake.conf or FindNinja.cmake (conf=${QGN_CONF:-?}, find=${QGN_FIND:-?})"
+  exit 1
+fi
+if [ "${QGN_INS_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the gn install fixture does not declare its stamp, so it is broken"; exit 2
+fi
+if [ "${QGN_INSTALL:-0}" -lt 1 ]; then
+  echo "FAIL: the gn install step did not declare its install dir"
+  exit 1
+fi
+if [ "${QGN_COMPOSED:-0}" -lt 1 ]; then
+  echo "FAIL: the gn build step did not carry its composed source tree"
+  exit 1
+fi
+if [ "${QGN_ROOT_PROBE:-0}" -lt 1 ]; then
+  echo "NO ANSWER: input_entry cannot find the gn build edge's declared stamp, so its root reading is not a reading"; exit 2
+fi
+if [ "${QGN_ROOT:-0}" -ge 1 ]; then
+  echo "FAIL: the gn build step carried the root holding the build dir"
+  exit 1
+fi
+echo "gn control (35bd0c8^): conf=${QGN_CTL_CONF:-unread} find=${QGN_CTL_FIND:-unread} composed=${QGN_CTL_COMPOSED:-unread} install=${QGN_CTL_INSTALL:-unread}"
+if [ "${QGN_CTL_CONF:-0}" -ge 1 ] || [ "${QGN_CTL_FIND:-0}" -ge 1 ] \
+   || [ "${QGN_CTL_COMPOSED:-0}" -ge 1 ] || [ "${QGN_CTL_INSTALL:-0}" -ge 1 ]; then
+  echo "FAIL: 35bd0c8^ already carries a gn subject, so the fixture does not model the class"
+  exit 1
+fi
 # ARM 32: the docbook is the floor; the catalog and the DTD's store path
 # ride HERE and neither at the pin.
 if [ "${MP_DECL:-0}" -lt 1 ]; then
@@ -2800,4 +2920,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, and qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir"
