@@ -203,6 +203,10 @@ except Exception: pass'
     [ "${v#* }" = /nn-driver/bin/nix-ninja ] \
       || { echo "DYNAMIC: NO ANSWER: a knobbed emission's builder is ${v#* }, not the stable driver (a revision before the driver knob, or not the dynamic derivation)"; exit 2; }
   done
+  # The control's premise is that the DRIVER moved: read it, do not infer it.
+  drv_re='^/nix/store/[^/]+/bin/nix-ninja$'
+  [[ "${dc0#* }" =~ $drv_re && "${dc1#* }" =~ $drv_re && "${dc0#* }" != "${dc1#* }" ]] \
+    || { echo "DYNAMIC: NO ANSWER: the unknobbed builders (${dc0#* }, ${dc1#* }) are not two different driver store paths"; exit 2; }
   [ "${dc0%% *}" != "${dc1%% *}" ] \
     || { echo "DYNAMIC: NO ANSWER: the unknobbed dynamic derivation did not move (did the driver change between these revisions?)"; exit 2; }
   [ "${ds0%% *}" != "${ds1%% *}" ] \
