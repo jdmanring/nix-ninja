@@ -165,6 +165,13 @@ if [ -n "${NN_KNOB_DYNAMIC:-}" ]; then
   Y=$D/dyn; mkdir -p "$Y"
   printf '#include "gen.h"\nint g(void){return G;}\n' > "$Y/d.c"
   printf 'rule gen\n  command = printf "#define G 1\\n" > $out\nbuild gen.h: gen\nrule cc\n  command = gcc -MD -MF $out.d -c $in -o $out\n  deps = gcc\n  depfile = $out.d\nbuild d.o: cc d.c | gen.h\n' > "$Y/build.ninja"
+  # The output-derivation route reads $src (the package source that
+  # mkMesonPackage passes) and keys the dynamic derivation on it; unset, every
+  # emission fails "Expected $src to be set". One content-addressed copy of
+  # the fixture's source, shared by all six emissions.
+  mkdir -p "$D/dynsrc" && cp "$Y/d.c" "$D/dynsrc/"
+  SRC=$(nix store add-path --name nn-knob-dyn-src "$D/dynsrc" 2>/dev/null)
+  [ -n "$SRC" ] || { echo "DYNAMIC: NO ANSWER: the fixture source did not reach the store"; exit 2; }
   # emit_dyn <rev> <knob|plain> [abi]: "<drv path> <builder>", or nothing
   emit_dyn() {
     local nn task knob=()
@@ -173,7 +180,7 @@ if [ -n "${NN_KNOB_DYNAMIC:-}" ]; then
     rm -f "$Y/.nix-ninja-resolve-cache.v1"
     [ "$2" = knob ] && knob=(NIX_NINJA_TASK_BUILDER=/nn-task/bin/nix-ninja-task
       NIX_NINJA_DRIVER_BUILDER=/nn-driver/bin/nix-ninja "NIX_NINJA_TASK_ABI=${3:-${NN_KNOB_ABI:-1}}")
-    ( cd "$Y" && env -i HOME="$HOME" PATH="$nn/bin:$task/bin:$NIXP/bin:$GCC/bin:$BASH/bin:$CU/bin:$PE/bin" \
+    ( cd "$Y" && env -i src="$SRC" HOME="$HOME" PATH="$nn/bin:$task/bin:$NIXP/bin:$GCC/bin:$BASH/bin:$CU/bin:$PE/bin" \
         "${knob[@]}" NIX_NINJA_DRV=true NIX_NINJA_TASK="$task/bin/nix-ninja-task" NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
         NIX_CONFIG="experimental-features = $F" "$nn/bin/nix-ninja" -t drv d.o 2>/dev/null ) \
       | python3 -c 'import json,sys
