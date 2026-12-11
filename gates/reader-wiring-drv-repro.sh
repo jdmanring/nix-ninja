@@ -62,6 +62,14 @@ GAR_TASK=${NN_GAR_TASK:-$(b "git+file://$REPO?rev=$GAR_REV#nix-ninja-task")}
 AGC_REV=$(git -C "$REPO" rev-parse "${NN_AGC_REV:-0256459^}") || exit 2
 AGC_DRV=${NN_AGC_DRV:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja")}
 AGC_TASK=${NN_AGC_TASK:-$(b "git+file://$REPO?rev=$AGC_REV#nix-ninja-task")}
+# ARMS 39 AND 40 share a control: the parent of 5a02e3d, the first of the two
+# tree readers, so neither reader is present. NOT the pin pair: 37672a4's
+# `-t drv` refuses a two-output edge ("2 targets were requested; name one
+# target"), and arm 39's fixture is the two-output edge wayland's is, so the
+# pin cannot read it at all (2026-12-10).
+TRR_REV=$(git -C "$REPO" rev-parse "${NN_TRR_REV:-5a02e3d^}") || exit 2
+TRR_DRV=${NN_TRR_DRV:-$(b "git+file://$REPO?rev=$TRR_REV#nix-ninja")}
+TRR_TASK=${NN_TRR_TASK:-$(b "git+file://$REPO?rev=$TRR_REV#nix-ninja-task")}
 # ARM 35's control is the parent of 749d4ce, the commit that reads a response
 # file's quoted tokens and scans every @file of an edge; there neither the
 # quoted object nor the second file's archive is carried.
@@ -1649,6 +1657,47 @@ KT_IDX=$(carries_outputs "$D/kate.json" 'index.katesyntax')
 KT_TREE=$(carries_outputs "$D/kate.json" 'gen-syntax')
 echo "kate index(floor)=$KT_IDX tree=$KT_TREE"
 
+# ---- ARM 39: doxygen's XML directory beside a declared index pair ---------
+# MEASURED on wayland 1.25.0 (B, 2026-12-10): `xml-Client-doc` declares
+# `index.xml` and `combine.xslt` while doxygen writes every per-struct XML
+# beside them, and the combine edge's `xsltproc` read none of them; the -doc
+# appendices came out empty. Fixed in 5a02e3d (`doxygen_xml_trees`). The pair
+# is the floor and the directory the subject. The directory is a prefix of its
+# own files, so the subject is the whole entry `:<dir>:`, never a substring.
+S39=$D/doxyxml; mkdir -p "$S39/build/tools" "$S39/src"
+printf '#!/bin/sh\nexit 0\n' > "$S39/build/tools/gen-doxygen.py"
+chmod +x "$S39/build/tools/gen-doxygen.py"
+: > "$S39/src/wayland.doxygen"
+cat > "$S39/build/build.ninja" <<EOF
+rule doxy
+  command = $S39/build/tools/gen-doxygen.py --builddir=doc/xml/Client --section=Client --output-format=xml ../src/wayland.doxygen
+build doc/xml/Client/combine.xslt doc/xml/Client/index.xml: doxy ../src/wayland.doxygen
+EOF
+drive "$NN" "$TASK" "$S39/build" doc/xml/Client/index.xml > "$D/doxyxml.json" || {
+  echo "NO ANSWER: the doxygen XML drive did not emit a derivation"; tail -3 "$S39/build/drive.err"; exit 2; }
+DX_IDX=$(carries_outputs "$D/doxyxml.json" ':doc/xml/Client/index.xml:')
+DX_TREE=$(carries_outputs "$D/doxyxml.json" ':doc/xml/Client:')
+echo "doxygen xml index(floor)=$DX_IDX tree=$DX_TREE"
+
+# ---- ARM 40: a directory the command makes and archives into its tar -----
+# MEASURED on zziplib 0.13.80 (B, 2026-12-10): the manpages.tar edge mkdirs
+# man3, writes the pages into it and declares only the archive; install failed
+# `file INSTALL cannot find .../docs/man3`. Fixed in d8cc76f
+# (`tar_source_trees`). The argv is the package's shape, the leading `cd`
+# included. The archive is the floor and the directory the subject.
+S40=$D/tartree; mkdir -p "$S40/build/docs" "$S40/src"
+: > "$S40/src/zziplib.xml"
+cat > "$S40/build/build.ninja" <<EOF
+rule mandoc
+  command = cd $S40/build/docs && $BASH/bin/bash -c "test -d man3 && rm -rf man3; mkdir man3" && $BASH/bin/bash -c "tar cf manpages.tar man3"
+build docs/manpages.tar: mandoc ../src/zziplib.xml
+EOF
+drive "$NN" "$TASK" "$S40/build" docs/manpages.tar > "$D/tartree.json" || {
+  echo "NO ANSWER: the tar tree drive did not emit a derivation"; tail -3 "$S40/build/drive.err"; exit 2; }
+TS_TAR=$(carries_outputs "$D/tartree.json" ':docs/manpages.tar:')
+TS_TREE=$(carries_outputs "$D/tartree.json" ':docs/man3:')
+echo "tar tree archive(floor)=$TS_TAR tree=$TS_TREE"
+
 # ---- ARM 32: meinproc's `<srcdir>/customization`, and the store paths in it -
 # MEASURED on kdoctools 6.30.0 (KDE round 2026-10-19): meinproc reads its
 # catalogs under `--srcdir`, which configure writes and no edge declares
@@ -2040,6 +2089,12 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
   drive "$PIN_DRV" "$PIN_TASK" "$S31/build" index.katesyntax > "$D/kate.pin.json" 2>/dev/null || true
   [ -s "$D/kate.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the katehighlightingindexer fixture, so its 0 is not a reading"; exit 2; }
   KT_PIN_TREE=$(carries_outputs "$D/kate.pin.json" 'gen-syntax')
+  drive "$TRR_DRV" "$TRR_TASK" "$S39/build" doc/xml/Client/index.xml > "$D/doxyxml.pin.json" 2>/dev/null || true
+  [ -s "$D/doxyxml.pin.json" ] || { echo "NO ANSWER: 5a02e3d^ emitted no derivation for the doxygen XML fixture, so its 0 is not a reading"; exit 2; }
+  DX_PIN_TREE=$(carries_outputs "$D/doxyxml.pin.json" ':doc/xml/Client:')
+  drive "$TRR_DRV" "$TRR_TASK" "$S40/build" docs/manpages.tar > "$D/tartree.pin.json" 2>/dev/null || true
+  [ -s "$D/tartree.pin.json" ] || { echo "NO ANSWER: 5a02e3d^ emitted no derivation for the tar tree fixture, so its 0 is not a reading"; exit 2; }
+  TS_PIN_TREE=$(carries_outputs "$D/tartree.pin.json" ':docs/man3:')
   drive "$PIN_DRV" "$PIN_TASK" "$B32" po/nl/docs/index.cache.bz2 > "$D/meinproc.pin.json" 2>/dev/null || true
   [ -s "$D/meinproc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the meinproc fixture, so its 0 is not a reading"; exit 2; }
   MP_PIN_CAT=$(carries_inputs "$D/meinproc.pin.json" 'customization/catalog.xml')
@@ -2601,6 +2656,34 @@ if [ "${KT_PIN_TREE:-0}" -ge 1 ]; then
   echo "FAIL: the pin already declares the katehighlightingindexer tree, so the fixture does not model the class"
   exit 1
 fi
+# ARM 39: the index pair is the floor; the XML directory is an output HERE and
+# not at 5a02e3d^ (this arm's control, not the pin pair).
+if [ "${DX_IDX:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the doxygen XML fixture does not declare its index, so it is broken"; exit 2
+fi
+if [ "${DX_TREE:-0}" -lt 1 ]; then
+  echo "FAIL: the directory doxygen writes beside its index pair is not a declared output"
+  exit 1
+fi
+echo "doxygen xml 5a02e3d^ tree=${DX_PIN_TREE:-unread}"
+if [ "${DX_PIN_TREE:-0}" -ge 1 ]; then
+  echo "FAIL: 5a02e3d^ already declares the doxygen XML directory, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 40: the archive is the floor; the archived directory is an output HERE
+# and not at 5a02e3d^ (this arm's control, not the pin pair).
+if [ "${TS_TAR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the tar tree fixture does not declare its archive, so it is broken"; exit 2
+fi
+if [ "${TS_TREE:-0}" -lt 1 ]; then
+  echo "FAIL: the directory the command makes and archives is not a declared output"
+  exit 1
+fi
+echo "tar tree 5a02e3d^ tree=${TS_PIN_TREE:-unread}"
+if [ "${TS_PIN_TREE:-0}" -ge 1 ]; then
+  echo "FAIL: 5a02e3d^ already declares the archived directory, so the fixture does not model the class"
+  exit 1
+fi
 # ARM 32: the docbook is the floor; the catalog and the DTD's store path
 # ride HERE and neither at the pin.
 if [ "${MP_DECL:-0}" -lt 1 ]; then
@@ -2717,4 +2800,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file"
