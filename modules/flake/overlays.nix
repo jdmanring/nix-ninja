@@ -330,7 +330,7 @@
         install = "mkdir -p $out && cp Source/Lib/Globals/CMakeFiles/GLOBALS.dir/enc_handle.c.o $out/";
       };
 
-      example-nix = self.callPackage ./examples/nix { src = inputs.nix; };
+      example-nix = self.callPackage ./examples/nix { src = inputs.nix-example-src; };
     };
 
   perSystem = { system, ... }: {

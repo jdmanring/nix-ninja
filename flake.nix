@@ -3,9 +3,24 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # Nix 2.37 builds boost 1.93's b2 through `boost-build`, and the stable
+    # nixpkgs applies `fix-clang-target.patch` to it with no upper version
+    # bound, so the patch fails and nix never builds. This revision carries
+    # the upstream `versionOlder "1.88"` guard, and nix built against it is
+    # on cache.nixos.org. Move it only together with `nix`, after checking
+    # that the pair still substitutes.
+    nixpkgs-for-nix.url = "github:NixOS/nixpkgs/f13cc2263db2091fb4650f8029eb334455cbde33";
+    # The source example-nix builds per translation unit with this flake's
+    # own nixpkgs. Held at the previous nix input revision, so that package
+    # does not change: nix 2.37 needs boost >= 1.93, which that nixpkgs does
+    # not provide.
+    nix-example-src = {
+      url = "github:NixOS/nix/4d4c7633ab23d614eda0cdca8d6196f0fcb8f565";
+      flake = false;
+    };
     nix = {
-      url = "github:NixOS/nix";
-      inputs.nixpkgs.follows = "nixpkgs";
+      url = "github:NixOS/nix/9938140bbb9d6f7814220eaee4cfa0a0a9526d46";
+      inputs.nixpkgs.follows = "nixpkgs-for-nix";
       inputs.nixpkgs-23-11.follows = "";
       inputs.nixpkgs-regression.follows = "";
     };
