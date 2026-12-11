@@ -17,6 +17,13 @@
 # run that passes here and at the pin would mean the fixture was already
 # carrying the file another way and says nothing.
 #
+# WHAT A RUN COSTS THE MACHINE: it BUILDS the driver and task binary at HEAD
+# and at every control revision (`b ...#nix-ninja`), and realises a dozen
+# nixpkgs tool packages and this tree's `nix` input (`px`, `NIXP`). Warm, those
+# come from the store or the cache in minutes; on a host without them it
+# compiles them, so a window for this gate is a build window, not an
+# evaluation one.
+#
 # SECONDS AND NO SANDBOX: `-t drv` RESOLVES rather than builds, so this is a
 # resolution-level instrument. It says the derivation CARRIES the input; a real
 # package build is still the number that decides. Two arms, one per reader,
