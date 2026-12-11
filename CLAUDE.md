@@ -589,11 +589,17 @@ compatibility wrappers. Commit before mutating.
 
 ## Daemon, logging, concurrency
 
-The daemon (nix 2.36.0pre, `builder-rpc-v0`) needs `dynamic-derivations`,
+The daemon (`builder-rpc-v0`) needs `dynamic-derivations`,
 `ca-derivations`, `recursive-nix` in ITS nix.conf as well as the client's
 (the error blames the client). Three nix versions are independent: the
-daemon pinned by literal store path in `/etc/s6/sv/nix-daemon-srv/run`
-(read the version THERE, never from this file; GC-rooted; a daemon bump is
+daemon pinned by literal store path in its s6 run script (read the version
+FROM THE DAEMON: `nix store info` prints `Version:`, and the supervised
+process's command line names the path; never from this file, and never
+from `/etc/s6/sv/nix-daemon-srv/run` alone: that SOURCE copy and the
+compiled database can disagree with the live
+`/run/s6-rc/servicedirs/nix-daemon-srv/run.user`, and the live copy is
+rebuilt from the compiled one at boot and at `s6 live install`, so a daemon
+swapped only in the live copy reverts silently; GC-rooted; a daemon bump is
 a third moving part at a boundary, root edit plus restart), this tree's
 nix input (daemon and client in the VM tests; the client where an arm
 builds its PATH from the input), the consumer's client (rounds). A gate's
@@ -683,4 +689,4 @@ handles or depsets are refuted fixes.
 | fixture-shape sweep; opt-out triage | `local/audits/2026-09-03-fixture-shape-sweep.md`; `local/opt-out-triage.md` |
 | upstream todo (theirs); conventions; benchmarks | `docs/todo.md`; CONTRIBUTING's Conventions section; `bench/e2e.sh`, `crates/nix-ninja/benches/generate.rs` |
 | Saxum's record | `~/Projects/saxum/docs/hand-run-ledger.md`; the recovery ledger moved here as `local/history/nix-ninja-recovery.md` |
-| nix daemon patch stack (record: the consumer's `daemon.nix` order; the consumer builds it) | `local/pending/nix-daemon-stack-4d4c7633ab/`: byte mirrors of the patches with order and source commits in `STACK.md`, `compile/` (the boundary drv), `vmtest/`, `upstream-findings.md` |
+| nix daemon patch stack (record: the consumer's `daemon.nix` order; the consumer builds it) | `local/pending/nix-daemon-stack-9938140/`: byte mirrors of the 2.37 patches with order and source commits in `STACK.md`; the 2.36 stack's record and its `compile/` (the boundary drv), `vmtest/`, `upstream-findings.md` stay in `local/pending/nix-daemon-stack-4d4c7633ab/` |
