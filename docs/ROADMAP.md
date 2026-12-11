@@ -13,17 +13,17 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.142** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.144** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 142 says how much of `0.3`
+counts verified deliverables inside the milestone, so 144 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
-The state of the tree today, class by class, is a table of 215 rows. It remains
+The state of the tree today, class by class, is a table of 216 rows. It remains
 in the private development repository, and the gate inventory beyond the published 89 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
@@ -149,7 +149,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-215-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+216-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -466,7 +466,7 @@ nothing is outstanding.
   are unmeasured. Until they are, the granularity is per translation unit by
   construction, which is a fact about the design, and no measurement here says
   what that is worth.
-- **Two open classes in `0.3`**, which action item 2 below names, and
+- **One open class in `0.3`**, which action item 2 below names, and
   **three inherited items** carried with no diagnosis, in item 6.
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
@@ -653,7 +653,7 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the two open classes
+### 2. Close the one open class
 
 - **A macro arm.** CLOSED, and it took four axes rather than the one this item
   named. The reader now accepts the delimiter a body is spelled with
@@ -754,21 +754,36 @@ original environment before the second depends on it.
   `reader-wiring-drv-repro.sh` carry the alias as link text, a second section
   and a `*_vndr` file on both tools that reopen links.
 
-- **A command that renames the output inside its own path.** OPEN.
-  zziplib 0.13.80 makes `zzipmmapped.pc` with
+- **A command that renames the output inside its own path.** CLOSED on
+  configuration B (0.3.143). zziplib 0.13.80 makes `zzipmmapped.pc` with
   `sed -e 's/zziplib/zzipmmapped/' zziplib.pc`, which also renames the
-  output inside its `prefix=` line. The restore swaps whole paths, so the
-  placeholder's hash survives and placement refuses the file. The upstream
-  output is wrong as well: plain nixpkgs ships a `prefix` naming a store path
-  that does not exist. A repair by path fragments was withdrawn once, after it
-  matched compiler output by chance, so the fix is not the obvious one.
-- **Undeclared writes that a later edge reads, silently.** OPEN. wayland
-  1.25.0's `xml-Client-doc` edge declares two outputs while doxygen writes
-  every per-struct XML file beside them, and the next edge's `xsltproc` reads
-  those through `document()`. The sandbox carries only declared outputs, so
-  the package builds and its Client and Server API appendices come out as
-  headers alone. Earlier members of this family (shaderc, compiler-rt) failed
-  loudly; this one passes, which makes it the more dangerous shape.
+  output inside its `prefix=` line, so the whole-path restore left the
+  placeholder's hash behind and placement refused the file. The restore now
+  swaps each placeholder's whole 32-character hash after the whole paths; a
+  repair by path fragments was withdrawn once, after it matched compiler
+  output by chance, and a whole hash is not a fragment. zziplib now ships the
+  same `prefix` plain nixpkgs does: the real hash with the renamed tail, a
+  store path that does not exist, which is upstream's defect and not this
+  driver's.
+- **Undeclared writes that a later edge reads, silently.** CLOSED on
+  configuration B for every member found (0.3.144). wayland 1.25.0's
+  `xml-Client-doc` edge declares two outputs while doxygen writes every
+  per-struct XML file beside them, and the next edge's `xsltproc` reads those
+  through `document()`; the package built and its Client and Server API
+  appendices came out as headers alone. zziplib 0.13.80's man page edge makes
+  `man3` and declares only the `manpages.tar` it archives it into, and its
+  install step failed. Both directories are now declared tree outputs that
+  ride the declared files. Earlier members of this family (shaderc,
+  compiler-rt) failed loudly; wayland's passed, which is why a member is
+  closed by comparing the package with plain nixpkgs, not by its build
+  succeeding. The reader for each member is a shape, so the next undeclared
+  writer is found the same way, one package at a time.
+- **A tree output loses its dotfiles.** OPEN. wayland's `-doc` lacks
+  `book/.nojekyll`: the task binary's tree copy skips every name that starts
+  with a dot, though it was written to skip tools' state DIRECTORIES
+  (`.syncqt_staging` excepted). The fix changes what a task writes, so it
+  moves the task ABI and re-keys banked outputs under the stable-builder
+  knob; it waits for a batched re-key rather than landing alone.
 
 Not a fifth class: the preprocessor fallback is now skipped when the TU is a
 declared-but-unwritten generated file (the confirming `gcc -M` would die on
@@ -1110,7 +1125,7 @@ None is hypothetical: the first three are why upstream is dormant.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 215-row class table and the
+- **The verification apparatus is private.** The 216-row class table and the
   18 of the gate corpus's 105 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, every claim here is
   checkable only by its
