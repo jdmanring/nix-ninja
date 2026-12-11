@@ -544,7 +544,10 @@ shims; missing shim = NO ANSWER). `example-arm-census.sh --build` (in no
 runner) is the only arm asserting `drv_bytes` non-zero: run it beside a pin
 bump. Owed: `gcc-reproducibility-probe.sh` (James's). Run
 `second-pass-placement-repro.sh` after any change to placement, the walk or
-readers. `generator-edge-execution-b.sh` takes `NN_PROBE_PKG=dtc|orc` and
+readers, and the whole corpus after any change that widens what a reader or
+`script_bare_programs` carries: a fixture's premise ("the driver cannot see
+this name") is voided silently and the arm reads as a regression.
+`generator-edge-execution-b.sh` takes `NN_PROBE_PKG=dtc|orc` and
 demands `--run`. Indexed only here: `stdout-contract-sweep.sh`,
 `ninja-flag-surface.sh` (every ninja option accepted or listed refused),
 `relative-include-base-repro.sh` (scipy `_zeros.pyx`). Controls are in the
