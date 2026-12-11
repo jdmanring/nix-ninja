@@ -190,12 +190,17 @@ except Exception: pass'
   for v in "$dc0" "$dc1" "$dk0" "$dk1" "$ds0" "$ds1"; do
     [ -n "$v" ] || { echo "DYNAMIC: NO ANSWER: an emission was empty"; exit 2; }
   done
-  [ "${dk1#* }" = /nn-driver/bin/nix-ninja ] \
-    || { echo "DYNAMIC: NO ANSWER: the knobbed emission's builder is ${dk1#* }, not the stable driver, so this is not the dynamic derivation"; exit 2; }
+  # Both sides: a BASE whose driver ignores the knob emits a store-path
+  # builder, and the pair would read MOVED for that reason alone.
+  for v in "$dk0" "$dk1"; do
+    [ "${v#* }" = /nn-driver/bin/nix-ninja ] \
+      || { echo "DYNAMIC: NO ANSWER: a knobbed emission's builder is ${v#* }, not the stable driver (a revision before the driver knob, or not the dynamic derivation)"; exit 2; }
+  done
   [ "${dc0%% *}" != "${dc1%% *}" ] \
     || { echo "DYNAMIC: NO ANSWER: the unknobbed dynamic derivation did not move (did the driver change between these revisions?)"; exit 2; }
   [ "${ds0%% *}" != "${ds1%% *}" ] \
     || { echo "DYNAMIC: NO ANSWER: an ABI change did not move the knobbed dynamic derivation"; exit 2; }
+  # rc still holds the task half's verdict: this half can add a move, never clear one.
   if [ "${dk0%% *}" = "${dk1%% *}" ]; then
     echo "DYNAMIC: FREE UNDER THE KNOB: a driver move keeps the dynamic derivations' keys"
   else
