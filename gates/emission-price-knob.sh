@@ -197,9 +197,10 @@ except Exception: pass'
   for v in "$dc0" "$dc1" "$dk0" "$dk1" "$ds0" "$ds1"; do
     [ -n "$v" ] || { echo "DYNAMIC: NO ANSWER: an emission was empty"; exit 2; }
   done
-  # Both sides: a BASE whose driver ignores the knob emits a store-path
-  # builder, and the pair would read MOVED for that reason alone.
-  for v in "$dk0" "$dk1"; do
+  # Every knobbed emission, subject pair and sensitivity pair: a driver that
+  # ignores the knob emits a store-path builder, so a base revision before the
+  # knob would read MOVED for that reason alone.
+  for v in "$dk0" "$dk1" "$ds0" "$ds1"; do
     [ "${v#* }" = /nn-driver/bin/nix-ninja ] \
       || { echo "DYNAMIC: NO ANSWER: a knobbed emission's builder is ${v#* }, not the stable driver (a revision before the driver knob, or not the dynamic derivation)"; exit 2; }
   done
