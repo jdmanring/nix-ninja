@@ -39,6 +39,8 @@
 # build, never as an ABI verdict. Each side's builder is printed so the
 # reader can see which task binary built it. Printed after the key verdict
 # and before the exit; it does not change the exit code.
+# NN_KNOB_DYNAMIC=1 also prices the DRIVER half on configuration C's dynamic
+# derivations (see the block at the end), and lets a driver-only move answer.
 # NN_KNOB_ABI overrides the ABI (default 1, the consumer's value). Three
 # arms: CONTROL (above), SUBJECT, and SENSITIVITY (ABI 1 vs 2 at head must
 # differ, or the knobbed comparison cannot see a move).
@@ -97,7 +99,12 @@ echo "sensitivity (ABI 1 vs 2 at head): ${s0:-EMPTY} -> ${s1:-EMPTY}"
 for v in "$c0" "$c1" "$k0" "$k1" "$s0" "$s1"; do
   [ -n "$v" ] || { echo "NO ANSWER: an emission was empty"; exit 2; }
 done
-if [ "$c0" = "$c1" ]; then
+if [ "$c0" = "$c1" ] && [ -n "${NN_KNOB_DYNAMIC:-}" ]; then
+  # A driver-only move: the task half has nothing to price, the driver half
+  # below does. Its verdict alone decides the exit.
+  echo "task half: not exercised (the task binary did not move between these revisions)"
+  TASK_SKIPPED=1; rc=0
+elif [ "$c0" = "$c1" ]; then
   echo "NO ANSWER: the control did not move, so this cannot see a task-binary move (did the task binary change between these revisions?)"
   exit 2
 fi
@@ -105,7 +112,9 @@ if [ "$s0" = "$s1" ]; then
   echo "NO ANSWER: an ABI change did not move the knobbed emission, so a FREE here would mean nothing"
   exit 2
 fi
-if [ "$k0" = "$k1" ]; then
+if [ -n "${TASK_SKIPPED:-}" ]; then
+  verdict="task half: no verdict"
+elif [ "$k0" = "$k1" ]; then
   verdict="FREE UNDER THE KNOB: the consumer's banked compiles keep their keys; only the /nn-task mount moves"; rc=0
 else
   verdict="MOVED UNDER THE KNOB: the consumer's banked compiles re-key"; rc=1
@@ -142,6 +151,55 @@ d=json.load(sys.stdin); d=d.get("derivations",d); print(next(iter(d.values()))["
     echo "OUTPUTS IDENTICAL: both task binaries write the same bytes for a compile and a link; the ABI may stay"
   else
     echo "OUTPUTS DIFFER ($same of 2 identical): either the task binary changed what a task writes (the ABI must move) or the build is not reproducible; determinism is NOT established here"
+  fi
+fi
+# NN_KNOB_DYNAMIC=1 ALSO PRICES THE DRIVER HALF. In DRV mode (configuration C)
+# a compile with a generated input is emitted as a DYNAMIC derivation whose
+# builder is the DRIVER (`build_dynamic_task_derivation`), so a driver move
+# re-keys it unknobbed and `NIX_NINJA_DRIVER_BUILDER` is what keeps it. Same
+# three arms as above, on that derivation. A FAKE PASS here is reading the
+# PLAIN derivation, which never names the driver and so reads FREE across any
+# driver move; the knobbed emission's builder must therefore be the stable
+# driver path, or the arm is NO ANSWER.
+if [ -n "${NN_KNOB_DYNAMIC:-}" ]; then
+  Y=$D/dyn; mkdir -p "$Y"
+  printf '#include "gen.h"\nint g(void){return G;}\n' > "$Y/d.c"
+  printf 'rule gen\n  command = printf "#define G 1\\n" > $out\nbuild gen.h: gen\nrule cc\n  command = gcc -MD -MF $out.d -c $in -o $out\n  deps = gcc\n  depfile = $out.d\nbuild d.o: cc d.c | gen.h\n' > "$Y/build.ninja"
+  # emit_dyn <rev> <knob|plain> [abi]: "<drv path> <builder>", or nothing
+  emit_dyn() {
+    local nn task knob=()
+    nn=$(b "git+file://$REPO?rev=$1#nix-ninja"); task=$(b "git+file://$REPO?rev=$1#nix-ninja-task")
+    [ -n "$nn" ] && [ -n "$task" ] || return 0
+    rm -f "$Y/.nix-ninja-resolve-cache.v1"
+    [ "$2" = knob ] && knob=(NIX_NINJA_TASK_BUILDER=/nn-task/bin/nix-ninja-task
+      NIX_NINJA_DRIVER_BUILDER=/nn-driver/bin/nix-ninja "NIX_NINJA_TASK_ABI=${3:-${NN_KNOB_ABI:-1}}")
+    ( cd "$Y" && env -i HOME="$HOME" PATH="$nn/bin:$task/bin:$NIXP/bin:$GCC/bin:$BASH/bin:$CU/bin:$PE/bin" \
+        "${knob[@]}" NIX_NINJA_DRV=true NIX_NINJA_TASK="$task/bin/nix-ninja-task" NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
+        NIX_CONFIG="experimental-features = $F" "$nn/bin/nix-ninja" -t drv d.o 2>/dev/null ) \
+      | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin); k=next(iter(d)); print(k, d[k]["builder"])
+except Exception: pass'
+  }
+  dc0=$(emit_dyn "$BASE" plain); dc1=$(emit_dyn "$HEAD" plain)
+  dk0=$(emit_dyn "$BASE" knob);  dk1=$(emit_dyn "$HEAD" knob)
+  ds0=$(emit_dyn "$HEAD" knob 1); ds1=$(emit_dyn "$HEAD" knob 2)
+  echo "dynamic control (no knob): ${dc0:-EMPTY} -> ${dc1:-EMPTY}"
+  echo "dynamic subject (knob)   : ${dk0:-EMPTY} -> ${dk1:-EMPTY}"
+  echo "dynamic sensitivity (ABI): ${ds0:-EMPTY} -> ${ds1:-EMPTY}"
+  for v in "$dc0" "$dc1" "$dk0" "$dk1" "$ds0" "$ds1"; do
+    [ -n "$v" ] || { echo "DYNAMIC: NO ANSWER: an emission was empty"; exit 2; }
+  done
+  [ "${dk1#* }" = /nn-driver/bin/nix-ninja ] \
+    || { echo "DYNAMIC: NO ANSWER: the knobbed emission's builder is ${dk1#* }, not the stable driver, so this is not the dynamic derivation"; exit 2; }
+  [ "${dc0%% *}" != "${dc1%% *}" ] \
+    || { echo "DYNAMIC: NO ANSWER: the unknobbed dynamic derivation did not move (did the driver change between these revisions?)"; exit 2; }
+  [ "${ds0%% *}" != "${ds1%% *}" ] \
+    || { echo "DYNAMIC: NO ANSWER: an ABI change did not move the knobbed dynamic derivation"; exit 2; }
+  if [ "${dk0%% *}" = "${dk1%% *}" ]; then
+    echo "DYNAMIC: FREE UNDER THE KNOB: a driver move keeps the dynamic derivations' keys"
+  else
+    echo "DYNAMIC: MOVED UNDER THE KNOB: the dynamic derivations re-key"; rc=1
   fi
 fi
 exit "$rc"
