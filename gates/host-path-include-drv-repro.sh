@@ -115,14 +115,14 @@ TARGET='src/lib/CMakeFiles/c-ares.dir/util/ares_threads.c.o'
 #
 # THE MAX CLIMB IS THE MECHANISM, and it is asserted alongside the path count
 # because the path count could go to zero for a reason that is not this fix
-# (a fixture that stages nothing at all). The build dir here is
-# /build/c-ares-1.34.8/build, TWO components below /build, so any input
-# climbing 3 outruns it and is what the deepening guard acts on:
+# (a fixture that stages nothing at all). Read from two recorded runs
+# (head 0.3.138, pin 0.1.0), the climb counts in NIX_NINJA_INPUTS are
 #
-#   pin    {3: 2, 2: 33, 0: 2}   two climb-3 = the host paths
-#   fixed  {2: 33, 0: 2}          none outrun the dir
+#   pin    {0: 2, 1: 33, 4: 2}   the two climb-4 entries are the host paths
+#   head   {0: 2, 1: 33}          the sources climb one, nothing deeper
 #
-# A climb-3 input is the class, whatever it names; the `/etc` count is the
+# so `over` counts climbs past 2, one clear of both populations. An input
+# climbing past 2 is the class, whatever it names; the `/etc` count is the
 # instance.
 ask() { python3 - "$1" <<'PY'
 import json, sys
@@ -147,7 +147,7 @@ def climb(t):
     return n
 
 depths = Counter(climb(t) for t in toks)
-over = sum(v for k, v in depths.items() if k > 2)      # 2 = how deep this build dir sits
+over = sum(v for k, v in depths.items() if k > 2)      # sources climb 1, host paths 4
 hosts = [t for t in toks if "etc/hosts" in t or "etc/resolv.conf" in t]
 src = [t for t in toks if "ares_threads.c" in t and not t.endswith(".h:")]
 print("etc=%d over=%d total=%d source=%d depths=%s"
@@ -171,7 +171,7 @@ case "$HE" in
   etc=0*over=0*total=*source=[1-9]*) : ;;
   etc=0*over=0*source=0*) echo "FAIL: the host paths are gone AND the source is gone - the guard over-dropped"; exit 1 ;;
   etc=[1-9]*)             echo "FAIL: the host paths are still inputs of the task"; exit 1 ;;
-  etc=0*over=[1-9]*)      echo "FAIL: no /etc path is named but an input still outruns the build dir - some other climb-3 remains"; exit 1 ;;
+  etc=0*over=[1-9]*)      echo "FAIL: no /etc path is named but an input still outruns the build dir - some other deep climb remains"; exit 1 ;;
   *)                      echo "NO ANSWER: could not read the head derivation ($HE)"; exit 2 ;;
 esac
 
