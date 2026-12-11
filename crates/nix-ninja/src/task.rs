@@ -10631,7 +10631,9 @@ fn store_hash(path: &str) -> Option<&[u8]> {
 /// is 32 characters of a SHA-256 digest: unlike the eight-character pieces a
 /// compiler leaves, which `placeholder_residue` still refuses, a whole one
 /// does not match by chance, and swapping it writes what a plain build ships,
-/// the real hash under upstream's renamed path.
+/// the real hash under upstream's renamed path. The swap is file-wide on
+/// purpose: a placeholder hash is synthetic (`outer_rewrite_map`), so no
+/// store object carries it and every whole occurrence is a placeholder.
 pub fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<Vec<u8>> {
     let hashes: Vec<(String, String)> = restore
         .iter()
@@ -10882,6 +10884,23 @@ mod placeholder_residue_tests {
             restored,
             b"prefix=/nix/store/krcfz8rs35zpkrbwhsgvhlnk7r4hgvdk-zzipmmapped-0.13.80\n"
         );
+        assert_eq!(placeholder_residue(&restored, &restore()), None);
+    }
+
+    /// One file can carry the whole placeholder path and a renamed one; both
+    /// are restored, so the hash swap is not skipped when a whole path matched.
+    #[test]
+    fn a_file_with_a_whole_and_a_renamed_placeholder_restores_both() {
+        let renamed = |p: &str| p.replace("-llvm-", "-zzipmmapped-");
+        let data = format!("prefix={FAKE}/lib\nalias={}\n", renamed(FAKE));
+        assert!(
+            rewrite_bytes(data.as_bytes(), &restore()).is_some(),
+            "control: the whole path matches on the first line"
+        );
+        let restored =
+            super::restore_outer_bytes(data.as_bytes(), &restore()).expect("both are swapped");
+        let want = format!("prefix={REAL}/lib\nalias={}\n", renamed(REAL));
+        assert_eq!(String::from_utf8(restored.clone()).unwrap(), want);
         assert_eq!(placeholder_residue(&restored, &restore()), None);
     }
 
