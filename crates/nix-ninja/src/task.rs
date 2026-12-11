@@ -13376,7 +13376,88 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .chain(qrcalias_trees(cmdline, build_dir))
         .chain(katehighlightingindexer_trees(cmdline, build_dir))
         .chain(doxygen_xml_trees(declared))
+        .chain(tar_source_trees(declared, cmdline, build_dir))
         .collect()
+}
+
+/// A directory the command makes and then archives into a declared tar file:
+/// zziplib 0.13.80's `manpages.tar` edge runs `mkdir man3`, writes the pages
+/// with `dbk2man.py -o man3` and ends `tar cf manpages.tar man3`, declaring
+/// the archive alone; its install step reads `docs/man3/` and found nothing.
+/// Any `cd` after a leading one names nothing, since a misplaced output
+/// fails the task.
+fn tar_source_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let (cwd, rest) = match toks.as_slice() {
+        ["cd", d, "&&", rest @ ..] if d.starts_with('/') => (PathBuf::from(d), rest),
+        ["cd", d, "&&", rest @ ..] => (build_dir.join(d), rest),
+        _ => (build_dir.to_path_buf(), &toks[..]),
+    };
+    let mut texts = shell_c_strings(rest);
+    texts.push(rest.join(" "));
+    // Simple commands: split at `;`, `&&`, `||` and `|`, quotes dropped.
+    let words: Vec<Vec<String>> = texts
+        .iter()
+        .flat_map(|t| t.split([';', '&', '|']))
+        .map(|s| {
+            s.split_whitespace()
+                .map(|w| w.trim_matches('"').to_string())
+                .collect()
+        })
+        .filter(|s: &Vec<String>| !s.is_empty())
+        .collect();
+    let program = |s: &[String]| {
+        Path::new(&s[0])
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+    };
+    if words.iter().any(|s| program(s).as_deref() == Some("cd")) {
+        return Vec::new();
+    }
+    let made: Vec<&str> = words
+        .iter()
+        .filter(|s| program(s).as_deref() == Some("mkdir"))
+        .flat_map(|s| {
+            s[1..]
+                .iter()
+                .filter(|w| !w.starts_with('-'))
+                .map(String::as_str)
+        })
+        .collect();
+    let rel = |w: &str| -> Option<PathBuf> {
+        let inside = !w.starts_with('/')
+            && !Path::new(w)
+                .components()
+                .any(|c| c == std::path::Component::ParentDir);
+        relative_from(&normalize_build_path_lexical(&cwd.join(w)), build_dir)
+            .filter(|r| inside && !r.as_os_str().is_empty())
+    };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for s in words
+        .iter()
+        .filter(|s| program(s).as_deref() == Some("tar") && s.len() >= 4)
+    {
+        let flags = s[1].trim_start_matches('-');
+        // `-C` moves the directory the members are read from.
+        if !(flags.contains('c') && flags.ends_with('f')) || s.iter().any(|w| w.starts_with("-C")) {
+            continue;
+        }
+        if !rel(&s[2]).is_some_and(|a| declared.contains(&a)) {
+            continue;
+        }
+        for d in s[3..]
+            .iter()
+            .filter(|d| made.contains(&d.trim_end_matches('/')))
+        {
+            if let Some(tree) = rel(d.trim_end_matches('/')) {
+                if !out.contains(&tree) && !declared.contains(&tree) {
+                    out.push(tree);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn doxygen_xml_trees(declared: &[PathBuf]) -> Vec<PathBuf> {
@@ -13700,7 +13781,10 @@ fn undeclared_outputs(
                 v.push(dir);
             }
         }
-        for dir in doxygen_xml_trees(declared) {
+        for dir in doxygen_xml_trees(declared)
+            .into_iter()
+            .chain(tar_source_trees(declared, c, build_dir))
+        {
             if !v.contains(&dir) {
                 v.push(dir);
             }
@@ -43286,6 +43370,50 @@ mod doxygen_xml_trees_tests {
             p(&["../up/index.xml", "../up/combine.xslt"]),
         ] {
             assert!(doxygen_xml_trees(&declared).is_empty(), "{declared:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tar_source_trees_tests {
+    use super::{riding_trees, tar_source_trees, undeclared_outputs};
+    use std::path::{Path, PathBuf};
+
+    /// zziplib 0.13.80's `manpages.tar` edge as its task carries it.
+    const ZZIP: &str = r#"cd /build/source/build/docs && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "test -d man3 && rm -rf man3; mkdir man3" && /nix/store/kp6p38x6zb21n7gdlnp9nsm2aagq7sg2-python3-3.13.17/bin/python3 /build/source/docs/zzipdoctool/dbk2man.py -o man3 man zziplib.xml -vv && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "test -d man3/man3 && mv man3 man3_; test -d man3_/man3 && mv man3_/man3 .; rm -rf man3_" && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "chmod 664 man3/*.3" && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "tar cf manpages.tar man3" && /nix/store/hc49zakwkkyp9zlyl80b71jhxkpn4hsx-bash-5.3p9/bin/bash -c "ls -l \`pwd\`/manpages.tar >&2 || true""#;
+
+    fn build() -> &'static Path {
+        Path::new("/build/source/build")
+    }
+
+    #[test]
+    fn a_made_directory_archived_into_a_declared_tar_is_a_tree() {
+        let declared = vec![PathBuf::from("docs/manpages.tar")];
+        let want = PathBuf::from("docs/man3");
+        assert_eq!(
+            tar_source_trees(&declared, ZZIP, build()),
+            vec![want.clone()]
+        );
+        assert!(undeclared_outputs(&declared, Some(ZZIP), build()).contains(&want));
+        assert!(riding_trees(&declared, ZZIP, build()).contains(&want));
+    }
+
+    #[test]
+    fn anything_short_of_make_then_archive_names_nothing() {
+        let declared = vec![PathBuf::from("docs/manpages.tar")];
+        let cd = "cd /build/source/build/docs && ";
+        for cmd in [
+            format!("{cd}bash -c \"mkdir man3\" && bash -c \"tar cf other.tar man3\""),
+            format!("{cd}bash -c \"tar cf manpages.tar man3\""),
+            format!("{cd}bash -c \"mkdir man3; tar xf manpages.tar man3\""),
+            format!("{cd}bash -c \"mkdir man3; tar cf manpages.tar -C sub man3\""),
+            format!("{cd}bash -c \"mkdir man3; cd x; tar cf manpages.tar man3\""),
+            format!("{cd}bash -c \"mkdir ../up; tar cf manpages.tar ../up\""),
+        ] {
+            assert!(
+                tar_source_trees(&declared, &cmd, build()).is_empty(),
+                "{cmd}"
+            );
         }
     }
 }
