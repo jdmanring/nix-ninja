@@ -82,6 +82,15 @@ TRR_TASK=${NN_TRR_TASK:-$(b "git+file://$REPO?rev=$TRR_REV#nix-ninja-task")}
 QGN_REV=$(git -C "$REPO" rev-parse "${NN_QGN_REV:-35bd0c8^}") || exit 2
 QGN_DRV=${NN_QGN_DRV:-$(b "git+file://$REPO?rev=$QGN_REV#nix-ninja")}
 QGN_TASK=${NN_QGN_TASK:-$(b "git+file://$REPO?rev=$QGN_REV#nix-ninja-task")}
+# ARMS 42-46 share a control: the parent of 37e658c, the earliest of their
+# five readers (tablegen, xinclude, rst, gresource, python -m), so none is
+# present. Arms 47, 49 and 50 use the pin pair, which predates theirs.
+# licenses.py has no arm here: `licenses_resolve` refuses any script whose
+# sha256 is not the measured one, so a fixture cannot drive it;
+# local/gates/licenses-credits-b.sh drives the real script instead.
+EAR_REV=$(git -C "$REPO" rev-parse "${NN_EAR_REV:-37e658c^}") || exit 2
+EAR_DRV=${NN_EAR_DRV:-$(b "git+file://$REPO?rev=$EAR_REV#nix-ninja")}
+EAR_TASK=${NN_EAR_TASK:-$(b "git+file://$REPO?rev=$EAR_REV#nix-ninja-task")}
 # ARM 35's control is the parent of 749d4ce, the commit that reads a response
 # file's quoted tokens and scans every @file of an edge; there neither the
 # quoted object nor the second file's archive is carried.
@@ -1781,6 +1790,255 @@ QGN_INSTALL=$(carries_outputs "$D/qgnep.ins.json" ':install:')
 QGN_INS_FLOOR=$(carries_outputs "$D/qgnep.ins.json" ':src/gn/src/gn-stamp/gn-install:')
 echo "gn configure conf=$QGN_CONF find=$QGN_FIND lists(floor)=$QGN_CMAKELISTS; build composed=$QGN_COMPOSED root(negative)=$QGN_ROOT stamp(probe)=$QGN_ROOT_PROBE; install(floor)=$QGN_INS_FLOOR dir=$QGN_INSTALL"
 
+# ---- ARM 42: TableGen's include closure, read from the seed to fixpoint ----
+# MEASURED on llvm (37e658c): tblgen learns its includes from the depfile the
+# run itself writes, so a fresh task held none and 3654 edges in one round died
+# `could not find include file 'llvm/CodeGen/ValueTypes.td'`. The argv is the
+# production shape (a_cd_prefixed_custom_command_is_still_recognised): CMake's
+# leading `cd`, an absolute -I into a source tree beside the build dir, the
+# absolute seed, `-o`/`-d`. The seed is the floor; ValueTypes.td (one include
+# down) and SDNodeProperties.td (two down) are the subjects, so a reader that
+# read one level only reads 1 of 2. A fake pass would need the control to
+# carry them too, which the control reading refuses.
+S42=$D/tblgen; mkdir -p "$S42/src/include/llvm/IR" "$S42/src/include/llvm/CodeGen" "$S42/build/lib/IR"
+printf 'include "llvm/CodeGen/ValueTypes.td"\n' > "$S42/src/include/llvm/IR/Intrinsics.td"
+printf 'include "llvm/CodeGen/SDNodeProperties.td"\n' > "$S42/src/include/llvm/CodeGen/ValueTypes.td"
+printf 'class P;\n' > "$S42/src/include/llvm/CodeGen/SDNodeProperties.td"
+TGB=$(px 'writeShellScriptBin "llvm-tblgen" "exit 0"')
+[ -x "$TGB/bin/llvm-tblgen" ] || { echo "NO ANSWER: the llvm-tblgen stand-in did not build"; exit 2; }
+cat > "$S42/build/build.ninja" <<EOF
+rule tblgen
+  command = cd $S42/build/lib/IR && $TGB/bin/llvm-tblgen -I$S42/src/include $S42/src/include/llvm/IR/Intrinsics.td -o IntrinsicImpl.inc -d IntrinsicImpl.inc.d
+build lib/IR/IntrinsicImpl.inc: tblgen $S42/src/include/llvm/IR/Intrinsics.td
+EOF
+drive "$NN" "$TASK" "$S42/build" lib/IR/IntrinsicImpl.inc > "$D/tblgen.json" || {
+  echo "NO ANSWER: the TableGen drive did not emit a derivation"; tail -3 "$S42/build/drive.err"; exit 2; }
+TG_FLOOR=$(carries_inputs "$D/tblgen.json" 'llvm/IR/Intrinsics.td')
+TG_SUBJ=$(carries_inputs "$D/tblgen.json" 'llvm/CodeGen/ValueTypes.td')
+TG_SUBJ2=$(carries_inputs "$D/tblgen.json" 'llvm/CodeGen/SDNodeProperties.td')
+echo "tablegen seed(floor)=$TG_FLOOR include=$TG_SUBJ include-of-include=$TG_SUBJ2"
+
+# ---- ARM 43: the parts an XInclude run pulls into a document ---------------
+# MEASURED on linux-pam (806b268): the doc build failed `failed to load
+# external entity "../doc/adg/pam_start.xml"` with about twenty parts absent;
+# an href names a part from INSIDE the document, resolved against the document
+# that carries it. Keyed on --xinclude. The tool is a store-path stand-in,
+# as arm 30's qmlcachegen is: the reader keys on the flag, and a bare name
+# not on the gate's PATH aborts the emission. The named document is the
+# floor; the part it
+# includes (../man/pam_start.xml) and the part THAT includes (desc.xml, against
+# man/, not adg/) are the subjects, so a reader resolving against one root, or
+# one level only, misses the second. The reader spells a part against the
+# document that names it (`doc/adg/../man/desc.xml`), so the subjects are read
+# by input_entry, which normalizes, never as a substring.
+S43=$D/xinclude; mkdir -p "$S43/build/doc/adg" "$S43/build/doc/man"
+XSLT=$(px 'writeShellScriptBin "xsltproc" "exit 0"')
+[ -x "$XSLT/bin/xsltproc" ] || { echo "NO ANSWER: the xsltproc stand-in did not build"; exit 2; }
+printf '<book xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="../man/pam_start.xml"/></book>\n' > "$S43/build/doc/adg/main.xml"
+printf '<refentry xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="desc.xml"/></refentry>\n' > "$S43/build/doc/man/pam_start.xml"
+printf '<para/>\n' > "$S43/build/doc/man/desc.xml"
+cat > "$S43/build/build.ninja" <<EOF
+rule xinc
+  command = $XSLT/bin/xsltproc --nonet --xinclude --stringparam generate.toc none -o doc/adg/out.html style.xsl doc/adg/main.xml
+build doc/adg/out.html: xinc doc/adg/main.xml
+EOF
+drive "$NN" "$TASK" "$S43/build" doc/adg/out.html > "$D/xinclude.json" || {
+  echo "NO ANSWER: the XInclude drive did not emit a derivation"; tail -3 "$S43/build/drive.err"; exit 2; }
+XI_FLOOR=$(carries_inputs "$D/xinclude.json" 'doc/adg/main.xml')
+XI_SUBJ=$(input_entry "$D/xinclude.json" 'doc/man/pam_start.xml')
+XI_SUBJ2=$(input_entry "$D/xinclude.json" 'doc/man/desc.xml')
+echo "xinclude document(floor)=$XI_FLOOR part=$XI_SUBJ part-of-part=$XI_SUBJ2"
+
+# ---- ARM 44: the include directives of an rst document handed to a writer --
+# MEASURED on rdma-core (afdfa7c): man pages built by rst2man pull option
+# fragments through `.. include::` the edge does not declare, so every man
+# page task failed with the fragment not found. Resolved against each
+# including document's directory, transitively. The writer is a store-path
+# stand-in, as arm 30's qmlcachegen is (the reader keys on an argument
+# containing `rst2`). The document is the floor; common/opt_G.rst (included)
+# and common/opt_inner.rst (included by it, against common/) are the
+# subjects.
+S44=$D/rst; mkdir -p "$S44/build/man/common"
+RST=$(px 'writeShellScriptBin "rst2man" "exit 0"')
+[ -x "$RST/bin/rst2man" ] || { echo "NO ANSWER: the rst2man stand-in did not build"; exit 2; }
+printf 'Title\n=====\n\n.. include:: common/opt_G.rst\n' > "$S44/build/man/page.8.rst"
+printf '.. include:: opt_inner.rst\n' > "$S44/build/man/common/opt_G.rst"
+printf 'inner\n' > "$S44/build/man/common/opt_inner.rst"
+cat > "$S44/build/build.ninja" <<EOF
+rule rstman
+  command = $RST/bin/rst2man man/page.8.rst man/page.8
+build man/page.8: rstman man/page.8.rst
+EOF
+drive "$NN" "$TASK" "$S44/build" man/page.8 > "$D/rst.json" || {
+  echo "NO ANSWER: the rst drive did not emit a derivation"; tail -3 "$S44/build/drive.err"; exit 2; }
+RS_FLOOR=$(carries_inputs "$D/rst.json" 'man/page.8.rst')
+RS_SUBJ=$(carries_inputs "$D/rst.json" 'man/common/opt_G.rst')
+RS_SUBJ2=$(carries_inputs "$D/rst.json" 'man/common/opt_inner.rst')
+echo "rst document(floor)=$RS_FLOOR include=$RS_SUBJ include-of-include=$RS_SUBJ2"
+
+# ---- ARM 45: the files a gresource manifest lists ---------------------------
+# MEASURED on glib's gio tests (143415f): the edge declares the manifest alone
+# and the tool exited `Failed to locate 'test1.txt' in any source directory`.
+# Files resolve against each --sourcedir and the manifest's own directory. The
+# tool is a store-path stand-in, as arm 30's is (the reader keys on its
+# basename). The manifest is the floor; test1.txt (beside the manifest) and
+# test2.txt (only under --sourcedir) are the subjects, one per resolution
+# route.
+S45=$D/gresource; mkdir -p "$S45/build/gio/tests/res"
+GCR=$(px 'writeShellScriptBin "glib-compile-resources" "exit 0"')
+[ -x "$GCR/bin/glib-compile-resources" ] || { echo "NO ANSWER: the glib-compile-resources stand-in did not build"; exit 2; }
+printf '<gresources><gresource prefix="/t"><file>test1.txt</file><file>test2.txt</file></gresource></gresources>\n' > "$S45/build/gio/tests/test.gresource.xml"
+: > "$S45/build/gio/tests/test1.txt"
+: > "$S45/build/gio/tests/res/test2.txt"
+cat > "$S45/build/build.ninja" <<EOF
+rule gr
+  command = $GCR/bin/glib-compile-resources --target=gio/tests/test_resources.c --sourcedir=gio/tests/res --generate-source --c-name _g_test1 gio/tests/test.gresource.xml
+build gio/tests/test_resources.c: gr gio/tests/test.gresource.xml
+EOF
+drive "$NN" "$TASK" "$S45/build" gio/tests/test_resources.c > "$D/gresource.json" || {
+  echo "NO ANSWER: the gresource drive did not emit a derivation"; tail -3 "$S45/build/drive.err"; exit 2; }
+GR_FLOOR=$(carries_inputs "$D/gresource.json" 'gio/tests/test.gresource.xml')
+GR_SUBJ=$(carries_inputs "$D/gresource.json" 'gio/tests/test1.txt')
+GR_SUBJ2=$(carries_inputs "$D/gresource.json" 'gio/tests/res/test2.txt')
+echo "gresource manifest(floor)=$GR_FLOOR beside=$GR_SUBJ sourcedir=$GR_SUBJ2"
+
+# ---- ARM 46: the package a `python -m` module names -----------------------
+# MEASURED (24978af): sibling seeding keyed on `.py` command-line inputs, and
+# `python -m a.b.c` names a module, so the generator reached the sandbox
+# without its package and failed with the module not found. Roots are the
+# PYTHONPATH assignments, then the working directory. The argv is the unit
+# test's (a_dash_m_module_is_read_with_its_search_roots); the interpreter is a
+# store-path stand-in, as arm 30's is. The declared data file is the floor;
+# the module (src/gen/emit.py) and its sibling (src/gen/util.py, which only
+# the seeded directory reaches) are the subjects.
+S46=$D/pymod; mkdir -p "$S46/src/gen" "$S46/build"
+PYS=$(px 'writeShellScriptBin "python3" "exit 0"')
+[ -x "$PYS/bin/python3" ] || { echo "NO ANSWER: the python3 stand-in did not build"; exit 2; }
+printf 'from gen import util\n' > "$S46/src/gen/emit.py"
+printf 'x = 1\n' > "$S46/src/gen/util.py"
+: > "$S46/src/gen/__init__.py"
+: > "$S46/src/table.dat"
+cat > "$S46/build/build.ninja" <<EOF
+rule pymod
+  command = env PYTHONPATH=../src $PYS/bin/python3 -m gen.emit ../src/table.dat gen.h
+build gen.h: pymod ../src/table.dat
+EOF
+drive "$NN" "$TASK" "$S46/build" gen.h > "$D/pymod.json" || {
+  echo "NO ANSWER: the python -m drive did not emit a derivation"; tail -3 "$S46/build/drive.err"; exit 2; }
+PM_FLOOR=$(carries_inputs "$D/pymod.json" 'src/table.dat')
+PM_SUBJ=$(carries_inputs "$D/pymod.json" 'src/gen/emit.py')
+PM_SUBJ2=$(carries_inputs "$D/pymod.json" 'src/gen/util.py')
+echo "python -m data(floor)=$PM_FLOOR module=$PM_SUBJ sibling=$PM_SUBJ2"
+
+# ---- ARM 47: gtkdoc's doc dir and header dirs -----------------------------
+# MEASURED on flatpak 1.18.4 (B, 2026-10-17): `meson --internal gtkdoc`
+# copies the main file and the module's sections from <sourcedir>/<subdir>,
+# and gtkdoc-scan reads each --headerdirs directory; no edge declares any of
+# them and the gtkdoc edge died FileNotFoundError on
+# doc/reference/libflatpak-docs.xml. Fixed in 16959d3
+# (`gtkdoc_dirs_to_carry`). The argv is the meson internal gtkdoc shape the
+# reader's unit tests pin, with the build dir INSIDE the source tree (meson's
+# in-tree layout, the geometry `a_relative_gtkdoc_headerdir_resolves_...`
+# asserts): the source root must be dropped as the build dir's ancestor and
+# the doc dir and header dirs carried.
+# Floor: the DECLARED decl file. Subjects: the header-dir file
+# (flatpak-common.h) and the source doc dir's main file
+# (libflatpak-docs.xml). A FAKE PASS would look like the whole-derivation
+# grep matching the --mainfile ARG (it sits in the command line), which is
+# why both subjects are scored with carries_inputs, reading
+# NIX_NINJA_INPUTS only. The declared decl file shares the doc dir, so
+# GK_MAIN's zero proves the reader did not merely carry the tree the edge
+# names; flatpak-common.h is named by no token at all.
+S47=$D/gtkdoc; mkdir -p "$S47/build" "$S47/doc/reference" "$S47/common"
+MSN=$(px 'writeShellScriptBin "meson" "exit 0"')
+[ -x "$MSN/bin/meson" ] || { echo "NO ANSWER: the meson stand-in did not build"; exit 2; }
+: > "$S47/doc/reference/libflatpak-docs.xml"
+: > "$S47/doc/reference/flatpak-decl.txt"
+: > "$S47/common/flatpak-common.h"
+cat > "$S47/build/build.ninja" <<EOF
+rule gtkdoc
+  command = $MSN/bin/meson --internal gtkdoc --sourcedir=$S47 --builddir=$S47/build --subdir=doc/reference --headerdirs=common --mainfile=libflatpak-docs.xml --modulename=flatpak --moduleversion= --mode=auto --cc=gcc --ld=gcc '--cflags=-I$S47/. -I$S47/build/common'
+build doc/reference/docs.stamp: gtkdoc ../doc/reference/flatpak-decl.txt
+EOF
+drive "$NN" "$TASK" "$S47/build" doc/reference/docs.stamp > "$D/gtkdoc.json" || {
+  echo "NO ANSWER: the gtkdoc drive did not emit a derivation"; tail -3 "$S47/build/drive.err"; exit 2; }
+GK_DECL=$(carries_inputs "$D/gtkdoc.json" 'flatpak-decl.txt')
+GK_HDR=$(carries_inputs "$D/gtkdoc.json" 'flatpak-common')
+GK_MAIN=$(carries_inputs "$D/gtkdoc.json" 'libflatpak-docs.xml')
+echo "gtkdoc decl(floor)=$GK_DECL hdrdir=$GK_HDR docdir main=$GK_MAIN"
+
+# ---- ARM 49: valac resolves a --pkg against its --vapidir -----------------
+# MEASURED on umockdev 0.19.3 (B, 2026-10-13): valac resolves a Vala package
+# through --vapidir plus --pkg to a .vapi inside the package's own source
+# tree. That file reaches no command line, so no edge declares it, the
+# sandbox never stages it, and every task behind it in the desktop closure
+# died with it. Fixed in b0e69e5 (`valac_referenced_paths`). The geometry is
+# the reader's unit test's: build dir INSIDE the package tree, so the
+# vapidir is the one-level climb `../src`.
+# THE JOINED SPELLING IS DELIBERATE: the separated `--vapidir ../src` puts a
+# bare climbing token on the command line, and HEAD's directory-argument arm
+# (`source_dir_arg`, 6e2ccd3) would carry the whole vapidir and the subject
+# with it - a pass that is not this reader's. The joined `--vapidir=../src`
+# starts with `-`, so the generic arg loop skips it and only the valac
+# reader sees the value; the reader's own trigger pins both spellings.
+# The program is a store-path stand-in, as arm 30's qmlcachegen is: a stub
+# under the build dir does not resolve at the control revision.
+# Floor: the DECLARED .gir. Subject: the resolved libpcap.vapi, named by no
+# token (the `--pkg libpcap` value cannot match inside NIX_NINJA_INPUTS,
+# which is what carries_inputs reads). A FAKE PASS would be the generic
+# arg loop carrying the vapidir - closed by the joined spelling above.
+S49=$D/valac; mkdir -p "$S49/build" "$S49/src"
+VLC=$(px 'writeShellScriptBin "valac" "exit 0"')
+[ -x "$VLC/bin/valac" ] || { echo "NO ANSWER: the valac stand-in did not build"; exit 2; }
+: > "$S49/src/umockdev.gir"
+printf 'extern int x;\n' > "$S49/src/libpcap.vapi"
+cat > "$S49/build/build.ninja" <<EOF
+rule valac
+  command = $VLC/bin/valac --vapidir=../src --pkg libpcap --pkg gio-2.0 ../src/umockdev.gir -o umockdev.c
+build umockdev.c: valac ../src/umockdev.gir
+EOF
+drive "$NN" "$TASK" "$S49/build" umockdev.c > "$D/valac.json" || {
+  echo "NO ANSWER: the valac drive did not emit a derivation"; tail -3 "$S49/build/drive.err"; exit 2; }
+VL_DECL=$(carries_inputs "$D/valac.json" 'umockdev.gir')
+VL_VAPI=$(carries_inputs "$D/valac.json" 'libpcap.vapi')
+echo "valac gir(floor)=$VL_DECL vapi=$VL_VAPI"
+
+# ---- ARM 50: kdwsdl2cpp's -import-path root rides whole -------------------
+# MEASURED on kdsoap-ws-discovery-client 0.4.0 (B, 2026-10-18): kdwsdl2cpp
+# maps each schema import URL to <import-path>/<host>/<path> and opens the
+# file itself, so a generator edge declares only the .wsdl; the imported
+# .xsd files reach no command line, the task logged ERROR, exited 0 and
+# wrote an empty header. Fixed in 859af1c (`kdwsdl2cpp_import_dirs`). The
+# argv and geometry are the reader's unit test's: root at <S>/wsdl BESIDE
+# the build dir, `cd src` inside the build dir, the root spelled ABSOLUTE in
+# the command (the rewrite turns it into the post-cd climb the generic
+# directory arm, which asks the build dir without rebasing, cannot see).
+# The program is a store-path stand-in, as arm 30's qmlcachegen is.
+# Floor: the DECLARED .wsdl. Subject: the imported ws-discovery.xsd, named
+# by no token. A FAKE PASS would look like the floor's prefix matching the
+# subject pattern - the patterns anchor on the extension, and carries_inputs
+# reads NIX_NINJA_INPUTS only, so the argv cannot satisfy either reading.
+# NOTE: at HEAD the same root also qualifies for source_dir_arg (it rebases
+# by the cd depth), so a mutation that deletes only this reader is not
+# isolated by this arm alone; the pin control (37672a4, before both) still
+# discriminates the class, which is what the gate scores.
+S50=$D/kdwsdl; mkdir -p "$S50/build/src" \
+  "$S50/wsdl/schemas.xmlsoap.org/ws/2005/04/discovery"
+KDW=$(px 'writeShellScriptBin "kdwsdl2cpp-qt6" "exit 0"')
+[ -x "$KDW/bin/kdwsdl2cpp-qt6" ] || { echo "NO ANSWER: the kdwsdl2cpp-qt6 stand-in did not build"; exit 2; }
+: > "$S50/wsdl/schemas.xmlsoap.org/ws/2005/04/discovery/ws-discovery.wsdl"
+: > "$S50/wsdl/schemas.xmlsoap.org/ws/2005/04/discovery/ws-discovery.xsd"
+cat > "$S50/build/build.ninja" <<EOF
+rule kdwsdl
+  command = cd $S50/build/src && $KDW/bin/kdwsdl2cpp-qt6 -namespace WSDiscovery200504 -import-path $S50/wsdl -use-local-files-only $S50/wsdl/schemas.xmlsoap.org/ws/2005/04/discovery/ws-discovery.wsdl -o wsdl_ws-discovery.h
+build src/wsdl_ws-discovery.h: kdwsdl ../wsdl/schemas.xmlsoap.org/ws/2005/04/discovery/ws-discovery.wsdl
+EOF
+drive "$NN" "$TASK" "$S50/build" src/wsdl_ws-discovery.h > "$D/kdwsdl.json" || {
+  echo "NO ANSWER: the kdwsdl2cpp drive did not emit a derivation"; tail -3 "$S50/build/drive.err"; exit 2; }
+KD_DECL=$(carries_inputs "$D/kdwsdl.json" 'ws-discovery.wsdl')
+KD_XSD=$(carries_inputs "$D/kdwsdl.json" 'ws-discovery.xsd')
+echo "kdwsdl wsdl(floor)=$KD_DECL xsd=$KD_XSD"
+
 # ---- ARM 32: meinproc's `<srcdir>/customization`, and the store paths in it -
 # MEASURED on kdoctools 6.30.0 (KDE round 2026-10-19): meinproc reads its
 # catalogs under `--srcdir`, which configure writes and no edge declares
@@ -2190,6 +2448,41 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
   drive "$QGN_DRV" "$QGN_TASK" "$QGNS/build" src/gn/src/gn-stamp/gn-install > "$D/qgnep.ins.ctl.json" 2>/dev/null || true
   [ -s "$D/qgnep.ins.ctl.json" ] || { echo "NO ANSWER: 35bd0c8^ emitted no derivation for the gn install fixture, so its 0 is not a reading"; exit 2; }
   QGN_CTL_INSTALL=$(carries_outputs "$D/qgnep.ins.ctl.json" ':install:')
+  # ARM 42's control: 37e658c^ must carry neither include.
+  drive "$EAR_DRV" "$EAR_TASK" "$S42/build" lib/IR/IntrinsicImpl.inc > "$D/tblgen.ctl.json" 2>/dev/null || true
+  [ -s "$D/tblgen.ctl.json" ] || { echo "NO ANSWER: 37e658c^ emitted no derivation for the TableGen fixture, so its 0 is not a reading"; exit 2; }
+  TG_CTL=$(carries_inputs "$D/tblgen.ctl.json" 'llvm/CodeGen/ValueTypes.td')
+  TG_CTL2=$(carries_inputs "$D/tblgen.ctl.json" 'llvm/CodeGen/SDNodeProperties.td')
+  # ARM 43's control: 37e658c^ must carry neither part.
+  drive "$EAR_DRV" "$EAR_TASK" "$S43/build" doc/adg/out.html > "$D/xinclude.ctl.json" 2>/dev/null || true
+  [ -s "$D/xinclude.ctl.json" ] || { echo "NO ANSWER: 37e658c^ emitted no derivation for the XInclude fixture, so its 0 is not a reading"; exit 2; }
+  XI_CTL=$(input_entry "$D/xinclude.ctl.json" 'doc/man/pam_start.xml')
+  XI_CTL2=$(input_entry "$D/xinclude.ctl.json" 'doc/man/desc.xml')
+  # ARM 44's control: 37e658c^ must carry neither fragment.
+  drive "$EAR_DRV" "$EAR_TASK" "$S44/build" man/page.8 > "$D/rst.ctl.json" 2>/dev/null || true
+  [ -s "$D/rst.ctl.json" ] || { echo "NO ANSWER: 37e658c^ emitted no derivation for the rst fixture, so its 0 is not a reading"; exit 2; }
+  RS_CTL=$(carries_inputs "$D/rst.ctl.json" 'man/common/opt_G.rst')
+  RS_CTL2=$(carries_inputs "$D/rst.ctl.json" 'man/common/opt_inner.rst')
+  # ARM 45's control: 37e658c^ must carry neither listed file.
+  drive "$EAR_DRV" "$EAR_TASK" "$S45/build" gio/tests/test_resources.c > "$D/gresource.ctl.json" 2>/dev/null || true
+  [ -s "$D/gresource.ctl.json" ] || { echo "NO ANSWER: 37e658c^ emitted no derivation for the gresource fixture, so its 0 is not a reading"; exit 2; }
+  GR_CTL=$(carries_inputs "$D/gresource.ctl.json" 'gio/tests/test1.txt')
+  GR_CTL2=$(carries_inputs "$D/gresource.ctl.json" 'gio/tests/res/test2.txt')
+  # ARM 46's control: 37e658c^ must carry neither the module nor its sibling.
+  drive "$EAR_DRV" "$EAR_TASK" "$S46/build" gen.h > "$D/pymod.ctl.json" 2>/dev/null || true
+  [ -s "$D/pymod.ctl.json" ] || { echo "NO ANSWER: 37e658c^ emitted no derivation for the python -m fixture, so its 0 is not a reading"; exit 2; }
+  PM_CTL=$(carries_inputs "$D/pymod.ctl.json" 'src/gen/emit.py')
+  PM_CTL2=$(carries_inputs "$D/pymod.ctl.json" 'src/gen/util.py')
+  drive "$PIN_DRV" "$PIN_TASK" "$S47/build" doc/reference/docs.stamp > "$D/gtkdoc.pin.json" 2>/dev/null || true
+  [ -s "$D/gtkdoc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the gtkdoc fixture, so its 0 is not a reading"; exit 2; }
+  GK_PIN_HDR=$(carries_inputs "$D/gtkdoc.pin.json" 'flatpak-common')
+  GK_PIN_MAIN=$(carries_inputs "$D/gtkdoc.pin.json" 'libflatpak-docs.xml')
+  drive "$PIN_DRV" "$PIN_TASK" "$S49/build" umockdev.c > "$D/valac.pin.json" 2>/dev/null || true
+  [ -s "$D/valac.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the valac fixture, so its 0 is not a reading"; exit 2; }
+  VL_PIN_VAPI=$(carries_inputs "$D/valac.pin.json" 'libpcap.vapi')
+  drive "$PIN_DRV" "$PIN_TASK" "$S50/build" src/wsdl_ws-discovery.h > "$D/kdwsdl.pin.json" 2>/dev/null || true
+  [ -s "$D/kdwsdl.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the kdwsdl2cpp fixture, so its 0 is not a reading"; exit 2; }
+  KD_PIN_XSD=$(carries_inputs "$D/kdwsdl.pin.json" 'ws-discovery.xsd')
   drive "$PIN_DRV" "$PIN_TASK" "$B32" po/nl/docs/index.cache.bz2 > "$D/meinproc.pin.json" 2>/dev/null || true
   [ -s "$D/meinproc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the meinproc fixture, so its 0 is not a reading"; exit 2; }
   MP_PIN_CAT=$(carries_inputs "$D/meinproc.pin.json" 'customization/catalog.xml')
@@ -2811,6 +3104,103 @@ if [ "${QGN_CTL_CONF:-0}" -ge 1 ] || [ "${QGN_CTL_FIND:-0}" -ge 1 ] \
   echo "FAIL: 35bd0c8^ already carries a gn subject, so the fixture does not model the class"
   exit 1
 fi
+# ARM 42: the seed is the floor; both includes ride HERE and neither at 37e658c^.
+if [ "${TG_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the TableGen fixture does not carry its declared seed, so it is broken"; exit 2
+fi
+if [ "${TG_SUBJ:-0}" -lt 1 ] || [ "${TG_SUBJ2:-0}" -lt 1 ]; then
+  echo "FAIL: TableGen's include closure did not reach the emitted derivation (include=${TG_SUBJ:-?}, include-of-include=${TG_SUBJ2:-?})"; exit 1
+fi
+echo "tablegen control (37e658c^) include=${TG_CTL:-unread} include-of-include=${TG_CTL2:-unread}"
+if [ "${TG_CTL:-0}" -ge 1 ] || [ "${TG_CTL2:-0}" -ge 1 ]; then
+  echo "FAIL: 37e658c^ already carries a TableGen include, so the fixture does not model the class"; exit 1
+fi
+# ARM 43: the named document is the floor; both parts ride HERE and neither at 37e658c^.
+if [ "${XI_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the XInclude fixture does not carry its declared document, so it is broken"; exit 2
+fi
+if [ "${XI_SUBJ:-0}" -lt 1 ] || [ "${XI_SUBJ2:-0}" -lt 1 ]; then
+  echo "FAIL: an XInclude part did not reach the emitted derivation (part=${XI_SUBJ:-?}, part-of-part=${XI_SUBJ2:-?})"; exit 1
+fi
+echo "xinclude control (37e658c^) part=${XI_CTL:-unread} part-of-part=${XI_CTL2:-unread}"
+if [ "${XI_CTL:-0}" -ge 1 ] || [ "${XI_CTL2:-0}" -ge 1 ]; then
+  echo "FAIL: 37e658c^ already carries an XInclude part, so the fixture does not model the class"; exit 1
+fi
+# ARM 44: the document is the floor; both fragments ride HERE and neither at 37e658c^.
+if [ "${RS_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the rst fixture does not carry its declared document, so it is broken"; exit 2
+fi
+if [ "${RS_SUBJ:-0}" -lt 1 ] || [ "${RS_SUBJ2:-0}" -lt 1 ]; then
+  echo "FAIL: an rst include did not reach the emitted derivation (include=${RS_SUBJ:-?}, include-of-include=${RS_SUBJ2:-?})"; exit 1
+fi
+echo "rst control (37e658c^) include=${RS_CTL:-unread} include-of-include=${RS_CTL2:-unread}"
+if [ "${RS_CTL:-0}" -ge 1 ] || [ "${RS_CTL2:-0}" -ge 1 ]; then
+  echo "FAIL: 37e658c^ already carries an rst include, so the fixture does not model the class"; exit 1
+fi
+# ARM 45: the manifest is the floor; both listed files ride HERE and neither at 37e658c^.
+if [ "${GR_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the gresource fixture does not carry its declared manifest, so it is broken"; exit 2
+fi
+if [ "${GR_SUBJ:-0}" -lt 1 ] || [ "${GR_SUBJ2:-0}" -lt 1 ]; then
+  echo "FAIL: a file a gresource manifest lists did not reach the emitted derivation (beside=${GR_SUBJ:-?}, sourcedir=${GR_SUBJ2:-?})"; exit 1
+fi
+echo "gresource control (37e658c^) beside=${GR_CTL:-unread} sourcedir=${GR_CTL2:-unread}"
+if [ "${GR_CTL:-0}" -ge 1 ] || [ "${GR_CTL2:-0}" -ge 1 ]; then
+  echo "FAIL: 37e658c^ already carries a gresource file, so the fixture does not model the class"; exit 1
+fi
+# ARM 46: the data file is the floor; the module and its sibling ride HERE and neither at 37e658c^.
+if [ "${PM_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the python -m fixture does not carry its declared data file, so it is broken"; exit 2
+fi
+if [ "${PM_SUBJ:-0}" -lt 1 ] || [ "${PM_SUBJ2:-0}" -lt 1 ]; then
+  echo "FAIL: the package a python -m module names did not reach the emitted derivation (module=${PM_SUBJ:-?}, sibling=${PM_SUBJ2:-?})"; exit 1
+fi
+echo "python -m control (37e658c^) module=${PM_CTL:-unread} sibling=${PM_CTL2:-unread}"
+if [ "${PM_CTL:-0}" -ge 1 ] || [ "${PM_CTL2:-0}" -ge 1 ]; then
+  echo "FAIL: 37e658c^ already carries the python -m package, so the fixture does not model the class"; exit 1
+fi
+# ARM 47: the declared decl file is the floor; the header dir's file and the
+# source doc dir's main file ride HERE and not at the pin.
+if [ "${GK_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the gtkdoc fixture does not carry its DECLARED decl file, so it is broken"; exit 2
+fi
+if [ "${GK_HDR:-0}" -lt 1 ] || [ "${GK_MAIN:-0}" -lt 1 ]; then
+  echo "FAIL: a gtkdoc source dir did not reach the emitted derivation (hdrdir=${GK_HDR:-?}, docdir main=${GK_MAIN:-?})"
+  exit 1
+fi
+echo "gtkdoc pin hdrdir=${GK_PIN_HDR:-unread} docdir main=${GK_PIN_MAIN:-unread}"
+if [ "${GK_PIN_HDR:-0}" -ge 1 ] || [ "${GK_PIN_MAIN:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries a gtkdoc source dir, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 49: the declared gir file is the floor; the resolved libpcap.vapi rides
+# HERE and not at the pin.
+if [ "${VL_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the valac fixture does not carry its DECLARED gir file, so it is broken"; exit 2
+fi
+if [ "${VL_VAPI:-0}" -lt 1 ]; then
+  echo "FAIL: valac's resolved libpcap.vapi did not reach the emitted derivation"
+  exit 1
+fi
+echo "valac pin vapi=${VL_PIN_VAPI:-unread}"
+if [ "${VL_PIN_VAPI:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries libpcap.vapi, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 50: the declared .wsdl is the floor; the imported .xsd rides HERE and
+# not at the pin.
+if [ "${KD_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the kdwsdl2cpp fixture does not carry its DECLARED .wsdl, so it is broken"; exit 2
+fi
+if [ "${KD_XSD:-0}" -lt 1 ]; then
+  echo "FAIL: kdwsdl2cpp's imported ws-discovery.xsd did not reach the emitted derivation"
+  exit 1
+fi
+echo "kdwsdl pin xsd=${KD_PIN_XSD:-unread}"
+if [ "${KD_PIN_XSD:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries the imported .xsd, so the fixture does not model the class"
+  exit 1
+fi
 # ARM 32: the docbook is the floor; the catalog and the DTD's store path
 # ride HERE and neither at the pin.
 if [ "${MP_DECL:-0}" -lt 1 ]; then
@@ -2927,4 +3317,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, and qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH,, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, and kdwsdl2cpp's -import-path root rides with its imported schemas"
