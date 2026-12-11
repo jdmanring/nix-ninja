@@ -48,11 +48,19 @@ D=$(mktemp -d -t nn-objgen-XXXXXX); S=$D/src
 mkdir -p "$S" "$D/build/gen"
 [ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D"' EXIT
 printf 'int probe(void){return 7;}\n' > "$S/probe.c"
-# The compiler's name appears ONLY here, never on a command line.
+# The compiler's name appears ONLY here, never on a command line, and it
+# reaches subprocess through a VARIABLE. Since 495b77d the driver reads the
+# first string of a `subprocess.<call>([` list in a script the command runs
+# (`python_subprocess_programs`) and carries that program for the edge, and
+# a call handed a variable names nothing. A literal `["gcc", ...]` there made
+# BOTH arms carry the compiler through that reader, so the negative control
+# built and the gate read FAIL on a fixture that no longer modelled the class
+# (corpus at d577915). The variable keeps output shape the only route.
 cat > "$S/mkprobe.py" <<'PYEOF'
-import subprocess, sys
+import os, subprocess, sys
 out, src = sys.argv[1], sys.argv[2]
-subprocess.run(["gcc", "-c", src, "-o", out], check=True)
+cc = os.environ.get("CC", "gcc")
+subprocess.run([cc, "-c", src, "-o", out], check=True)
 PYEOF
 cat > "$D/build/build.ninja" <<NINJA
 rule CUSTOM_COMMAND
