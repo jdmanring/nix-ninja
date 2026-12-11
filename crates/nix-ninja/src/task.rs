@@ -2932,14 +2932,7 @@ impl Runner {
                         ))
                         .chain(gtkdoc_written_outputs(c, &config.build_dir))
                         .collect();
-                    undeclared_dirs = external_project_extract_dirs(c, &config.build_dir)
-                        .into_iter()
-                        .chain(external_project_binary_dir(c, &config.build_dir))
-                        .chain(external_project_install_dir(&paths, &config.build_dir))
-                        .chain(qrcalias_trees(c, &config.build_dir))
-                        .chain(katehighlightingindexer_trees(c, &config.build_dir))
-                        .chain(doxygen_xml_trees(&paths))
-                        .collect();
+                    undeclared_dirs = riding_trees(&paths, c, &config.build_dir);
                 }
                 // UPSTREAM #17: record this task's depfile output. NOT
                 // pushed into drv_outputs - the depfile is not a ninja
@@ -13372,6 +13365,20 @@ fn doxyfile_tag_value(text: &str, tag: &str) -> Option<String> {
 /// which no other generator writes together, so the directory holding both
 /// is declared as a tree and rides their co-outputs; an edge declaring one of
 /// them alone, or the pair at the build root or outside it, moves nothing.
+/// The undeclared trees that ride a task's co-outputs to its consumers. A
+/// tree `undeclared_outputs` names but this list omits is placed as a plain
+/// output, and a consumer of the declared files never receives it.
+fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    external_project_extract_dirs(cmdline, build_dir)
+        .into_iter()
+        .chain(external_project_binary_dir(cmdline, build_dir))
+        .chain(external_project_install_dir(declared, build_dir))
+        .chain(qrcalias_trees(cmdline, build_dir))
+        .chain(katehighlightingindexer_trees(cmdline, build_dir))
+        .chain(doxygen_xml_trees(declared))
+        .collect()
+}
+
 fn doxygen_xml_trees(declared: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for index in declared
@@ -43234,7 +43241,7 @@ mod rspfile_scan_tests {
 
 #[cfg(test)]
 mod doxygen_xml_trees_tests {
-    use super::{doxygen_xml_trees, undeclared_outputs};
+    use super::{doxygen_xml_trees, riding_trees, undeclared_outputs};
     use std::path::{Path, PathBuf};
 
     fn p(v: &[&str]) -> Vec<PathBuf> {
@@ -43256,14 +43263,14 @@ mod doxygen_xml_trees_tests {
             "/build/wayland-1.25.0/doc/doxygen/gen-doxygen.py --builddir=doc/doxygen/xml/Client \
                    --section=Client --output-format=xml doc/doxygen/wayland.doxygen \
                    ../doc/doxygen/../../src/wayland-util.h";
+        let build_dir = Path::new("/build/wayland-1.25.0/build");
         assert!(
-            undeclared_outputs(
-                &declared,
-                Some(cmd),
-                Path::new("/build/wayland-1.25.0/build")
-            )
-            .contains(&want[0]),
+            undeclared_outputs(&declared, Some(cmd), build_dir).contains(&want[0]),
             "the task must carry the tree"
+        );
+        assert!(
+            riding_trees(&declared, cmd, build_dir).contains(&want[0]),
+            "the tree must ride the co-outputs to the consumers of the pair"
         );
     }
 
