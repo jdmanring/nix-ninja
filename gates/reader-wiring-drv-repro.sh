@@ -104,9 +104,10 @@ RSPQ_TASK=${NN_RSPQ_TASK:-$(b "git+file://$REPO?rev=$RSPQ_REV#nix-ninja-task")}
 RSPA_REV=$(git -C "$REPO" rev-parse "${NN_RSPA_REV:-c627aa8}") || exit 2
 RSPA_DRV=${NN_RSPA_DRV:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja")}
 RSPA_TASK=${NN_RSPA_TASK:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja-task")}
-# ARM 52's control is bc73280, the parent of the commit that spells a
-# bare-named reader's candidate relative to the `cd` target; there a `cd`
-# INTO the build dir drops every such input.
+# ARMS 52 TO 55 share one control, bc73280, the parent of the first commit
+# that spells a reader's candidate relative to the `cd` target. There a `cd`
+# INTO the build dir drops every such input, and a store hit spelled as a
+# climb is still carried.
 CWD_REV=$(git -C "$REPO" rev-parse "${NN_CWD_REV:-bc73280}") || exit 2
 CWD_DRV=${NN_CWD_DRV:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja")}
 CWD_TASK=${NN_CWD_TASK:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja-task")}
@@ -616,6 +617,55 @@ drive "$CWD_DRV" "$CWD_TASK" "$S53/build" src/top.pb.h > "$D/protoin.ctl.json" \
 PI_HERE=$(input_entry "$D/protoin.json" src/imp.proto)
 PI_CTL=$(input_entry "$D/protoin.ctl.json" src/imp.proto)
 PI_TOP=$(input_entry "$D/protoin.json" src/top.proto)
+
+# ---- ARM 54: a filelist entry and a node require under a `cd` INTO the build dir
+# Two more readers with arm 52's spelling defect. g-ir-scanner's filelist:
+# meson writes a custom target's output into it ABSOLUTE (`_make_gir_filelist`,
+# meson 1.10.2), and an absolute entry in the build dir but outside the `cd`
+# target came back build-relative. node.py's requires came back build-relative
+# whole. Arm 8 runs its filelist edge from the build dir, so it cannot see
+# this. `own.c`, listed relative and under the `cd` target, rides at the
+# control too and is the floor. The control is arm 52's (bc73280).
+S54=$D/listin; mkdir -p "$S54/build/src" "$S54/build/gen"
+printf 'int gen;\n' > "$S54/build/gen/enums.c"
+printf 'int own;\n' > "$S54/build/src/own.c"
+printf '%s/build/gen/enums.c\nown.c\n' "$S54" > "$S54/build/src/files.txt"
+printf "require('./lib');\n" > "$S54/build/src/main.js"
+printf 'module.exports = 1;\n' > "$S54/build/src/lib.js"
+printf 'rule gir\n  command = cd %s/build/src && %s/g-ir-scanner --filelist=files.txt --output %s/build/List-0.1.gir\nrule node\n  command = cd %s/build/src && %s/bin/echo node.py main.js > %s/build/node.out\nbuild List-0.1.gir: gir\nbuild node.out: node\n' \
+  "$S54" "$S7" "$S54" "$S54" "$CU" "$S54" > "$S54/build/build.ninja"
+listin_read() { # <driver> <task> <tag>: drive both edges, print enums.c own.c lib.js
+  drive "$1" "$2" "$S54/build" List-0.1.gir > "$D/listin-gir.$3.json" \
+    || { echo "NO ANSWER: the in-build-cd filelist drive ($3) did not emit a derivation"; tail -3 "$S54/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S54/build" node.out > "$D/listin-node.$3.json" \
+    || { echo "NO ANSWER: the in-build-cd node drive ($3) did not emit a derivation"; tail -3 "$S54/build/drive.err"; exit 2; }
+  echo "$(input_entry "$D/listin-gir.$3.json" gen/enums.c) $(input_entry "$D/listin-gir.$3.json" src/own.c) $(input_entry "$D/listin-node.$3.json" src/lib.js)"
+}
+LISTIN_HERE=$(listin_read "$NN" "$TASK" here) || { echo "$LISTIN_HERE"; exit 2; }
+LISTIN_CTL=$(listin_read "$CWD_DRV" "$CWD_TASK" ctl) || { echo "$LISTIN_CTL"; exit 2; }
+
+# ---- ARM 55: a protoc import found in the STORE is not carried as a climb --
+# The protoc reader spells each import relative to the directory the command
+# runs in, so an import resolved through `-I <store>/include` came back as a
+# climb out of the tree, and `referenced_file_rel` checked only an ABSOLUTE
+# candidate against the store. The import is protobuf's own descriptor.proto
+# through the gate's protobuf, as a project importing a well-known type
+# through an explicit `-I` reaches it. The in-tree proto is the floor. The
+# control is arm 52's (bc73280), which keeps the climb.
+S55=$D/protostore; mkdir -p "$S55/build"
+[ -f "$PB/include/google/protobuf/descriptor.proto" ] \
+  || { echo "NO ANSWER: $PB/include has no google/protobuf/descriptor.proto, so arm 55 cannot run"; exit 2; }
+printf 'import "google/protobuf/descriptor.proto";\nimport "own.proto";\n' > "$S55/build/top.proto"
+printf 'syntax = "proto2";\n' > "$S55/build/own.proto"
+printf 'rule protoc\n  command = protoc -I . -I %s/include --cpp_out=. top.proto\nbuild top.pb.h: protoc top.proto\n' \
+  "$PB" > "$S55/build/build.ninja"
+drive "$NN" "$TASK" "$S55/build" top.pb.h > "$D/protostore.json" \
+  || { echo "NO ANSWER: the store-import protoc drive did not emit a derivation"; tail -3 "$S55/build/drive.err"; exit 2; }
+drive "$CWD_DRV" "$CWD_TASK" "$S55/build" top.pb.h > "$D/protostore.ctl.json" \
+  || { echo "NO ANSWER: the store-import protoc drive at the control did not emit a derivation"; tail -3 "$S55/build/drive.err"; exit 2; }
+PS_HERE=$(carries_inputs "$D/protostore.json" 'descriptor.proto')
+PS_CTL=$(carries_inputs "$D/protostore.ctl.json" 'descriptor.proto')
+PS_OWN=$(input_entry "$D/protostore.json" own.proto)
 
 # ---- ARM 9: an assembler's `%include`, resolved through its -I roots -----
 # MEASURED 2026-10-16 on gst-plugins-good 1.28.7 (task
@@ -2593,6 +2643,8 @@ echo "girinc thumb.h here=${H_THUMB:-?} pin=${H_PIN:-?}  (listed bg.h: ${H_LISTE
 echo "girpos posapp.c here=${GP_C:-?} pin=${GP_PIN:-?}  (posapp.h here: ${GP_H:-?})"
 echo "cwdin posin.c posin.h posinc.h mkin.h.template mkin.h  here=[$CWDIN_HERE] control($CWD_REV)=[$CWDIN_CTL]"
 echo "protoin imp.proto here=${PI_HERE:-?} control=${PI_CTL:-?}  (top.proto here: ${PI_TOP:-?})"
+echo "listin enums.c own.c lib.js here=[${LISTIN_HERE:-?}] control=[${LISTIN_CTL:-?}]"
+echo "protostore descriptor.proto here=${PS_HERE:-?} control=${PS_CTL:-?}  (own.proto here: ${PS_OWN:-?})"
 echo "mkenums template=$M_TMPL header=$M_HDR  (cd above the build dir)"
 echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (pin: module=${C_PIN_MODULE:-?} vars=${C_PIN_VARS:-?})"
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
@@ -2777,6 +2829,44 @@ if [ "${PI_HERE:-0}" -lt 1 ]; then
 fi
 if [ "${PI_CTL:-0}" -ge 1 ]; then
   echo "FAIL: the control ($CWD_REV) already carries the in-build-cd protoc import, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 54: own.c is the floor; enums.c and lib.js are carried HERE and NOT at
+# the control.
+for v in "$LISTIN_HERE" "$LISTIN_CTL"; do
+  case "$v" in
+    *[!0-9\ ]*|'') echo "NO ANSWER: the in-build-cd filelist/node counts are not three numbers: [$v]"; exit 2 ;;
+  esac
+  [ "$(echo $v | wc -w)" -eq 3 ] || { echo "NO ANSWER: the in-build-cd filelist/node counts are not three numbers: [$v]"; exit 2; }
+done
+read -r LI_GEN LI_OWN LI_JS <<EOF
+$LISTIN_HERE
+EOF
+read -r LIC_GEN _ LIC_JS <<EOF
+$LISTIN_CTL
+EOF
+if [ "$LI_OWN" -lt 1 ]; then
+  echo "NO ANSWER: the in-build-cd filelist edge does not carry its own relative entry, so the fixture is broken"; exit 2
+fi
+if [ "$LI_GEN" -lt 1 ] || [ "$LI_JS" -lt 1 ]; then
+  echo "FAIL: under a cd into the build dir an absolute filelist entry or a node require did not reach the emitted derivation (enums.c=$LI_GEN lib.js=$LI_JS) - the candidate was rebased under the cd twice and dropped"
+  exit 1
+fi
+if [ "$LIC_GEN" -ge 1 ] || [ "$LIC_JS" -ge 1 ]; then
+  echo "FAIL: the control ($CWD_REV) already carries the in-build-cd filelist entry or node require (enums.c=$LIC_GEN lib.js=$LIC_JS), so the fixture does not model the class"
+  exit 1
+fi
+# ARM 55: the in-tree import is the floor; the store import is NOT carried
+# HERE and IS carried, as a climb, at the control.
+if [ "${PS_OWN:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the store-import protoc edge does not carry its in-tree import, so the fixture is broken"; exit 2
+fi
+if [ "${PS_HERE:-0}" -ge 1 ]; then
+  echo "FAIL: a protoc import resolved in the store reached NIX_NINJA_INPUTS ($PS_HERE entries) - it is carried as a climb out of the tree"
+  exit 1
+fi
+if [ "${PS_CTL:-0}" -lt 1 ]; then
+  echo "FAIL: the control ($CWD_REV) does not carry the store import either, so the fixture does not model the class"
   exit 1
 fi
 # ARM 9: the assembler include, HERE and NOT at the pin.
@@ -3443,4 +3533,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, and bare-named inputs and protoc imports ride under a cd into the build dir"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, and a protoc import found in the store is not carried as a climb"
