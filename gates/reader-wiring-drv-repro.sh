@@ -104,6 +104,12 @@ RSPQ_TASK=${NN_RSPQ_TASK:-$(b "git+file://$REPO?rev=$RSPQ_REV#nix-ninja-task")}
 RSPA_REV=$(git -C "$REPO" rev-parse "${NN_RSPA_REV:-c627aa8}") || exit 2
 RSPA_DRV=${NN_RSPA_DRV:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja")}
 RSPA_TASK=${NN_RSPA_TASK:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja-task")}
+# ARM 52's control is bc73280, the parent of the commit that spells a
+# bare-named reader's candidate relative to the `cd` target; there a `cd`
+# INTO the build dir drops every such input.
+CWD_REV=$(git -C "$REPO" rev-parse "${NN_CWD_REV:-bc73280}") || exit 2
+CWD_DRV=${NN_CWD_DRV:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja")}
+CWD_TASK=${NN_CWD_TASK:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja-task")}
 px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 SRC=${NN_GATE_SRC:-$REPO}
@@ -560,6 +566,34 @@ drive "$NN" "$TASK" "$S51/source/build" Pos-0.1.gir > "$D/girpos.json" \
   || { echo "NO ANSWER: the positional gir drive did not emit a derivation"; tail -3 "$S51/source/build/drive.err"; exit 2; }
 GP_C=$(carries_inputs "$D/girpos.json" 'posapp.c')
 GP_H=$(carries_inputs "$D/girpos.json" 'posapp.h')
+
+# ---- ARM 52: bare-named inputs under a `cd` INTO the build dir ----------
+# A `cd` into a build subdir (CMake's default custom-command working
+# directory) survives the rewrite as `cd src`, and `referenced_file_rel`
+# rebases every relative candidate under it. A candidate spelled relative to
+# the build dir was rebased twice there and dropped with the file present,
+# for the positional g-ir-scanner reader and glib-mkenums alike, and the gir
+# header-closure seeds built from those candidates went with them. Arms 6
+# and 51 `cd` ABOVE the build dir, which the rewrite drops, so they cannot
+# see this. Exact NIX_NINJA_INPUTS entries: `mkin.h` is a substring of
+# `mkin.h.template`, and the names are argv.
+S52=$D/cwdin; mkdir -p "$S52/build/src"
+printf 'int posin;\n' > "$S52/build/src/posin.c"
+printf '#include "posinc.h"\n' > "$S52/build/src/posin.h"
+printf '#define POSINC 1\n' > "$S52/build/src/posinc.h"
+printf 'TEMPLATE\n' > "$S52/build/src/mkin.h.template"
+printf '#define MKIN 1\n' > "$S52/build/src/mkin.h"
+printf 'rule gir\n  command = cd %s/build/src && %s/g-ir-scanner posin.c posin.h --output %s/build/In-0.1.gir\nrule mkenums\n  command = cd %s/build/src && %s --template mkin.h.template mkin.h --output=%s/build/mkin-types.h\nbuild In-0.1.gir: gir\nbuild mkin-types.h: mkenums\n' \
+  "$S52" "$S7" "$S52" "$S52" "$MKENUMS_BIN" "$S52" > "$S52/build/build.ninja"
+cwdin_read() { # <driver> <task> <tag>: drive both edges, print the five counts
+  drive "$1" "$2" "$S52/build" In-0.1.gir > "$D/cwdin-gir.$3.json" \
+    || { echo "NO ANSWER: the in-build-cd gir drive ($3) did not emit a derivation"; tail -3 "$S52/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S52/build" mkin-types.h > "$D/cwdin-mk.$3.json" \
+    || { echo "NO ANSWER: the in-build-cd glib-mkenums drive ($3) did not emit a derivation"; tail -3 "$S52/build/drive.err"; exit 2; }
+  echo "$(input_entry "$D/cwdin-gir.$3.json" src/posin.c) $(input_entry "$D/cwdin-gir.$3.json" src/posin.h) $(input_entry "$D/cwdin-gir.$3.json" src/posinc.h) $(input_entry "$D/cwdin-mk.$3.json" src/mkin.h.template) $(input_entry "$D/cwdin-mk.$3.json" src/mkin.h)"
+}
+CWDIN_HERE=$(cwdin_read "$NN" "$TASK" here) || { echo "$CWDIN_HERE"; exit 2; }
+CWDIN_CTL=$(cwdin_read "$CWD_DRV" "$CWD_TASK" ctl) || { echo "$CWDIN_CTL"; exit 2; }
 
 # ---- ARM 9: an assembler's `%include`, resolved through its -I roots -----
 # MEASURED 2026-10-16 on gst-plugins-good 1.28.7 (task
@@ -2535,6 +2569,7 @@ echo "soname libm.so.2 here=${L_SONAME:-?} pin=${L_PIN:-?} direct=${L_DIRECT:-?}
 echo "nasm  x86inc.asm here=${N_INC:-?} pin=${N_PIN:-?}"
 echo "girinc thumb.h here=${H_THUMB:-?} pin=${H_PIN:-?}  (listed bg.h: ${H_LISTED:-?})"
 echo "girpos posapp.c here=${GP_C:-?} pin=${GP_PIN:-?}  (posapp.h here: ${GP_H:-?})"
+echo "cwdin posin.c posin.h posinc.h mkin.h.template mkin.h  here=[$CWDIN_HERE] control($CWD_REV)=[$CWDIN_CTL]"
 echo "mkenums template=$M_TMPL header=$M_HDR  (cd above the build dir)"
 echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (pin: module=${C_PIN_MODULE:-?} vars=${C_PIN_VARS:-?})"
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
@@ -2688,6 +2723,24 @@ if [ "${GP_C:-0}" -lt 1 ] || [ "${GP_H:-0}" -lt 1 ]; then
 fi
 if [ "${GP_PIN:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries the positional gir sources, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 52: all five entries HERE; the sources NOT at the control.
+case "$CWDIN_HERE" in
+  *[!0-9\ ]*|'') echo "NO ANSWER: the in-build-cd counts are not five numbers: [$CWDIN_HERE]"; exit 2 ;;
+esac
+[ "$(echo $CWDIN_HERE | wc -w)" -eq 5 ] || { echo "NO ANSWER: the in-build-cd counts are not five numbers: [$CWDIN_HERE]"; exit 2; }
+for n in $CWDIN_HERE; do
+  if [ "$n" -lt 1 ]; then
+    echo "FAIL: under a cd into the build dir a bare-named input did not reach the emitted derivation (posin.c posin.h posinc.h mkin.h.template mkin.h = $CWDIN_HERE) - the candidate was rebased under the cd twice and dropped"
+    exit 1
+  fi
+done
+read -r CWC_C _ _ CWC_MT _ <<EOF
+$CWDIN_CTL
+EOF
+if [ "${CWC_C:-0}" -ge 1 ] || [ "${CWC_MT:-0}" -ge 1 ]; then
+  echo "FAIL: the control ($CWD_REV) already carries the in-build-cd inputs (posin.c=${CWC_C:-?} mkin.h.template=${CWC_MT:-?}), so the fixture does not model the class"
   exit 1
 fi
 # ARM 9: the assembler include, HERE and NOT at the pin.
@@ -3354,4 +3407,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, and the sources a g-ir-scanner run names positionally ride"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, and bare-named inputs ride under a cd into the build dir"
