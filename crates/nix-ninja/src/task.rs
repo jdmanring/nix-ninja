@@ -12453,7 +12453,12 @@ fn external_project_build_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
         if *t != "--build" || !names_cmake {
             continue;
         }
-        let Some(op) = toks.get(i + 1).map(|v| v.trim_matches('"')) else {
+        // `cmake --build --preset <name>` names no directory.
+        let Some(op) = toks
+            .get(i + 1)
+            .map(|v| v.trim_matches('"'))
+            .filter(|v| !v.starts_with('-'))
+        else {
             continue;
         };
         let Some(rel) = relative_from(&normalize_build_path_lexical(&cwd.join(op)), build_dir)
@@ -23917,6 +23922,10 @@ find_package(Ninja 1.7.2 REQUIRED)
             vec![PathBuf::from("src/gn")]
         );
         assert!(external_project_build_dir("scons --build deps/build/x", build).is_empty());
+        assert!(
+            external_project_build_dir(&format!("{cmake} --build --preset release"), build)
+                .is_empty()
+        );
         assert!(external_project_build_dir(&format!("{cmake} --build /opt/x"), build).is_empty());
         let step = [PathBuf::from("curl-prefix/src/curl-stamp/curl-build")];
         assert!(riding_trees(&step, &curl, build).contains(&PathBuf::from("deps/build/curl")));
