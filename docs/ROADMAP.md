@@ -13,13 +13,13 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.144** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.146** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 144 says how much of `0.3`
+counts verified deliverables inside the milestone, so 146 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
