@@ -19799,11 +19799,13 @@ mod its_and_swig_reader_tests {
     /// subdir `referenced_file_rel` rebased them under the `cd` a second time
     /// and dropped them with the file present.
     ///
-    /// The `--vapidir` is a SIBLING tree under the same top-level dir
-    /// (`/tmp/<x>-vapi` beside `/tmp/<x>/build`, as `/build/b` beside
-    /// `/build/a/build`): the ancestor rewrite leaves it absolute there,
-    /// which is how production reaches the absolute branch. An in-tree one
-    /// two or more levels below `/` arrives relative.
+    /// Production reaches valac's absolute branch with a SIBLING tree under
+    /// the same top-level dir (`/build/b` beside `/build/a/build`), which the
+    /// ancestor rewrite leaves absolute; an in-tree one two or more levels
+    /// below `/` arrives relative. That is checked on those literal paths,
+    /// since the rewrite reads only the strings: a fixture under
+    /// `temp_dir()` cannot model it, because a deep `TMPDIR` is itself an
+    /// ancestor the rewrite relativises.
     #[test]
     fn protoc_and_valac_candidates_survive_a_cd_into_the_build_dir() {
         let root = std::env::temp_dir().join(format!("nn-cwdin2-{}", std::process::id()));
@@ -19842,19 +19844,31 @@ mod its_and_swig_reader_tests {
             got[0]
         );
 
-        // Through the rewrite new_task applies, so the argv is the one the
-        // reader really receives: the `cd` is relativised, the vapidir not.
-        let vapidir = sib.join("vapi").to_string_lossy().into_owned();
+        // The rewrite new_task applies, on the production geometry: the `cd`
+        // is relativised and the sibling vapidir is left absolute.
         let line = super::rewrite_cmdline(
-            &format!(
-                "cd {} && valac --vapidir {vapidir} --pkg foo x.vala",
-                src.display()
-            ),
-            &build,
+            "cd /build/a/build/src && valac --vapidir /build/b/vapi --pkg foo x.vala",
+            Path::new("/build/a/build"),
         );
-        let args: Vec<String> = line.split_whitespace().map(String::from).collect();
-        assert!(args.contains(&vapidir), "vapidir left absolute: {line}");
-        assert_eq!(rewritten_cd_dir(&args), cd_dir, "cd target: {line}");
+        assert_eq!(
+            line, "cd src && valac --vapidir /build/b/vapi --pkg foo x.vala",
+            "the rewrite of a sibling vapidir"
+        );
+        // The reader on that argv shape, with the vapidir pointing at a real
+        // sibling tree so the file exists.
+        let vapidir = sib.join("vapi").to_string_lossy().into_owned();
+        let args = argv(&[
+            "cd",
+            "src",
+            "&&",
+            "valac",
+            "--vapidir",
+            &vapidir,
+            "--pkg",
+            "foo",
+            "x.vala",
+        ]);
+        assert_eq!(rewritten_cd_dir(&args), cd_dir);
         let (dirs, pkgs) = valac_invocation(&args).unwrap();
         let got = valac_referenced_paths(&build, &cd_dir, &dirs, &pkgs);
         assert_eq!(got.len(), 1, "one package: {got:?}");
