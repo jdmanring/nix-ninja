@@ -2133,9 +2133,9 @@ VL_VAPI=$(carries_inputs "$D/valac.json" 'libpcap.vapi')
 echo "valac gir(floor)=$VL_DECL vapi=$VL_VAPI"
 
 # ---- ARM 56: valac's ABSOLUTE --vapidir under a `cd` INTO the build dir ---
-# Arm 49 passes a relative --vapidir from the build dir, and the ancestor
-# rewrite turns a --vapidir inside this gate's tree relative, so neither
-# reaches the reader's absolute branch, which spelled its candidate from the
+# Arm 49's --vapidir is relative on its command line, and the ancestor
+# rewrite turns an absolute --vapidir inside this gate's tree relative, so
+# neither reaches the reader's absolute branch, which spelled its candidate from the
 # build dir and lost it under a surviving `cd` (arm 52's class). Production
 # reaches that branch with a SIBLING tree under the same top-level dir; here
 # that is `$D-vapisib` beside `$D`. Under a deep TMPDIR the rewrite reaches the
