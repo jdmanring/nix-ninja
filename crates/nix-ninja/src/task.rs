@@ -19980,12 +19980,55 @@ mod its_and_swig_reader_tests {
         );
 
         let vd = pkg.join("vapi").to_string_lossy().into_owned();
-        let got = valac_referenced_paths(&build, &none, &[vd], &["foo".to_string()]);
+        let got = valac_referenced_paths(
+            &build,
+            &none,
+            std::slice::from_ref(&vd),
+            &["foo".to_string()],
+        );
         assert_eq!(got.len(), 1, "the store vapi resolves: {got:?}");
         assert_eq!(
             referenced_file_rel(&build, &store, &none, &got[0]),
             None,
             "store vapi candidate {:?} must be dropped",
+            got[0]
+        );
+
+        // The same two judgements after a `cd sub`: the candidates are
+        // spelled from the cwd, so the in-tree climb is one level deeper and
+        // must come back rebased, and the store hit must still be dropped.
+        std::fs::create_dir_all(build.join("sub")).unwrap();
+        std::fs::write(
+            build.join("sub/a.proto"),
+            "import \"b.proto\";\nimport \"c.proto\";\n",
+        )
+        .unwrap();
+        let sub = PathBuf::from("sub");
+        let incs = [
+            pkg.join("include").to_string_lossy().into_owned(),
+            "../../protos".to_string(),
+        ];
+        let got = protoc_referenced_paths(&build, &sub, &incs, &["a.proto".to_string()]);
+        let kept: Vec<_> = got
+            .iter()
+            .filter_map(|c| referenced_file_rel(&build, &store, &sub, c))
+            .collect();
+        assert_eq!(got.len(), 2, "both imports resolve under the cd: {got:?}");
+        assert_eq!(
+            kept,
+            vec![PathBuf::from("../protos/c.proto")],
+            "under the cd, from {got:?}"
+        );
+        let got = valac_referenced_paths(&build, &sub, &[vd], &["foo".to_string()]);
+        assert_eq!(
+            got.len(),
+            1,
+            "the store vapi resolves under the cd: {got:?}"
+        );
+        assert_eq!(
+            referenced_file_rel(&build, &store, &sub, &got[0]),
+            None,
+            "store vapi candidate {:?} under the cd must be dropped",
             got[0]
         );
         let _ = std::fs::remove_dir_all(&root);
