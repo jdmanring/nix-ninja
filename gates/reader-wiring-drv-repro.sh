@@ -595,6 +595,28 @@ cwdin_read() { # <driver> <task> <tag>: drive both edges, print the five counts
 CWDIN_HERE=$(cwdin_read "$NN" "$TASK" here) || { echo "$CWDIN_HERE"; exit 2; }
 CWDIN_CTL=$(cwdin_read "$CWD_DRV" "$CWD_TASK" ctl) || { echo "$CWDIN_CTL"; exit 2; }
 
+# ---- ARM 53: a protoc import under a `cd` INTO the build dir ------------
+# The protoc import closure had arm 52's spelling defect: an imported proto
+# spelled relative to the build dir, rebased under the surviving `cd` a
+# second time and dropped. Arm 3 runs protoc from the build dir itself, so
+# it cannot see this. The control is arm 52's (bc73280), which has the
+# protoc reader and neither fix. valac's matching change is not armed: the
+# ancestor rewrite makes an in-tree `--vapidir` relative before the reader
+# sees it whenever the project root is two or more levels below `/`, which
+# every fixture here is, so no fixture of this shape reaches the branch.
+S53=$D/protoin; mkdir -p "$S53/build/src"
+printf 'import "imp.proto";\n' > "$S53/build/src/top.proto"
+printf 'syntax = "proto2";\n' > "$S53/build/src/imp.proto"
+printf 'rule protoc\n  command = cd %s/build/src && protoc -I . --cpp_out=. top.proto\nbuild src/top.pb.h: protoc src/top.proto\n' \
+  "$S53" > "$S53/build/build.ninja"
+drive "$NN" "$TASK" "$S53/build" src/top.pb.h > "$D/protoin.json" \
+  || { echo "NO ANSWER: the in-build-cd protoc drive did not emit a derivation"; tail -3 "$S53/build/drive.err"; exit 2; }
+drive "$CWD_DRV" "$CWD_TASK" "$S53/build" src/top.pb.h > "$D/protoin.ctl.json" \
+  || { echo "NO ANSWER: the in-build-cd protoc drive at the control did not emit a derivation"; tail -3 "$S53/build/drive.err"; exit 2; }
+PI_HERE=$(input_entry "$D/protoin.json" src/imp.proto)
+PI_CTL=$(input_entry "$D/protoin.ctl.json" src/imp.proto)
+PI_TOP=$(input_entry "$D/protoin.json" src/top.proto)
+
 # ---- ARM 9: an assembler's `%include`, resolved through its -I roots -----
 # MEASURED 2026-10-16 on gst-plugins-good 1.28.7 (task
 # `nid4161whsc19m3wdw8b27y88jrbqzg9`): `nasm -I../gst/deinterlace/x86/ ...
@@ -2570,6 +2592,7 @@ echo "nasm  x86inc.asm here=${N_INC:-?} pin=${N_PIN:-?}"
 echo "girinc thumb.h here=${H_THUMB:-?} pin=${H_PIN:-?}  (listed bg.h: ${H_LISTED:-?})"
 echo "girpos posapp.c here=${GP_C:-?} pin=${GP_PIN:-?}  (posapp.h here: ${GP_H:-?})"
 echo "cwdin posin.c posin.h posinc.h mkin.h.template mkin.h  here=[$CWDIN_HERE] control($CWD_REV)=[$CWDIN_CTL]"
+echo "protoin imp.proto here=${PI_HERE:-?} control=${PI_CTL:-?}  (top.proto here: ${PI_TOP:-?})"
 echo "mkenums template=$M_TMPL header=$M_HDR  (cd above the build dir)"
 echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (pin: module=${C_PIN_MODULE:-?} vars=${C_PIN_VARS:-?})"
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
@@ -2741,6 +2764,19 @@ $CWDIN_CTL
 EOF
 if [ "${CWC_C:-0}" -ge 1 ] || [ "${CWC_MT:-0}" -ge 1 ]; then
   echo "FAIL: the control ($CWD_REV) already carries the in-build-cd inputs (posin.c=${CWC_C:-?} mkin.h.template=${CWC_MT:-?}), so the fixture does not model the class"
+  exit 1
+fi
+# ARM 53: the declared proto is the fixture's floor; the import is the
+# subject, carried HERE and NOT at the control.
+if [ "${PI_TOP:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the in-build-cd protoc edge does not carry its own declared proto, so the fixture is broken"; exit 2
+fi
+if [ "${PI_HERE:-0}" -lt 1 ]; then
+  echo "FAIL: under a cd into the build dir a protoc import did not reach the emitted derivation - the candidate was rebased under the cd twice and dropped"
+  exit 1
+fi
+if [ "${PI_CTL:-0}" -ge 1 ]; then
+  echo "FAIL: the control ($CWD_REV) already carries the in-build-cd protoc import, so the fixture does not model the class"
   exit 1
 fi
 # ARM 9: the assembler include, HERE and NOT at the pin.
@@ -3407,4 +3443,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, and bare-named inputs ride under a cd into the build dir"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, and bare-named inputs and protoc imports ride under a cd into the build dir"
