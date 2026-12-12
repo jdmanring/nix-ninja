@@ -12363,13 +12363,14 @@ fn external_project_install_dir(declared: &[PathBuf], build_dir: &Path) -> Vec<P
 pub fn cfgcmd_install_prefix(text: &str) -> Option<&str> {
     let body = text.trim().strip_prefix("cmd='")?;
     let body = &body[..body.rfind('\'')?];
-    body.split(';').find_map(|arg| {
-        let rest = arg.strip_prefix("-DCMAKE_INSTALL_PREFIX")?;
-        let (ty, value) = rest.split_once('=')?;
-        (ty.is_empty() || ty.starts_with(':'))
-            .then_some(value)
-            .filter(|v| v.starts_with('/') && !v.contains('<'))
-    })
+    // cmake applies the LAST `-D` for a variable, so the last one decides.
+    body.rsplit(';')
+        .find_map(|arg| {
+            let rest = arg.strip_prefix("-DCMAKE_INSTALL_PREFIX")?;
+            let (ty, value) = rest.split_once('=')?;
+            (ty.is_empty() || ty.starts_with(':')).then_some(value)
+        })
+        .filter(|v| v.starts_with('/') && !v.contains('<'))
 }
 
 fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
@@ -23831,6 +23832,12 @@ find_package(Ninja 1.7.2 REQUIRED)
         assert_eq!(
             cfgcmd_install_prefix("cmd='cmake;-DCMAKE_INSTALL_PREFIXES=/b/i'\n"),
             None
+        );
+        assert_eq!(
+            cfgcmd_install_prefix(
+                "cmd='cmake;-DCMAKE_INSTALL_PREFIX=/b/first;-DCMAKE_INSTALL_PREFIX=/b/last'\n"
+            ),
+            Some("/b/last")
         );
     }
 
