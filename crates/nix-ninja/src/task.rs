@@ -18072,16 +18072,6 @@ fn gir_filelist_referenced_paths(
     out
 }
 
-/// The source files a `g-ir-scanner` run names POSITIONALLY on its command
-/// line, with no `--filelist`. Meson's custom command passes them as bare
-/// names after the program token (`g-ir-scanner app-indicator.c
-/// app-indicator.h --add-include-path=... --output ...`), and the edge
-/// declares none of them. Only tokens that look like SOURCE files are
-/// carried: a bare name ending in a C-family suffix, which is what the
-/// scanner itself opens. `--output`'s value is NOT a source and is skipped
-/// explicitly, because the resolver carries only files that exist and a
-/// missing output would otherwise pass the filter in silence; `--include`
-/// names a GIR module, not a path, and every other flag starts with `-`.
 /// The include closure of the sources a `g-ir-scanner` run is handed, as
 /// absolute paths. The scanner runs the C preprocessor over every listed
 /// header, so a header those sources include is read as surely as the
@@ -18132,6 +18122,16 @@ pub fn gir_header_closure(
     out
 }
 
+/// The source files a `g-ir-scanner` run names POSITIONALLY on its command
+/// line, with no `--filelist`. Meson's custom command passes them as bare
+/// names after the program token (`g-ir-scanner app-indicator.c
+/// app-indicator.h --add-include-path=... --output ...`), and the edge
+/// declares none of them. Only tokens that look like SOURCE files are
+/// carried: a bare name ending in a C-family suffix, which is what the
+/// scanner itself opens. `--output`'s value is NOT a source and is skipped
+/// explicitly, because the resolver carries only files that exist and a
+/// missing output would otherwise pass the filter in silence; `--include`
+/// names a GIR module, not a path, and every other flag starts with `-`.
 fn gir_positional_sources_invocation(args: &[String]) -> Option<Vec<String>> {
     let program = args
         .iter()
