@@ -447,9 +447,15 @@ binding rule; the long form is the detail file's mechanism notes.
 - **Edit-in-place**: an input also declared as an output is COPIED writable
   (`copy_tree`; file: `mode() | 0o200`, never `set_readonly(false)`).
   ExternalProject trees ride their stamp edges
-  (`external_project_extract_dirs`, `external_project_step`); a later step's
-  tree SUPERSEDES the earlier one (the only non-first-writer-wins
-  registration). The `-B` reader is gated at the CALL to cmake step edges.
+  (`external_project_extract_dirs`, `external_project_step`; the `-B` dir,
+  every `cmake --build` dir via `external_project_build_dir`, the install
+  dir from the mkdirs script and `<name>-cfgcmd.txt`). A tree is replaced
+  only by a task that STARTED from it (`consumed_trees`,
+  `tree_heads_after`); every other writer's tree at the path stays, and a
+  reader takes exactly the trees of the writers it depends on
+  (`reached_tree_inputs`, counted as `tree_sibling_readers`) plus the
+  configure-time files under them (`files_left_in_trees`). The `-B` and
+  `--build` readers are gated at the CALL to cmake step edges.
 - **Placement: link or COPY.** `copy_not_link` is the one list (`.py`,
   `.mjs`, `.js`, `.cjs`, `node_modules`, `header_like`,
   `origin_relative_executable`, a `cmake -P` `ARCHIVE_CREATE` input);
