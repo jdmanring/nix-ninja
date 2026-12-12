@@ -12287,8 +12287,28 @@ fn external_project_extract_dirs(cmdline: &str, build_dir: &Path) -> Vec<PathBuf
 /// (`mkdirs.cmake.in`: binary, install, tmp, stamp, download, log).
 /// Gated on a declared `<name>-stamp/<name>-install` output and an install
 /// dir inside the build dir, so no other task moves.
+///
+/// A project that leaves INSTALL_DIR at its default and passes
+/// `-DCMAKE_INSTALL_PREFIX=` in CMAKE_ARGS installs to the prefix instead:
+/// curl-impersonate 2.1.1's boringssl writes `deps/install` while its
+/// mkdirs script names `boringssl-prefix`, so curl's configure found no
+/// `OpenSSL::SSL` (B, 2026-12-12). That prefix is read from
+/// `<tmp>/<name>-cfgcmd.txt`, which ExternalProject writes for every
+/// project beside the mkdirs script (`_ep_add_configure_command`).
 fn external_project_install_dir(declared: &[PathBuf], build_dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let mut push = |install: &str| {
+        if let Some(rel) = relative_from(Path::new(install), build_dir) {
+            if rel
+                .components()
+                .next()
+                .is_some_and(|c| matches!(c, std::path::Component::Normal(_)))
+                && !out.contains(&rel)
+            {
+                out.push(rel);
+            }
+        }
+    };
     for d in declared {
         let (Some(stamp_dir), Some(file)) = (d.parent(), d.file_name().and_then(|f| f.to_str()))
         else {
@@ -12307,34 +12327,41 @@ fn external_project_install_dir(declared: &[PathBuf], build_dir: &Path) -> Vec<P
         let Some(prefix) = stamp_dir.parent().and_then(Path::parent) else {
             continue;
         };
-        let script = build_dir
-            .join(prefix)
-            .join(format!("tmp/{name}-mkdirs.cmake"));
-        let Ok(text) = std::fs::read_to_string(&script) else {
-            continue;
-        };
-        let Some(body) = cmake_call_bodies(&text, "file")
-            .into_iter()
-            .find(|b| b.trim_start().starts_with("MAKE_DIRECTORY") && b.matches('"').count() >= 4)
-        else {
-            continue;
-        };
-        let Some(install) = body.split('"').nth(3) else {
-            continue;
-        };
-        let Some(rel) = relative_from(Path::new(install), build_dir) else {
-            continue;
-        };
-        if rel
-            .components()
-            .next()
-            .is_some_and(|c| matches!(c, std::path::Component::Normal(_)))
-            && !out.contains(&rel)
-        {
-            out.push(rel);
+        let tmp = build_dir.join(prefix).join("tmp");
+        if let Ok(text) = std::fs::read_to_string(tmp.join(format!("{name}-mkdirs.cmake"))) {
+            if let Some(install) = cmake_call_bodies(&text, "file")
+                .into_iter()
+                .find(|b| {
+                    b.trim_start().starts_with("MAKE_DIRECTORY") && b.matches('"').count() >= 4
+                })
+                .and_then(|body| body.split('"').nth(3).map(str::to_string))
+            {
+                push(&install);
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(tmp.join(format!("{name}-cfgcmd.txt"))) {
+            if let Some(install) = cfgcmd_install_prefix(&text) {
+                push(install);
+            }
         }
     }
     out
+}
+
+/// The absolute `-DCMAKE_INSTALL_PREFIX[:TYPE]=` value of an ExternalProject
+/// `cmd='a;b;c'` record. A value still carrying a `<TAG>` placeholder (a
+/// custom CONFIGURE_COMMAND's `<INSTALL_DIR>`) names nothing here: the
+/// mkdirs script already gives that directory.
+pub fn cfgcmd_install_prefix(text: &str) -> Option<&str> {
+    let body = text.trim().strip_prefix("cmd='")?;
+    let body = &body[..body.rfind('\'')?];
+    body.split(';').find_map(|arg| {
+        let rest = arg.strip_prefix("-DCMAKE_INSTALL_PREFIX")?;
+        let (ty, value) = rest.split_once('=')?;
+        (ty.is_empty() || ty.starts_with(':'))
+            .then_some(value)
+            .filter(|v| v.starts_with('/') && !v.contains('<'))
+    })
 }
 
 fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
@@ -23236,8 +23263,8 @@ fn sibling_dirs_of(dir: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod cmake_script_reference_tests {
     use super::{
-        cmake_definitions, cmake_dotted_stamp_outputs, cmake_list_composed_dirs,
-        cmake_p_references, cmake_p_stamp_edge_writes, cmake_script_arg,
+        cfgcmd_install_prefix, cmake_definitions, cmake_dotted_stamp_outputs,
+        cmake_list_composed_dirs, cmake_p_references, cmake_p_stamp_edge_writes, cmake_script_arg,
         cmake_script_included_modules, cmake_script_included_paths, cmake_script_referenced_paths,
         expand_cmake_vars, external_project_install_dir, gtkdoc_dirs_to_carry, gtkdoc_make_dirs,
         gtkdoc_written_outputs, lexical_join, referenced_file_rel, rewrite_cmdline,
@@ -23702,6 +23729,64 @@ find_package(Ninja 1.7.2 REQUIRED)
         assert_eq!(got, vec![PathBuf::from("install")]);
         assert!(build_step.is_empty(), "{build_step:?}");
         assert!(outside.is_empty(), "{outside:?}");
+    }
+
+    /// curl-impersonate 2.1.1's boringssl: INSTALL_DIR left at its default
+    /// (the prefix the mkdirs script names) and `-DCMAKE_INSTALL_PREFIX=`
+    /// in CMAKE_ARGS, recorded in `boringssl-cfgcmd.txt` as CMake 4.5.0
+    /// writes it. The install step declares both. A `<INSTALL_DIR>`
+    /// placeholder and a prefix outside the tree add nothing.
+    #[test]
+    fn the_install_step_declares_the_prefix_its_configure_command_names() {
+        let root = std::env::temp_dir().join(format!("nn-ep-cfgcmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("build");
+        let tmp = build.join("boringssl-prefix/tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let b = build.display();
+        std::fs::write(
+            tmp.join("boringssl-mkdirs.cmake"),
+            format!(
+                "file(MAKE_DIRECTORY\n  \"{b}/deps/src/boringssl\"\n  \"{b}/boringssl-prefix\"\n  \
+                 \"{b}/boringssl-prefix/tmp\"\n)\n"
+            ),
+        )
+        .unwrap();
+        let cfgcmd = |prefix: &str| {
+            format!(
+                "cmd='/nix/store/x-cmake/bin/cmake;-DCMAKE_BUILD_TYPE=Release;\
+                 -DCMAKE_C_FLAGS= -Wno-macro-redefined;-DCMAKE_INSTALL_PREFIX={prefix};\
+                 -GNinja;-S;<SOURCE_DIR><SOURCE_SUBDIR>;-B;<BINARY_DIR>'\n"
+            )
+        };
+        let install = [PathBuf::from(
+            "boringssl-prefix/src/boringssl-stamp/boringssl-install",
+        )];
+        let write = |p: &str| std::fs::write(tmp.join("boringssl-cfgcmd.txt"), cfgcmd(p)).unwrap();
+        write(&format!("{b}/deps/install"));
+        let got = external_project_install_dir(&install, &build);
+        write("<INSTALL_DIR>");
+        let placeholder = external_project_install_dir(&install, &build);
+        write("/opt/elsewhere");
+        let outside = external_project_install_dir(&install, &build);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            got,
+            vec![
+                PathBuf::from("boringssl-prefix"),
+                PathBuf::from("deps/install")
+            ]
+        );
+        assert_eq!(placeholder, vec![PathBuf::from("boringssl-prefix")]);
+        assert_eq!(outside, vec![PathBuf::from("boringssl-prefix")]);
+        assert_eq!(
+            cfgcmd_install_prefix("cmd='cmake;-DCMAKE_INSTALL_PREFIX:PATH=/b/i;-GNinja'\n"),
+            Some("/b/i")
+        );
+        assert_eq!(
+            cfgcmd_install_prefix("cmd='cmake;-DCMAKE_INSTALL_PREFIXES=/b/i'\n"),
+            None
+        );
     }
 
     /// Without a module path a `find_package` names nothing to stat.
