@@ -12385,7 +12385,10 @@ const EP_STANDARD_STEPS: &[&str] = &[
 /// `file(MAKE_DIRECTORY ...)`, BINARY_DIR first in the multi-path one
 /// (`mkdirs.cmake.in`). A path EQUAL to a tree is not a write into it
 /// (`-S <SOURCE_DIR>`), and the standard steps have their own readers, so
-/// only a custom step naming a path strictly inside a tree moves.
+/// only a custom step naming a path strictly inside a tree moves. A step
+/// that only READS a file in a tree declares it too: it started from that
+/// tree, so its output is the same tree at the cost of one copy, never a
+/// wrong one.
 fn external_project_custom_step_trees(
     declared: &[PathBuf],
     cmdline: &str,
@@ -13649,9 +13652,13 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .collect::<Vec<_>>();
     // Appended only where absent: a custom step running in SOURCE_DIR already
     // rides through the extract reader, and a second entry would change what
-    // that edge emits.
+    // that edge emits. Compared lexically normalised, since the extract reader
+    // keeps the script's spelling and this reader normalises.
     for t in external_project_custom_step_trees(declared, cmdline, build_dir) {
-        if !v.contains(&t) {
+        if !v
+            .iter()
+            .any(|e| normalize_build_path_lexical(e) == normalize_build_path_lexical(&t))
+        {
             v.push(t);
         }
     }
@@ -14118,11 +14125,19 @@ fn undeclared_outputs(
                 Vec::new()
             })
             .chain(external_project_install_dir(declared, build_dir))
-            .chain(external_project_custom_step_trees(declared, c, build_dir))
             .chain(qrcalias_trees(c, build_dir))
             .chain(katehighlightingindexer_trees(c, build_dir))
         {
             if !v.contains(&dir) {
+                v.push(dir);
+            }
+        }
+        // Normalised comparison, as in `riding_trees`.
+        for dir in external_project_custom_step_trees(declared, c, build_dir) {
+            if !v
+                .iter()
+                .any(|e| normalize_build_path_lexical(e) == normalize_build_path_lexical(&dir))
+            {
                 v.push(dir);
             }
         }
@@ -24094,6 +24109,22 @@ find_package(Ninja 1.7.2 REQUIRED)
         );
         let ride = riding_trees(&stamp("edit2"), &in_src, &build);
         assert_eq!(ride.iter().filter(|t| **t == src[0]).count(), 1, "{ride:?}");
+        // The extract reader keeps the script's spelling; a `..` in it must
+        // still dedupe against this reader's normalised tree, in both lists.
+        std::fs::write(
+            stamp_dir.join("extract-dep.cmake"),
+            format!("get_filename_component(directory \"{b}/deps/src/x/../dep\" ABSOLUTE)\n"),
+        )
+        .unwrap();
+        let norm = |v: &[PathBuf]| {
+            v.iter()
+                .filter(|t| lexical_join(Path::new(""), t) == src[0])
+                .count()
+        };
+        let ride = riding_trees(&stamp("edit2"), &in_src, &build);
+        assert_eq!(norm(&ride), 1, "{ride:?}");
+        let undecl = undeclared_outputs(&stamp("edit2"), Some(&in_src), &build);
+        assert_eq!(norm(&undecl), 1, "{undecl:?}");
         let not_a_step = [PathBuf::from("notastep.txt")];
         assert!(external_project_custom_step_trees(&not_a_step, &edit, &build).is_empty());
         let _ = std::fs::remove_dir_all(&root);
