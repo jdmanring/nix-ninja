@@ -648,6 +648,9 @@ pub struct BuildResult {
     /// Undeclared FILES among `derived_files` that a consumer must reach,
     /// attached to the rule's co-outputs the same way (`cl2cpp_header`).
     pub undeclared_files: Vec<PathBuf>,
+    /// The task's own inputs at an `undeclared_dirs` path: the tree states
+    /// it started from, which its output therefore contains.
+    pub consumed_trees: Vec<DerivedFile>,
     /// The graph edit that turns this task's unresolved-include miss into
     /// an input instead of a failing derivation. `None` unless discovery
     /// ran and found an indexed miss, so every other task's result is
@@ -669,6 +672,7 @@ impl BuildResult {
             derived_files: Vec::new(),
             undeclared_dirs: Vec::new(),
             undeclared_files: Vec::new(),
+            consumed_trees: Vec::new(),
             defer: None,
             phony: true,
             err: None,
@@ -1743,6 +1747,9 @@ fn summarize_holders(held: &[Holder]) -> String {
 /// Runner is an async runtime that spawns threads for each task.
 pub struct Runner {
     pub derived_files: HashMap<FileId, DerivedFile>,
+    /// Trees at one build path that a later writer did NOT start from, kept
+    /// beside the registration in `derived_files` (`tree_heads_after`).
+    tree_siblings: HashMap<PathBuf, Vec<DerivedFile>>,
     build_dir_inputs: HashMap<FileId, DerivedFile>,
     // A phony build produces no artifact: it is an alias for its inputs.
     // CMake emits one per target (`cmake_object_order_depends_target_X:
@@ -2004,6 +2011,7 @@ impl Runner {
         }
         Ok(Runner {
             derived_files: HashMap::new(),
+            tree_siblings: HashMap::new(),
             build_dir_inputs: HashMap::new(),
             alias_symlinks: Vec::new(),
             empty_dirs: Vec::new(),
@@ -2360,6 +2368,7 @@ impl Runner {
                 derived_files,
                 undeclared_dirs: Vec::new(),
                 undeclared_files: Vec::new(),
+                consumed_trees: Vec::new(),
                 defer: None,
                 phony: false,
                 err,
@@ -2998,6 +3007,12 @@ impl Runner {
                     .push(new_built_file(dp.clone(), verbose_log_path(&task)));
             }
 
+            let consumed_trees = task
+                .inputs
+                .iter()
+                .filter(|i| undeclared_dirs.contains(&i.build_path))
+                .cloned()
+                .collect();
             let result = BuildResult {
                 bid,
                 label,
@@ -3005,6 +3020,7 @@ impl Runner {
                 derived_files,
                 undeclared_dirs,
                 undeclared_files,
+                consumed_trees,
                 defer: defer_out,
                 phony: false,
                 err,
@@ -3279,6 +3295,18 @@ impl Runner {
             let is_tree = is_tree_path(&derived_file.build_path) || edited_tree;
             let rides = is_tree || result.undeclared_files.contains(&derived_file.build_path);
             let fid = self.add_derived_file(files, derived_file.clone());
+            if edited_tree {
+                let prev = self.derived_files.get(&fid).cloned();
+                let siblings = self
+                    .tree_siblings
+                    .remove(&derived_file.build_path)
+                    .unwrap_or_default();
+                let kept = tree_heads_after(prev, siblings, &derived_file, &result.consumed_trees);
+                if !kept.is_empty() {
+                    self.tree_siblings
+                        .insert(derived_file.build_path.clone(), kept);
+                }
+            }
             // A TREE A LATER STEP EDITS IN PLACE SUPERSEDES THE EARLIER COPY.
             // Registration is first-writer-wins, which is right for a file
             // two routes discover; for an ExternalProject SOURCE_DIR it kept
@@ -6123,6 +6151,15 @@ impl Runner {
                     .collect();
             }
         }
+        // EVERY INDEPENDENT WRITER'S TREE AT A PATH THIS TASK READS
+        // (`tree_heads_after`); the task merges them at placement.
+        let siblings: Vec<DerivedFile> = inputs
+            .iter()
+            .filter_map(|df| self.tree_siblings.get(&df.build_path))
+            .flatten()
+            .cloned()
+            .collect();
+        inputs.extend(siblings);
         inputs.sort();
         inputs.dedup();
         // A LINK CARRIED AS TEXT IS NOT ALSO CARRIED AS CONTENT. A command
@@ -14326,6 +14363,37 @@ pub fn apply_moc_walk(
 /// that PRODUCES a node owns it, as does a tree a later step edits in place.
 pub fn output_supersedes(edited_tree: bool, producer: Option<BuildId>, finished: BuildId) -> bool {
     edited_tree || producer == Some(finished)
+}
+
+/// The trees that stay beside a new writer's tree at one build path.
+///
+/// SEVERAL INDEPENDENT STEPS CAN WRITE ONE DIRECTORY. curl-impersonate
+/// 2.1.1 installs boringssl, zstd, ngtcp2 and the rest through separate
+/// ExternalProjects into one `deps/install`; no install step reads that
+/// tree, so each task's output holds only its own files. Superseding kept
+/// the last writer (ngtcp2's) alone and curl's configure found no
+/// `OpenSSL::SSL`. A previous tree survives unless the new writer STARTED
+/// from it (`consumed`: an edit in place, whose output contains it), which
+/// is the SOURCE_DIR download, patch, build chain `output_supersedes`
+/// exists for. The task binary merges every tree placed at one path
+/// (`link_tree`, first writer wins per file), so where independent writers
+/// overlap the winner is unspecified, as it is under real ninja.
+pub fn tree_heads_after(
+    prev: Option<DerivedFile>,
+    siblings: Vec<DerivedFile>,
+    new: &DerivedFile,
+    consumed: &[DerivedFile],
+) -> Vec<DerivedFile> {
+    let mut kept: Vec<DerivedFile> = Vec::new();
+    for h in prev.into_iter().chain(siblings) {
+        // Only another task's tree: an upload of the configure-time copy on
+        // disk is the state every writer replaces, never a writer itself.
+        let built = matches!(h.derived_path, SingleDerivedPath::Built { .. });
+        if built && &h != new && !consumed.contains(&h) && !kept.contains(&h) {
+            kept.push(h);
+        }
+    }
+    kept
 }
 
 /// The output an edge registered for the produced node `path` names, if it
@@ -41823,6 +41891,62 @@ mod output_supersedes_tests {
         assert!(!output_supersedes(false, Some(other), edge));
         assert!(!output_supersedes(false, None, edge));
         assert!(output_supersedes(true, None, edge));
+    }
+
+    /// curl-impersonate's `deps/install`: two install steps that never read
+    /// the tree both survive; a step that started from a tree replaces it;
+    /// an upload of the configure-time copy never survives.
+    #[test]
+    fn independent_writers_of_one_tree_all_survive() {
+        use super::tree_heads_after;
+        use harmonia_store_derivation::derived_path::SingleDerivedPath;
+        use harmonia_store_path::StoreDir;
+        use nix_ninja_task::derived_file::DerivedFile;
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let tree = PathBuf::from("deps/install");
+        let built = |hash: &str| DerivedFile {
+            derived_path: SingleDerivedPath::Built {
+                drv_path: Arc::new(SingleDerivedPath::Opaque(
+                    store
+                        .parse(&format!("/nix/store/{hash}-ninja-build.drv"))
+                        .unwrap(),
+                )),
+                output: "deps-install".parse().unwrap(),
+            },
+            build_path: tree.clone(),
+            rel_path: None,
+        };
+        let ssl = built("95s00phgrda36g09s74vcc9qs3fppm7c");
+        let zstd = built("caia63n1jh7d05nkq8mr30392vv3q170");
+        let ngtcp2 = built("8islvvjzfmqjk1i02bmzxvm2x49wfq6j");
+        let upload = DerivedFile {
+            derived_path: SingleDerivedPath::Opaque(
+                store
+                    .parse("/nix/store/jzri5yi7305fyf0fminf8lijnflnznjz-install")
+                    .unwrap(),
+            ),
+            build_path: tree.clone(),
+            rel_path: None,
+        };
+
+        // zstd finishes after boringssl and read nothing of it: both stay.
+        let kept = tree_heads_after(Some(ssl.clone()), vec![], &zstd, &[]);
+        assert!(kept == vec![ssl.clone()]);
+        // ngtcp2 finishes third: the earlier two stay beside it.
+        let kept = tree_heads_after(Some(zstd.clone()), kept, &ngtcp2, &[]);
+        assert!(kept == vec![zstd.clone(), ssl.clone()]);
+        // A step that edited zstd's tree in place contains it: only it goes.
+        let kept = tree_heads_after(
+            Some(ngtcp2.clone()),
+            kept,
+            &upload,
+            std::slice::from_ref(&zstd),
+        );
+        assert!(kept == vec![ngtcp2.clone(), ssl.clone()]);
+        // The configure-time upload is never a writer of its own.
+        assert!(tree_heads_after(Some(upload), vec![], &ssl, &[]).is_empty());
     }
 }
 
