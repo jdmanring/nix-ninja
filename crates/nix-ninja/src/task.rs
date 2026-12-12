@@ -12432,6 +12432,46 @@ fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> 
     out
 }
 
+/// The binary dir a later ExternalProject step builds into: the operand of
+/// `cmake --build <dir>`. curl-impersonate 2.1.1's curl build step runs
+/// `cmake --build deps/build/curl` and declares only its stamp, so the objects
+/// and `src/curl-impersonate` stayed in the task's sandbox and the package's
+/// installPhase found no binary (B, 2026-12-12); the install step that follows
+/// started from the configure-time tree and rebuilt it. Declared, the tree
+/// passes from configure to build to install as it does on one filesystem. A
+/// relative operand resolves against a leading `cd`. Gated by the caller on an
+/// ExternalProject step, like the `-B` reader.
+fn external_project_build_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let cwd = match toks.as_slice() {
+        ["cd", d, "&&", ..] => cd_into(build_dir, Path::new(d.trim_matches('"'))),
+        _ => build_dir.to_path_buf(),
+    };
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        let names_cmake = i > 0 && toks[i - 1].rsplit('/').next().is_some_and(|b| b == "cmake");
+        if *t != "--build" || !names_cmake {
+            continue;
+        }
+        let Some(op) = toks.get(i + 1).map(|v| v.trim_matches('"')) else {
+            continue;
+        };
+        let Some(rel) = relative_from(&normalize_build_path_lexical(&cwd.join(op)), build_dir)
+        else {
+            continue;
+        };
+        if rel.components().next() == Some(std::path::Component::ParentDir)
+            || rel.as_os_str().is_empty()
+        {
+            continue;
+        }
+        if !out.contains(&rel) {
+            out.push(rel);
+        }
+    }
+    out
+}
+
 /// The store path among a task's inputs that IS ninja, found by asking each
 /// candidate whether it ships `bin/ninja` rather than by matching its NAME.
 ///
@@ -13479,9 +13519,15 @@ fn doxyfile_tag_value(text: &str, tag: &str) -> Option<String> {
 /// tree `undeclared_outputs` names but this list omits is placed as a plain
 /// output, and a consumer of the declared files never receives it.
 fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let is_step = external_project_step(declared.iter().filter_map(|p| p.to_str()));
     external_project_extract_dirs(cmdline, build_dir)
         .into_iter()
         .chain(external_project_binary_dir(cmdline, build_dir))
+        .chain(if is_step {
+            external_project_build_dir(cmdline, build_dir)
+        } else {
+            Vec::new()
+        })
         .chain(external_project_install_dir(declared, build_dir))
         .chain(qrcalias_trees(cmdline, build_dir))
         .chain(katehighlightingindexer_trees(cmdline, build_dir))
@@ -13943,6 +13989,9 @@ fn undeclared_outputs(
             .into_iter()
             .chain(if is_step {
                 external_project_binary_dir(c, build_dir)
+                    .into_iter()
+                    .chain(external_project_build_dir(c, build_dir))
+                    .collect()
             } else {
                 Vec::new()
             })
@@ -23839,6 +23888,40 @@ find_package(Ninja 1.7.2 REQUIRED)
             ),
             Some("/b/last")
         );
+    }
+
+    /// curl-impersonate 2.1.1's curl build step as the B round recorded it
+    /// (drv sixdax3x): `cmake --build <BINARY_DIR>` behind `cmake -E env`.
+    /// Its binary dir rides the step; so does a relative operand under a
+    /// leading `cd` (qtwebengine's gn install step). A `--build` given to
+    /// another program, an operand outside the tree, and a task that is not
+    /// an ExternalProject step add nothing.
+    #[test]
+    fn a_cmake_build_step_carries_the_binary_dir_it_builds() {
+        use super::{external_project_build_dir, riding_trees};
+        let build = Path::new("/build/source/build");
+        let cmake = "/nix/store/alba1v6yhnp6j9r61vi1cvvqd613l5xk-cmake-4.5.0/bin/cmake";
+        let curl = format!(
+            "cd /build/source/build/deps/build/curl && {cmake} -E env CPATH= \
+             PKG_CONFIG_PATH= {cmake} --build /build/source/build/deps/build/curl \
+             --config Release --parallel 24 && {cmake} -E touch \
+             /build/source/build/curl-prefix/src/curl-stamp/curl-build"
+        );
+        assert_eq!(
+            external_project_build_dir(&curl, build),
+            vec![PathBuf::from("deps/build/curl")]
+        );
+        let gn = format!("cd /build/source/build/src/gn && {cmake} --build . --target install");
+        assert_eq!(
+            external_project_build_dir(&gn, build),
+            vec![PathBuf::from("src/gn")]
+        );
+        assert!(external_project_build_dir("scons --build deps/build/x", build).is_empty());
+        assert!(external_project_build_dir(&format!("{cmake} --build /opt/x"), build).is_empty());
+        let step = [PathBuf::from("curl-prefix/src/curl-stamp/curl-build")];
+        assert!(riding_trees(&step, &curl, build).contains(&PathBuf::from("deps/build/curl")));
+        let plain = [PathBuf::from("CMakeFiles/all")];
+        assert!(!riding_trees(&plain, &curl, build).contains(&PathBuf::from("deps/build/curl")));
     }
 
     /// Without a module path a `find_package` names nothing to stat.
