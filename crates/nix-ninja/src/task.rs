@@ -6166,11 +6166,12 @@ impl Runner {
         }
         // EVERY INDEPENDENT WRITER'S TREE AT A PATH THIS TASK READS
         // (`tree_heads_after`); the task merges them at placement.
-        let siblings = reaching_siblings(&inputs, &self.tree_siblings, &self.tree_writer_outs);
-        if !siblings.is_empty() {
+        let (reached, multi) =
+            reached_tree_inputs(inputs, &self.tree_siblings, &self.tree_writer_outs);
+        inputs = reached;
+        if multi {
             TREE_SIBLING_READERS_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        inputs.extend(siblings);
         inputs.sort();
         inputs.dedup();
         // A LINK CARRIED AS TEXT IS NOT ALSO CARRIED AS CONTENT. A command
@@ -14378,28 +14379,44 @@ pub fn output_supersedes(edited_tree: bool, producer: Option<BuildId>, finished:
     edited_tree || producer == Some(finished)
 }
 
-/// The sibling trees a task with `inputs` receives: those at a path it
-/// carries whose producer it reaches, by holding one of that producer's own
-/// outputs. A writer the task does not depend on may have finished first by
-/// timing alone, and taking its tree would make the task's emission depend
-/// on the schedule.
-pub fn reaching_siblings(
-    inputs: &[DerivedFile],
+/// A task's inputs with every tree it reaches at a multi-writer path, and
+/// whether it had one. A writer's tree is reached when the inputs hold one of
+/// that writer's own outputs. The registration a path already carries is the
+/// newest writer's whoever it is, so at a multi-writer path it is dropped
+/// when the task does not reach its writer and does reach another: a writer
+/// the task does not depend on may have finished first by timing alone, and
+/// taking its tree would make the task's emission depend on the schedule.
+/// A path with one writer, or a registration with no recorded writer (an
+/// upload), is left as it was.
+pub fn reached_tree_inputs(
+    inputs: Vec<DerivedFile>,
     siblings: &HashMap<PathBuf, Vec<DerivedFile>>,
     writer_outs: &std::collections::BTreeMap<DerivedFile, Vec<PathBuf>>,
-) -> Vec<DerivedFile> {
-    let have: HashSet<&Path> = inputs.iter().map(|d| d.build_path.as_path()).collect();
-    inputs
+) -> (Vec<DerivedFile>, bool) {
+    let have: HashSet<PathBuf> = inputs.iter().map(|d| d.build_path.clone()).collect();
+    let reached = |t: &DerivedFile| {
+        writer_outs
+            .get(t)
+            .is_some_and(|outs| outs.iter().any(|o| have.contains(o)))
+    };
+    let extra: Vec<DerivedFile> = inputs
         .iter()
         .filter_map(|df| siblings.get(&df.build_path))
         .flatten()
-        .filter(|s| {
-            writer_outs
-                .get(*s)
-                .is_some_and(|outs| outs.iter().any(|o| have.contains(o.as_path())))
-        })
+        .filter(|s| reached(s))
         .cloned()
-        .collect()
+        .collect();
+    let multi = !extra.is_empty();
+    let mut out: Vec<DerivedFile> = inputs
+        .into_iter()
+        .filter(|df| {
+            !(writer_outs.contains_key(df)
+                && !reached(df)
+                && extra.iter().any(|e| e.build_path == df.build_path))
+        })
+        .collect();
+    out.extend(extra);
+    (out, multi)
 }
 
 /// The trees that stay beside a new writer's tree at one build path.
@@ -41987,28 +42004,46 @@ mod output_supersedes_tests {
         );
         assert!(kept == vec![ngtcp2.clone(), ssl.clone()]);
         // The configure-time upload is never a writer of its own.
-        assert!(tree_heads_after(Some(upload), vec![], &ssl, &[]).is_empty());
+        assert!(tree_heads_after(Some(upload.clone()), vec![], &ssl, &[]).is_empty());
 
-        // A reader takes a sibling only when it carries one of that
-        // writer's own outputs: boringssl's install stamp, here. zstd's
-        // tree finished too but the reader does not depend on zstd.
+        // A reader takes a tree at a multi-writer path only from a writer
+        // it reaches, by carrying one of that writer's own outputs. ngtcp2's
+        // tree is the registration (it finished last); boringssl's and
+        // zstd's are siblings.
         let mut siblings = std::collections::HashMap::new();
         siblings.insert(tree.clone(), vec![ssl.clone(), zstd.clone()]);
         let mut outs = std::collections::BTreeMap::new();
-        let stamp = PathBuf::from("boringssl-prefix/src/boringssl-stamp/boringssl-install");
-        outs.insert(ssl.clone(), vec![stamp.clone()]);
-        outs.insert(
-            zstd.clone(),
-            vec![PathBuf::from("zstd-prefix/src/zstd-stamp/zstd-install")],
-        );
-        let stamp_input = DerivedFile {
-            build_path: stamp,
-            ..ngtcp2.clone()
+        let stamp = |n: &str| PathBuf::from(format!("{n}-prefix/src/{n}-stamp/{n}-install"));
+        outs.insert(ssl.clone(), vec![stamp("boringssl")]);
+        outs.insert(zstd.clone(), vec![stamp("zstd")]);
+        outs.insert(ngtcp2.clone(), vec![stamp("ngtcp2")]);
+        let input = |p: PathBuf| DerivedFile {
+            build_path: p,
+            ..upload.clone()
         };
-        let got = super::reaching_siblings(&[ngtcp2.clone(), stamp_input], &siblings, &outs);
-        assert!(got == vec![ssl.clone()]);
-        // Without the stamp, nothing reaches.
-        assert!(super::reaching_siblings(&[ngtcp2], &siblings, &outs).is_empty());
+        let has = |v: &[DerivedFile], d: &DerivedFile| v.iter().any(|x| x == d);
+        // Depends on boringssl and ngtcp2: both trees, not zstd's.
+        let (got, multi) = super::reached_tree_inputs(
+            vec![
+                ngtcp2.clone(),
+                input(stamp("boringssl")),
+                input(stamp("ngtcp2")),
+            ],
+            &siblings,
+            &outs,
+        );
+        assert!(multi && has(&got, &ssl) && has(&got, &ngtcp2) && !has(&got, &zstd));
+        // Depends on boringssl alone: ngtcp2 finished last by timing, and
+        // its registration is dropped rather than carried.
+        let (got, multi) = super::reached_tree_inputs(
+            vec![ngtcp2.clone(), input(stamp("boringssl"))],
+            &siblings,
+            &outs,
+        );
+        assert!(multi && has(&got, &ssl) && !has(&got, &ngtcp2) && !has(&got, &zstd));
+        // Reaches no sibling: the inputs are left exactly as they were.
+        let (got, multi) = super::reached_tree_inputs(vec![ngtcp2.clone()], &siblings, &outs);
+        assert!(!multi && got == vec![ngtcp2]);
     }
 }
 
