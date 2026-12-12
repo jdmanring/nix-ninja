@@ -6167,6 +6167,9 @@ impl Runner {
         // EVERY INDEPENDENT WRITER'S TREE AT A PATH THIS TASK READS
         // (`tree_heads_after`); the task merges them at placement.
         let siblings = reaching_siblings(&inputs, &self.tree_siblings, &self.tree_writer_outs);
+        if !siblings.is_empty() {
+            TREE_SIBLING_READERS_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         inputs.extend(siblings);
         inputs.sort();
         inputs.dedup();
@@ -9490,7 +9493,8 @@ fn report_progress(n_tasks: u64) {
          \"dyn_defer_walk_ms\":{},\"dyn_upload_ms\":{},\"dyn_fallback_ms\":{},\
          \"dyn_fallback_ok\":{},\"dyn_fallback_failed\":{},\"dyn_scan_inputs_ms\":{},\
          \"dyn_through_trees_ms\":{},\"dyn_defer_find_ms\":{},\"dyn_defer_confirm_ms\":{},\
-         \"dyn_defer_confirm_calls\":{},\"dyn_classify_ms\":{},\"dyn_discover_calls\":{}}}",
+         \"dyn_defer_confirm_calls\":{},\"dyn_classify_ms\":{},\"dyn_discover_calls\":{},\
+         \"tree_sibling_readers\":{}}}",
         n_tasks,
         RESOLVE_MS.load(Ordering::Relaxed),
         DYN_MS.load(Ordering::Relaxed),
@@ -9524,6 +9528,7 @@ fn report_progress(n_tasks: u64) {
         DYN_DEFER_CONFIRM_N.load(Ordering::Relaxed),
         DYN_CLASSIFY_MS.load(Ordering::Relaxed),
         DYN_DISCOVER_N.load(Ordering::Relaxed),
+        TREE_SIBLING_READERS_N.load(Ordering::Relaxed),
     );
     // Persist resolve-cache entries computed since the last tick;
     // a killed driver loses at most one tick's worth.
@@ -26453,6 +26458,10 @@ static DYN_DEFER_CONFIRM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::A
 static DYN_DEFER_CONFIRM_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_CLASSIFY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_DISCOVER_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// Tasks that received more than one task's tree at one build path
+// (`tree_heads_after`): the readers whose emission the shared-directory fix
+// changes, which no pricer shape reaches and only a run can count.
+static TREE_SIBLING_READERS_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 static DYN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
