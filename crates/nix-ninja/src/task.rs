@@ -16794,10 +16794,12 @@ fn protoc_referenced_paths(
                 continue;
             }
             queue.push(abs.clone());
-            // The spelling the build dir sees: an import under the build dir
-            // comes back relative; one above it keeps the `..` climb the
-            // wiring rebases.
-            let rel = relative_from(&abs, build_dir)
+            // Spelled relative to the `cd` target, because
+            // `referenced_file_rel` rebases every relative candidate under
+            // it: with no `cd` that is the build dir, and under a `cd` into
+            // a build subdir a build-relative spelling would be rebased twice
+            // and dropped. One above it keeps the `..` climb.
+            let rel = relative_from(&abs, &root)
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|| abs.to_string_lossy().into_owned());
             if !out.contains(&rel) {
@@ -16929,13 +16931,14 @@ fn valac_referenced_paths(
                     continue;
                 }
                 // Spell it the way the command resolves it, relative to the
-                // build dir the wiring keeps: a `--vapidir` under the build
-                // tree comes back build-relative, one above it keeps the `..`
-                // climb the caller rebases, and a STORE path is skipped rather
-                // than emitted absolute, because an absolute candidate is
-                // dropped in silence by the `starts_with(store_dir)` filter.
+                // `cd` target, which `referenced_file_rel` rebases every
+                // relative candidate under (the build dir when there is no
+                // `cd`): one above it keeps the `..` climb, and a STORE path
+                // is skipped rather than emitted absolute, because an
+                // absolute candidate is dropped in silence by the
+                // `starts_with(store_dir)` filter.
                 let spelled = if Path::new(dir).is_absolute() {
-                    match relative_from(&abs, build_dir) {
+                    match relative_from(&abs, &cwd) {
                         Some(p) if !p.is_absolute() => p,
                         _ => continue,
                     }
@@ -19784,6 +19787,69 @@ mod its_and_swig_reader_tests {
                 );
             }
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The same channel, the same trap, two more readers: protoc's import
+    /// closure and valac's absolute `--vapidir` branch spelled their
+    /// candidates relative to the build dir, and under a `cd` into a build
+    /// subdir `referenced_file_rel` rebased them under the `cd` a second time
+    /// and dropped them with the file present.
+    #[test]
+    fn protoc_and_valac_candidates_survive_a_cd_into_the_build_dir() {
+        let root = std::env::temp_dir().join(format!("nn-cwdin2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("build");
+        let src = build.join("src");
+        std::fs::create_dir_all(src.join("vapi")).unwrap();
+        std::fs::write(src.join("a.proto"), "import \"b.proto\";\n").unwrap();
+        std::fs::write(src.join("b.proto"), "syntax = \"proto2\";\n").unwrap();
+        std::fs::write(src.join("vapi/foo.vapi"), "x\n").unwrap();
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let cd_dir = PathBuf::from("src");
+
+        let (incs, protos) = protoc_invocation(&argv(&[
+            "cd",
+            "src",
+            "&&",
+            "protoc",
+            "-I",
+            ".",
+            "--cpp_out=.",
+            "a.proto",
+        ]))
+        .unwrap();
+        let got = protoc_referenced_paths(&build, &cd_dir, &incs, &protos);
+        assert_eq!(got.len(), 1, "one import: {got:?}");
+        assert_eq!(
+            referenced_file_rel(&build, &store, &cd_dir, &got[0]),
+            Some(PathBuf::from("src/b.proto")),
+            "protoc import candidate {:?} must resolve to the file",
+            got[0]
+        );
+
+        let vapidir = src.join("vapi").to_string_lossy().into_owned();
+        let (dirs, pkgs) = valac_invocation(&argv(&[
+            "cd",
+            "src",
+            "&&",
+            "valac",
+            "--vapidir",
+            &vapidir,
+            "--pkg",
+            "foo",
+            "x.vala",
+        ]))
+        .unwrap();
+        let got = valac_referenced_paths(&build, &cd_dir, &dirs, &pkgs);
+        assert_eq!(got.len(), 1, "one package: {got:?}");
+        assert_eq!(
+            referenced_file_rel(&build, &store, &cd_dir, &got[0]),
+            Some(PathBuf::from("src/vapi/foo.vapi")),
+            "valac candidate {:?} must resolve to the file",
+            got[0]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
