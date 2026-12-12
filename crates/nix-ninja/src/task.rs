@@ -6506,12 +6506,27 @@ impl Runner {
         // `import node`, so node.py is in their import closure and never in
         // their command, and every such qtwebengine task died
         // `NODEJS_EXECUTABLE must be set` (task `0wlx1f81`).
+        // Object outputs are the test, not `is_gcc_task`: a compile rule
+        // without `deps = gcc` writes objects too and never links.
+        let out_names = || {
+            build
+                .outs()
+                .iter()
+                .map(|fid| files.by_id[*fid].name.as_str())
+        };
+        let links = !object_shaped_outputs(out_names())
+            && task_needs_cc(
+                build.deps.as_deref(),
+                cmdline.as_deref().unwrap_or(""),
+                out_names(),
+            );
         let forwarded = |key: &str| {
-            scoped_key_reaches(
-                key,
-                cmdline.as_deref(),
-                inputs.iter().map(|i| Path::new(&i.build_path)),
-            )
+            (links || !link_scoped(key))
+                && scoped_key_reaches(
+                    key,
+                    cmdline.as_deref(),
+                    inputs.iter().map(|i| Path::new(&i.build_path)),
+                )
         };
         let wrapper_vars: HashMap<String, String> = self
             .wrapper_vars
@@ -7799,7 +7814,19 @@ pub fn persist_resolve_caches(rpc_client: &Arc<BuilderRpcClient>) -> Result<()> 
 /// every task the outer PATH silently retires that design. (This trigger
 /// replaced "a fourth non-NIX_ entry", which `PKG_CONFIG_PATH` met.)
 fn forwarded_to_tasks(key: &str) -> bool {
-    command_scoped(key).is_some() || forwarded_to_every_task(key)
+    command_scoped(key).is_some() || forwarded_to_every_task(key) || link_scoped(key)
+}
+
+/// A variable only the ld wrapper reads, so it reaches only a task that
+/// links: one that carries the compiler wrapper and writes no objects.
+/// `separateDebugInfo` exports `NIX_SET_BUILD_ID=1` and the wrapper adds
+/// `--build-id` only when it sees it; without it every library a task links
+/// has no build-id and the outer fixup's `-debug` output is empty (qtsvg
+/// 6.11.2: 0 entries against plain nixpkgs' 20). Forwarded to compiles too,
+/// it would re-key every compile of every such package for a flag no
+/// compile reads.
+fn link_scoped(key: &str) -> bool {
+    key.starts_with("NIX_SET_BUILD_ID") || key == "NIX_BUILD_ID_STYLE"
 }
 
 /// A forwarded variable only ONE tool reads, with the program names whose
@@ -8005,6 +8032,23 @@ mod forwarded_to_tasks_tests {
         ] {
             assert!(forwarded_to_tasks(k), "{k}");
         }
+    }
+
+    /// qtsvg's: `separateDebugInfo` sets it and the ld wrapper reads it, in
+    /// the plain and the role-suffixed spelling. Collected here; which tasks
+    /// it reaches is `link_scoped`'s gate in `new_task`.
+    #[test]
+    fn the_build_id_switch_is_collected_for_links() {
+        for k in [
+            "NIX_SET_BUILD_ID",
+            "NIX_SET_BUILD_ID_x86_64_unknown_linux_gnu",
+            "NIX_BUILD_ID_STYLE",
+        ] {
+            assert!(forwarded_to_tasks(k), "{k}");
+            assert!(super::link_scoped(k), "{k}");
+        }
+        assert!(!super::link_scoped("NIX_LDFLAGS"));
+        assert!(!super::link_scoped("NIX_BUILD_ID_STYLE_EXTRA"));
     }
 
     /// p11-kit's: absent, xsltproc reaches for the network instead of failing.

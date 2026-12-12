@@ -18,6 +18,7 @@
 #   NN_VAR=<name>    the variable to price (default XDG_DATA_DIRS)
 #   NN_VALUE_A=...   a value a plain stdenv build holds
 #   NN_VALUE_B=...   a value a build using the feature holds
+#   NN_TARGET=prog   price a link edge instead of the compile plain.o
 set -u
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 VAR=${NN_VAR:-XDG_DATA_DIRS}
@@ -43,12 +44,20 @@ trap 'rm -rf "$D"' EXIT
 mkdir -p "$D/src" "$D/build"
 printf 'int main(void){return 0;}\n' > "$D/src/main.c"
 printf 'rule cc\n  command = gcc -c $in -o $out\nbuild plain.o: cc ../src/main.c\n' > "$D/build/build.ninja"
+# NN_TARGET=prog prices a LINK edge instead of the compile, for a variable
+# scoped to tasks that link (`link_scoped`): the compile must read +0 and the
+# link must move. The link edge is written only when asked for, so the
+# default compile reading is the graph it always was.
+TARGET=${NN_TARGET:-plain.o}
+if [ "$TARGET" = prog ]; then
+  printf 'rule link\n  command = gcc $in -o $out\nbuild prog: link plain.o\n' >> "$D/build/build.ninja"
+fi
 emit() {
   ( cd "$D/build" && env -i HOME="$D" PATH="$DRV/bin:$GATE_PATH" \
       NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
       NIX_CONFIG="experimental-features = $F dynamic-derivations ca-derivations recursive-nix" \
       NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 "$@" \
-      "$DRV/bin/nix-ninja" -t drv plain.o 2>>"$D/err" )
+      "$DRV/bin/nix-ninja" -t drv "$TARGET" 2>>"$D/err" )
 }
 paths() { printf '%s' "$1" | command grep -o '/nix/store/[a-z0-9]\{32\}-[^"/ ]*' | command grep -v 'ninja-build\.drv' | sort -u; }
 A=$(emit)
@@ -64,7 +73,7 @@ report() { # report <label> <value>
     "$(( $(paths "$out" | wc -l) - $(paths "$A" | wc -l) ))"
   comm -13 <(paths "$A") <(paths "$out") | sed 's/^/      adds /'
 }
-echo "variable: $VAR   (absent: ${#A} bytes, $(paths "$A" | wc -l) input store paths)"
+echo "variable: $VAR   target: $TARGET   (absent: ${#A} bytes, $(paths "$A" | wc -l) input store paths)"
 report "plain build" "$VA"
 [ -n "$VB" ] && report "feature build" "$VB"
 echo "the bytes move wherever the variable is SET, which is the re-key; the"
