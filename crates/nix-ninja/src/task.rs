@@ -1750,6 +1750,10 @@ pub struct Runner {
     /// Trees at one build path that a later writer did NOT start from, kept
     /// beside the registration in `derived_files` (`tree_heads_after`).
     tree_siblings: HashMap<PathBuf, Vec<DerivedFile>>,
+    /// Each edited tree's producer outputs (build paths), so a reader takes
+    /// a sibling only when its own inputs reach that producer
+    /// (`reaching_siblings`).
+    tree_writer_outs: std::collections::BTreeMap<DerivedFile, Vec<PathBuf>>,
     build_dir_inputs: HashMap<FileId, DerivedFile>,
     // A phony build produces no artifact: it is an alias for its inputs.
     // CMake emits one per target (`cmake_object_order_depends_target_X:
@@ -2012,6 +2016,7 @@ impl Runner {
         Ok(Runner {
             derived_files: HashMap::new(),
             tree_siblings: HashMap::new(),
+            tree_writer_outs: std::collections::BTreeMap::new(),
             build_dir_inputs: HashMap::new(),
             alias_symlinks: Vec::new(),
             empty_dirs: Vec::new(),
@@ -3288,6 +3293,12 @@ impl Runner {
         // forwarding headers already travel - which is how they reach a
         // translation unit's input list today.
         let completion = result.is_completion();
+        let writer_outs: Vec<PathBuf> = result
+            .derived_files
+            .iter()
+            .filter(|d| !result.undeclared_dirs.contains(&d.build_path))
+            .map(|d| d.build_path.clone())
+            .collect();
         let mut fids: Vec<FileId> = Vec::new();
         let mut tree_fids: Vec<FileId> = Vec::new();
         for derived_file in result.derived_files {
@@ -3296,6 +3307,8 @@ impl Runner {
             let rides = is_tree || result.undeclared_files.contains(&derived_file.build_path);
             let fid = self.add_derived_file(files, derived_file.clone());
             if edited_tree {
+                self.tree_writer_outs
+                    .insert(derived_file.clone(), writer_outs.clone());
                 let prev = self.derived_files.get(&fid).cloned();
                 let siblings = self
                     .tree_siblings
@@ -6153,12 +6166,7 @@ impl Runner {
         }
         // EVERY INDEPENDENT WRITER'S TREE AT A PATH THIS TASK READS
         // (`tree_heads_after`); the task merges them at placement.
-        let siblings: Vec<DerivedFile> = inputs
-            .iter()
-            .filter_map(|df| self.tree_siblings.get(&df.build_path))
-            .flatten()
-            .cloned()
-            .collect();
+        let siblings = reaching_siblings(&inputs, &self.tree_siblings, &self.tree_writer_outs);
         inputs.extend(siblings);
         inputs.sort();
         inputs.dedup();
@@ -14363,6 +14371,30 @@ pub fn apply_moc_walk(
 /// that PRODUCES a node owns it, as does a tree a later step edits in place.
 pub fn output_supersedes(edited_tree: bool, producer: Option<BuildId>, finished: BuildId) -> bool {
     edited_tree || producer == Some(finished)
+}
+
+/// The sibling trees a task with `inputs` receives: those at a path it
+/// carries whose producer it reaches, by holding one of that producer's own
+/// outputs. A writer the task does not depend on may have finished first by
+/// timing alone, and taking its tree would make the task's emission depend
+/// on the schedule.
+pub fn reaching_siblings(
+    inputs: &[DerivedFile],
+    siblings: &HashMap<PathBuf, Vec<DerivedFile>>,
+    writer_outs: &std::collections::BTreeMap<DerivedFile, Vec<PathBuf>>,
+) -> Vec<DerivedFile> {
+    let have: HashSet<&Path> = inputs.iter().map(|d| d.build_path.as_path()).collect();
+    inputs
+        .iter()
+        .filter_map(|df| siblings.get(&df.build_path))
+        .flatten()
+        .filter(|s| {
+            writer_outs
+                .get(*s)
+                .is_some_and(|outs| outs.iter().any(|o| have.contains(o.as_path())))
+        })
+        .cloned()
+        .collect()
 }
 
 /// The trees that stay beside a new writer's tree at one build path.
@@ -41947,6 +41979,27 @@ mod output_supersedes_tests {
         assert!(kept == vec![ngtcp2.clone(), ssl.clone()]);
         // The configure-time upload is never a writer of its own.
         assert!(tree_heads_after(Some(upload), vec![], &ssl, &[]).is_empty());
+
+        // A reader takes a sibling only when it carries one of that
+        // writer's own outputs: boringssl's install stamp, here. zstd's
+        // tree finished too but the reader does not depend on zstd.
+        let mut siblings = std::collections::HashMap::new();
+        siblings.insert(tree.clone(), vec![ssl.clone(), zstd.clone()]);
+        let mut outs = std::collections::BTreeMap::new();
+        let stamp = PathBuf::from("boringssl-prefix/src/boringssl-stamp/boringssl-install");
+        outs.insert(ssl.clone(), vec![stamp.clone()]);
+        outs.insert(
+            zstd.clone(),
+            vec![PathBuf::from("zstd-prefix/src/zstd-stamp/zstd-install")],
+        );
+        let stamp_input = DerivedFile {
+            build_path: stamp,
+            ..ngtcp2.clone()
+        };
+        let got = super::reaching_siblings(&[ngtcp2.clone(), stamp_input], &siblings, &outs);
+        assert!(got == vec![ssl.clone()]);
+        // Without the stamp, nothing reaches.
+        assert!(super::reaching_siblings(&[ngtcp2], &siblings, &outs).is_empty());
     }
 }
 
