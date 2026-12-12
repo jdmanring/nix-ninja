@@ -3555,6 +3555,95 @@ if [ "${R35_LF:-0}" -lt 1 ]; then
   echo "FAIL: a later @file no edge produces is not itself carried"; exit 1
 fi
 
+# ---- ARMS 57 AND 58: the two ExternalProject readers 0.3.147 added ---------
+# ARM 57: `external_project_build_dir` declares the operand of `cmake --build`
+# on an ExternalProject STEP (curl-impersonate's curl build step declared only
+# its stamp, B 2026-12-12), and the same command on a non-step edge declares
+# nothing (the reader is gated at the call). ARM 58: the install step declares
+# the LAST `-DCMAKE_INSTALL_PREFIX` in `<tmp>/<name>-cfgcmd.txt` beside the
+# mkdirs script's install dir (boringssl's `deps/install`). The mkdirs entry
+# rides at the control too, so it is the floor proving the install reader ran
+# there, and the cfgcmd prefix is the only delta. Shared control a6f8e7a, the
+# parent of 56e1d53, which has neither reader; the first-versus-last half and
+# the non-step half are scored at head only.
+EPI_REV=$(git -C "$REPO" rev-parse "${NN_EPI_REV:-56e1d53~1}") || exit 2
+EPI_DRV=${NN_EPI_DRV:-$(b "git+file://$REPO?rev=$EPI_REV#nix-ninja")}
+EPI_TASK=${NN_EPI_TASK:-$(b "git+file://$REPO?rev=$EPI_REV#nix-ninja-task")}
+S57=$D/epbuild; mkdir -p "$S57/build/deps/build/dep" "$S57/build/dep-prefix/src/dep-stamp"
+: > "$S57/build/deps/build/dep/CMakeCache.txt"
+cat > "$S57/build/build.ninja" <<EOF
+rule bld
+  command = cd $S57/build/deps/build/dep && $CMAKE_BIN --build . && $CMAKE_BIN -E touch $S57/build/dep-prefix/src/dep-stamp/dep-build
+build dep-prefix/src/dep-stamp/dep-build: bld
+rule other
+  command = cd $S57/build/deps/build/dep && $CMAKE_BIN --build . && $CMAKE_BIN -E touch $S57/build/notastep.txt
+build notastep.txt: other
+EOF
+drive "$NN" "$TASK" "$S57/build" dep-prefix/src/dep-stamp/dep-build > "$D/epbuild.json" \
+  || { echo "NO ANSWER: the ExternalProject build-step drive did not emit a derivation"; tail -3 "$S57/build/drive.err"; exit 2; }
+drive "$NN" "$TASK" "$S57/build" notastep.txt > "$D/epbuild.neg.json" \
+  || { echo "NO ANSWER: the non-step cmake --build drive did not emit a derivation"; tail -3 "$S57/build/drive.err"; exit 2; }
+drive "$EPI_DRV" "$EPI_TASK" "$S57/build" dep-prefix/src/dep-stamp/dep-build > "$D/epbuild.ctl.json" 2>/dev/null || true
+[ -s "$D/epbuild.ctl.json" ] || { echo "NO ANSWER: $EPI_REV emitted no derivation for the build-step fixture, so its 0 is not a reading"; exit 2; }
+B57=$(carries_outputs "$D/epbuild.json" ':deps/build/dep:')
+B57_FLOOR=$(carries_outputs "$D/epbuild.json" ':dep-prefix/src/dep-stamp/dep-build:')
+B57_NEG=$(carries_outputs "$D/epbuild.neg.json" ':deps/build/dep:')
+B57_NEG_FLOOR=$(carries_outputs "$D/epbuild.neg.json" ':notastep.txt:')
+B57_CTL=$(carries_outputs "$D/epbuild.ctl.json" ':deps/build/dep:')
+B57_CTL_FLOOR=$(carries_outputs "$D/epbuild.ctl.json" ':dep-prefix/src/dep-stamp/dep-build:')
+echo "ep build step dir=$B57 stamp(floor)=$B57_FLOOR; non-step dir=$B57_NEG (must be 0) stamp(floor)=$B57_NEG_FLOOR; control($EPI_REV) dir=$B57_CTL stamp(floor)=$B57_CTL_FLOOR"
+if [ "${B57_FLOOR:-0}" -lt 1 ] || [ "${B57_NEG_FLOOR:-0}" -lt 1 ] || [ "${B57_CTL_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a build-step drive does not declare its own stamp, so its dir count is not a reading"; exit 2
+fi
+if [ "${B57_CTL:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $EPI_REV already declares the cmake --build dir, so the fixture does not model the class"; exit 2
+fi
+if [ "${B57:-0}" -lt 1 ]; then
+  echo "FAIL: an ExternalProject build step does not declare the binary dir its cmake --build names"; exit 1
+fi
+if [ "${B57_NEG:-0}" -ge 1 ]; then
+  echo "FAIL: a non-step edge running cmake --build declares the dir as a tree"; exit 1
+fi
+S58=$D/epinst; mkdir -p "$S58/build/deps/build/dep" "$S58/build/dep-prefix/tmp" "$S58/build/dep-prefix/src/dep-stamp"
+cat > "$S58/build/dep-prefix/tmp/dep-mkdirs.cmake" <<EOF
+file(MAKE_DIRECTORY
+  "$S58/build/deps/build/dep"
+  "$S58/build/dep-prefix"
+  "$S58/build/dep-prefix/tmp"
+)
+EOF
+# cfgcmd.txt as ExternalProject writes it: one `cmd='...'` line, arguments
+# joined by `;`, placeholders unexpanded. Two prefixes: cmake applies the last.
+printf "cmd='%s;-DCMAKE_INSTALL_PREFIX=%s/build/deps/first;-GNinja;-DCMAKE_INSTALL_PREFIX:PATH=%s/build/deps/install;-S;<SOURCE_DIR><SOURCE_SUBDIR>;-B;<BINARY_DIR>'\n" \
+  "$CMAKE_BIN" "$S58" "$S58" > "$S58/build/dep-prefix/tmp/dep-cfgcmd.txt"
+cat > "$S58/build/build.ninja" <<EOF
+rule ins
+  command = cd $S58/build/deps/build/dep && $CMAKE_BIN --build . --target install && $CMAKE_BIN -E touch $S58/build/dep-prefix/src/dep-stamp/dep-install
+build dep-prefix/src/dep-stamp/dep-install: ins
+EOF
+drive "$NN" "$TASK" "$S58/build" dep-prefix/src/dep-stamp/dep-install > "$D/epinst.json" \
+  || { echo "NO ANSWER: the ExternalProject install-step drive did not emit a derivation"; tail -3 "$S58/build/drive.err"; exit 2; }
+drive "$EPI_DRV" "$EPI_TASK" "$S58/build" dep-prefix/src/dep-stamp/dep-install > "$D/epinst.ctl.json" 2>/dev/null || true
+[ -s "$D/epinst.ctl.json" ] || { echo "NO ANSWER: $EPI_REV emitted no derivation for the install-step fixture, so its 0 is not a reading"; exit 2; }
+I58=$(carries_outputs "$D/epinst.json" ':deps/install:')
+I58_FIRST=$(carries_outputs "$D/epinst.json" ':deps/first:')
+I58_FLOOR=$(carries_outputs "$D/epinst.json" ':dep-prefix:')
+I58_CTL=$(carries_outputs "$D/epinst.ctl.json" ':deps/install:')
+I58_CTL_FLOOR=$(carries_outputs "$D/epinst.ctl.json" ':dep-prefix:')
+echo "ep install step last-prefix=$I58 first-prefix=$I58_FIRST (must be 0) mkdirs(floor)=$I58_FLOOR; control($EPI_REV) last-prefix=$I58_CTL mkdirs(floor)=$I58_CTL_FLOOR"
+if [ "${I58_FLOOR:-0}" -lt 1 ] || [ "${I58_CTL_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the install step does not declare the mkdirs install dir, so the install reader did not run and the prefix count is not a reading"; exit 2
+fi
+if [ "${I58_CTL:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $EPI_REV already declares the configure record's prefix, so the fixture does not model the class"; exit 2
+fi
+if [ "${I58:-0}" -lt 1 ]; then
+  echo "FAIL: an ExternalProject install step does not declare the prefix its configure record names"; exit 1
+fi
+if [ "${I58_FIRST:-0}" -ge 1 ]; then
+  echo "FAIL: an install step declares an earlier -DCMAKE_INSTALL_PREFIX that cmake overrides"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -3573,4 +3662,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, and valac resolves an absolute --vapidir under a cd into the build dir"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, and an install step declares the last prefix its configure record names"
