@@ -4888,7 +4888,9 @@ impl Runner {
             // `cd` prologue into the source tree while the build dir is its
             // child.
             if let Some(names) = &gir_positional {
-                for p in gir_positional_referenced_paths(&self.config.build_dir, &cmd_cwd, names) {
+                for p in
+                    cwd_named_referenced_paths(&self.config.build_dir, &cd_dir, &cmd_cwd, names)
+                {
                     referenced.push(p);
                 }
             }
@@ -4964,7 +4966,9 @@ impl Runner {
             // live desktop round of 2026-10-14. Same family as the readers
             // around it; same placement.
             if let Some(names) = &mkenums {
-                for p in glib_mkenums_referenced_paths(&self.config.build_dir, &cmd_cwd, names) {
+                for p in
+                    cwd_named_referenced_paths(&self.config.build_dir, &cd_dir, &cmd_cwd, names)
+                {
                     referenced.push(p);
                 }
             }
@@ -18157,38 +18161,6 @@ fn gir_positional_sources_invocation(args: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Resolve the positional sources against the directory the command runs in.
-/// Same shape as `glib_mkenums_referenced_paths`: the cwd the command
-/// establishes first, the build dir as a fallback, existence required, and the
-/// emitted spelling the climb back to the build dir rather than an absolute
-/// path the wiring would drop.
-fn gir_positional_referenced_paths(build_dir: &Path, cwd: &Path, files: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    for name in files {
-        if name.is_empty() || name.starts_with('/') || name.starts_with('-') {
-            continue;
-        }
-        let abs = if cwd.join(name).is_file() {
-            cwd.join(name)
-        } else if build_dir.join(name).is_file() {
-            build_dir.join(name)
-        } else {
-            continue;
-        };
-        let Some(rel) = relative_from(&abs, build_dir) else {
-            continue;
-        };
-        if rel.is_absolute() {
-            continue;
-        }
-        let s = rel.to_string_lossy().into_owned();
-        if !out.contains(&s) {
-            out.push(s);
-        }
-    }
-    out
-}
-
 /// A GLIB GENERATOR RUN (`glib-mkenums`, `glib-genmarshal`) NAMES ITS INPUTS
 /// **BARE**, with no
 /// directory in the token at all. The generic relative-argument branch below
@@ -18270,7 +18242,28 @@ fn glib_mkenums_invocation(args: &[String]) -> Option<Vec<String>> {
 /// dropped in silence by the `starts_with(store_dir)` filter, so what goes back
 /// is relative to the build dir, exactly as `include_dirs_as_given` returns
 /// `../clc/include` rather than an absolute path.
-fn glib_mkenums_referenced_paths(build_dir: &Path, cwd: &Path, files: &[String]) -> Vec<String> {
+///
+/// THE SPELLING IS RELATIVE TO `cd_dir`, THE REWRITTEN `cd` TARGET, because
+/// `referenced_file_rel` rebases every relative candidate under it. A `cd`
+/// ABOVE the build dir is dropped by the rewrite, `cd_dir` is empty and the
+/// spelling is the climb above; a `cd` INTO the build dir (CMake's default
+/// working directory) survives, and a build-relative spelling would be rebased
+/// twice and dropped with the file present.
+///
+/// One reader for every tool that names its inputs bare against the
+/// directory it runs in: the glib generators and a g-ir-scanner run that
+/// names its sources positionally.
+fn cwd_named_referenced_paths(
+    build_dir: &Path,
+    cd_dir: &Path,
+    cwd: &Path,
+    files: &[String],
+) -> Vec<String> {
+    let base = if cd_dir.as_os_str().is_empty() {
+        build_dir.to_path_buf()
+    } else {
+        build_dir.join(cd_dir)
+    };
     let mut out = Vec::new();
     for name in files {
         if name.is_empty() || name.starts_with('/') || name.starts_with('-') {
@@ -18286,7 +18279,7 @@ fn glib_mkenums_referenced_paths(build_dir: &Path, cwd: &Path, files: &[String])
         } else {
             continue;
         };
-        let Some(rel) = relative_from(&abs, build_dir) else {
+        let Some(rel) = relative_from(&abs, &base) else {
             continue;
         };
         if rel.is_absolute() {
@@ -18303,13 +18296,14 @@ fn glib_mkenums_referenced_paths(build_dir: &Path, cwd: &Path, files: &[String])
 #[cfg(test)]
 mod its_and_swig_reader_tests {
     use super::{
-        flatc_invocation, flatc_referenced_paths, gir_positional_referenced_paths,
-        gir_positional_sources_invocation, glib_mkenums_invocation, glib_mkenums_referenced_paths,
-        its_rule_targets, msgfmt_invocation, msgfmt_its_referenced_paths, proto_imports,
-        protoc_invocation, protoc_referenced_paths, protoc_wrapper_roots, swig_invocation,
-        swig_referenced_paths, valac_invocation, valac_referenced_paths,
+        cwd_named_referenced_paths, flatc_invocation, flatc_referenced_paths,
+        gir_positional_sources_invocation, glib_mkenums_invocation, its_rule_targets,
+        msgfmt_invocation, msgfmt_its_referenced_paths, proto_imports, protoc_invocation,
+        protoc_referenced_paths, protoc_wrapper_roots, swig_invocation, swig_referenced_paths,
+        valac_invocation, valac_referenced_paths,
     };
-    use std::path::Path;
+    use super::{referenced_file_rel, rewritten_cd_dir, StoreDir};
+    use std::path::{Path, PathBuf};
 
     /// THE PRODUCTION-SHAPE ARM: the argv read VERBATIM from the failing
     /// derivation `85mh8cgmszj3295m0q9vsh978ji03kbv-ninja-build.drv`, program
@@ -18383,7 +18377,7 @@ mod its_and_swig_reader_tests {
         std::fs::write(src.join("app-indicator.c"), b"int x;\n").unwrap();
         std::fs::write(src.join("app-indicator.h"), b"int x;\n").unwrap();
         let files = vec!["app-indicator.c".to_string(), "app-indicator.h".to_string()];
-        let got = gir_positional_referenced_paths(&build, &src, &files);
+        let got = cwd_named_referenced_paths(&build, Path::new(""), &src, &files);
         assert_eq!(
             got,
             vec!["../src/app-indicator.c", "../src/app-indicator.h"]
@@ -18391,7 +18385,7 @@ mod its_and_swig_reader_tests {
         // The same names against the BUILD dir carry nothing: that is the
         // geometry the old code read, and the control that proves the cwd
         // is what resolves them.
-        let empty = gir_positional_referenced_paths(&build, &build, &files);
+        let empty = cwd_named_referenced_paths(&build, Path::new(""), &build, &files);
         assert!(
             empty.is_empty(),
             "resolved against the build dir: {empty:?}"
@@ -19668,8 +19662,9 @@ mod its_and_swig_reader_tests {
             "the fixture is only meaningful while the files are NOT in the build dir"
         );
 
-        let got = glib_mkenums_referenced_paths(
+        let got = cwd_named_referenced_paths(
             &bd,
+            Path::new(""),
             &cwd,
             &[
                 "idotypebuiltins.h.template".to_string(),
@@ -19694,8 +19689,9 @@ mod its_and_swig_reader_tests {
         // resolve to nothing, which is exactly the reading that made this the
         // dominant failure of the round. A reader that ignored its `cwd`
         // argument would pass the arm above and fail here.
-        let wrong = glib_mkenums_referenced_paths(
+        let wrong = cwd_named_referenced_paths(
             &bd,
+            Path::new(""),
             &bd,
             &[
                 "idotypebuiltins.h.template".to_string(),
@@ -19710,10 +19706,85 @@ mod its_and_swig_reader_tests {
 
         // And a name that resolves to no file at all contributes nothing,
         // rather than a guessed path.
-        let absent = glib_mkenums_referenced_paths(&bd, &cwd, &["nothere.h.template".to_string()]);
+        let absent = cwd_named_referenced_paths(
+            &bd,
+            Path::new(""),
+            &cwd,
+            &["nothere.h.template".to_string()],
+        );
         assert!(absent.is_empty(), "got {absent:?}");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A `cd` INTO the build dir (CMake's default working directory) keeps its
+    /// prologue through the rewrite, so `referenced_file_rel` rebases every
+    /// relative candidate under it. Both production shapes, read through their
+    /// own invocation parsers and handed to the real consumer: each file must
+    /// come back as itself. A candidate spelled relative to the build dir
+    /// (`src/foo.c`) is rebased to `src/src/foo.c` there and dropped with the
+    /// file present.
+    #[test]
+    fn a_cwd_named_candidate_survives_a_cd_into_the_build_dir() {
+        let root = std::env::temp_dir().join(format!("nn-cwdin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("build");
+        let cwd = build.join("src");
+        std::fs::create_dir_all(&cwd).unwrap();
+        for f in ["foo.c", "foo.h", "foo.h.template"] {
+            std::fs::write(cwd.join(f), b"x\n").unwrap();
+        }
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        // The REWRITTEN argv: `rewrite_cmdline` makes an in-tree `cd` target
+        // relative, which is what `rewritten_cd_dir` reads.
+        let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let gir = argv(&[
+            "cd",
+            "src",
+            "&&",
+            "/nix/store/grr3rr630dr0ksl2d92dzcwc7p77vb4b-gobject-introspection-1.86.0-dev/bin/g-ir-scanner",
+            "foo.c",
+            "foo.h",
+            "--output",
+            "/build/out.gir",
+        ]);
+        let mkenums = argv(&[
+            "cd",
+            "src",
+            "&&",
+            "/nix/store/00000000000000000000000000000000-glib-2.88.3-dev/bin/glib-mkenums",
+            "--template",
+            "foo.h.template",
+            "foo.h",
+        ]);
+        let cd_dir = rewritten_cd_dir(&gir);
+        assert_eq!(
+            cd_dir,
+            Path::new("src"),
+            "the in-tree prologue survives the rewrite"
+        );
+        for (label, names) in [
+            (
+                "gir positional",
+                gir_positional_sources_invocation(&gir).unwrap(),
+            ),
+            ("glib-mkenums", glib_mkenums_invocation(&mkenums).unwrap()),
+        ] {
+            let cands = cwd_named_referenced_paths(&build, &cd_dir, &cwd, &names);
+            assert_eq!(
+                cands.len(),
+                names.len(),
+                "{label}: one candidate per name: {cands:?}"
+            );
+            for (c, name) in cands.iter().zip(&names) {
+                assert_eq!(
+                    referenced_file_rel(&build, &store, &cd_dir, c),
+                    Some(PathBuf::from("src").join(name)),
+                    "{label}: candidate {c:?} must resolve to the file the command reads"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
