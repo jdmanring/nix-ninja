@@ -6172,6 +6172,14 @@ impl Runner {
         if multi {
             TREE_SIBLING_READERS_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        if !is_gcc_task {
+            let left = files_left_in_trees(
+                &inputs,
+                self.build_dir_inputs.values(),
+                &self.tree_writer_outs,
+            );
+            inputs.extend(left);
+        }
         inputs.sort();
         inputs.dedup();
         // A LINK CARRIED AS TEXT IS NOT ALSO CARRIED AS CONTENT. A command
@@ -14444,6 +14452,43 @@ pub fn reached_tree_inputs(
         .collect();
     out.extend(extra);
     (out, multi)
+}
+
+/// The files configure left inside a directory that a task carries as a
+/// written tree, for a task the implicit-input blanket does not reach.
+///
+/// A DIRECTORY CAN HOLD WHAT THE PACKAGE PUT THERE BEFORE THE BUILD AND WHAT
+/// STEPS INSTALLED INTO IT. nixpkgs' curl-impersonate 2.1.1 builds libidn2
+/// with make before ninja runs, into the `deps/install` its ExternalProjects
+/// also install into. Real ninja's readers see both; a task carried only the
+/// installed trees, and with the blanket off (2078 build-dir files against
+/// 512) curl's build step failed `deps/install/lib/libidn2.a ... missing`
+/// (B, 2026-12-12). `walked` is the configure-time walk (`read_build_dir`),
+/// which holds no produced node; a path the inputs already carry keeps its
+/// own route.
+pub fn files_left_in_trees<'a>(
+    inputs: &[DerivedFile],
+    walked: impl Iterator<Item = &'a DerivedFile>,
+    writer_outs: &std::collections::BTreeMap<DerivedFile, Vec<PathBuf>>,
+) -> Vec<DerivedFile> {
+    let trees: Vec<&Path> = inputs
+        .iter()
+        .filter(|df| writer_outs.contains_key(*df))
+        .map(|df| df.build_path.as_path())
+        .collect();
+    if trees.is_empty() {
+        return Vec::new();
+    }
+    let have: HashSet<&Path> = inputs.iter().map(|d| d.build_path.as_path()).collect();
+    walked
+        .filter(|f| {
+            !have.contains(f.build_path.as_path())
+                && trees
+                    .iter()
+                    .any(|t| f.build_path.starts_with(t) && f.build_path != *t)
+        })
+        .cloned()
+        .collect()
 }
 
 /// The trees that stay beside a new writer's tree at one build path.
@@ -42128,7 +42173,22 @@ mod output_supersedes_tests {
         assert!(multi && has(&got, &ssl) && !has(&got, &ngtcp2) && !has(&got, &zstd));
         // Reaches no sibling: the inputs are left exactly as they were.
         let (got, multi) = super::reached_tree_inputs(vec![ngtcp2.clone()], &siblings, &outs);
-        assert!(!multi && got == vec![ngtcp2]);
+        assert!(!multi && got == vec![ngtcp2.clone()]);
+
+        // nixpkgs' pre-built libidn2 sits in the same directory before the
+        // build: a task carrying a written tree there carries it too; a file
+        // outside every carried tree, one the inputs already carry, and a
+        // task carrying only an upload at the path get nothing.
+        let walked = |p: &str| input(PathBuf::from(p));
+        let idn2 = walked("deps/install/lib/libidn2.a");
+        let elsewhere = walked("deps/installer/x.a");
+        let have = walked("deps/install/include/idn2.h");
+        let all = [idn2.clone(), elsewhere.clone(), have.clone()];
+        let got = super::files_left_in_trees(&[ngtcp2.clone(), have.clone()], all.iter(), &outs);
+        assert!(got == vec![idn2.clone()]);
+        assert!(
+            super::files_left_in_trees(std::slice::from_ref(&upload), all.iter(), &outs).is_empty()
+        );
     }
 }
 
