@@ -12356,6 +12356,114 @@ fn external_project_install_dir(declared: &[PathBuf], build_dir: &Path) -> Vec<P
     out
 }
 
+/// ExternalProject's own step names. A stamp named anything else is an
+/// `ExternalProject_Add_Step` custom step.
+const EP_STANDARD_STEPS: &[&str] = &[
+    "mkdir",
+    "download",
+    "update",
+    "patch",
+    "configure",
+    "build",
+    "install",
+    "test",
+    "done",
+];
+
+/// The SOURCE_DIR or BINARY_DIR a CUSTOM ExternalProject step writes by
+/// naming a path inside it. `ExternalProject_Add_Step(dep edit COMMAND cmake
+/// -E copy new.c <SOURCE_DIR>/hello.c)` without WORKING_DIRECTORY runs as
+/// `cd <build> && cmake -E copy ... <build>/deps/src/dep/hello.c && cmake -E
+/// touch <stamp>/dep-edit`: no leading `cd` into SOURCE_DIR, so
+/// `external_project_extract_dirs` does not see it, and the edit stayed in
+/// the task's sandbox. A later install step re-ran the nested ninja on the
+/// unedited tree and installed the stale binary while real ninja installed
+/// the edited one (negative-control fixture on B at `19e7913`).
+///
+/// Both trees are read from `<prefix>/tmp/<name>-mkdirs.cmake`, which CMake
+/// writes for every download method: SOURCE_DIR in its own single-path
+/// `file(MAKE_DIRECTORY ...)`, BINARY_DIR first in the multi-path one
+/// (`mkdirs.cmake.in`). A path EQUAL to a tree is not a write into it
+/// (`-S <SOURCE_DIR>`), and the standard steps have their own readers, so
+/// only a custom step naming a path strictly inside a tree moves.
+fn external_project_custom_step_trees(
+    declared: &[PathBuf],
+    cmdline: &str,
+    build_dir: &Path,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let cwd = match toks.as_slice() {
+        ["cd", dir, "&&", ..] => lexical_join(build_dir, Path::new(dir)),
+        _ => build_dir.to_path_buf(),
+    };
+    for d in declared {
+        let (Some(stamp_dir), Some(file)) = (d.parent(), d.file_name().and_then(|f| f.to_str()))
+        else {
+            continue;
+        };
+        let Some(name) = stamp_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix("-stamp"))
+        else {
+            continue;
+        };
+        let Some(step) = file.strip_prefix(&format!("{name}-")) else {
+            continue;
+        };
+        if EP_STANDARD_STEPS.contains(&step) {
+            continue;
+        }
+        let Some(prefix) = stamp_dir.parent().and_then(Path::parent) else {
+            continue;
+        };
+        let mkdirs = build_dir
+            .join(prefix)
+            .join("tmp")
+            .join(format!("{name}-mkdirs.cmake"));
+        let Ok(text) = std::fs::read_to_string(mkdirs) else {
+            continue;
+        };
+        let mut trees = Vec::new();
+        for body in cmake_call_bodies(&text, "file") {
+            if !body.trim_start().starts_with("MAKE_DIRECTORY") {
+                continue;
+            }
+            let quotes = body.matches('"').count();
+            if quotes == 2 || quotes >= 4 {
+                if let Some(first) = body.split('"').nth(1) {
+                    trees.push(normalize_build_path_lexical(Path::new(first)));
+                }
+            }
+        }
+        let cwd = normalize_build_path_lexical(&cwd);
+        for tree in trees {
+            // A step RUNNING in a tree writes it (the patch step's rule in
+            // `external_project_extract_dirs`); otherwise only a path token,
+            // one carrying a `/`, can name a file inside it.
+            let writes = cwd.starts_with(&tree)
+                || toks.iter().filter(|t| t.contains('/')).any(|t| {
+                    let p = normalize_build_path_lexical(&lexical_join(&cwd, Path::new(t)));
+                    p != tree && p.starts_with(&tree)
+                });
+            if !writes {
+                continue;
+            }
+            if let Some(rel) = relative_from(&tree, build_dir).filter(|r| {
+                r.components()
+                    .next()
+                    .is_some_and(|c| matches!(c, std::path::Component::Normal(_)))
+            }) {
+                if !out.contains(&rel) {
+                    out.push(rel);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The absolute `-DCMAKE_INSTALL_PREFIX[:TYPE]=` value of an ExternalProject
 /// `cmd='a;b;c'` record. A value still carrying a `<TAG>` placeholder (a
 /// custom CONFIGURE_COMMAND's `<INSTALL_DIR>`) names nothing here: the
@@ -13525,7 +13633,7 @@ fn doxyfile_tag_value(text: &str, tag: &str) -> Option<String> {
 /// output, and a consumer of the declared files never receives it.
 fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let is_step = external_project_step(declared.iter().filter_map(|p| p.to_str()));
-    external_project_extract_dirs(cmdline, build_dir)
+    let mut v = external_project_extract_dirs(cmdline, build_dir)
         .into_iter()
         .chain(external_project_binary_dir(cmdline, build_dir))
         .chain(if is_step {
@@ -13538,7 +13646,16 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .chain(katehighlightingindexer_trees(cmdline, build_dir))
         .chain(doxygen_xml_trees(declared))
         .chain(tar_source_trees(declared, cmdline, build_dir))
-        .collect()
+        .collect::<Vec<_>>();
+    // Appended only where absent: a custom step running in SOURCE_DIR already
+    // rides through the extract reader, and a second entry would change what
+    // that edge emits.
+    for t in external_project_custom_step_trees(declared, cmdline, build_dir) {
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+    v
 }
 
 /// A directory the command makes and then archives into a declared tar file:
@@ -14001,6 +14118,7 @@ fn undeclared_outputs(
                 Vec::new()
             })
             .chain(external_project_install_dir(declared, build_dir))
+            .chain(external_project_custom_step_trees(declared, c, build_dir))
             .chain(qrcalias_trees(c, build_dir))
             .chain(katehighlightingindexer_trees(c, build_dir))
         {
@@ -23366,9 +23484,10 @@ mod cmake_script_reference_tests {
         cfgcmd_install_prefix, cmake_definitions, cmake_dotted_stamp_outputs,
         cmake_list_composed_dirs, cmake_p_references, cmake_p_stamp_edge_writes, cmake_script_arg,
         cmake_script_included_modules, cmake_script_included_paths, cmake_script_referenced_paths,
-        expand_cmake_vars, external_project_install_dir, gtkdoc_dirs_to_carry, gtkdoc_make_dirs,
+        expand_cmake_vars, external_project_custom_step_trees, external_project_extract_dirs,
+        external_project_install_dir, gtkdoc_dirs_to_carry, gtkdoc_make_dirs,
         gtkdoc_written_outputs, lexical_join, referenced_file_rel, rewrite_cmdline,
-        rewritten_cd_dir, undeclared_outputs, StoreDir,
+        rewritten_cd_dir, riding_trees, undeclared_outputs, StoreDir,
     };
     use std::collections::{BTreeSet, HashMap};
     use std::path::{Path, PathBuf};
@@ -23893,6 +24012,91 @@ find_package(Ninja 1.7.2 REQUIRED)
             ),
             Some("/b/last")
         );
+    }
+
+    /// A custom `ExternalProject_Add_Step` without WORKING_DIRECTORY, as
+    /// CMake 4.5.0 writes it: `cd <build> && cmake -E copy <new>
+    /// <SOURCE_DIR>/hello.c && cmake -E touch <stamp>/dep-edit`, and the
+    /// mkdirs script in its real shape (SOURCE_DIR alone, then BINARY_DIR
+    /// first in the list). The step declares SOURCE_DIR, through both lists
+    /// that place trees. A file named inside BINARY_DIR declares that tree.
+    /// A standard step naming a path inside SOURCE_DIR (configure with a
+    /// SOURCE_SUBDIR), a custom step naming SOURCE_DIR itself or only paths
+    /// outside both trees, and a non-step edge add nothing.
+    #[test]
+    fn a_custom_external_project_step_declares_the_tree_it_writes_into() {
+        let root = std::env::temp_dir().join(format!("nn-ep-custom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("build");
+        let tmp = build.join("dep-prefix/tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let b = build.display();
+        std::fs::write(
+            tmp.join("dep-mkdirs.cmake"),
+            format!(
+                "if(NOT EXISTS \"{b}/deps/src/dep\")\n  file(MAKE_DIRECTORY \"{b}/deps/src/dep\")\n\
+                 endif()\nfile(MAKE_DIRECTORY\n  \"{b}/dep-prefix/src/dep-build\"\n  \
+                 \"{b}/dep-prefix\"\n  \"{b}/dep-prefix/tmp\"\n  \
+                 \"{b}/dep-prefix/src/dep-stamp\"\n  \"{b}/dep-prefix/src\"\n  \
+                 \"{b}/dep-prefix/src/dep-stamp\"\n)\n"
+            ),
+        )
+        .unwrap();
+        let stamp = |s: &str| [PathBuf::from(format!("dep-prefix/src/dep-stamp/dep-{s}"))];
+        let touch = |s: &str| format!("cmake -E touch {b}/dep-prefix/src/dep-stamp/dep-{s}");
+        let edit = format!(
+            "cd {b} && cmake -E copy /src/hello-edited.c {b}/deps/src/dep/hello.c && {}",
+            touch("edit")
+        );
+        let src = vec![PathBuf::from("deps/src/dep")];
+        assert_eq!(
+            external_project_custom_step_trees(&stamp("edit"), &edit, &build),
+            src
+        );
+        assert!(riding_trees(&stamp("edit"), &edit, &build).contains(&src[0]));
+        assert!(undeclared_outputs(&stamp("edit"), Some(&edit), &build).contains(&src[0]));
+        let relative = format!(
+            "cd {b}/dep-prefix/src/dep-build && cmake -E copy /x/gen.h gen/gen.h && {}",
+            touch("gen")
+        );
+        assert_eq!(
+            external_project_custom_step_trees(&stamp("gen"), &relative, &build),
+            vec![PathBuf::from("dep-prefix/src/dep-build")]
+        );
+        let configure = format!(
+            "cd {b}/dep-prefix/src/dep-build && cmake -GNinja -S {b}/deps/src/dep/sub -B . && {}",
+            touch("configure")
+        );
+        assert!(
+            external_project_custom_step_trees(&stamp("configure"), &configure, &build).is_empty()
+        );
+        let equal = format!("cd {b} && tool {b}/deps/src/dep && {}", touch("lint"));
+        assert!(external_project_custom_step_trees(&stamp("lint"), &equal, &build).is_empty());
+        let outside = format!("cd {b} && cmake -E copy /a /b/c && {}", touch("other"));
+        assert!(external_project_custom_step_trees(&stamp("other"), &outside, &build).is_empty());
+        // With the extract script present the extract reader carries the
+        // same tree for a step running in SOURCE_DIR: one entry, not two.
+        let stamp_dir = build.join("dep-prefix/src/dep-stamp");
+        std::fs::create_dir_all(&stamp_dir).unwrap();
+        std::fs::write(
+            stamp_dir.join("extract-dep.cmake"),
+            format!("get_filename_component(directory \"{b}/deps/src/dep\" ABSOLUTE)\n"),
+        )
+        .unwrap();
+        let in_src = format!(
+            "cd {b}/deps/src/dep && cmake -E touch x && {}",
+            touch("edit2")
+        );
+        assert_eq!(external_project_extract_dirs(&in_src, &build), src);
+        assert_eq!(
+            external_project_custom_step_trees(&stamp("edit2"), &in_src, &build),
+            src
+        );
+        let ride = riding_trees(&stamp("edit2"), &in_src, &build);
+        assert_eq!(ride.iter().filter(|t| **t == src[0]).count(), 1, "{ride:?}");
+        let not_a_step = [PathBuf::from("notastep.txt")];
+        assert!(external_project_custom_step_trees(&not_a_step, &edit, &build).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// curl-impersonate 2.1.1's curl build step as the B round recorded it
