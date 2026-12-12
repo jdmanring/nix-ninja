@@ -104,7 +104,7 @@ RSPQ_TASK=${NN_RSPQ_TASK:-$(b "git+file://$REPO?rev=$RSPQ_REV#nix-ninja-task")}
 RSPA_REV=$(git -C "$REPO" rev-parse "${NN_RSPA_REV:-c627aa8}") || exit 2
 RSPA_DRV=${NN_RSPA_DRV:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja")}
 RSPA_TASK=${NN_RSPA_TASK:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja-task")}
-# ARMS 52 TO 55 share one control, bc73280, the parent of the first commit
+# ARMS 52 TO 56 share one control, bc73280, the parent of the first commit
 # that spells a reader's candidate relative to the `cd` target. There a `cd`
 # INTO the build dir drops every such input, and a store hit spelled as a
 # climb is still carried.
@@ -601,10 +601,9 @@ CWDIN_CTL=$(cwdin_read "$CWD_DRV" "$CWD_TASK" ctl) || { echo "$CWDIN_CTL"; exit 
 # spelled relative to the build dir, rebased under the surviving `cd` a
 # second time and dropped. Arm 3 runs protoc from the build dir itself, so
 # it cannot see this. The control is arm 52's (bc73280), which has the
-# protoc reader and neither fix. valac's matching change is not armed: the
-# ancestor rewrite makes an in-tree `--vapidir` relative before the reader
-# sees it whenever the project root is two or more levels below `/`, which
-# every fixture here is, so no fixture of this shape reaches the branch.
+# protoc reader and neither fix. valac's matching change needs a --vapidir
+# the ancestor rewrite leaves absolute, which no fixture inside this gate's
+# tree has; arm 56 places one in a sibling tree.
 S53=$D/protoin; mkdir -p "$S53/build/src"
 printf 'import "imp.proto";\n' > "$S53/build/src/top.proto"
 printf 'syntax = "proto2";\n' > "$S53/build/src/imp.proto"
@@ -1162,7 +1161,7 @@ fi
 # still passes on the shared first component. Do not "simplify" the helper
 # back under $S19: the arm goes red and the red says nothing.
 S19=$D/cmkinc; M19=$S19/src/cmake/vars; H19=$D-helper; mkdir -p "$S19/build" "$S19/src/cmake" "$M19" "$H19"
-[ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D" "$H19" "$D-cmkcopy-cef"' EXIT
+[ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D" "$H19" "$D-cmkcopy-cef" "$D-vapisib"' EXIT
 printf 'set(BUILD_SHARED_LIBS "ON")\nset(OpenCV_SOURCE_DIR "%s")\n' "$S19/src" > "$H19/helper.cmake"
 printf 'include(CMakeParseArguments)\ninclude("${CMAKE_CURRENT_LIST_DIR}/vars/EnableModeVars.cmake")\n' > "$S19/src/cmake/OpenCVUtils.cmake"
 printf 'enable_mode_vars()\n' > "$M19/EnableModeVars.cmake"
@@ -2133,6 +2132,29 @@ VL_DECL=$(carries_inputs "$D/valac.json" 'umockdev.gir')
 VL_VAPI=$(carries_inputs "$D/valac.json" 'libpcap.vapi')
 echo "valac gir(floor)=$VL_DECL vapi=$VL_VAPI"
 
+# ---- ARM 56: valac's ABSOLUTE --vapidir under a `cd` INTO the build dir ---
+# Arm 49 passes a relative --vapidir from the build dir, and the ancestor
+# rewrite turns a --vapidir inside this gate's tree relative, so neither
+# reaches the reader's absolute branch, which spelled its candidate from the
+# build dir and lost it under a surviving `cd` (arm 52's class). Production
+# reaches that branch with a SIBLING tree under the same top-level dir; here
+# that is `$D-vapisib` beside `$D`. Under a deep TMPDIR the rewrite reaches the
+# sibling too, so the argv is read first: a --vapidir that did not stay
+# absolute is NO ANSWER, not a pass. The control is arm 52's (bc73280).
+S56=$D/valin; mkdir -p "$S56/build/src" "$D-vapisib/vapi"
+printf 'void main () {}\n' > "$S56/build/src/x.vala"
+printf '// sibling vapi\n' > "$D-vapisib/vapi/sibvapi.vapi"
+printf 'rule valac\n  command = cd %s/build/src && %s/bin/valac --vapidir %s-vapisib/vapi --pkg sibvapi x.vala -o x.c\nbuild src/x.c: valac src/x.vala\n' \
+  "$S56" "$VLC" "$D" > "$S56/build/build.ninja"
+drive "$NN" "$TASK" "$S56/build" src/x.c > "$D/valin.json" \
+  || { echo "NO ANSWER: the sibling-vapidir valac drive did not emit a derivation"; tail -3 "$S56/build/drive.err"; exit 2; }
+drive "$CWD_DRV" "$CWD_TASK" "$S56/build" src/x.c > "$D/valin.ctl.json" \
+  || { echo "NO ANSWER: the sibling-vapidir valac drive at the control did not emit a derivation"; tail -3 "$S56/build/drive.err"; exit 2; }
+VS_ABS=$(carries "$D/valin.json" "vapidir $D-vapisib/vapi")
+VS_FLOOR=$(input_entry "$D/valin.json" src/x.vala)
+VS_HERE=$(carries_inputs "$D/valin.json" 'sibvapi.vapi')
+VS_CTL=$(carries_inputs "$D/valin.ctl.json" 'sibvapi.vapi')
+
 # ---- ARM 50: kdwsdl2cpp's -import-path root rides whole -------------------
 # MEASURED on kdsoap-ws-discovery-client 0.4.0 (B, 2026-10-18): kdwsdl2cpp
 # maps each schema import URL to <import-path>/<host>/<path> and opens the
@@ -2645,6 +2667,7 @@ echo "cwdin posin.c posin.h posinc.h mkin.h.template mkin.h  here=[$CWDIN_HERE] 
 echo "protoin imp.proto here=${PI_HERE:-?} control=${PI_CTL:-?}  (top.proto here: ${PI_TOP:-?})"
 echo "listin enums.c own.c lib.js here=[${LISTIN_HERE:-?}] control=[${LISTIN_CTL:-?}]"
 echo "protostore descriptor.proto here=${PS_HERE:-?} control=${PS_CTL:-?}  (own.proto here: ${PS_OWN:-?})"
+echo "valin sibvapi.vapi here=${VS_HERE:-?} control=${VS_CTL:-?}  (x.vala here: ${VS_FLOOR:-?}, absolute vapidir in argv: ${VS_ABS:-?})"
 echo "mkenums template=$M_TMPL header=$M_HDR  (cd above the build dir)"
 echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (pin: module=${C_PIN_MODULE:-?} vars=${C_PIN_VARS:-?})"
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
@@ -2867,6 +2890,23 @@ if [ "${PS_HERE:-0}" -ge 1 ]; then
 fi
 if [ "${PS_CTL:-0}" -lt 1 ]; then
   echo "FAIL: the control ($CWD_REV) does not carry the store import either, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 56: the argv must keep the sibling --vapidir absolute (else the fixture
+# never reached the branch); x.vala is the floor; the sibling .vapi is carried
+# HERE and NOT at the control.
+if [ "${VS_ABS:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the rewrite did not leave the sibling --vapidir absolute (a deep TMPDIR?), so arm 56 never reached valac's absolute branch"; exit 2
+fi
+if [ "${VS_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the sibling-vapidir valac edge does not carry its own x.vala, so the fixture is broken"; exit 2
+fi
+if [ "${VS_HERE:-0}" -lt 1 ]; then
+  echo "FAIL: under a cd into the build dir a package valac resolves through an absolute --vapidir did not reach the emitted derivation - the candidate was rebased under the cd twice and dropped"
+  exit 1
+fi
+if [ "${VS_CTL:-0}" -ge 1 ]; then
+  echo "FAIL: the control ($CWD_REV) already carries the sibling vapi, so the fixture does not model the class"
   exit 1
 fi
 # ARM 9: the assembler include, HERE and NOT at the pin.
@@ -3533,4 +3573,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, and a protoc import found in the store is not carried as a climb"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, and valac resolves an absolute --vapidir under a cd into the build dir"
