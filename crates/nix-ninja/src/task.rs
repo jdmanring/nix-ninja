@@ -16130,7 +16130,9 @@ pub fn ts_library_imports(build_dir: &Path, cd_dir: &Path, args: &[String]) -> V
 /// file), with every package's `package.json` dependencies resolved the
 /// same way from the package. devtools' generate_devtools_json.js died
 /// `Cannot find module 'uuid'` (qtwebengine 6.11.2, task h5n0i7d9).
-/// Returns (files, package dirs), spelled relative to the build dir.
+/// Returns (files, package dirs): files spelled relative to the `cd` target,
+/// as the `referenced` channel they feed expects, package dirs relative to
+/// the build dir.
 pub fn node_script_requires(
     build_dir: &Path,
     cd_dir: &Path,
@@ -16269,9 +16271,13 @@ pub fn node_script_requires(
         // A package's own dependencies resolve from the package.
         node_package_dependencies(build_dir, &mut pkgs, std::mem::take(&mut pkg_queue));
     }
+    // Files are walked build-relative, but the `referenced` channel rebases
+    // each one under the `cd` target, so they leave spelled from it.
+    let cd_root = lexical_join(build_dir, cd_dir);
     (
         files
             .iter()
+            .filter_map(|f| relative_from(&lexical_join(build_dir, f), &cd_root))
             .map(|f| f.to_string_lossy().into_owned())
             .collect(),
         pkgs,
@@ -18055,17 +18061,14 @@ fn gir_filelist_referenced_paths(
             if !abs.is_file() {
                 continue;
             }
-            // The spelling the command resolves, relative to the build dir. A
-            // source under the build dir comes back build-relative; one above
-            // it keeps the `..` climb the caller rebases.
-            let rel = match abs.strip_prefix(&root) {
-                Ok(p) => p.to_path_buf(),
-                Err(_) => match abs.strip_prefix(build_dir) {
-                    Ok(p) => p.to_path_buf(),
-                    Err(_) => PathBuf::from(&src),
-                },
-            };
-            let s = rel.to_string_lossy().into_owned();
+            // Spelled relative to the `cd` target, which `referenced_file_rel`
+            // rebases every relative candidate under: a source in the build
+            // dir but outside the `cd` target keeps its climb rather than
+            // coming back build-relative and being rebased twice.
+            let s = relative_from(&abs, &root)
+                .unwrap_or_else(|| PathBuf::from(&src))
+                .to_string_lossy()
+                .into_owned();
             if !out.contains(&s) {
                 out.push(s);
             }
@@ -18304,6 +18307,7 @@ mod its_and_swig_reader_tests {
         protoc_referenced_paths, protoc_wrapper_roots, swig_invocation, swig_referenced_paths,
         valac_invocation, valac_referenced_paths,
     };
+    use super::{gir_filelist_referenced_paths, node_script_requires};
     use super::{referenced_file_rel, rewritten_cd_dir, StoreDir};
     use std::path::{Path, PathBuf};
 
@@ -19848,6 +19852,58 @@ mod its_and_swig_reader_tests {
             Some(PathBuf::from("src/vapi/foo.vapi")),
             "valac candidate {:?} must resolve to the file",
             got[0]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two more readers on the same channel spelled from the build dir: a
+    /// g-ir-scanner filelist entry generated in the build dir but outside the
+    /// `cd` target, and the files a node script requires. Under a `cd` into a
+    /// build subdir each was rebased under the `cd` a second time and dropped
+    /// with the file present.
+    #[test]
+    fn filelist_and_node_candidates_survive_a_cd_into_the_build_dir() {
+        let root = std::env::temp_dir().join(format!("nn-cwdin3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("build");
+        let src = build.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(build.join("gen")).unwrap();
+        std::fs::write(build.join("gen/enums.c"), "x\n").unwrap();
+        std::fs::write(src.join("own.c"), "x\n").unwrap();
+        // meson writes each entry absolute; a relative one keeps the climb
+        // through the unnormalized join and never reached the fallback.
+        let gen = build.join("gen/enums.c").to_string_lossy().into_owned();
+        std::fs::write(src.join("files.txt"), format!("{gen}\nown.c\n")).unwrap();
+        std::fs::write(src.join("main.js"), "require('./lib');\n").unwrap();
+        std::fs::write(src.join("lib.js"), "x\n").unwrap();
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let cd_dir = PathBuf::from("src");
+
+        let got = gir_filelist_referenced_paths(&build, &cd_dir, &["files.txt".to_string()]);
+        let kept: Vec<_> = got
+            .iter()
+            .filter_map(|c| referenced_file_rel(&build, &store, &cd_dir, c))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![PathBuf::from("gen/enums.c"), PathBuf::from("src/own.c")],
+            "filelist candidates {got:?}"
+        );
+
+        let argv: Vec<String> = ["python3", "node.py", "main.js"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (files, _) = node_script_requires(&build, &cd_dir, &argv);
+        let kept: Vec<_> = files
+            .iter()
+            .filter_map(|c| referenced_file_rel(&build, &store, &cd_dir, c))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![PathBuf::from("src/lib.js")],
+            "node candidates {files:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
