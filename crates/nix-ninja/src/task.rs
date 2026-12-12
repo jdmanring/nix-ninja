@@ -16933,10 +16933,9 @@ fn valac_referenced_paths(
                 // Spell it the way the command resolves it, relative to the
                 // `cd` target, which `referenced_file_rel` rebases every
                 // relative candidate under (the build dir when there is no
-                // `cd`): one above it keeps the `..` climb, and a STORE path
-                // is skipped rather than emitted absolute, because an
-                // absolute candidate is dropped in silence by the
-                // `starts_with(store_dir)` filter.
+                // `cd`): one above it keeps the `..` climb. A STORE hit
+                // comes out as a climb too, and `referenced_file_rel` drops
+                // it by where the climb lands.
                 let spelled = if Path::new(dir).is_absolute() {
                     match relative_from(&abs, &cwd) {
                         Some(p) if !p.is_absolute() => p,
@@ -19852,6 +19851,63 @@ mod its_and_swig_reader_tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// A reader that spells a STORE hit relative to its cwd hands
+    /// `referenced_file_rel` a climb out of the tree, which the absolute
+    /// arm's store filter never sees: protoc under `-I <store>/include` and
+    /// valac under `--vapidir <store>/vapi` both did. The climb is judged by
+    /// where it lands, so the store hit is dropped while an in-tree climb to
+    /// the source dir above the build dir is kept.
+    #[test]
+    fn a_relative_climb_into_the_store_is_dropped() {
+        let root = std::env::temp_dir().join(format!("nn-storeclimb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("proj/build");
+        let sdir = root.join("store");
+        let pkg = sdir.join("abc-dep");
+        std::fs::create_dir_all(pkg.join("include")).unwrap();
+        std::fs::create_dir_all(pkg.join("vapi")).unwrap();
+        std::fs::create_dir_all(root.join("proj/protos")).unwrap();
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(
+            build.join("a.proto"),
+            "import \"b.proto\";\nimport \"c.proto\";\n",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("include/b.proto"), "syntax = \"proto2\";\n").unwrap();
+        std::fs::write(root.join("proj/protos/c.proto"), "syntax = \"proto2\";\n").unwrap();
+        std::fs::write(pkg.join("vapi/foo.vapi"), "x\n").unwrap();
+        // The store sits beside the project, as /nix does beside /build, so
+        // `same_project_tree` alone cannot drop it: the store filter must.
+        let store = StoreDir::new(&sdir).unwrap();
+        let none = PathBuf::new();
+        let incs = [
+            pkg.join("include").to_string_lossy().into_owned(),
+            "../protos".to_string(),
+        ];
+        let got = protoc_referenced_paths(&build, &none, &incs, &["a.proto".to_string()]);
+        let kept: Vec<_> = got
+            .iter()
+            .filter_map(|c| referenced_file_rel(&build, &store, &none, c))
+            .collect();
+        assert_eq!(got.len(), 2, "both imports resolve: {got:?}");
+        assert_eq!(
+            kept,
+            vec![PathBuf::from("../protos/c.proto")],
+            "from {got:?}"
+        );
+
+        let vd = pkg.join("vapi").to_string_lossy().into_owned();
+        let got = valac_referenced_paths(&build, &none, &[vd], &["foo".to_string()]);
+        assert_eq!(got.len(), 1, "the store vapi resolves: {got:?}");
+        assert_eq!(
+            referenced_file_rel(&build, &store, &none, &got[0]),
+            None,
+            "store vapi candidate {:?} must be dropped",
+            got[0]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 /// A SWIG RUN RESOLVES `%include` ITSELF, AND NOTHING ON THE COMMAND LINE
@@ -22227,22 +22283,30 @@ fn cmake_p_references(
 }
 
 /// A reader's candidate as a build-dir-relative path to a FILE that exists,
-/// or None: an absolute candidate must be inside this project's tree and not
-/// in the store, a relative one is relative to the command's directory.
+/// or None: a relative candidate is relative to the command's directory, and
+/// either spelling must land inside this project's tree and not in the store.
+/// The relative arm asks that of where its climb LANDS, because a reader that
+/// spells a store hit relative to its cwd (protoc under `-I <store>`, valac
+/// under `--vapidir <store>`) otherwise uploads it as a climb out of the tree.
 fn referenced_file_rel(
     build_dir: &Path,
     store_dir: &StoreDir,
     cd_dir: &Path,
     cand: &str,
 ) -> Option<PathBuf> {
+    let outside = |p: &Path| p.starts_with(store_dir) || !same_project_tree(build_dir, p);
     let rel = if cand.starts_with('/') {
         let p = Path::new(cand);
-        if p.starts_with(store_dir) || !same_project_tree(build_dir, p) {
+        if outside(p) {
             return None;
         }
         relative_from(p, build_dir)?
     } else {
-        rebase_post_cd(cd_dir, cand)
+        let rel = rebase_post_cd(cd_dir, cand);
+        if outside(&lexical_join(build_dir, &rel)) {
+            return None;
+        }
+        rel
     };
     build_dir.join(&rel).is_file().then_some(rel)
 }
