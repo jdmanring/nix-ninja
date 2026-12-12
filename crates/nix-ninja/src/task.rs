@@ -19798,16 +19798,26 @@ mod its_and_swig_reader_tests {
     /// candidates relative to the build dir, and under a `cd` into a build
     /// subdir `referenced_file_rel` rebased them under the `cd` a second time
     /// and dropped them with the file present.
+    ///
+    /// The `--vapidir` is a SIBLING tree under the same top-level dir
+    /// (`/tmp/<x>-vapi` beside `/tmp/<x>/build`, as `/build/b` beside
+    /// `/build/a/build`): the ancestor rewrite leaves it absolute there,
+    /// which is how production reaches the absolute branch. An in-tree one
+    /// two or more levels below `/` arrives relative.
     #[test]
     fn protoc_and_valac_candidates_survive_a_cd_into_the_build_dir() {
         let root = std::env::temp_dir().join(format!("nn-cwdin2-{}", std::process::id()));
+        let sib_name = format!("nn-cwdin2-{}-vapi", std::process::id());
+        let sib = std::env::temp_dir().join(&sib_name);
         let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&sib);
         let build = root.join("build");
         let src = build.join("src");
-        std::fs::create_dir_all(src.join("vapi")).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(sib.join("vapi")).unwrap();
         std::fs::write(src.join("a.proto"), "import \"b.proto\";\n").unwrap();
         std::fs::write(src.join("b.proto"), "syntax = \"proto2\";\n").unwrap();
-        std::fs::write(src.join("vapi/foo.vapi"), "x\n").unwrap();
+        std::fs::write(sib.join("vapi/foo.vapi"), "x\n").unwrap();
         let store = StoreDir::new(Path::new("/nix/store")).unwrap();
         let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
         let cd_dir = PathBuf::from("src");
@@ -19832,28 +19842,30 @@ mod its_and_swig_reader_tests {
             got[0]
         );
 
-        let vapidir = src.join("vapi").to_string_lossy().into_owned();
-        let (dirs, pkgs) = valac_invocation(&argv(&[
-            "cd",
-            "src",
-            "&&",
-            "valac",
-            "--vapidir",
-            &vapidir,
-            "--pkg",
-            "foo",
-            "x.vala",
-        ]))
-        .unwrap();
+        // Through the rewrite new_task applies, so the argv is the one the
+        // reader really receives: the `cd` is relativised, the vapidir not.
+        let vapidir = sib.join("vapi").to_string_lossy().into_owned();
+        let line = super::rewrite_cmdline(
+            &format!(
+                "cd {} && valac --vapidir {vapidir} --pkg foo x.vala",
+                src.display()
+            ),
+            &build,
+        );
+        let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+        assert!(args.contains(&vapidir), "vapidir left absolute: {line}");
+        assert_eq!(rewritten_cd_dir(&args), cd_dir, "cd target: {line}");
+        let (dirs, pkgs) = valac_invocation(&args).unwrap();
         let got = valac_referenced_paths(&build, &cd_dir, &dirs, &pkgs);
         assert_eq!(got.len(), 1, "one package: {got:?}");
         assert_eq!(
             referenced_file_rel(&build, &store, &cd_dir, &got[0]),
-            Some(PathBuf::from("src/vapi/foo.vapi")),
+            Some(PathBuf::from(format!("../../{sib_name}/vapi/foo.vapi"))),
             "valac candidate {:?} must resolve to the file",
             got[0]
         );
         let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&sib);
     }
 
     /// Two more readers on the same channel spelled from the build dir: a
