@@ -6520,8 +6520,14 @@ impl Runner {
                 cmdline.as_deref().unwrap_or(""),
                 out_names(),
             );
+        let carries_cc = task_needs_cc(
+            build.deps.as_deref(),
+            cmdline.as_deref().unwrap_or(""),
+            out_names(),
+        );
         let forwarded = |key: &str| {
             (links || !link_scoped(key))
+                && (carries_cc || !cc_scoped(key))
                 && scoped_key_reaches(
                     key,
                     cmdline.as_deref(),
@@ -7814,7 +7820,19 @@ pub fn persist_resolve_caches(rpc_client: &Arc<BuilderRpcClient>) -> Result<()> 
 /// every task the outer PATH silently retires that design. (This trigger
 /// replaced "a fourth non-NIX_ entry", which `PKG_CONFIG_PATH` met.)
 fn forwarded_to_tasks(key: &str) -> bool {
-    command_scoped(key).is_some() || forwarded_to_every_task(key) || link_scoped(key)
+    command_scoped(key).is_some()
+        || forwarded_to_every_task(key)
+        || link_scoped(key)
+        || cc_scoped(key)
+}
+
+/// A switch the compiler wrapper reads, so it reaches only a task that
+/// carries the wrapper. The Linux stdenv exports `NIX_ENFORCE_NO_NATIVE=1`
+/// and cc-wrapper drops every `-m*=native` flag only when it sees it; a task
+/// never did, so a build asking for `-march=native` compiled for the build
+/// machine's processor inside a task and portably outside one.
+fn cc_scoped(key: &str) -> bool {
+    key.starts_with("NIX_ENFORCE_NO_NATIVE")
 }
 
 /// A variable only the ld wrapper reads, so it reaches only a task that
@@ -8049,6 +8067,20 @@ mod forwarded_to_tasks_tests {
         }
         assert!(!super::link_scoped("NIX_LDFLAGS"));
         assert!(!super::link_scoped("NIX_BUILD_ID_STYLE_EXTRA"));
+    }
+
+    /// The stdenv's no-native switch, plain and role-suffixed: collected,
+    /// and scoped to tasks that carry the compiler wrapper.
+    #[test]
+    fn the_no_native_switch_is_collected_for_the_compiler() {
+        for k in [
+            "NIX_ENFORCE_NO_NATIVE",
+            "NIX_ENFORCE_NO_NATIVE_x86_64_unknown_linux_gnu",
+        ] {
+            assert!(forwarded_to_tasks(k), "{k}");
+            assert!(super::cc_scoped(k), "{k}");
+        }
+        assert!(!super::cc_scoped("NIX_ENFORCE_PURITY"));
     }
 
     /// p11-kit's: absent, xsltproc reaches for the network instead of failing.
