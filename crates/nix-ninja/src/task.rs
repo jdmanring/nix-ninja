@@ -35801,16 +35801,27 @@ mod self_rss_tests {
     fn in_use_tracks_a_real_allocation() {
         use super::self_heap_mib;
 
-        let (before, _) = self_heap_mib().expect("glibc reports mallinfo2");
-        // 128 MiB, well past any allocation the test harness does on its own
-        // threads while this runs, so the comparison does not need a lock.
-        let big: Vec<u8> = vec![7u8; 128 * 1024 * 1024];
-        let (during, retained) = self_heap_mib().expect("glibc reports mallinfo2");
-        assert!(
-            during >= before + 64,
-            "in-use heap did not move across a 128 MiB allocation: \
-             {before} -> {during} MiB"
-        );
+        // THE READING IS PROCESS-WIDE, so a test on another harness thread
+        // that frees memory between the two reads cancels this allocation
+        // out. It did once in CI (run 48913159908: `141 -> 151 MiB` across
+        // 128 MiB) after 281 green runs. One trial cannot tell that from a
+        // broken reading; five can, because a concurrent free can cancel a
+        // trial but a stub or a `uordblks`-only reading moves in none.
+        let mut seen = Vec::new();
+        let mut kept = None;
+        for _ in 0..5 {
+            let (before, _) = self_heap_mib().expect("glibc reports mallinfo2");
+            let big: Vec<u8> = vec![7u8; 128 * 1024 * 1024];
+            let (during, retained) = self_heap_mib().expect("glibc reports mallinfo2");
+            seen.push((before, during));
+            if during >= before + 64 {
+                kept = Some((big, during, retained));
+                break;
+            }
+        }
+        let Some((big, during, retained)) = kept else {
+            panic!("in-use heap did not move across a 128 MiB allocation in any of five trials: {seen:?} (before, during) MiB");
+        };
         // In-use blocks are drawn from the arena or from mmap, so this
         // ordering holds by construction; it fails if the two fields are
         // ever swapped, which is the one error the numbers alone would hide.
