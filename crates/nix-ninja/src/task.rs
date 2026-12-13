@@ -6657,19 +6657,44 @@ fn shared_library_spelling(name: &str) -> bool {
 /// rest. Two readers of one flag set diverge, and this file has paid for that
 /// twice.
 fn include_dirs_as_given(cmdline: &str) -> Vec<String> {
-    const FLAGS: [&str; 4] = ["-I", "-iquote", "-isystem", "-idirafter"];
+    include_dir_flags(cmdline)
+        .into_iter()
+        .map(|(_, d)| d)
+        .collect()
+}
+
+/// The include directories in the order GCC searches them for a quoted name
+/// or a forced (`-include`) file after the working directory: every
+/// `-iquote`, then `-I`, then `-isystem`, then `-idirafter`, each kind in
+/// argv order, whatever order the kinds appear in. Measured with gcc 16.2.1
+/// (`gcc -E -I inc -iquote quote -include pre.h` reads `quote/pre.h`).
+fn include_dirs_quote_order(cmdline: &str) -> Vec<String> {
+    let mut flags = include_dir_flags(cmdline);
+    flags.sort_by_key(|(kind, _)| *kind);
+    flags.into_iter().map(|(_, d)| d).collect()
+}
+
+/// Each include directory a command names with the rank of its flag kind
+/// (0 `-iquote`, 1 `-I`, 2 `-isystem`, 3 `-idirafter`), in argv order.
+fn include_dir_flags(cmdline: &str) -> Vec<(usize, String)> {
+    const FLAGS: [(&str, usize); 4] = [
+        ("-I", 1),
+        ("-iquote", 0),
+        ("-isystem", 2),
+        ("-idirafter", 3),
+    ];
     let words: Vec<String> = shell_words::split(cmdline).unwrap_or_default();
     let mut out = Vec::new();
     let mut i = 0;
     while i < words.len() {
         let w = &words[i];
-        let dir = FLAGS.iter().find_map(|f| {
+        let dir = FLAGS.iter().find_map(|(f, kind)| {
             let rest = w.strip_prefix(f)?;
             if rest.is_empty() {
                 i += 1;
-                words.get(i).cloned()
+                words.get(i).cloned().map(|d| (*kind, d))
             } else {
-                Some(rest.to_string())
+                Some((*kind, rest.to_string()))
             }
         });
         i += 1;
@@ -32035,7 +32060,8 @@ fn depfile_read_back(
 /// is how this file grows a second entry a month later.
 ///
 /// THE RESOLUTION IS GCC'S: the preprocessor's working directory first, which
-/// for a task is the build directory, then the `-I` chain in order. The first
+/// for a task is the build directory, then the quote chain in GCC's order
+/// (`include_dirs_quote_order`): `-iquote`, `-I`, `-isystem`, `-idirafter`. The first
 /// existing file wins, and a name that resolves nowhere yields NOTHING rather
 /// than a guess, because inventing a path here would turn a typo into a
 /// silently missing input instead of the compiler's own error.
@@ -32058,7 +32084,7 @@ pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathB
     if names.is_empty() {
         return Vec::new();
     }
-    let dirs = include_dirs_as_given(cmdline);
+    let dirs = include_dirs_quote_order(cmdline);
     let mut out: Vec<PathBuf> = Vec::new();
     for name in names {
         let cand = Path::new(name);
@@ -32089,6 +32115,42 @@ pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathB
 mod forced_include_seeds_tests {
     use super::{forced_include_seeds, Scratch};
     use std::fs;
+
+    /// GCC'S CHAIN ORDER, not argv order: the same name in an `-iquote` and an
+    /// `-I` directory resolves to the `-iquote` one whichever comes first, and
+    /// an `-I` directory beats an `-isystem` or `-idirafter` one named before
+    /// it (each measured with `gcc -E`, gcc 16.2.1).
+    #[test]
+    fn a_forced_name_resolves_in_gccs_chain_order() {
+        let d = Scratch::new(format!("nn-fi-gccorder-{}", std::process::id()));
+        let build = d.join("build");
+        for dir in ["inc", "quote", "sys", "after"] {
+            fs::create_dir_all(d.join(dir)).unwrap();
+            fs::write(d.join(dir).join("pre.h"), "\n").unwrap();
+        }
+        fs::create_dir_all(&build).unwrap();
+        let at = |flags: &str| {
+            forced_include_seeds(&format!("gcc {flags} -include pre.h -c a.c -o a.o"), &build)
+        };
+        let (inc, quote, sys, after) = (
+            d.join("inc").display().to_string(),
+            d.join("quote").display().to_string(),
+            d.join("sys").display().to_string(),
+            d.join("after").display().to_string(),
+        );
+        assert_eq!(
+            at(&format!("-I {inc} -iquote {quote}")),
+            vec![d.join("quote/pre.h")]
+        );
+        assert_eq!(
+            at(&format!("-isystem {sys} -I {inc}")),
+            vec![d.join("inc/pre.h")]
+        );
+        assert_eq!(
+            at(&format!("-idirafter {after} -I {inc}")),
+            vec![d.join("inc/pre.h")]
+        );
+    }
 
     /// tinysparql's own shape: the header is a SOURCE file in a directory the
     /// command names with -I, and the flag spells it bare.
