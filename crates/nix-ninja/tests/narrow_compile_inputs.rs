@@ -514,3 +514,25 @@ fn a_tree_header_a_store_header_names_keeps_the_task_whole() {
     assert_eq!(before, after);
     assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
 }
+
+/// THE STATS LINE NAMES WHY. A compile kept whole for a reached
+/// `__has_include` is counted under that reason, beside the total.
+#[test]
+fn the_stats_clause_names_the_reason_a_compile_was_kept_whole() {
+    let _ = run_with(
+        "why",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            std::fs::write(
+                root.join("build/why/a.h"),
+                "#if __has_include(<x.h>)\n#endif\nint a;\n",
+            )
+            .unwrap();
+        },
+        &[],
+    );
+    std::env::set_var(nix_ninja::narrow::KNOB, "1");
+    let line = nix_ninja::narrow::stats_clause();
+    assert!(line.contains("__has_include "), "{line}");
+}

@@ -34,6 +34,33 @@ pub static NARROWED_TASKS: AtomicU64 = AtomicU64::new(0);
 pub static DROPPED_INPUTS: AtomicU64 = AtomicU64::new(0);
 pub static KEPT_WHOLE: AtomicU64 = AtomicU64::new(0);
 
+/// Why a compile was kept whole, one counter per reason, printed beside the
+/// total so a round says which rule keeps compiles whole.
+const WHY: [&str; 14] = [
+    "operator",
+    "no -c",
+    "flag",
+    "unit",
+    "walk error",
+    "walk incomplete",
+    "__has_include",
+    "include_next or import",
+    "computed include",
+    "spliced include",
+    "comment at #",
+    "module",
+    "unreadable",
+    "divergence",
+];
+static KEPT_WHY: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+
+fn keep_whole(why: &str) {
+    KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
+    if let Some(i) = WHY.iter().position(|w| *w == why) {
+        KEPT_WHY[i].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 pub fn enabled() -> bool {
     std::env::var(KNOB).as_deref() == Ok("1")
 }
@@ -71,14 +98,19 @@ const TAKES_VALUE: &[&str] = &[
 /// The one translation unit a compile names, or None where narrowing must
 /// keep the task whole.
 pub fn compile_unit(cmdline: &str) -> Option<PathBuf> {
+    compile_unit_why(cmdline).ok()
+}
+
+/// `compile_unit` with the reason a command is refused.
+fn compile_unit_why(cmdline: &str) -> Result<PathBuf, &'static str> {
     // On the RAW text: a shell operator glued to a word (`x.o;cmd`,
     // `2>log`) survives tokenizing as part of one argument.
     if cmdline.contains([';', '|', '&', '`', '>', '<', '\n']) || cmdline.contains("$(") {
-        return None;
+        return Err("operator");
     }
-    let args = shell_words::split(cmdline).ok()?;
+    let args = shell_words::split(cmdline).map_err(|_| "operator")?;
     if !args.iter().any(|a| a == "-c") {
-        return None;
+        return Err("no -c");
     }
     // Every argument is tested, including the value after a flag that
     // takes one, so `-Xclang -include-pch` is refused here.
@@ -101,7 +133,7 @@ pub fn compile_unit(cmdline: &str) -> Option<PathBuf> {
             || a == "--precompile"
     };
     if args.iter().any(doubtful) {
-        return None;
+        return Err("flag");
     }
     let mut units = Vec::new();
     let mut after_c = None;
@@ -129,8 +161,8 @@ pub fn compile_unit(cmdline: &str) -> Option<PathBuf> {
     // (a value of a flag this table does not know) means the command was
     // not read correctly.
     match (units.as_slice(), after_c) {
-        ([one], Some(c)) if *one == c => Some(c),
-        _ => None,
+        ([one], Some(c)) if *one == c => Ok(c),
+        _ => Err("unit"),
     }
 }
 
@@ -142,39 +174,45 @@ pub fn compile_unit(cmdline: &str) -> Option<PathBuf> {
 /// cannot see as the preprocessor does: an include line continued by a
 /// backslash, or a `#` preceded or followed by a comment.
 pub fn unmodelled_directive(text: &[u8]) -> bool {
+    unmodelled_kind(text).is_some()
+}
+
+/// `unmodelled_directive` naming the first kind found, as `WHY` spells it.
+fn unmodelled_kind(text: &[u8]) -> Option<&'static str> {
     if text.split(|b| *b == b'\n').any(spliced_include) {
-        return true;
+        return Some("spliced include");
     }
     let text = &phase2(text);
     if text.windows(13).any(|w| w == b"__has_include") {
-        return true;
+        return Some("__has_include");
     }
-    text.split(|b| *b == b'\n').any(|line| {
+    text.split(|b| *b == b'\n').find_map(|line| {
         if line
             .windows(2)
             .enumerate()
             .any(|(i, w)| w == b"*/" && line[i + 2..].trim_ascii_start().starts_with(b"#"))
         {
-            return true;
+            return Some("comment at #");
         }
         let line = line.trim_ascii_start();
         if let Some(d) = line.strip_prefix(b"#") {
             let d = d.trim_ascii_start();
             if d.starts_with(b"/") {
-                return true;
+                return Some("comment at #");
             }
             if d.starts_with(b"include_next") || d.starts_with(b"import") {
-                return true;
+                return Some("include_next or import");
             }
             for kw in [&b"include"[..], b"embed"] {
                 if let Some(rest) = d.strip_prefix(kw) {
                     let rest = rest.trim_ascii_start();
-                    return !(rest.starts_with(b"\"") || rest.starts_with(b"<"));
+                    return (!(rest.starts_with(b"\"") || rest.starts_with(b"<")))
+                        .then_some("computed include");
                 }
             }
-            return false;
+            return None;
         }
-        line.strip_prefix(b"import").is_some_and(|r| {
+        (line.strip_prefix(b"import").is_some_and(|r| {
             r.starts_with(b" ")
                 || r.starts_with(b"<")
                 || r.starts_with(b"\"")
@@ -182,7 +220,8 @@ pub fn unmodelled_directive(text: &[u8]) -> bool {
         }) || line.starts_with(b"export module")
             || line.starts_with(b"export import")
             || line.starts_with(b"module;")
-            || line.starts_with(b"module ")
+            || line.starts_with(b"module "))
+        .then_some("module")
     })
 }
 
@@ -262,9 +301,9 @@ pub fn narrow_compile(
     view: HashMap<PathBuf, PathBuf>,
     also_keep: &[PathBuf],
 ) {
-    let Some(unit) = compile_unit(cmdline) else {
-        KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
-        return;
+    let unit = match compile_unit_why(cmdline) {
+        Ok(u) => u,
+        Err(why) => return keep_whole(why),
     };
     // THE VIEW UNDER BOTH SPELLINGS: it is keyed by relative build path, and
     // a walk through an absolute `-I` onto the build dir (CMake's form) asks
@@ -284,9 +323,9 @@ pub fn narrow_compile(
     );
     match scan {
         Ok(s) if !s.incomplete => {
-            let Some(spelled) = inspect_reached(&s.includes, &view, store_dir) else {
-                KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
-                return;
+            let spelled = match inspect_reached(&s.includes, &view, store_dir) {
+                Ok(sp) => sp,
+                Err(why) => return keep_whole(why),
             };
             let reached: Vec<PathBuf> = s
                 .includes
@@ -294,43 +333,44 @@ pub fn narrow_compile(
                 .chain(also_keep.iter().cloned())
                 .collect();
             let Some(n) = narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled) else {
-                KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
-                return;
+                return keep_whole("divergence");
             };
             NARROWED_TASKS.fetch_add(1, Ordering::Relaxed);
             DROPPED_INPUTS.fetch_add(n as u64, Ordering::Relaxed);
         }
-        _ => {
-            KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
-        }
+        Ok(_) => keep_whole("walk incomplete"),
+        Err(_) => keep_whole("walk error"),
     }
 }
 
 /// Reads every reached file (a generated one through the view, as the walk
-/// read it). None when a file outside the store uses a directive the walk
-/// does not model, or any file cannot be read (unreachable in practice: the walk already
-/// read every file it reports, and a failed read fails the walk first).
+/// read it). An error naming the reason when a file outside the store uses
+/// a directive the walk does not model, or any file cannot be read
+/// (unreachable in practice: the walk already read every file it reports,
+/// and a failed read fails the walk first).
 /// Otherwise the include spellings those files write, each reduced to its
 /// trailing plain components.
 fn inspect_reached(
     reached: &[PathBuf],
     view: &HashMap<PathBuf, PathBuf>,
     store_dir: &StoreDir,
-) -> Option<Vec<PathBuf>> {
+) -> Result<Vec<PathBuf>, &'static str> {
     let mut spelled: HashSet<PathBuf> = HashSet::new();
     for p in reached {
         let at = view.get(p).unwrap_or(p);
-        let text = std::fs::read(at).ok()?;
+        let text = std::fs::read(at).map_err(|_| "unreadable")?;
         // A STORE HEADER GIVES SPELLINGS ONLY. Vetoing on its directives
         // would keep nearly every compile whole (a dependency's headers use
         // `__has_include` freely), while its spellings, `#include_next`
         // operands included, keep any tree header it could reach.
-        if !p.starts_with(store_dir.to_path()) && unmodelled_directive(&text) {
-            return None;
+        if !p.starts_with(store_dir.to_path()) {
+            if let Some(why) = unmodelled_kind(&text) {
+                return Err(why);
+            }
         }
         spelled.extend(include_spellings(&text));
     }
-    Some(spelled.into_iter().collect())
+    Ok(spelled.into_iter().collect())
 }
 
 /// A raw line the scanner reads as written although a backslash continues it
@@ -429,10 +469,23 @@ pub fn stats_clause() -> String {
     if !enabled() {
         return String::new();
     }
+    let why: Vec<String> = WHY
+        .iter()
+        .zip(&KEPT_WHY)
+        .filter_map(|(w, n)| {
+            let n = n.load(Ordering::Relaxed);
+            (n > 0).then(|| format!("{w} {n}"))
+        })
+        .collect();
     format!(
-        ", narrowing walked {} task(s) and dropped {} input(s), {} kept whole",
+        ", narrowing walked {} task(s) and dropped {} input(s), {} kept whole{}",
         NARROWED_TASKS.load(Ordering::Relaxed),
         DROPPED_INPUTS.load(Ordering::Relaxed),
-        KEPT_WHOLE.load(Ordering::Relaxed)
+        KEPT_WHOLE.load(Ordering::Relaxed),
+        if why.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", why.join(", "))
+        }
     )
 }
