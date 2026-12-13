@@ -32045,7 +32045,7 @@ fn depfile_read_back(
 /// forced into every TU of a library needs. A PCH header named this way is
 /// already a seed, since the graph declares it, so this adds nothing there
 /// and the dedup below is what keeps that true.
-fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let mut names: Vec<&str> = Vec::new();
     let mut toks = cmdline.split_whitespace().peekable();
     while let Some(t) = toks.next() {

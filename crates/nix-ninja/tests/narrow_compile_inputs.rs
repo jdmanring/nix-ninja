@@ -30,6 +30,11 @@ fn the_unit_is_the_one_source_operand() {
         compile_unit("gcc -o x.o -c x.c -MT x.o"),
         Some(PathBuf::from("x.c"))
     );
+    // A separated `-include` is a root of the walk, not a refusal.
+    assert_eq!(
+        compile_unit("gcc -include pre.h -Winvalid-pch -c x.c -o x.o"),
+        Some(PathBuf::from("x.c"))
+    );
     // `-c` read by the walk that skips flag values: a `-c` that is a value
     // is neither the compile flag nor proof of a compile.
     assert_eq!(
@@ -39,10 +44,10 @@ fn the_unit_is_the_one_source_operand() {
     for whole in [
         "clang -Xclang -c x.c -o x",                       // only -c is a value
         "gcc -I. x.c -o x",                                // a link: no -c
-        "gcc -include pre.h -c x.c -o x.o",                // forced header
         "gcc -include-pch p.pch -c x.c -o x.o",            // precompiled header
         "gcc -c a.c b.c",                                  // two units
         "gcc @args.rsp -c x.c -o x.o",                     // operands hidden in a file
+        "gcc -imacros m.h -c x.c -o x.o",                  // macros forced, separated
         "cd sub && gcc -c x.c -o x.o",                     // a chained command
         "gcc -x c -c conftest -o conftest.o",              // no recognised unit
         "gcc -c x.c -o x.o;rm x.o",                        // operator glued to a word
@@ -275,15 +280,16 @@ fn a_compile_keeps_only_the_headers_its_unit_reaches() {
     );
 }
 
-/// THE CONTROLS: a forced header and an incomplete walk (an include the
-/// scanner cannot expand) both keep the derivation byte for byte.
+/// THE CONTROLS: a forced header spelled glued (only the separated form is
+/// a walk root) and an incomplete walk (an include the scanner cannot
+/// expand) both keep the derivation byte for byte.
 #[test]
 fn every_doubt_keeps_the_derivation_whole() {
     for (name, body, cmd) in [
         (
             "forced",
             "#include \"a.h\"\nint main(){return a;}\n",
-            "g++ -I{n} -include {n}/a.h -c {n}/unit.cc -o {n}/unit.o",
+            "g++ -I{n} -include{n}/a.h -c {n}/unit.cc -o {n}/unit.o",
         ),
         (
             "incomplete",
@@ -535,4 +541,59 @@ fn the_stats_clause_names_the_reason_a_compile_was_kept_whole() {
     std::env::set_var(nix_ninja::narrow::KNOB, "1");
     let line = nix_ninja::narrow::stats_clause();
     assert!(line.contains("__has_include "), "{line}");
+}
+
+/// A PRECOMPILED HEADER, AS CMAKE WRITES IT: `-include <pch header>` on the
+/// compile. The unit names only `a.h`; the forced header names `gen/g.h`,
+/// which the compiler reads as text whenever the `.gch` is unusable, so it
+/// must stay while the headers neither reaches go.
+#[test]
+fn a_header_the_forced_include_reaches_is_kept() {
+    let (_, drv, _) = run_with(
+        "pch",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n} -include {n}/cmake_pch.hxx -Winvalid-pch -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            write(
+                &root.join("build/pch/cmake_pch.hxx"),
+                "#include <gen/g.h>\n",
+            )
+        },
+        &[],
+    );
+    assert_eq!(carried(&drv), vec!["a.h", "data.pak", "gen/g.h", "unit.cc"]);
+}
+
+/// A forced header the build dir does not hold under its spelling: the
+/// compiler's search finds it nowhere either, so the task stays whole.
+#[test]
+fn a_forced_include_not_in_the_build_dir_keeps_the_task_whole() {
+    let whole = KEPT_WHOLE.load(Ordering::Relaxed);
+    let (before, after, _) = run(
+        "pchmiss",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n} -include nowhere.h -c {n}/unit.cc -o {n}/unit.o",
+    );
+    assert_eq!(before, after);
+    assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
+}
+
+/// A BARE FORCED NAME THROUGH `-I`, tinysparql's shape: `pre.h` is not in
+/// the working directory but in a directory the command names. Resolved as
+/// GCC does, it roots the walk, and the generated header it names stays.
+#[test]
+fn a_bare_forced_name_resolves_through_the_include_chain() {
+    let (_, drv, _) = run_with(
+        "pchbare",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n}/inc -I{n} -include pre.h -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            write(
+                &root.join("build/pchbare/inc/pre.h"),
+                "#include <gen/g.h>\n",
+            )
+        },
+        &[],
+    );
+    assert_eq!(carried(&drv), vec!["a.h", "data.pak", "gen/g.h", "unit.cc"]);
 }

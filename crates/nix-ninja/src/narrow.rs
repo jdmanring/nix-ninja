@@ -36,11 +36,12 @@ pub static KEPT_WHOLE: AtomicU64 = AtomicU64::new(0);
 
 /// Why a compile was kept whole, one counter per reason, printed beside the
 /// total so a round says which rule keeps compiles whole.
-const WHY: [&str; 14] = [
+const WHY: [&str; 15] = [
     "operator",
     "no -c",
     "flag",
     "unit",
+    "forced include",
     "walk error",
     "walk incomplete",
     "__has_include",
@@ -52,9 +53,10 @@ const WHY: [&str; 14] = [
     "unreadable",
     "divergence",
 ];
-static KEPT_WHY: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+static KEPT_WHY: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
 
 fn keep_whole(why: &str) {
+    debug_assert!(WHY.contains(&why), "keep-whole reason {why} is not in WHY");
     KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
     if let Some(i) = WHY.iter().position(|w| *w == why) {
         KEPT_WHY[i].fetch_add(1, Ordering::Relaxed);
@@ -98,11 +100,17 @@ const TAKES_VALUE: &[&str] = &[
 /// The one translation unit a compile names, or None where narrowing must
 /// keep the task whole.
 pub fn compile_unit(cmdline: &str) -> Option<PathBuf> {
-    compile_unit_why(cmdline).ok()
+    compile_roots(cmdline).ok().map(|(unit, _)| unit)
 }
 
-/// `compile_unit` with the reason a command is refused.
-fn compile_unit_why(cmdline: &str) -> Result<PathBuf, &'static str> {
+/// The unit and every file a separated `-include` forces before it, the
+/// roots of the walk, or the reason the command is refused. A forced header
+/// is a root, not a refusal: CMake's precompiled header is exactly that
+/// (`-include .../cmake_pch.hxx` on every compile of a target, measured on
+/// kcoreaddons 6.26, 52 of 60 compiles), and the compiler reads the header
+/// as text whenever its `.gch` is not usable. The `.gch` is not header
+/// shaped, so it always stays. `-imacros` in either spelling is refused.
+fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str> {
     // On the RAW text: a shell operator glued to a word (`x.o;cmd`,
     // `2>log`) survives tokenizing as part of one argument.
     if cmdline.contains([';', '|', '&', '`', '>', '<', '\n']) || cmdline.contains("$(") {
@@ -116,7 +124,7 @@ fn compile_unit_why(cmdline: &str) -> Result<PathBuf, &'static str> {
     // takes one, so `-Xclang -include-pch` is refused here.
     let doubtful = |a: &String| {
         a.starts_with('@')
-            || a.starts_with("-include")
+            || (a.starts_with("-include") && a != "-include")
             || a.starts_with("--include")
             || a.starts_with("-imacros")
             || a.starts_with("--imacros")
@@ -124,7 +132,6 @@ fn compile_unit_why(cmdline: &str) -> Result<PathBuf, &'static str> {
             || a == "-Xpreprocessor"
             || a.ends_with(".gch")
             || a.ends_with(".pch")
-            || a.contains("cmake_pch")
             // A module compile (a dyndep edge) reads a module interface the
             // walk does not model.
             || (a.starts_with("-f") && a.contains("module"))
@@ -136,9 +143,14 @@ fn compile_unit_why(cmdline: &str) -> Result<PathBuf, &'static str> {
         return Err("flag");
     }
     let mut units = Vec::new();
+    let mut forced = Vec::new();
     let mut after_c = None;
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
+        if a == "-include" {
+            forced.push(PathBuf::from(it.next().ok_or("flag")?));
+            continue;
+        }
         if a == "-c" {
             // The operand that follows, read by the same walk that skips
             // flag values, so a `-c` that is itself a value is never taken.
@@ -161,7 +173,7 @@ fn compile_unit_why(cmdline: &str) -> Result<PathBuf, &'static str> {
     // (a value of a flag this table does not know) means the command was
     // not read correctly.
     match (units.as_slice(), after_c) {
-        ([one], Some(c)) if *one == c => Ok(c),
+        ([one], Some(c)) if *one == c => Ok((c, forced)),
         _ => Err("unit"),
     }
 }
@@ -301,8 +313,8 @@ pub fn narrow_compile(
     view: HashMap<PathBuf, PathBuf>,
     also_keep: &[PathBuf],
 ) {
-    let unit = match compile_unit_why(cmdline) {
-        Ok(u) => u,
+    let (unit, forced) = match compile_roots(cmdline) {
+        Ok(r) => r,
         Err(why) => return keep_whole(why),
     };
     // THE VIEW UNDER BOTH SPELLINGS: it is keyed by relative build path, and
@@ -312,9 +324,17 @@ pub fn narrow_compile(
         .into_iter()
         .flat_map(|(k, v)| [(build_dir.join(&k), v.clone()), (k, v)])
         .collect();
+    // GCC'S RESOLUTION, as discovery does it: the working directory, then
+    // the `-I` chain (`forced_include_seeds`). A name it resolves nowhere,
+    // or a duplicate, keeps the task whole: a root the walk lacks would let
+    // its headers drop.
+    let roots = crate::task::forced_include_seeds(cmdline, build_dir);
+    if roots.len() != forced.len() {
+        return keep_whole("forced include");
+    }
     let scan = crate::task::scan_c_includes(
         cmdline,
-        vec![unit.clone()],
+        std::iter::once(unit).chain(roots).collect(),
         Some(view.clone()),
         // As discovery does: the BOM pass reads a generated file through
         // the view, or an include on its first line is missed and dropped.
