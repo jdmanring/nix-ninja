@@ -2929,6 +2929,7 @@ impl Runner {
                         .into_iter()
                         .chain(vapigen_vapi(c, &config.build_dir))
                         .chain(bison_side_headers(c, &config.build_dir))
+                        .chain(shiboken_written_headers(c, &paths))
                         .chain(particleshadergen_writes(c, &config.build_dir))
                         .chain(docbookl10nhelper_writes(c, &config.build_dir))
                         .chain(css_js_tsconfig_writes(c, &config.build_dir))
@@ -8053,6 +8054,7 @@ fn build_task_derivation(
             let mut v = vapigen_unwritten_outputs(c, &task.build_dir, &task.outputs);
             v.extend(gdbus_unwritten_outputs(c, &task.build_dir, &task.outputs));
             v.extend(cmake_dotted_stamp_outputs(&task.outputs));
+            v.extend(shiboken_written_headers(c, &task.outputs));
             v
         })
         .unwrap_or_default();
@@ -12987,6 +12989,42 @@ pub fn css_js_tsconfig_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     css_js_tsconfig_writes_checked(cmdline, build_dir).unwrap_or_default()
 }
 
+/// The headers a shiboken run writes beside the sources it declares and no
+/// edge declares: `<dir>/<name>_python.h` for a declared
+/// `<dir>/<name>_module_wrapper.cpp`, and `<dir>/<x>_wrapper.h` for every
+/// other declared `<dir>/<x>_wrapper.cpp`. ECM's
+/// `ecm_generate_python_bindings` declares only the sources the package
+/// lists, so kcoreaddons 6.26's wrapper compiles died first on
+/// `kcoreaddons_python.h`, then on `kmemoryinfo_wrapper.h`, both left in the
+/// generator's sandbox (configuration B, Python bindings on). shiboken
+/// writes a wrapper header only for a class it subclasses, which the
+/// command cannot say, so the edge also stamps every one of these
+/// (`build_task_derivation`): one it did not write is an empty file that no
+/// generated source includes.
+pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
+    let is_shiboken = cmdline.split_whitespace().any(|t| {
+        matches!(
+            Path::new(t).file_name().and_then(|n| n.to_str()),
+            Some("shiboken6" | "shiboken2")
+        )
+    });
+    if !is_shiboken {
+        return Vec::new();
+    }
+    outputs
+        .iter()
+        .filter_map(|o| {
+            let file = o.file_name()?.to_str()?;
+            match file.strip_suffix("_module_wrapper.cpp") {
+                Some(name) => Some(o.with_file_name(format!("{name}_python.h"))),
+                None => Some(
+                    o.with_file_name(format!("{}_wrapper.h", file.strip_suffix("_wrapper.cpp")?)),
+                ),
+            }
+        })
+        .collect()
+}
+
 /// The headers a C++ `bison` run writes beside its `-o` output and no edge
 /// declares. kholidays 6.30.0's `bison -d -o <build>/src/holidayparserplan.cpp
 /// holidayparserplan.ypp` (lalr1.cc, `%locations`) declares the `.cpp` and
@@ -14078,6 +14116,7 @@ fn undeclared_outputs(
             .chain(particleshadergen_writes(c, build_dir))
             .chain(docbookl10nhelper_writes(c, build_dir))
             .chain(css_js_tsconfig_writes(c, build_dir))
+            .chain(shiboken_written_headers(c, declared))
         {
             if !v.contains(&h) && !declared.contains(&h) {
                 v.push(h);
@@ -44659,6 +44698,48 @@ mod shiboken_scan_tests {
         assert_eq!(
             shiboken_scan("shiboken6-genpyi --include-paths=a x.h"),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod shiboken_written_headers_tests {
+    use super::shiboken_written_headers;
+    use std::path::PathBuf;
+
+    /// kcoreaddons' declared outputs: the module wrapper names the header.
+    #[test]
+    fn the_module_wrapper_names_the_module_header() {
+        let outs = vec![
+            PathBuf::from("python/KCoreAddons/kcoreaddons_module_wrapper.cpp"),
+            PathBuf::from("python/KCoreAddons/kprocesslist_wrapper.cpp"),
+        ];
+        let cmd =
+            "cd /b/python && /nix/store/x-shiboken6/bin/shiboken6 --include-paths=a h.h t.xml";
+        assert_eq!(
+            shiboken_written_headers(cmd, &outs),
+            vec![
+                PathBuf::from("python/KCoreAddons/kcoreaddons_python.h"),
+                PathBuf::from("python/KCoreAddons/kprocesslist_wrapper.h"),
+            ]
+        );
+        // A different program writing a file of that name declares nothing.
+        assert!(shiboken_written_headers("cp a b", &outs).is_empty());
+    }
+
+    /// THE WIRING: the header must be a derivation OUTPUT
+    /// (`undeclared_outputs`) as well as ride to consumers; listed in only
+    /// the second, it stayed in the sandbox and the compile still failed.
+    #[test]
+    fn the_module_header_is_an_output_of_the_edge() {
+        let outs = vec![PathBuf::from(
+            "python/KCoreAddons/kcoreaddons_module_wrapper.cpp",
+        )];
+        let cmd =
+            "cd /b/python && /nix/store/x-shiboken6/bin/shiboken6 --include-paths=a h.h t.xml";
+        assert!(
+            super::undeclared_outputs(&outs, Some(cmd), std::path::Path::new("/b"))
+                .contains(&PathBuf::from("python/KCoreAddons/kcoreaddons_python.h"))
         );
     }
 }
