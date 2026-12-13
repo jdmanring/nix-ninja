@@ -1,0 +1,144 @@
+//! THE SCANNER READS A STORE PATH'S METADATA ONCE PER PROCESS.
+//!
+//! `deps_infer::c_include_parser::meta_under` keeps a successful read of a
+//! registered store object (under the prefix, mtime 1 s), asks again for
+//! anything outside the prefix or still being written under it (the
+//! derivation's own outputs, excluded by path and by mtime), and never keeps
+//! a miss, since a store path absent now can become valid later in the run.
+//! It lives here rather than beside its subject because deps-infer is inside
+//! `nix-ninja-task`'s `src` allowlist, so a test file there re-keys every
+//! banked compile when it changes.
+
+use deps_infer::c_include_parser::{meta_under, MetaCache};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, UNIX_EPOCH};
+
+/// The process environment is global and `temp_dir` reads it: every test
+/// here holds this while it runs.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// Give `p` the mtime Nix gives every valid store object.
+fn as_store_object(p: &Path) {
+    std::fs::File::open(p)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1))
+        .unwrap();
+}
+
+/// A registered store object (mtime 1 s) is kept: the file is deleted after
+/// the first read and the second still answers. A path under the prefix with
+/// a real mtime, and any path outside it, is read every time. A miss is not
+/// kept, so a path that appears later is found. A path under one of the
+/// derivation's own outputs is read every time even at mtime 1. Dropping the
+/// prefix test, the output test, the cache or the mtime rule each fails one
+/// assertion.
+#[test]
+fn store_metadata_is_read_once_and_only_on_success() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = std::env::temp_dir().join(format!("nn-storemeta-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let store = d.join("store");
+    let tree = d.join("tree");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    let prefix = format!("{}/", store.display());
+    let cache = MetaCache::default();
+
+    let kept = store.join("kept.h");
+    std::fs::write(&kept, "x").unwrap();
+    as_store_object(&kept);
+    let first = meta_under(&kept, &prefix, &[], &cache).expect("present");
+    assert!(!first.is_dir);
+    std::fs::remove_file(&kept).unwrap();
+    assert_eq!(
+        meta_under(&kept, &prefix, &[], &cache),
+        Some(first),
+        "a store path is asked once"
+    );
+
+    let writing = store.join("writing.h");
+    std::fs::write(&writing, "x").unwrap();
+    assert!(meta_under(&writing, &prefix, &[], &cache).is_some());
+    std::fs::remove_file(&writing).unwrap();
+    assert_eq!(
+        meta_under(&writing, &prefix, &[], &cache),
+        None,
+        "a store path still being written is asked every time"
+    );
+
+    // The derivation's own output is under the store and can be rewritten
+    // while the process lives, even at mtime 1 (`cp -p`, `tar --mtime=@1`).
+    let out = store.join("own-output");
+    std::fs::create_dir_all(&out).unwrap();
+    let own = out.join("gen.h");
+    std::fs::write(&own, "x").unwrap();
+    as_store_object(&own);
+    let writable = [out.clone()];
+    assert_eq!(
+        meta_under(&own, &prefix, &writable, &cache).map(|m| m.len),
+        Some(1)
+    );
+    std::fs::write(&own, "xyz").unwrap();
+    as_store_object(&own);
+    assert_eq!(
+        meta_under(&own, &prefix, &writable, &cache).map(|m| m.len),
+        Some(3),
+        "the derivation's own output is asked every time, even at mtime 1"
+    );
+
+    let live = tree.join("live.h");
+    std::fs::write(&live, "x").unwrap();
+    // Stamped like a store object, so only the prefix test keeps it out.
+    as_store_object(&live);
+    assert!(meta_under(&live, &prefix, &[], &cache).is_some());
+    std::fs::remove_file(&live).unwrap();
+    assert_eq!(
+        meta_under(&live, &prefix, &[], &cache),
+        None,
+        "a path outside the prefix is asked every time"
+    );
+
+    let later = store.join("later.h");
+    assert_eq!(meta_under(&later, &prefix, &[], &cache), None);
+    std::fs::create_dir(&later).unwrap();
+    as_store_object(&later);
+    assert!(
+        meta_under(&later, &prefix, &[], &cache).is_some_and(|m| m.is_dir),
+        "a miss is not kept, and a directory reads as one"
+    );
+
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Under `__structuredAttrs` no output name is an environment variable; the
+/// names are the keys of `outputs` in the attrs file. Reading `$outputs`
+/// alone left only `out` writable, so a scan of `$lib` or `$dev` kept a
+/// stale answer for a file the build was still writing.
+#[test]
+fn own_outputs_come_from_the_attrs_file_under_structured_attrs() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use deps_infer::c_include_parser::own_output_paths;
+    let d = std::env::temp_dir().join(format!("nn-ownout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join(".attrs.json");
+    std::fs::write(&f, br#"{"outputs":{"out":"/o","lib":"/l","dev":"/d"}}"#).unwrap();
+    std::env::remove_var("outputs");
+    std::env::set_var("NIX_ATTRS_JSON_FILE", &f);
+    std::env::set_var("out", "/nix/store/00000000000000000000000000000000-x");
+    std::env::set_var("lib", "/nix/store/11111111111111111111111111111111-x-lib");
+    std::env::set_var("dev", "/build/not-a-store-path");
+    let mut got = own_output_paths();
+    got.sort();
+    std::env::remove_var("NIX_ATTRS_JSON_FILE");
+    std::fs::remove_dir_all(&d).ok();
+    assert_eq!(
+        got,
+        vec![
+            Path::new("/nix/store/00000000000000000000000000000000-x"),
+            Path::new("/nix/store/11111111111111111111111111111111-x-lib"),
+        ],
+        "every output the attrs file names, store paths only"
+    );
+}

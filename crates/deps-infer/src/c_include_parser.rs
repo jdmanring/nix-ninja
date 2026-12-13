@@ -464,7 +464,17 @@ pub fn scan_stats() -> (u64, u64) {
     (SCAN_HITS.load(Relaxed), SCAN_MISSES.load(Relaxed))
 }
 
-fn file_key(path: &Path) -> Option<(u64, u128)> {
+/// What the scanner asks of a path's metadata: directory, length, mtime.
+/// Public for `crates/nix-ninja/tests/store_meta_memo.rs` only.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Meta {
+    pub is_dir: bool,
+    pub len: u64,
+    pub mtime: u128,
+}
+
+fn read_meta(path: &Path) -> Option<Meta> {
     let md = std::fs::metadata(path).ok()?;
     let mtime = md
         .modified()
@@ -472,7 +482,108 @@ fn file_key(path: &Path) -> Option<(u64, u128)> {
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    Some((md.len(), mtime))
+    Some(Meta {
+        is_dir: md.is_dir(),
+        len: md.len(),
+        mtime,
+    })
+}
+
+const STORE_PREFIX: &str = "/nix/store/";
+
+#[doc(hidden)]
+pub type MetaCache = RwLock<rustc_hash::FxHashMap<PathBuf, Meta>>;
+static STORE_META: LazyLock<MetaCache> = LazyLock::new(Default::default);
+
+/// Metadata for `path`, read once per process when it lies under `prefix`.
+///
+/// A valid store path never changes (a garbage collection can remove one,
+/// which fails loudly at the task that needs it, never silently here), and
+/// the nested driver asked the same
+/// realised headers again for every unit: statx was 34% of a QtWebEngineCore
+/// driver's samples, is_dir alone 20% (perf on the live round, 2026-12-05).
+/// Only a successful read is kept: a store path that does not exist yet can
+/// become valid later in the run, and must be asked again. Anything outside
+/// the prefix is asked every time, since the build dir changes under the run,
+/// and so is anything under `writable`: the derivation's own outputs, the one
+/// part of the store this process can see change (an inner recursive-nix
+/// build writes its outputs in its own sandbox and they appear complete).
+#[doc(hidden)]
+pub fn meta_under(
+    path: &Path,
+    prefix: &str,
+    writable: &[PathBuf],
+    cache: &MetaCache,
+) -> Option<Meta> {
+    if !path_bytes(path).starts_with(prefix.as_bytes())
+        || writable.iter().any(|w| path.starts_with(w))
+    {
+        return read_meta(path);
+    }
+    if let Some(m) = cache.read().unwrap().get(path) {
+        return Some(*m);
+    }
+    let m = read_meta(path)?;
+    // A SECOND GUARD: Nix stamps every valid store object with mtime 1 s, so
+    // a store path carrying a real time is not a registered object, whatever
+    // `writable` missed, and is asked again every time.
+    if m.mtime == STORE_MTIME_NS {
+        cache.write().unwrap().insert(path.to_path_buf(), m);
+    }
+    Some(m)
+}
+
+/// The mtime Nix gives every valid store object: 1 s past the epoch.
+const STORE_MTIME_NS: u128 = 1_000_000_000;
+
+/// The outer derivation's output NAMES. A plain derivation exports them as
+/// the `outputs` variable; under `__structuredAttrs` no attribute is an
+/// environment variable and the names are the keys of `outputs` in the
+/// file `NIX_ATTRS_JSON_FILE` names. Reading only the variable left a
+/// structured-attrs build with `out` alone: `$lib` and `$dev` were never
+/// rewritten to placeholders, so every task of a multi-output package keyed
+/// on them, and the self-rpath naming `$lib` was neither dropped nor
+/// rewritten (brotli on the consumer's route, 2026-09-04). Each output's
+/// PATH is its own variable in both modes.
+pub fn builder_output_names() -> Vec<String> {
+    if let Ok(v) = std::env::var("outputs") {
+        return v.split_whitespace().map(str::to_string).collect();
+    }
+    if let Some(names) = std::env::var_os("NIX_ATTRS_JSON_FILE")
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| {
+            v.get("outputs")?
+                .as_object()
+                .map(|o| o.keys().cloned().collect::<Vec<_>>())
+        })
+    {
+        return names;
+    }
+    vec!["out".to_string()]
+}
+
+/// The derivation's own output paths, from the builder environment: each
+/// name `builder_output_names` reads names an output path. Outside a build
+/// the list is empty, and nothing under the store is writable.
+#[doc(hidden)]
+pub fn own_output_paths() -> Vec<PathBuf> {
+    builder_output_names()
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .filter(|p| path_bytes(p).starts_with(STORE_PREFIX.as_bytes()))
+        .collect()
+}
+
+static OWN_OUTPUTS: LazyLock<Vec<PathBuf>> = LazyLock::new(own_output_paths);
+
+fn meta(path: &Path) -> Option<Meta> {
+    meta_under(path, STORE_PREFIX, &OWN_OUTPUTS, &STORE_META)
+}
+
+fn file_key(path: &Path) -> Option<(u64, u128)> {
+    meta(path).map(|m| (m.len, m.mtime))
 }
 
 /// Strip `#\s*<kw>\s+` from a directive line, returning the trimmed rest.
@@ -1366,7 +1477,7 @@ fn virtual_answer(
     // the directory in an include still arrives here, which is why the
     // refusal belongs at the resolution point rather than only at the seed.
     fn virtual_hit(actual_path: &Path) -> Option<PathBuf> {
-        (!actual_path.is_dir()).then(|| actual_path.to_path_buf())
+        (!meta(actual_path).is_some_and(|m| m.is_dir)).then(|| actual_path.to_path_buf())
     }
 
     // Check virtual paths first if provided. Keyed lookup, not a pairwise

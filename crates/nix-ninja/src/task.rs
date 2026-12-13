@@ -11077,31 +11077,10 @@ mod placeholder_residue_tests {
     }
 }
 
-/// The outer derivation's output NAMES. A plain derivation exports them as
-/// the `outputs` variable; under `__structuredAttrs` no attribute is an
-/// environment variable and the names are the keys of `outputs` in the
-/// file `NIX_ATTRS_JSON_FILE` names. Reading only the variable left a
-/// structured-attrs build with `out` alone: `$lib` and `$dev` were never
-/// rewritten to placeholders, so every task of a multi-output package keyed
-/// on them, and the self-rpath naming `$lib` was neither dropped nor
-/// rewritten (brotli on the consumer's route, 2026-09-04). Each output's
-/// PATH is its own variable in both modes.
+/// The outer derivation's output NAMES; one reader, shared with the
+/// scanner's store-metadata memo.
 fn outer_output_names() -> Vec<String> {
-    if let Ok(v) = std::env::var("outputs") {
-        return v.split_whitespace().map(str::to_string).collect();
-    }
-    if let Some(names) = std::env::var_os("NIX_ATTRS_JSON_FILE")
-        .and_then(|f| std::fs::read(f).ok())
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| {
-            v.get("outputs")?
-                .as_object()
-                .map(|o| o.keys().cloned().collect::<Vec<_>>())
-        })
-    {
-        return names;
-    }
-    vec!["out".to_string()]
+    deps_infer::c_include_parser::builder_output_names()
 }
 
 /// The outer derivation's output paths (`$out`, `$dev`, ...). Empty

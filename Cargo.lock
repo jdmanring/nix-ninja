@@ -508,6 +508,7 @@ dependencies = [
  "n2",
  "regex",
  "rustc-hash",
+ "serde_json",
  "shell-words",
  "tracing",
  "tracing-subscriber",
