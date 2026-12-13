@@ -1,0 +1,516 @@
+//! COMPILE-INPUT NARROWING (`NIX_NINJA_NARROW_COMPILE_INPUTS`), through the
+//! walk the driver runs. A compile keeps every non-header input and only
+//! the headers a walk rooted at its translation unit reaches; a producer
+//! leaves `drv.inputs` only when no kept entry still names it; every doubt
+//! keeps the derivation whole.
+
+use harmonia_store_derivation::derivation::Derivation;
+use harmonia_store_derivation::derived_path::SingleDerivedPath;
+use harmonia_store_path::StoreDir;
+use nix_ninja::narrow::{
+    compile_unit, include_spellings, narrow_compile, unmodelled_directive, DROPPED_INPUTS,
+    KEPT_WHOLE, NARROWED_TASKS,
+};
+use nix_ninja_task::derived_file::DerivedFile;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
+/// The walk resolves relative spellings against the process cwd, as the
+/// driver's does from the build dir; every test here changes it.
+static CWD_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+fn the_unit_is_the_one_source_operand() {
+    let gn =
+        "../../buildtools/clang++ -MMD -MF obj/x.o.d -Igen -I../.. -c ../../base/x.cc -o obj/x.o";
+    assert_eq!(compile_unit(gn), Some(PathBuf::from("../../base/x.cc")));
+    assert_eq!(
+        compile_unit("gcc -o x.o -c x.c -MT x.o"),
+        Some(PathBuf::from("x.c"))
+    );
+    // `-c` read by the walk that skips flag values: a `-c` that is a value
+    // is neither the compile flag nor proof of a compile.
+    assert_eq!(
+        compile_unit("clang -Xclang -c -c x.c -o x.o"),
+        Some(PathBuf::from("x.c"))
+    );
+    for whole in [
+        "clang -Xclang -c x.c -o x",                       // only -c is a value
+        "gcc -I. x.c -o x",                                // a link: no -c
+        "gcc -include pre.h -c x.c -o x.o",                // forced header
+        "gcc -include-pch p.pch -c x.c -o x.o",            // precompiled header
+        "gcc -c a.c b.c",                                  // two units
+        "gcc @args.rsp -c x.c -o x.o",                     // operands hidden in a file
+        "cd sub && gcc -c x.c -o x.o",                     // a chained command
+        "gcc -x c -c conftest -o conftest.o",              // no recognised unit
+        "gcc -c x.c -o x.o;rm x.o",                        // operator glued to a word
+        "gcc -c x.c -o x.o 2>log",                         // a redirection
+        "gcc -Wp,-include,pre.h -c x.c -o x.o",            // forced through -Wp
+        "gcc --include=pre.h -c x.c -o x.o",               // the long spelling
+        "clang -Xclang -include-pch -Xclang p.pch -c x.c", // behind -Xclang
+        "gcc -dumpbase u.c -x c -c conftest -o c.o",       // a source-shaped flag value
+        "g++ -fmodules-ts -c m.cc -o m.o",                 // a module compile
+        "clang++ -fmodule-file=m.pcm -c u.cc",             // a prebuilt module
+        "clang++ -fimplicit-modules -c u.cc -o u.o",       // implicit modules
+        "clang++ -fcxx-modules -c u.cc -o u.o",            // Objective-C++ modules
+        "g++ -x c++-module -c u.cc -o u.o",                // a module unit by -x
+        "clang++ --precompile -c u.cc -o u.o",             // an interface build
+        "gcc -c x.m -o x.o",                               // Objective-C
+        "gcc -wrapper w.c -c - -o x.o",                    // stdin unit, unknown value flag
+    ] {
+        assert_eq!(compile_unit(whole), None, "{whole}");
+    }
+}
+
+struct Fixture {
+    root: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn write(p: &Path, body: &str) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, body).unwrap();
+}
+
+fn opaque(store_dir: &StoreDir, path: &str, bp: &str) -> DerivedFile {
+    DerivedFile {
+        derived_path: SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
+        build_path: PathBuf::from(bp),
+        rel_path: None,
+    }
+}
+
+fn built(store_dir: &StoreDir, drv: &str, bp: &str, rel: &str) -> DerivedFile {
+    DerivedFile {
+        derived_path: SingleDerivedPath::Built {
+            drv_path: Arc::new(SingleDerivedPath::Opaque(store_dir.parse(drv).unwrap())),
+            output: "out".parse().unwrap(),
+        },
+        build_path: PathBuf::from(bp),
+        rel_path: Some(PathBuf::from(rel)),
+    }
+}
+
+/// `unit.cc` includes `a.h` (on disk) and `gen/g.h` (a Built input, read
+/// through the realised view). Carried but unread: `unread.h` on disk,
+/// `gen/unread_gen.h` from the SAME producer output as `gen/g.h`, and
+/// `gen/q.h` from a producer nothing kept names. `data.pak` is unread and
+/// not a header. Every build path sits under `n/`: the scanner's memos are
+/// process-global and keyed by spelling, so two fixtures sharing a relative
+/// name (`unit.cc`) would read each other's files across a cwd change.
+/// Returns the derivation, the view and the inputs.
+fn setup(
+    root: &Path,
+    n: &str,
+    unit_body: &str,
+) -> (Derivation, HashMap<PathBuf, PathBuf>, Vec<DerivedFile>) {
+    let bd = root.join("build").join(n);
+    let real = root.join("real");
+    write(&bd.join("unit.cc"), unit_body);
+    write(&bd.join("a.h"), "int a;\n");
+    write(&bd.join("unread.h"), "int u;\n");
+    write(&bd.join("data.pak"), "pak\n");
+    write(&real.join("g.h"), "int g;\n");
+    write(&real.join("unread_gen.h"), "int ug;\n");
+    write(&real.join("q.h"), "int q;\n");
+    let view: HashMap<PathBuf, PathBuf> = [
+        ("gen/g.h", "g.h"),
+        ("gen/unread_gen.h", "unread_gen.h"),
+        ("gen/q.h", "q.h"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (Path::new(n).join(k), real.join(v)))
+    .collect();
+
+    let sd = store_dir(root);
+    let st = sd.to_path().display().to_string();
+    let p = &format!("{st}/00000000000000000000000000000001-gen.drv");
+    let q = &format!("{st}/00000000000000000000000000000002-q.drv");
+    let inputs = vec![
+        opaque(
+            &sd,
+            &format!("{st}/00000000000000000000000000000003-unit.cc"),
+            &format!("{n}/unit.cc"),
+        ),
+        opaque(
+            &sd,
+            &format!("{st}/00000000000000000000000000000004-a.h"),
+            &format!("{n}/a.h"),
+        ),
+        opaque(
+            &sd,
+            &format!("{st}/00000000000000000000000000000005-unread.h"),
+            &format!("{n}/unread.h"),
+        ),
+        opaque(
+            &sd,
+            &format!("{st}/00000000000000000000000000000006-data.pak"),
+            &format!("{n}/data.pak"),
+        ),
+        built(&sd, p, &format!("{n}/gen/g.h"), "g.h"),
+        built(&sd, p, &format!("{n}/gen/unread_gen.h"), "unread_gen.h"),
+        built(&sd, q, &format!("{n}/gen/q.h"), "q.h"),
+    ];
+    let mut drv = Derivation::new(
+        "ninja-build".parse().unwrap(),
+        b"x86_64-linux"[..].into(),
+        b"/nn-task/bin/nix-ninja-task"[..].into(),
+    );
+    let mut enc: Vec<String> = inputs.iter().map(|i| i.to_encoded(&sd)).collect();
+    enc.sort();
+    drv.env.insert(
+        b"NIX_NINJA_INPUTS"[..].into(),
+        enc.join("\n").into_bytes().into(),
+    );
+    for i in &inputs {
+        drv.inputs.insert(i.derived_path.clone());
+    }
+    (drv, view, inputs)
+}
+
+/// A store of the fixture's own, so a test can put a header in it.
+fn store_dir(root: &Path) -> StoreDir {
+    StoreDir::new(root.join("store")).unwrap()
+}
+
+fn carried(drv: &Derivation) -> Vec<String> {
+    let raw = std::str::from_utf8(drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap()).unwrap();
+    let mut bps: Vec<String> = raw
+        .lines()
+        .map(|e| {
+            let bp = e.split(':').nth(1).unwrap();
+            bp.split_once('/').map_or(bp, |(_, rest)| rest).to_string()
+        })
+        .collect();
+    bps.sort();
+    bps
+}
+
+fn run(name: &str, unit_body: &str, cmd: &str) -> (Derivation, Derivation, Vec<DerivedFile>) {
+    run_with(name, unit_body, cmd, |_| {}, &[])
+}
+
+/// `prep` edits the fixture (its root) before the walk; `also_keep` is what
+/// discovery added in the same call.
+fn run_with(
+    name: &str,
+    unit_body: &str,
+    cmd: &str,
+    prep: impl Fn(&Path),
+    also_keep: &[&str],
+) -> (Derivation, Derivation, Vec<DerivedFile>) {
+    let _cwd = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = std::env::temp_dir().join(format!("nn-narrow-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let fx = Fixture { root: root.clone() };
+    let (drv, view, inputs) = setup(&fx.root, name, unit_body);
+    prep(&fx.root);
+    let also: Vec<PathBuf> = also_keep.iter().map(|b| Path::new(name).join(b)).collect();
+    let before = drv.clone();
+    let mut after = drv;
+    let bd = fx.root.join("build");
+    let back = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&bd).unwrap();
+    let sd = store_dir(&fx.root);
+    narrow_compile(
+        &mut after,
+        &cmd.replace("{n}", name)
+            .replace("{bd}", &bd.display().to_string())
+            .replace("{st}", &sd.to_path().display().to_string()),
+        &bd,
+        &sd,
+        view,
+        &also,
+    );
+    std::env::set_current_dir(back).unwrap();
+    (before, after, inputs)
+}
+
+/// The subject, with every clause of the rule exercised in one call.
+#[test]
+fn a_compile_keeps_only_the_headers_its_unit_reaches() {
+    let narrowed = NARROWED_TASKS.load(Ordering::Relaxed);
+    let dropped = DROPPED_INPUTS.load(Ordering::Relaxed);
+    let (_, drv, inputs) = run(
+        "subject",
+        "#include \"a.h\"\n#include <gen/g.h>\nint main(){return a+g;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "gen/g.h", "unit.cc"],
+        "reached headers, the unit and the non-header input stay; nothing unread that is header shaped"
+    );
+    let named = |bp: &str| {
+        let i = inputs
+            .iter()
+            .find(|i| i.build_path == Path::new("subject").join(bp))
+            .unwrap();
+        drv.inputs.contains(&i.derived_path)
+    };
+    assert!(named("a.h") && named("data.pak") && named("unit.cc"));
+    assert!(
+        named("gen/g.h"),
+        "the producer output g.h comes from stays though its sibling unread_gen.h was dropped"
+    );
+    assert!(
+        !named("unread.h"),
+        "an upload only a dropped entry named leaves drv.inputs"
+    );
+    assert!(
+        !named("gen/q.h"),
+        "a producer only a dropped entry named leaves drv.inputs"
+    );
+    assert!(NARROWED_TASKS.load(Ordering::Relaxed) > narrowed);
+    assert!(
+        DROPPED_INPUTS.load(Ordering::Relaxed) >= dropped + 3,
+        "three header entries dropped: unread.h, gen/unread_gen.h, gen/q.h"
+    );
+}
+
+/// THE CONTROLS: a forced header and an incomplete walk (an include the
+/// scanner cannot expand) both keep the derivation byte for byte.
+#[test]
+fn every_doubt_keeps_the_derivation_whole() {
+    for (name, body, cmd) in [
+        (
+            "forced",
+            "#include \"a.h\"\nint main(){return a;}\n",
+            "g++ -I{n} -include {n}/a.h -c {n}/unit.cc -o {n}/unit.o",
+        ),
+        (
+            "incomplete",
+            "#include \"a.h\"\n#include HIDDEN\nint main(){return a;}\n",
+            "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        ),
+    ] {
+        let whole = KEPT_WHOLE.load(Ordering::Relaxed);
+        let (before, after, _) = run(name, body, cmd);
+        assert_eq!(before, after, "{name}: the derivation must be untouched");
+        assert!(
+            KEPT_WHOLE.load(Ordering::Relaxed) > whole,
+            "{name}: counted as kept whole"
+        );
+    }
+}
+
+/// WHAT DISCOVERY ADDED STAYS, though the walk cannot reach it: its uploads
+/// include headers staged where the walk does not look.
+#[test]
+fn a_header_discovery_added_is_never_dropped() {
+    let (_, drv, _) = run_with(
+        "alsokeep",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |_| {},
+        &["unread.h"],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "unit.cc", "unread.h"]
+    );
+}
+
+/// A GENERATED HEADER WHOSE FIRST LINE OPENS WITH A BYTE ORDER MARK. The
+/// core walk does not read that line; the driver's second pass does, and it
+/// reads a generated file only through the view passed as `declared`.
+/// Without it `gen/q.h`, named only on that line, would be dropped.
+#[test]
+fn an_include_on_a_marked_first_line_of_a_generated_header_is_kept() {
+    let (_, drv, _) = run_with(
+        "bom",
+        "#include <gen/g.h>\nint main(){return g;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            let mut body = b"\xEF\xBB\xBF#include \"q.h\"\n".to_vec();
+            body.extend_from_slice(b"int g;\n");
+            std::fs::write(root.join("real/g.h"), body).unwrap();
+        },
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["data.pak", "gen/g.h", "gen/q.h", "unit.cc"]
+    );
+}
+
+/// ONE FILE, TWO SPELLINGS. A header outside the build dir is carried under
+/// a relative build path (`../../src/s.h`), while a walk through an
+/// ABSOLUTE `-I` (CMake's form for source include dirs) reports it
+/// absolute. Both must name one file, or a header the compile reads is
+/// dropped.
+#[test]
+fn a_header_outside_the_build_dir_matches_in_either_spelling() {
+    use nix_ninja::narrow::narrow_to_reached;
+    let sd = StoreDir::new(Path::new("/nix/store")).unwrap();
+    let bd = Path::new("/build/source/build/sub");
+    let mut drv = Derivation::new(
+        "ninja-build".parse().unwrap(),
+        b"x86_64-linux"[..].into(),
+        b"/nn-task/bin/nix-ninja-task"[..].into(),
+    );
+    let s = opaque(
+        &sd,
+        "/nix/store/00000000000000000000000000000007-s.h",
+        "../../src/s.h",
+    );
+    let t = opaque(
+        &sd,
+        "/nix/store/00000000000000000000000000000008-t.h",
+        "../../src/t.h",
+    );
+    drv.env.insert(
+        b"NIX_NINJA_INPUTS"[..].into(),
+        format!("{}\n{}", s.to_encoded(&sd), t.to_encoded(&sd))
+            .into_bytes()
+            .into(),
+    );
+    drv.inputs.insert(s.derived_path.clone());
+    drv.inputs.insert(t.derived_path.clone());
+    let reached = vec![PathBuf::from("/build/source/src/s.h")];
+    let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &[]);
+    let raw = std::str::from_utf8(drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap()).unwrap();
+    assert!(
+        raw.contains(":../../src/s.h:"),
+        "the read header stays: {raw}"
+    );
+    assert!(
+        !raw.contains(":../../src/t.h:"),
+        "the unread one goes: {raw}"
+    );
+    assert_eq!(n, Some(1));
+    assert!(
+        drv.inputs.contains(&s.derived_path),
+        "the read header's upload stays an input"
+    );
+    assert!(
+        !drv.inputs.contains(&t.derived_path),
+        "the dropped one's upload leaves"
+    );
+}
+
+/// THE DIRECTIVES THE WALK DOES NOT MODEL, and the plain forms it does.
+#[test]
+fn unmodelled_directives_are_recognised() {
+    for yes in [
+        &b"#include_next <foo.h>\n"[..],
+        b"  #  include_next \"foo.h\"\n",
+        b"#import \"used.h\"\n",
+        b"#include HEADER\n",
+        b"#define H \"a.h\"\n#include H\n",
+        b"#embed DATA\n",
+        b"#if __has_include(\"gen_feature.h\")\n#endif\n",
+        b"export module m;\n",
+        b"import std;\n",
+        b"module;\n",
+        b"import<vector>;\n",
+        b"import \"h.h\";\n",
+        b"\xEF\xBB\xBF#include_next <foo.h>\n",
+        b"#\\\ninclude \"a.h\"\n",
+        b"#inc\\\nlude \"a.h\"\n",
+        b"\xEF\xBB\xBF#inc\\\nlude \"a.h\"\n",
+        b"#include \\\n \"a.h\"\n",
+        b"#include \\\r\n \"a.h\"\n",
+        b"#if __has_\\\ninclude(<x.h>)\n#endif\n",
+        b"/* c */ #include \"a.h\"\n",
+        b"#/* c */include \"a.h\"\n",
+        b"/* a\n */ #include \"a.h\"\n",
+    ] {
+        assert!(
+            unmodelled_directive(yes),
+            "{}",
+            String::from_utf8_lossy(yes)
+        );
+    }
+    for no in [
+        &b"#include \"a.h\"\n#include <b.h>\n"[..],
+        b"# include <c.h>\n#embed \"blob.bin\"\n",
+        b"int imported = 1; /* import later */\n",
+        b"#define H \"a.h\"\n",
+        b"/* Copyright line */\n#include \"a.h\"\n",
+        b"#define LONG(x) \\\n  ((x) + 1)\n#if A && \\\n B\n#endif\n",
+        b"int important; // import is a word\n",
+    ] {
+        assert!(!unmodelled_directive(no), "{}", String::from_utf8_lossy(no));
+    }
+}
+
+/// `#include_next` THROUGH THE REAL CALL: the walk stops at the first `a.h`
+/// and reports itself complete, so without the text check the second copy
+/// would be dropped. The derivation must stay whole.
+#[test]
+fn a_compile_reaching_include_next_is_kept_whole() {
+    let whole = KEPT_WHOLE.load(Ordering::Relaxed);
+    let (before, after, _) = run_with(
+        "next",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            std::fs::write(root.join("build/next/a.h"), "#include_next <a.h>\n").unwrap();
+        },
+        &[],
+    );
+    assert_eq!(before, after);
+    assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
+}
+
+/// AN ABSOLUTE `-I` ONTO THE BUILD DIR, as CMake writes it, with the
+/// generated header known to the view by its relative build path: the walk
+/// must still read it, or it reports itself complete without it.
+#[test]
+fn an_absolute_include_dir_reaches_a_generated_header() {
+    let (_, drv, _) = run(
+        "absinc",
+        "#include \"a.h\"\n#include <gen/g.h>\nint main(){return a+g;}\n",
+        "g++ -I{bd}/absinc -c absinc/unit.cc -o absinc/unit.o",
+    );
+    assert_eq!(carried(&drv), vec!["a.h", "data.pak", "gen/g.h", "unit.cc"]);
+}
+
+/// THE SPELLINGS A REACHED FILE WRITES: every include form, continued lines
+/// joined, leading `.` and `..` dropped.
+#[test]
+fn include_spellings_reads_every_include_form() {
+    let text = b"#include \"../gen/a.h\"\n#include_next <b.h>\n#import \"c.h\"\n\
+#embed <d.bin>\n#  include \\\n \"./e.h\"\n#define F \"f.h\"\n";
+    let mut got = include_spellings(text);
+    got.sort();
+    let want: Vec<PathBuf> = ["b.h", "c.h", "d.bin", "e.h", "gen/a.h"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    assert_eq!(got, want);
+}
+
+/// A STORE HEADER'S `#include_next` INTO THE TREE. The unit names only
+/// `<w.h>`; the store's `w.h` names `<a.h>`, which the walk resolves to the
+/// store copy first and stops at, complete; the compiler then opens the
+/// tree's `a.h` through that copy's `#include_next`. Only a store header
+/// spells `a.h`, so only reading store headers for spellings sees that the
+/// walk and the compiler parted, and the derivation stays whole.
+#[test]
+fn a_tree_header_a_store_header_names_keeps_the_task_whole() {
+    let whole = KEPT_WHOLE.load(Ordering::Relaxed);
+    let (before, after, _) = run_with(
+        "storenext",
+        "#include <w.h>\nint main(){return a;}\n",
+        "g++ -I{st}/00000000000000000000000000000009-inc/include -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            let inc = store_dir(root)
+                .to_path()
+                .join("00000000000000000000000000000009-inc/include");
+            write(&inc.join("w.h"), "#include <a.h>\n");
+            write(&inc.join("a.h"), "#include_next <a.h>\n");
+        },
+        &[],
+    );
+    assert_eq!(before, after);
+    assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
+}

@@ -9644,7 +9644,7 @@ fn report_progress(n_tasks: u64) {
              file adds {} s/{} calls ({} s on cache hits), \
              scan {}/{} parsed, \
              discovery cache {}/{} hits, \
-             rss {} MiB{}{}{}{}",
+             rss {} MiB{}{}{}{}{}",
         RESOLVE_MS.load(Ordering::Relaxed) / 1000,
         NT_WORKLIST_MS.load(Ordering::Relaxed) / 1000,
         NT_CMDLINE_MS.load(Ordering::Relaxed) / 1000,
@@ -9678,6 +9678,7 @@ fn report_progress(n_tasks: u64) {
         heap_delta,
         prune,
         include_search,
+        crate::narrow::stats_clause(),
     );
 }
 
@@ -9880,6 +9881,12 @@ fn handle_derivation_result(
                 std::sync::atomic::Ordering::Relaxed,
             );
 
+            // The narrowing walk reads the same realised view discovery
+            // does; built only when the switch is on, so an unset run pays
+            // nothing for it.
+            let narrow_view =
+                crate::narrow::enabled().then(|| dynamic_task::scan_inputs(built_paths.clone()).1);
+
             let t_discover = std::time::Instant::now();
             let (
                 Discovered {
@@ -9962,6 +9969,14 @@ fn handle_derivation_result(
                 }
             }
 
+            let discovered_bps: Vec<PathBuf> = if narrow_view.is_some() {
+                discovered_deps
+                    .iter()
+                    .map(|d| d.build_path.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let t_update = std::time::Instant::now();
             dynamic_task::update_derivation_with_discoveries(
                 &mut drv,
@@ -9974,6 +9989,17 @@ fn handle_derivation_result(
                 std::sync::atomic::Ordering::Relaxed,
             );
             DYN_UPDATE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+            if let (Some(view), Some(cmd)) = (narrow_view, task.cmdline.as_deref()) {
+                crate::narrow::narrow_compile(
+                    &mut drv,
+                    cmd,
+                    &config.build_dir,
+                    &config.store_dir,
+                    view,
+                    &discovered_bps,
+                );
+            }
 
             let t_addrv = std::time::Instant::now();
             let drv_path = rpc_client.add_drv_to_store(&config.store_dir, &drv)?;
@@ -15845,7 +15871,7 @@ pub(crate) fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
 /// check runs, so `canonicalize` would fail on precisely the inputs the check
 /// exists for. The caller joins the result to the build dir when it needs a
 /// real path.
-fn normalize_build_path_lexical(p: &Path) -> PathBuf {
+pub(crate) fn normalize_build_path_lexical(p: &Path) -> PathBuf {
     lexical_join(Path::new(""), p)
 }
 

@@ -5,6 +5,7 @@ mod discovery_cache;
 mod dyndep;
 pub mod local;
 pub(crate) mod local_edge;
+pub mod narrow;
 mod ninja_state;
 mod relative_from;
 mod resolve_cache;
