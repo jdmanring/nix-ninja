@@ -17,7 +17,6 @@
       # input holding their checkout (see the inputs' comment in flake.nix).
       cargoGitDeps = {
         "github.com/nix-community/harmonia" = inputs.harmonia;
-        "github.com/hinshun/igraph" = inputs.igraph;
         "github.com/hinshun/n2" = inputs.n2;
       };
 

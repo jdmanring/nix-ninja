@@ -17,7 +17,6 @@ harmonia-utils-hash = { workspace = true }
 # Already in the lock as a transitive dependency; named here for
 # mallinfo2, the only route to the allocator's own counters.
 libc = "0.2"
-include-graph = { git = "https://github.com/hinshun/igraph", branch = "performance-improvements" }
 n2 = { path = "../../vendor-n2", default-features = false }
 nix-builder-rpc-client = { path = "../nix-builder-rpc-client" }
 nix-ninja-task = { path = "../nix-ninja-task" }

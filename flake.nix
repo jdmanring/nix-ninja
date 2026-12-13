@@ -57,10 +57,6 @@
       url = "github:nix-community/harmonia";
       flake = false;
     };
-    igraph = {
-      url = "github:hinshun/igraph?ref=performance-improvements";
-      flake = false;
-    };
     n2 = {
       url = "github:hinshun/n2?ref=feature/minimal-pub";
       flake = false;

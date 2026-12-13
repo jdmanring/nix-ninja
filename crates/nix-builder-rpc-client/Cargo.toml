@@ -6,7 +6,6 @@ description = "Client for the Nix daemon's builder-rpc-v0 mode (NixOS/nix#15793)
 license = "MIT"
 
 [dependencies]
-anyhow = "1.0"
 futures = "0.3"
 harmonia-protocol = { workspace = true }
 harmonia-store-aterm = { workspace = true }

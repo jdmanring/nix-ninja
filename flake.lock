@@ -185,23 +185,6 @@
         "type": "github"
       }
     },
-    "igraph": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1743130305,
-        "narHash": "sha256-W5YuVwtdJnNbFY2PbcJ/pM0P6gL+jFZLjvxLnHuugvw=",
-        "owner": "hinshun",
-        "repo": "igraph",
-        "rev": "eb14705fc01b1732f4fe94a5bb6cbd319d9afb0e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "hinshun",
-        "ref": "performance-improvements",
-        "repo": "igraph",
-        "type": "github"
-      }
-    },
     "n2": {
       "flake": false,
       "locked": {
@@ -303,7 +286,6 @@
         "flake-parts": "flake-parts",
         "globset": "globset",
         "harmonia": "harmonia",
-        "igraph": "igraph",
         "n2": "n2",
         "nix": "nix",
         "nix-example-src": "nix-example-src",
