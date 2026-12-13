@@ -6348,7 +6348,14 @@ impl Runner {
             files: build_files,
             inputs,
             store_srcs,
-            moc_scan,
+            // A shiboken binding edge has no response file, so its walk is
+            // planned here from the command itself.
+            moc_scan: moc_scan.or_else(|| {
+                build
+                    .cmdline
+                    .as_deref()
+                    .and_then(|c| shiboken_scan(&rewrite_ancestor_paths(c, &self.config.build_dir)))
+            }),
             emit_only: self.config.emit_only,
             outputs,
             outer_stage_outputs,
@@ -14522,6 +14529,46 @@ pub fn moc_rsp_scan(
     }
     seeds.retain(|s| nix_ninja_task::derived_file::header_like(s));
     seeds.iter().any(|s| produced(s)).then_some((scan, seeds))
+}
+
+/// The include walk a shiboken binding edge needs, in `moc_rsp_scan`'s
+/// shape: a scan command carrying every include root shiboken is given
+/// (`--include-paths=` and `--system-include-paths=`, each a `:` list, and
+/// `-I`) and the header-shaped files it parses. `root_view` is the command
+/// with absolute in-tree paths rewritten root-relative. `None` unless the
+/// program is shiboken and it is handed a header.
+///
+/// kcoreaddons 6.26's binding edge runs shiboken6 over `python/bindings.h`,
+/// which includes the generated forwarding header `KAboutComponent`, which
+/// includes the SOURCE header `kaboutdata.h` through a root named only in
+/// `--include-paths`. No edge declares it and the build-dir blanket cannot
+/// reach the source tree, so the task died `'kaboutdata.h' file not found`
+/// (configuration B, nixpkgs defaults with Python bindings on).
+pub fn shiboken_scan(root_view: &str) -> Option<(String, Vec<PathBuf>)> {
+    let args = shell_words::split(root_view).ok()?;
+    let at = args.iter().position(|a| {
+        Path::new(a)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "shiboken6" || n == "shiboken2")
+    })?;
+    let mut scan = String::from("shiboken");
+    let mut seeds: Vec<PathBuf> = Vec::new();
+    for a in &args[at + 1..] {
+        let roots = a
+            .strip_prefix("--include-paths=")
+            .or_else(|| a.strip_prefix("--system-include-paths="))
+            .or_else(|| a.strip_prefix("-I"));
+        if let Some(v) = roots {
+            for d in v.split(':').filter(|d| !d.is_empty()) {
+                scan.push(' ');
+                scan.push_str(&shell_words::quote(&format!("-I{d}")));
+            }
+        } else if !a.starts_with('-') && nix_ninja_task::derived_file::header_like(Path::new(a)) {
+            seeds.push(PathBuf::from(a));
+        }
+    }
+    (!seeds.is_empty()).then_some((scan, seeds))
 }
 
 /// The resolution map a moc walk reads: an Opaque input at its store copy,
@@ -44538,5 +44585,80 @@ mod tar_source_trees_tests {
                 "{cmd}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod shiboken_scan_tests {
+    use super::{rewrite_ancestor_paths, shiboken_scan, CHDIR_LOCK};
+    use deps_infer::c_include_parser;
+    use std::path::PathBuf;
+
+    /// kcoreaddons 6.26's binding edge, over a tree of its shape: shiboken
+    /// parses `python/bindings.h`, which includes the generated forwarding
+    /// header `KAboutComponent` in the build tree, which includes the source
+    /// header `kaboutdata.h`, reachable only through `--include-paths`.
+    #[test]
+    fn a_binding_edge_walks_through_its_include_paths() {
+        let _g = CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("nn-shiboken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("kcoreaddons-6.26.0");
+        let build = src.join("build");
+        std::fs::create_dir_all(src.join("python")).unwrap();
+        std::fs::create_dir_all(src.join("src/lib")).unwrap();
+        std::fs::create_dir_all(build.join("src/lib")).unwrap();
+        std::fs::create_dir_all(build.join("python")).unwrap();
+        std::fs::write(
+            src.join("python/bindings.h"),
+            "#include <KAboutComponent>\n",
+        )
+        .unwrap();
+        std::fs::write(
+            build.join("src/lib/KAboutComponent"),
+            "#include \"kaboutdata.h\"\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("src/lib/kaboutdata.h"), "class KAboutData;\n").unwrap();
+        let (b, s) = (build.display(), src.display());
+        let raw = format!(
+            "cd {b}/python && /nix/store/00000000000000000000000000000001-shiboken6/bin/shiboken6 \
+             --enable-pyside-extensions --include-paths={b}/src/lib:{s}/src/lib:/nix/store/00000000000000000000000000000002-qtbase/include \
+             --typesystem-paths={s} --output-directory={b}/python \
+             {s}/python/bindings.h {s}/python/typesystem_kcoreaddons.xml"
+        );
+        let (scan, seeds) = shiboken_scan(&rewrite_ancestor_paths(&raw, &build))
+            .expect("a shiboken run over a header");
+        assert_eq!(
+            seeds,
+            vec![PathBuf::from("../python/bindings.h")],
+            "the xml is not a seed"
+        );
+
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&build).unwrap();
+        let walked = c_include_parser::retrieve_c_includes_checked(&scan, seeds.clone(), None);
+        // THE CONTROL: the same walk with no roots cannot reach the header.
+        let bare = c_include_parser::retrieve_c_includes_checked("shiboken", seeds, None);
+        std::env::set_current_dir(prev).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let reaches = |w: &c_include_parser::Scan| {
+            w.includes
+                .iter()
+                .any(|p| p.ends_with("src/lib/kaboutdata.h"))
+        };
+        assert!(reaches(&walked.unwrap()), "{scan}");
+        assert!(!reaches(&bare.unwrap()), "the roots are what reach it");
+    }
+
+    /// Only shiboken triggers it, and only when it is handed a header.
+    #[test]
+    fn other_programs_and_headerless_runs_plan_nothing() {
+        assert_eq!(shiboken_scan("moc --include-paths=a -o x.cpp x.h"), None);
+        assert_eq!(shiboken_scan("shiboken6 --include-paths=a t.xml"), None);
+        assert_eq!(
+            shiboken_scan("shiboken6-genpyi --include-paths=a x.h"),
+            None
+        );
     }
 }
