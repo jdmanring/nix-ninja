@@ -5518,9 +5518,29 @@ impl Runner {
         // every later task pays one contains_key per sibling.
         let mut py_dirs: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
         py_dirs.extend(py_module_dirs);
+        // The command's own program, when it is a python script whose name
+        // carries no `.py` (libqmi's `build-aux/qmi-codegen/qmi-codegen`,
+        // run by its shebang, imports `Client` from beside it).
+        // The rewritten command spells it relative to the directory it runs
+        // in (the build dir, or a leading `cd`'s target).
+        let program: Option<PathBuf> = cmdline.as_deref().and_then(|c| {
+            let prog = command_program(c)?;
+            let cd = shell_words::split(c)
+                .map(|a| rewritten_cd_dir(&a))
+                .unwrap_or_default();
+            Some(lexical_join(
+                &self.config.build_dir.join(cd),
+                Path::new(prog),
+            ))
+        });
         for i in input_set.values() {
-            if i.build_path.extension().is_some_and(|e| e == "py")
-                && Path::new(&i.build_path).is_file()
+            let py_file = i.build_path.extension().is_some_and(|e| e == "py")
+                && Path::new(&i.build_path).is_file();
+            if py_file
+                || program.as_ref().is_some_and(|p| {
+                    *p == lexical_join(&self.config.build_dir, &i.build_path)
+                        && has_python_shebang(&self.config.build_dir.join(&i.build_path))
+                })
             {
                 py_dirs.insert(parent_dir_or_here(&i.build_path));
             }
@@ -18883,6 +18903,32 @@ mod its_and_swig_reader_tests {
     use super::{gir_filelist_referenced_paths, node_script_requires};
     use super::{referenced_file_rel, rewritten_cd_dir, StoreDir};
     use std::path::{Path, PathBuf};
+
+    /// The shebangs a python script is run by: env, a store interpreter, a
+    /// versioned name. Controls: a perl shebang, a file with none, a
+    /// missing file.
+    #[test]
+    fn a_python_shebang_is_recognised_and_nothing_else_is() {
+        let root = std::env::temp_dir().join(format!("nn-shebang-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let cases = [
+            ("env", "#!/usr/bin/env python3\nimport Client\n", true),
+            (
+                "store",
+                "#!/nix/store/x-python3-3.14/bin/python3.14 -u\n",
+                true,
+            ),
+            ("perl", "#!/usr/bin/perl\n", false),
+            ("none", "import Client\n", false),
+        ];
+        for (name, body, want) in cases {
+            std::fs::write(root.join(name), body).unwrap();
+            assert_eq!(super::has_python_shebang(&root.join(name)), want, "{name}");
+        }
+        assert!(!super::has_python_shebang(&root.join("absent")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// libical 3.0.20's generator edge, argv as task drv
     /// `yra137j7pxx97mwmnyyg870z04b57p29` spells it: behind a `cd`, perl by
@@ -36021,6 +36067,24 @@ fn names_named_toolchain_needs_path(cmdline: &str) -> bool {
             TOOLCHAIN_TOOLS.contains(&base)
         })
         .any(|t| !t.starts_with('/'))
+}
+
+/// Whether a file's first line is a `#!` naming python (`python3`,
+/// `/usr/bin/env python3`, a store interpreter). Reads at most one line.
+fn has_python_shebang(path: &Path) -> bool {
+    use std::io::{BufRead as _, Read as _};
+    let Ok(f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut line = String::new();
+    let _ = std::io::BufReader::new(f).take(256).read_line(&mut line);
+    line.strip_prefix("#!").is_some_and(|rest| {
+        rest.split_whitespace().any(|w| {
+            w.rsplit('/')
+                .next()
+                .is_some_and(|b| b.starts_with("python"))
+        })
+    })
 }
 
 /// A perl command's glued `-I<dir>` as the separated pair `-I`, `<dir>`,
