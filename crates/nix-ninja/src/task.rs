@@ -29181,6 +29181,12 @@ mod task_needs_cc_tests {
             "x86_64-unknown-linux-musl-gcc -c -o ./c.o ./c.c",
             ["./c.o"].into_iter()
         ));
+        // Behind a `cd` prologue the program is still the compiler, and it
+        // is the command's program, not its first word, that counts.
+        assert!(!cc_lookup_is_implied(
+            "cd /b/python && x86_64-unknown-linux-musl-gcc -c -o ./c.o ./c.c",
+            ["./c.o"].into_iter()
+        ));
         // Bare inside `sh -c`: looked up in the sandbox, so still a lookup.
         assert!(cc_lookup_is_implied(
             "sh -c 'x86_64-unknown-linux-musl-gcc -c -o ./c.o ./c.c'",
