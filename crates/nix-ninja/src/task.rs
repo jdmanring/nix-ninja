@@ -2933,6 +2933,7 @@ impl Runner {
                         .chain(codegen_undeclared_writes(c, &config.build_dir, &paths))
                         .chain(particleshadergen_writes(c, &config.build_dir))
                         .chain(docbookl10nhelper_writes(c, &config.build_dir))
+                        .chain(ical_glib_generator_writes(c, &config.build_dir))
                         .chain(css_js_tsconfig_writes(c, &config.build_dir))
                         .chain(cmake_p_stamp_edge_writes(&paths, c, &config.build_dir))
                         .chain(copy_writes_not_inputs(
@@ -12933,6 +12934,38 @@ pub fn docbookl10nhelper_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf>
     docbookl10nhelper_writes_checked(cmdline, build_dir).unwrap_or_default()
 }
 
+/// The header libical's `ical-glib-src-generator <tools> <api>` writes
+/// under a fixed name in the directory it runs in (`generator.c`,
+/// `fopen("libical-glib.h", "w")`). CMake lists it among the library's
+/// headers, not the command's outputs, so it stayed in the generator's
+/// sandbox and every TU including `libical-glib-private.h` died
+/// `libical-glib.h: No such file or directory` (libical 3.0.20,
+/// configuration B).
+pub fn ical_glib_generator_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let runs = (0..toks.len()).any(|i| {
+        (i == 0 || matches!(toks[i - 1], "&&" | ";"))
+            && Path::new(toks[i].trim_matches('"'))
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| {
+                    n == "ical-glib-src-generator" || n == "native-ical-glib-src-generator"
+                })
+    });
+    if !runs {
+        return Vec::new();
+    }
+    let cwd = match toks.as_slice() {
+        ["cd", d, "&&", ..] => build_dir.join(d.trim_matches('"')),
+        _ => build_dir.to_path_buf(),
+    };
+    let file = normalize_build_path_lexical(&cwd.join("libical-glib.h"));
+    relative_from(&file, build_dir)
+        .filter(|rel| rel.is_relative() && !rel.starts_with(".."))
+        .into_iter()
+        .collect()
+}
+
 /// The build-tree directories a breeze-icons `qrcAlias -o <qrc> <dir>...`
 /// run lists into its qrc. The same command writes them first
 /// (`generate-24px-versions.py <src> <build>/breeze/icons`,
@@ -14278,6 +14311,7 @@ fn undeclared_outputs(
             .into_iter()
             .chain(particleshadergen_writes(c, build_dir))
             .chain(docbookl10nhelper_writes(c, build_dir))
+            .chain(ical_glib_generator_writes(c, build_dir))
             .chain(css_js_tsconfig_writes(c, build_dir))
             .chain(shiboken_written_headers(c, declared))
             .chain(codegen_undeclared_writes(c, build_dir, declared))
@@ -45382,5 +45416,45 @@ mod shiboken_written_headers_tests {
             vec![src("kcoreaddons_python.h"), src("kaboutdata_wrapper.h")]
         );
         assert!(super::stamped_outputs("cp a b", std::path::Path::new("/b"), &outs).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod ical_glib_generator_tests {
+    use super::ical_glib_generator_writes;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_libical_generator_declares_the_header_it_writes_where_it_runs() {
+        let bd = Path::new("/build/source/build");
+        let want = vec![PathBuf::from("src/libical-glib/libical-glib.h")];
+        // As CMake writes it: an absolute `cd` into the subdirectory.
+        assert_eq!(
+            ical_glib_generator_writes(
+                "cd /build/source/build/src/libical-glib && /build/source/build/bin/ical-glib-src-generator /build/source/src/libical-glib/tools /build/source/src/libical-glib/api",
+                bd
+            ),
+            want
+        );
+        // As the driver rewrites it: relative spellings.
+        assert_eq!(
+            ical_glib_generator_writes(
+                "cd src/libical-glib && ../../bin/ical-glib-src-generator ../../../src/libical-glib/tools ../../../src/libical-glib/api",
+                bd
+            ),
+            want
+        );
+        // The cross-compiling import, run without a `cd`: the build root.
+        assert_eq!(
+            ical_glib_generator_writes("/x/bin/native-ical-glib-src-generator t a", bd),
+            vec![PathBuf::from("libical-glib.h")]
+        );
+        // Controls: another program, and the name as an argument.
+        assert!(ical_glib_generator_writes(
+            "cd src/libical-glib && ../../bin/other-generator t a",
+            bd
+        )
+        .is_empty());
+        assert!(ical_glib_generator_writes("cp bin/ical-glib-src-generator x", bd).is_empty());
     }
 }
