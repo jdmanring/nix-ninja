@@ -5497,6 +5497,32 @@ impl Runner {
                 first.display()
             );
         }
+        // A DECLARED OUTPUT CONFIGURE ALREADY WROTE rides in under
+        // `SEEDED_DIR`, never at its own path (a task's declared outputs are
+        // never its inputs); `build_task_derivation` copies it into place
+        // when the command leaves the output absent. Never for a compile,
+        // which writes its object: the consumer's cc shim writes a fresh
+        // one-edge manifest per compile, beside objects an earlier make pass
+        // left.
+        let configured_outputs = if is_gcc_task {
+            Vec::new()
+        } else {
+            configure_time_outputs(&declared, configured, |p| {
+                std::fs::symlink_metadata(build_dir.join(p)).ok()
+            })
+        };
+        if !configured_outputs.is_empty() {
+            for df in new_opaque_files_because(
+                &self.rpc_client,
+                build_dir,
+                configured_outputs,
+                "configure-time output",
+            )? {
+                let mut seeded = df.clone();
+                seeded.build_path = Path::new(SEEDED_DIR).join(&df.build_path);
+                input_set.insert(seeded.build_path.clone(), seeded);
+            }
+        }
 
         lap(&NT_CMDLINE_MS);
 
@@ -8081,6 +8107,26 @@ fn build_task_derivation(
         .as_deref()
         .map(|c| stamped_outputs(c, &task.build_dir, &task.outputs))
         .unwrap_or_default();
+    // A configure-time copy of a declared output (`SEEDED_DIR`) is copied
+    // into place when the command leaves that output absent.
+    let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
+    let seeds: Vec<String> = task
+        .inputs
+        .iter()
+        .filter_map(|i| {
+            let out = i.build_path.strip_prefix(SEEDED_DIR).ok()?;
+            let (src, dst) = (
+                quote(&task.build_dir.join(&i.build_path)),
+                quote(&task.build_dir.join(out)),
+            );
+            Some(format!("{{ test -e {dst} || cp {src} {dst}; }}"))
+        })
+        .collect();
+    let cmdline = &if seeds.is_empty() {
+        cmdline.clone()
+    } else {
+        format!("{cmdline} && {}", seeds.join(" && "))
+    };
     let cmdline = &if unwritten.is_empty() {
         cmdline.clone()
     } else {
@@ -15046,6 +15092,38 @@ pub fn include_dir_dotdots(scan: &str, build_dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// Where a configure-time copy of a declared output is placed in the task,
+/// beneath the build dir: `<SEEDED_DIR>/<output>`.
+pub const SEEDED_DIR: &str = ".nn-configured";
+
+/// The declared outputs configure already wrote: regular files (never a
+/// link: an inherited store link reads mtime 1) strictly older than the
+/// manifest, which CMake and meson write last. libical 3.0.20 declares
+/// `i-cal-object.{c,h}` as outputs of its source generator and writes them
+/// with `configure_file(COPYONLY)`; the generator never writes them, real
+/// ninja finds configure's copy on disk, and the task died `declared output
+/// src/libical-glib/i-cal-object.c was not written by the command`. A file
+/// an earlier pass placed is newer than the manifest (placement makes
+/// fresh-mtime copies) and is not returned; nor is the manifest itself.
+pub fn configure_time_outputs(
+    declared: &[PathBuf],
+    configured: Option<std::time::SystemTime>,
+    meta: impl Fn(&Path) -> Option<std::fs::Metadata>,
+) -> Vec<PathBuf> {
+    let Some(configured) = configured else {
+        return Vec::new();
+    };
+    declared
+        .iter()
+        .filter(|p| {
+            meta(p).is_some_and(|m| {
+                m.file_type().is_file() && m.modified().is_ok_and(|t| t < configured)
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 /// The inputs beneath the syncqt tree (`include/<Module>`) that an edge
@@ -45105,6 +45183,60 @@ mod shiboken_scan_tests {
             shiboken_scan("shiboken6-genpyi --include-paths=a x.h"),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod configure_time_outputs_tests {
+    use super::configure_time_outputs;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    /// libical's shape: configure wrote `i-cal-object.c` before the
+    /// manifest. Excluded: a file an earlier pass placed (newer), an old
+    /// link (an inherited store link reads mtime 1), the manifest itself,
+    /// a declared output absent from disk, and no manifest time at all.
+    #[test]
+    fn only_a_regular_file_older_than_the_manifest_is_a_configure_time_output() {
+        let root = std::env::temp_dir().join(format!("nn-cfgout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let t0 = SystemTime::now() - Duration::from_secs(3600);
+        let set = |p: &str, t: SystemTime| {
+            let f = std::fs::File::options()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(root.join(p))
+                .unwrap();
+            f.set_modified(t).unwrap();
+        };
+        set("src/i-cal-object.c", t0);
+        set("build.ninja", t0 + Duration::from_secs(10));
+        set("src/placed.c", t0 + Duration::from_secs(20));
+        std::os::unix::fs::symlink(root.join("src/i-cal-object.c"), root.join("src/old-link.h"))
+            .unwrap();
+        let configured = std::fs::metadata(root.join("build.ninja"))
+            .unwrap()
+            .modified()
+            .ok();
+        let declared: Vec<PathBuf> = [
+            "src/i-cal-object.c",
+            "src/placed.c",
+            "src/old-link.h",
+            "build.ninja",
+            "src/absent.c",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let meta = |p: &Path| std::fs::symlink_metadata(root.join(p)).ok();
+        assert_eq!(
+            configure_time_outputs(&declared, configured, meta),
+            vec![PathBuf::from("src/i-cal-object.c")]
+        );
+        assert!(configure_time_outputs(&declared, None, meta).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
