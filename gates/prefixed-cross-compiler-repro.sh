@@ -19,15 +19,17 @@
 # refusal and that the task runs the named program from its inputs; a real
 # cross gcc would cost a toolchain build and decide nothing more.
 #
-# THREE READINGS:
-#   subject   the absolute prefixed spelling, no `cc` anywhere on PATH, BUILDS
-#             and writes the object.
-#   negative  the same name spelled BARE is still refused: it would come from
-#             PATH, which does not carry it. An unconditional fix passes the
-#             subject and fails here.
+# FOUR READINGS, no `cc` anywhere on PATH:
+#   subject   the absolute prefixed spelling BUILDS and writes the object.
+#   bare      the same name as the command's bare program, the stub's bin on
+#             the driver's PATH (a ninja cross build naming its compiler by
+#             name), BUILDS: emission resolves the program and carries it.
+#   negative  the bare name inside `sh -c`, the stub still on the driver's
+#             PATH, is still REFUSED: the sandbox would look it up on a PATH
+#             that does not carry it. An unconditional fix fails here.
 #   control   the driver at NN_PFX_REV (default 0.3.152, `b3ba367`) refuses
-#             the subject's edge; if it does not, the fixture does not model
-#             the class and the gate answers NO ANSWER.
+#             both building spellings; if it does not, the fixture does not
+#             model the class and the gate answers NO ANSWER.
 #
 # Configuration A, a minute with binaries cached. Needs a builder-rpc-v0 daemon.
 set -u
@@ -71,34 +73,40 @@ fixture() {
 }
 # drive <driver> <task> <dir> [-t drv]: no compiler anywhere on PATH
 drive() {
-  ( cd "$3" && env -i HOME="$D" PATH="$1/bin:$2/bin:$NIXP/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin" \
+  ( cd "$3" && env -i HOME="$D" PATH="${PATHX:+$PATHX:}$1/bin:$2/bin:$NIXP/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin" \
       NIX_NINJA_TASK="$2/bin/nix-ninja-task" NIX_CONFIG="experimental-features = $F" \
       NIX_NINJA_NO_BUILD_DIR_SCAN=1 NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
       "$1/bin/nix-ninja" ${4:+"$4" "$5"} conf102-1-1.o > "$3/out" 2> "$3/err" )
 }
 REFUSAL="is not on PATH, and this task names a compiler"
 
-fixture "$D/subject" "$STUB/bin/$T";  drive "$NN" "$TASK" "$D/subject";   SRC_RC=$?
-fixture "$D/negative" "$T";           drive "$NN" "$TASK" "$D/negative";  NEG_RC=$?
-fixture "$D/control" "$STUB/bin/$T";  drive "$CTL_NN" "$CTL_TASK" "$D/control" -t drv; CTL_RC=$?
-CTL_REFUSED=$(command grep -c "$REFUSAL" "$D/control/err"); NEG_REFUSED=$(command grep -c "$REFUSAL" "$D/negative/err")
-echo "subject rc=$SRC_RC object=$([ -f "$D/subject/conf102-1-1.o" ] && echo yes || echo no); negative rc=$NEG_RC refused=$NEG_REFUSED; control($CTL_REV) rc=$CTL_RC refused=$CTL_REFUSED"
+fixture "$D/subject" "$STUB/bin/$T";            drive "$NN" "$TASK" "$D/subject";  SRC_RC=$?
+fixture "$D/bare" "$T";             PATHX=$STUB/bin drive "$NN" "$TASK" "$D/bare";     BARE_RC=$?
+fixture "$D/negative" "sh -c '$T"; sed -i "/command =/s|conf102-1-1.c\$|conf102-1-1.c'|" "$D/negative/build.ninja"
+PATHX=$STUB/bin drive "$NN" "$TASK" "$D/negative"; NEG_RC=$?
+fixture "$D/control" "$STUB/bin/$T";            drive "$CTL_NN" "$CTL_TASK" "$D/control" -t drv; CTL_RC=$?
+fixture "$D/control-bare" "$T";     PATHX=$STUB/bin drive "$CTL_NN" "$CTL_TASK" "$D/control-bare" -t drv; CTLB_RC=$?
+refused() { command grep -c "$REFUSAL" "$1/err"; }
+built() { [ -f "$1/conf102-1-1.o" ] && echo yes || echo no; }
+echo "subject rc=$SRC_RC object=$(built "$D/subject"); bare rc=$BARE_RC object=$(built "$D/bare"); negative rc=$NEG_RC refused=$(refused "$D/negative"); control($CTL_REV) rc=$CTL_RC refused=$(refused "$D/control"), bare rc=$CTLB_RC refused=$(refused "$D/control-bare")"
+command grep -q "sh -c 'x86_64-unknown-linux-musl-gcc -c -o ./conf102-1-1.o ./conf102-1-1.c'" "$D/negative/build.ninja" \
+  || { echo "NO ANSWER: the negative fixture did not quote its command as intended"; exit 2; }
 
-if [ "$CTL_RC" -eq 0 ] || [ "$CTL_REFUSED" -lt 1 ]; then
-  echo "NO ANSWER: $CTL_REV does not refuse the prefixed compiler, so the fixture does not model the class"
-  tail -3 "$D/control/err"; exit 2
+if [ "$CTL_RC" -eq 0 ] || [ "$(refused "$D/control")" -lt 1 ] || [ "$CTLB_RC" -eq 0 ] || [ "$(refused "$D/control-bare")" -lt 1 ]; then
+  echo "NO ANSWER: $CTL_REV does not refuse both prefixed spellings, so the fixture does not model the class"
+  tail -3 "$D/control/err" "$D/control-bare/err"; exit 2
 fi
-if [ "$NEG_RC" -eq 0 ] || [ "$NEG_REFUSED" -lt 1 ]; then
-  echo "FAIL: a prefixed compiler named BARE is not refused, though PATH carries no such program"
+if [ "$NEG_RC" -eq 0 ] || [ "$(refused "$D/negative")" -lt 1 ]; then
+  echo "FAIL: a prefixed compiler named bare inside sh -c is not refused, though the sandbox PATH carries no such program"
   tail -3 "$D/negative/err"; exit 1
 fi
-if [ "$SRC_RC" -eq 0 ] && [ -f "$D/subject/conf102-1-1.o" ]; then
-  echo "PASS: a cross compiler named by store path under its target prefix builds with no cc on PATH, and the bare spelling is still refused"
-  exit 0
-fi
-if command grep -q "$REFUSAL" "$D/subject/err"; then
-  echo "FAIL: a cross compiler named by store path under its target prefix is refused for want of cc"
-  exit 1
-fi
-echo "NO ANSWER: the subject failed without the refusal (rc=$SRC_RC)"
-tail -3 "$D/subject/err"; exit 2
+for arm in subject bare; do
+  if [ "$(built "$D/$arm")" != yes ]; then
+    if command grep -q "$REFUSAL" "$D/$arm/err"; then
+      echo "FAIL: a cross compiler named under its target prefix ($arm spelling) is refused for want of cc"; exit 1
+    fi
+    echo "NO ANSWER: the $arm arm failed without the refusal"; tail -3 "$D/$arm/err"; exit 2
+  fi
+done
+echo "PASS: a cross compiler named by store path under its target prefix builds with no cc on PATH, as the bare program builds too, and a bare name inside sh -c is still refused"
+exit 0

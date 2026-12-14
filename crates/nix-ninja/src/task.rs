@@ -29169,15 +29169,21 @@ mod task_needs_cc_tests {
     use super::{cc_lookup_is_implied, names_only_absolute_toolchain, task_needs_cc};
 
     /// abduco-static's refused configure compile: the cross wrapper named by
-    /// store path under its target prefix asks PATH for no `cc`. The same
-    /// name spelled bare does, and a prefixed name that is no toolchain
-    /// program leaves the object-output arm as it was.
+    /// store path under its target prefix asks PATH for no `cc`, nor does the
+    /// same name as the bare program; inside `sh -c` it does, and a prefixed
+    /// name that is no toolchain program leaves the object-output arm as it was.
     #[test]
     fn a_prefixed_compiler_named_by_absolute_path_implies_no_lookup() {
         const MUSL: &str = "/nix/store/af8mbc269n56fvikr8d2ixzz0qlld55c-x86_64-unknown-linux-musl-gcc-wrapper-16.2.0/bin/x86_64-unknown-linux-musl-gcc -c -o ./conf102-1-1.o ./conf102-1-1.c";
         assert!(!cc_lookup_is_implied(MUSL, ["./conf102-1-1.o"].into_iter()));
-        assert!(cc_lookup_is_implied(
+        // Bare as the command's program: emission resolves and carries it.
+        assert!(!cc_lookup_is_implied(
             "x86_64-unknown-linux-musl-gcc -c -o ./c.o ./c.c",
+            ["./c.o"].into_iter()
+        ));
+        // Bare inside `sh -c`: looked up in the sandbox, so still a lookup.
+        assert!(cc_lookup_is_implied(
+            "sh -c 'x86_64-unknown-linux-musl-gcc -c -o ./c.o ./c.c'",
             ["./c.o"].into_iter()
         ));
         assert!(cc_lookup_is_implied(
@@ -35327,33 +35333,42 @@ fn cc_lookup_is_implied<'a>(cmdline: &str, outs: impl Iterator<Item = &'a str>) 
     names_named_toolchain_needs_path(cmdline)
         || (object_shaped_outputs(outs)
             && !command_names_toolchain(cmdline)
-            && !names_prefixed_absolute_toolchain(cmdline))
+            && !names_carried_prefixed_toolchain(cmdline))
         || generator_execs_cc_unnamed(cmdline)
 }
 
-/// True when the command names a TARGET-PREFIXED toolchain program by
-/// absolute path: `<arch>-<vendor>-<os>[-<abi>]-<tool>`, `<tool>` one of
-/// `TOOLCHAIN_TOOLS`. A cross stdenv's compiler wrapper ships only these
-/// names and no bare `cc`, and its configure compiles exec it by store path
+/// True when the command names a TARGET-PREFIXED toolchain program
+/// (`<arch>-<vendor>-<os>[-<abi>]-<tool>`, `<tool>` one of `TOOLCHAIN_TOOLS`)
+/// that the task carries itself: named by absolute path, or as the command's
+/// own program, which emission resolves on the caller's PATH and adds with its
+/// directory. A cross stdenv's compiler wrapper ships only these names and no
+/// bare `cc`, and its configure compiles exec it by store path
 /// (`.../x86_64-unknown-linux-musl-gcc -c -o ./conf102-1-1.o ./conf102-1-1.c`,
 /// abduco-static, configuration B). Read as naming no toolchain, an object
 /// output implied a PATH lookup of `cc` and every such edge was refused, though
-/// it asks PATH for nothing. Only the refusal reads this; whether the wrapper
-/// rides is `command_names_toolchain`'s, unchanged, so an edge whose `cc`
-/// resolves emits as before.
-fn names_prefixed_absolute_toolchain(cmdline: &str) -> bool {
-    cmdline
-        .split(|c: char| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | '`' | '='
-                )
-        })
-        .filter(|t| t.starts_with('/'))
-        .filter_map(|t| t.rsplit('/').next())
-        .filter_map(|base| base.rsplit_once('-'))
-        .any(|(prefix, tool)| prefix.contains('-') && TOOLCHAIN_TOOLS.contains(&tool))
+/// it asks PATH for nothing. A prefixed name in any other position (inside
+/// `sh -c`, after `&&`) would be looked up in the sandbox and is not counted.
+/// Only the refusal reads this; whether the wrapper rides is
+/// `command_names_toolchain`'s, unchanged, so an edge whose `cc` resolves
+/// emits as before.
+fn names_carried_prefixed_toolchain(cmdline: &str) -> bool {
+    let prefixed = |tok: &str| {
+        tok.rsplit('/')
+            .next()
+            .and_then(|base| base.rsplit_once('-'))
+            .is_some_and(|(prefix, tool)| prefix.contains('-') && TOOLCHAIN_TOOLS.contains(&tool))
+    };
+    command_program(cmdline).is_some_and(prefixed)
+        || cmdline
+            .split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | '`' | '='
+                    )
+            })
+            .filter(|t| t.starts_with('/'))
+            .any(prefixed)
 }
 
 /// Programs a generator script is HANDED by bare name through a tool flag
