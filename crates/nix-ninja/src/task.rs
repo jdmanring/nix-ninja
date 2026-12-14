@@ -4942,7 +4942,7 @@ impl Runner {
             // THE SCANNER PREPROCESSES WHAT IT IS HANDED, so the headers those
             // sources include are read too (gnome-desktop's GnomeBG gir).
             if gir_filelists.is_some() || gir_positional.is_some() {
-                let seeds: Vec<PathBuf> = referenced
+                let mut seeds: Vec<PathBuf> = referenced
                     .iter()
                     .map(|s| {
                         if s.starts_with('/') {
@@ -4972,7 +4972,48 @@ impl Runner {
                             )
                         })
                         .collect();
-                    let keys = produced.keys().map(|k| (k.clone(), k.clone())).collect();
+                    let mut keys: HashMap<PathBuf, PathBuf> =
+                        produced.keys().map(|k| (k.clone(), k.clone())).collect();
+                    // A positional source another edge produces is a seed too:
+                    // the reader above keeps only files on disk, and libical's
+                    // `ical.h` is named by absolute path and not yet written.
+                    for name in gir_positional.iter().flatten() {
+                        let spellings = [
+                            normalize_build_path_lexical(&cmd_cwd.join(name)),
+                            lexical_join(&self.config.build_dir, &rebase_post_cd(&cd_dir, name)),
+                        ];
+                        for abs in spellings {
+                            if produced.contains_key(&abs) && !seeds.contains(&abs) {
+                                seeds.push(abs);
+                            }
+                        }
+                    }
+                    // A SEED ANOTHER EDGE PRODUCES IS READ FROM ITS REALISED
+                    // COPY, its quoted includes still resolved beside its
+                    // place in the tree: libical 3.0.20's `ical.h` is
+                    // assembled by an edge and includes the configure-time
+                    // `libical_ical_export.h`, which the walk never reached
+                    // while the seed was absent. Realised only where a build
+                    // may run (never a `-t drv` query, as `produced_grds`),
+                    // one seed at a time.
+                    if !self.config.is_output_derivation && !self.config.emit_only {
+                        for seed in seeds.iter().filter(|s| !s.is_file()) {
+                            let Some(df) = produced.get(seed) else {
+                                continue;
+                            };
+                            let built = local::build_derived_files(
+                                &self.rpc_client,
+                                &self.config.store_dir,
+                                std::slice::from_ref(df),
+                            )
+                            .with_context(|| {
+                                format!("realising produced gir header {}", df.build_path.display())
+                            })?;
+                            if let Some(real) = built.get(&df.build_path) {
+                                keys.insert(seed.clone(), real.clone());
+                            }
+                        }
+                    }
                     for p in gir_header_closure(orig, &self.config.build_dir, &seeds, Some(keys)) {
                         match produced.get(Path::new(&p)) {
                             Some(df) => {
@@ -18819,14 +18860,28 @@ fn gir_filelist_referenced_paths(
 /// itself, so a generated header resolves before it is written: gcr
 /// 4.4.0.1's `gck/gck.h` includes `gck/gck-enum-types.h`, which the
 /// glib-mkenums edge writes and nothing has placed on disk when the gir
-/// edge resolves, and its task died on it.
+/// edge resolves, and its task died on it. A seed mapped to a different
+/// existing path (its realised copy) is read from that copy, its quoted
+/// includes resolved beside the seed's own place.
 pub fn gir_header_closure(
     cmdline: &str,
     build_dir: &Path,
     seeds: &[PathBuf],
     produced: Option<HashMap<PathBuf, PathBuf>>,
 ) -> Vec<String> {
-    let seeds: Vec<PathBuf> = seeds.iter().filter(|p| p.is_file()).cloned().collect();
+    // A seed absent from disk is kept when `produced` maps it to a copy that
+    // exists (a realised output); the walk reads those bytes.
+    let seeds: Vec<PathBuf> = seeds
+        .iter()
+        .filter(|p| {
+            p.is_file()
+                || produced
+                    .as_ref()
+                    .and_then(|m| m.get(*p))
+                    .is_some_and(|a| a.is_file())
+        })
+        .cloned()
+        .collect();
     if seeds.is_empty() {
         return Vec::new();
     }
@@ -40856,6 +40911,39 @@ mod gir_header_closure_tests {
             vec![enum_types.to_string_lossy().into_owned()],
             "{got:?}"
         );
+        assert!(bare.is_empty(), "{bare:?}");
+    }
+
+    // libical 3.0.20's ICal gir edge: `ical.h` is assembled by an edge in
+    // the build dir and includes `"libical_ical_export.h"`, which configure
+    // wrote beside it. The seed is absent from the tree; its realised copy
+    // lives elsewhere (the store) and is what the walk reads.
+    #[test]
+    fn a_produced_seed_is_read_from_its_realised_copy_beside_its_tree_place() {
+        let d = std::env::temp_dir().join(format!("nn-gir-realised-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let build = d.join("libical/build");
+        fs::create_dir_all(build.join("src/libical")).unwrap();
+        fs::create_dir_all(d.join("store")).unwrap();
+        let export = build.join("src/libical/libical_ical_export.h");
+        fs::write(&export, "#define LIBICAL_ICAL_EXPORT\n").unwrap();
+        let seed = build.join("src/libical/ical.h");
+        let real = d.join("store/abc-ical.h");
+        fs::write(&real, "#include \"libical_ical_export.h\"\n").unwrap();
+        let cmd = format!(
+            "g-ir-scanner -I{}/src/libical {}",
+            d.display(),
+            seed.display()
+        );
+        let mapped: HashMap<PathBuf, PathBuf> =
+            [(seed.clone(), real.clone())].into_iter().collect();
+        let got = gir_header_closure(&cmd, &build, std::slice::from_ref(&seed), Some(mapped));
+        // THE CONTROL: the seed mapped to itself (not realised) reads nothing.
+        let unrealised: HashMap<PathBuf, PathBuf> =
+            [(seed.clone(), seed.clone())].into_iter().collect();
+        let bare = gir_header_closure(&cmd, &build, &[seed], Some(unrealised));
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(got, vec![export.to_string_lossy().into_owned()], "{got:?}");
         assert!(bare.is_empty(), "{bare:?}");
     }
 }
