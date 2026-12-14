@@ -4988,33 +4988,54 @@ impl Runner {
                             }
                         }
                     }
-                    // A SEED ANOTHER EDGE PRODUCES IS READ FROM ITS REALISED
+                    // A PRODUCED FILE THE WALK READS IS READ FROM ITS REALISED
                     // COPY, its quoted includes still resolved beside its
-                    // place in the tree: libical 3.0.20's `ical.h` is
+                    // place in the tree. libical 3.0.20's `ical.h`, a seed, is
                     // assembled by an edge and includes the configure-time
-                    // `libical_ical_export.h`, which the walk never reached
-                    // while the seed was absent. Realised only where a build
-                    // may run (never a `-t drv` query, as `produced_grds`),
-                    // one seed at a time.
-                    if !self.config.is_output_derivation && !self.config.emit_only {
-                        for seed in seeds.iter().filter(|s| !s.is_file()) {
-                            let Some(df) = produced.get(seed) else {
-                                continue;
-                            };
+                    // `libical_ical_export.h`; gtk 4.24.1's produced
+                    // `gdkversionmacros.h`, reached by the walk, includes the
+                    // produced `gdk-visibility.h`. A produced file reached
+                    // before it is realised is declared but not read, so the
+                    // walk repeats until every produced file it reaches has
+                    // been read. Realised only where a build may run (never a
+                    // `-t drv` query, as `produced_grds`), one file at a time.
+                    let realise_ok = !self.config.is_output_derivation && !self.config.emit_only;
+                    let mut tried: HashSet<PathBuf> = HashSet::new();
+                    let closure = loop {
+                        let got = gir_header_closure(
+                            orig,
+                            &self.config.build_dir,
+                            &seeds,
+                            Some(keys.clone()),
+                        );
+                        if !realise_ok {
+                            break got;
+                        }
+                        let unread: Vec<(PathBuf, DerivedFile)> = seeds
+                            .iter()
+                            .cloned()
+                            .chain(got.iter().map(PathBuf::from))
+                            .filter(|p| !p.is_file() && tried.insert(p.clone()))
+                            .filter_map(|p| produced.get(&p).map(|df| (p, df.clone())))
+                            .collect();
+                        if unread.is_empty() {
+                            break got;
+                        }
+                        for (abs, df) in unread {
                             let built = local::build_derived_files(
                                 &self.rpc_client,
                                 &self.config.store_dir,
-                                std::slice::from_ref(df),
+                                std::slice::from_ref(&df),
                             )
                             .with_context(|| {
                                 format!("realising produced gir header {}", df.build_path.display())
                             })?;
                             if let Some(real) = built.get(&df.build_path) {
-                                keys.insert(seed.clone(), real.clone());
+                                keys.insert(abs, real.clone());
                             }
                         }
-                    }
-                    for p in gir_header_closure(orig, &self.config.build_dir, &seeds, Some(keys)) {
+                    };
+                    for p in closure {
                         match produced.get(Path::new(&p)) {
                             Some(df) => {
                                 input_set.insert(df.build_path.clone(), df.clone());
@@ -40945,6 +40966,48 @@ mod gir_header_closure_tests {
         let _ = fs::remove_dir_all(&d);
         assert_eq!(got, vec![export.to_string_lossy().into_owned()], "{got:?}");
         assert!(bare.is_empty(), "{bare:?}");
+    }
+
+    // gtk 4.24.1's Gdk gir edge: a source header includes the produced
+    // `gdk/version/gdkversionmacros.h`, which includes the produced
+    // `gdk/version/gdk-visibility.h`. The walk reaches the first through the
+    // edge's `-I<build>`; only its realised copy says it needs the second.
+    #[test]
+    fn a_produced_header_reached_by_the_walk_is_read_from_its_realised_copy() {
+        let d = std::env::temp_dir().join(format!("nn-gir-transitive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let src = d.join("gtk");
+        let build = src.join("build");
+        fs::create_dir_all(src.join("gdk")).unwrap();
+        fs::create_dir_all(build.join("gdk/version")).unwrap();
+        fs::create_dir_all(d.join("store")).unwrap();
+        let seed = src.join("gdk/gdk.h");
+        fs::write(&seed, "#include <gdk/version/gdkversionmacros.h>\n").unwrap();
+        let macros = build.join("gdk/version/gdkversionmacros.h");
+        let visibility = build.join("gdk/version/gdk-visibility.h");
+        let real = d.join("store/abc-gdkversionmacros.h");
+        fs::write(&real, "#include <gdk/version/gdk-visibility.h>\n").unwrap();
+        let cmd = format!(
+            "g-ir-scanner -I{} -I{} --filelist=x",
+            src.display(),
+            build.display()
+        );
+        let map = |m: PathBuf| -> HashMap<PathBuf, PathBuf> {
+            [
+                (macros.clone(), m),
+                (visibility.clone(), visibility.clone()),
+            ]
+            .into_iter()
+            .collect()
+        };
+        let got = gir_header_closure(&cmd, &build, std::slice::from_ref(&seed), Some(map(real)));
+        // THE CONTROL: unrealised, the produced header is declared and not read.
+        let bare = gir_header_closure(&cmd, &build, &[seed], Some(map(macros.clone())));
+        let _ = fs::remove_dir_all(&d);
+        let s = |p: &PathBuf| p.to_string_lossy().into_owned();
+        assert!(got.contains(&s(&macros)), "{got:?}");
+        assert!(got.contains(&s(&visibility)), "{got:?}");
+        assert_eq!(bare, vec![s(&macros)], "{bare:?}");
     }
 }
 
