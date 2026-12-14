@@ -10924,7 +10924,112 @@ pub fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<
         })
         .collect();
     let paths = rewrite_bytes(data, restore);
-    rewrite_bytes(paths.as_deref().unwrap_or(data), &hashes).or(paths)
+    let swapped = rewrite_bytes(paths.as_deref().unwrap_or(data), &hashes).or(paths);
+    restore_compressed_sections(swapped.as_deref().unwrap_or(data), restore, &hashes).or(swapped)
+}
+
+/// The same swaps inside each zlib-compressed ELF section, which a byte swap
+/// over the file cannot reach. gstreamer 1.28.9's `gst.c` inlines
+/// `g_strdup (LIBDIR)` from a configure-written `config.h`, gcc records the
+/// literal in `.debug_info`, and `--compress-debug-sections=zlib` hid it from
+/// the restore while the residue scan, which inflates, refused the linked
+/// `libgstreamer-1.0.so` (B, 2026-12-14). The swaps keep the inflated length,
+/// so `ch_size` stands; the stream is deflated again and written over the old
+/// one when it fits, else appended at the end of the file: such a section is
+/// never `SHF_ALLOC`, so no segment maps it and its offset is free. A piece a
+/// compiler split inside the section is not reached and is still residue.
+fn restore_compressed_sections(
+    data: &[u8],
+    restore: &[(String, String)],
+    hashes: &[(String, String)],
+) -> Option<Vec<u8>> {
+    const SHF_ALLOC: u64 = 0x2;
+    const SHF_COMPRESSED: u64 = 0x800;
+    const CHDR: usize = 24;
+    if !is_elf64_le(data) {
+        return None;
+    }
+    let u64at = |d: &[u8], o: usize| {
+        d.get(o..o + 8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+    };
+    let u16at = |o: usize| {
+        data.get(o..o + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+    };
+    let (shoff, shentsize, shnum) = (u64at(data, 0x28)? as usize, u16at(0x3a)?, u16at(0x3c)?);
+    let mut out: Option<Vec<u8>> = None;
+    for i in 0..shnum {
+        let sh = shoff + i * shentsize;
+        let cur = out.as_deref().unwrap_or(data);
+        let (Some(flags), Some(off), Some(size), Some(align)) = (
+            u64at(cur, sh + 8),
+            u64at(cur, sh + 0x18),
+            u64at(cur, sh + 0x20),
+            u64at(cur, sh + 0x30),
+        ) else {
+            break;
+        };
+        let (off, size) = (off as usize, size as usize);
+        if flags & SHF_COMPRESSED == 0
+            || flags & SHF_ALLOC != 0
+            || size < CHDR
+            || cur.get(off..off + 4) != Some(&1u32.to_le_bytes()[..])
+        {
+            continue;
+        }
+        let Some(stream) = cur.get(off + CHDR..off + size) else {
+            continue;
+        };
+        let Ok(plain) = miniz_oxide::inflate::decompress_to_vec_zlib(stream) else {
+            continue;
+        };
+        let paths = rewrite_bytes(&plain, restore);
+        let Some(swapped) = rewrite_bytes(paths.as_deref().unwrap_or(&plain), hashes).or(paths)
+        else {
+            continue;
+        };
+        let mut section = cur[off..off + CHDR].to_vec();
+        section.extend(miniz_oxide::deflate::compress_to_vec_zlib(&swapped, 6));
+        out = Some(replace_section(
+            cur,
+            sh,
+            off,
+            size,
+            align as usize,
+            &section,
+        ));
+    }
+    out
+}
+
+/// `data` with the non-alloc section whose header is at `sh` (occupying
+/// `off..off + size`) holding `section`: in place when it fits, else at the
+/// end of the file aligned to `align`. The old bytes are zeroed.
+fn replace_section(
+    data: &[u8],
+    sh: usize,
+    off: usize,
+    size: usize,
+    align: usize,
+    section: &[u8],
+) -> Vec<u8> {
+    let mut next = data.to_vec();
+    next[off..off + size].fill(0);
+    let at = if section.len() <= size {
+        off
+    } else {
+        let a = align.max(1);
+        next.resize(next.len().div_ceil(a) * a, 0);
+        next.len()
+    };
+    if at + section.len() > next.len() {
+        next.resize(at + section.len(), 0);
+    }
+    next[at..at + section.len()].copy_from_slice(section);
+    next[sh + 0x18..sh + 0x20].copy_from_slice(&(at as u64).to_le_bytes());
+    next[sh + 0x20..sh + 0x28].copy_from_slice(&(section.len() as u64).to_le_bytes());
+    next
 }
 
 /// The reverse map: placeholder -> real.
@@ -11183,6 +11288,66 @@ mod placeholder_residue_tests {
         let want = format!("prefix={REAL}/lib\nalias={}\n", renamed(REAL));
         assert_eq!(String::from_utf8(restored.clone()).unwrap(), want);
         assert_eq!(placeholder_residue(&restored, &restore()), None);
+    }
+
+    /// gstreamer 1.28.9's `libgstreamer-1.0.so`: a whole placeholder that
+    /// exists only inside a zlib debug section is restored there, and the
+    /// file parses with every section inflating.
+    #[test]
+    fn a_placeholder_inside_a_compressed_debug_section_is_restored() {
+        let obj = &crate::tests::zlib_debug_placeholder::object()[..];
+        let fake = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-pkg-config-0.29.2";
+        let real = "/nix/store/32a39vx421j6s4zh3nh85a5r1jlgagqg-pkg-config-0.29.2";
+        let restore = vec![(fake.to_string(), real.to_string())];
+        assert!(
+            rewrite_bytes(obj, &restore).is_none(),
+            "control: a byte swap over the file misses it"
+        );
+        let restored = super::restore_outer_bytes(obj, &restore).expect("the section is restored");
+        assert_eq!(placeholder_residue(&restored, &restore), None);
+        let secs = super::compressed_sections(&restored);
+        assert_eq!(secs.len(), super::compressed_sections(obj).len());
+        assert!(secs.iter().all(Option::is_some), "every section inflates");
+        assert!(secs
+            .iter()
+            .flatten()
+            .any(|s| s.windows(real.len()).any(|w| w == real.as_bytes())));
+    }
+
+    /// A stream that grows is moved to the end of the file and read from
+    /// there; the old bytes are zeroed.
+    #[test]
+    fn a_section_that_no_longer_fits_moves_to_the_end_of_the_file() {
+        let obj = &crate::tests::zlib_debug_placeholder::object()[..];
+        let u = |o: usize, n: usize| {
+            let mut b = [0u8; 8];
+            b[..n].copy_from_slice(&obj[o..o + n]);
+            u64::from_le_bytes(b) as usize
+        };
+        let (shoff, shentsize, shnum) = (u(0x28, 8), u(0x3a, 2), u(0x3c, 2));
+        let sh = (0..shnum)
+            .map(|i| shoff + i * shentsize)
+            .find(|&sh| u(sh + 8, 8) & 0x800 != 0)
+            .expect("the fixture has a compressed section");
+        let (off, size) = (u(sh + 0x18, 8), u(sh + 0x20, 8));
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let noise: Vec<u8> = (0..size * 2)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed as u8
+            })
+            .collect();
+        let mut section = obj[off..off + 24].to_vec();
+        section.extend(miniz_oxide::deflate::compress_to_vec_zlib(&noise, 6));
+        assert!(section.len() > size, "control: the new stream does not fit");
+        let moved = super::replace_section(obj, sh, off, size, 8, &section);
+        assert!(moved.len() > obj.len());
+        assert!(moved[off..off + size].iter().all(|&b| b == 0));
+        assert!(super::compressed_sections(&moved)
+            .iter()
+            .any(|s| s.as_deref() == Some(&noise[..])));
     }
 
     /// The whole-hash swap does not reach a compiler's pieces: llvm-config's
