@@ -29194,6 +29194,11 @@ mod task_needs_cc_tests {
             "/x/bin/llvm-as -o f.o f.ll",
             ["f.o"].into_iter()
         ));
+        // A prefixed toolchain path as an OPERAND is data, not the program.
+        assert!(cc_lookup_is_implied(
+            "/x/bin/gen-tool --out probes.o -s probes.d /nix/store/q-aarch64-unknown-linux-gnu-ld",
+            ["probes.o"].into_iter()
+        ));
     }
 
     /// glib's probe object: a tracing tool that execs the compiler from
@@ -35337,39 +35342,26 @@ fn cc_lookup_is_implied<'a>(cmdline: &str, outs: impl Iterator<Item = &'a str>) 
         || generator_execs_cc_unnamed(cmdline)
 }
 
-/// True when the command names a TARGET-PREFIXED toolchain program
-/// (`<arch>-<vendor>-<os>[-<abi>]-<tool>`, `<tool>` one of `TOOLCHAIN_TOOLS`)
-/// that the task carries itself: named by absolute path, or as the command's
-/// own program, which emission resolves on the caller's PATH and adds with its
-/// directory. A cross stdenv's compiler wrapper ships only these names and no
-/// bare `cc`, and its configure compiles exec it by store path
+/// True when the command's own program is a TARGET-PREFIXED toolchain
+/// program (`<arch>-<vendor>-<os>[-<abi>]-<tool>`, `<tool>` one of
+/// `TOOLCHAIN_TOOLS`), absolute or bare: emission resolves the program on the
+/// caller's PATH and adds it with its directory, so the task carries it. A
+/// cross stdenv's compiler wrapper ships only these names and no bare `cc`, and
+/// its configure compiles exec it by store path
 /// (`.../x86_64-unknown-linux-musl-gcc -c -o ./conf102-1-1.o ./conf102-1-1.c`,
 /// abduco-static, configuration B). Read as naming no toolchain, an object
 /// output implied a PATH lookup of `cc` and every such edge was refused, though
-/// it asks PATH for nothing. A bare prefixed name that is not the program
-/// (inside `sh -c`, or a later command after `&&`) would be looked up in the
-/// sandbox and is not counted.
-/// Only the refusal reads this; whether the wrapper rides is
-/// `command_names_toolchain`'s, unchanged, so an edge whose `cc` resolves
-/// emits as before.
+/// it asks PATH for nothing. A prefixed name that is not the command's program
+/// (inside `sh -c`, an operand, a later command) is not counted. Only the
+/// refusal reads this; whether the wrapper rides is `command_names_toolchain`'s,
+/// unchanged, so an edge whose `cc` resolves emits as before.
 fn names_carried_prefixed_toolchain(cmdline: &str) -> bool {
-    let prefixed = |tok: &str| {
-        tok.rsplit('/')
+    command_program(cmdline).is_some_and(|prog| {
+        prog.rsplit('/')
             .next()
             .and_then(|base| base.rsplit_once('-'))
             .is_some_and(|(prefix, tool)| prefix.contains('-') && TOOLCHAIN_TOOLS.contains(&tool))
-    };
-    command_program(cmdline).is_some_and(prefixed)
-        || cmdline
-            .split(|c: char| {
-                c.is_whitespace()
-                    || matches!(
-                        c,
-                        ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | '`' | '='
-                    )
-            })
-            .filter(|t| t.starts_with('/'))
-            .any(prefixed)
+    })
 }
 
 /// Programs a generator script is HANDED by bare name through a tool flag
