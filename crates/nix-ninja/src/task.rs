@@ -7938,12 +7938,34 @@ mod forwarded_to_tasks_tests {
 /// 1.58.1's `clang -target bpf -c ../src/core/bpf/clat.bpf.c`), so its
 /// `#include "clat.h"` beside the source was never carried and the task
 /// died on it; real ninja reads the shared disk.
+/// Without a depfile the `-c` alone is not evidence (`tar -c`, `python3 -c`),
+/// so the program must be a C-family compiler driver too.
 fn wants_dependency_discovery(task: &Task) -> bool {
     let compiles = command_is_compile(task.cmdline.as_deref());
     ((!link_shaped_outputs(task.outputs.iter().filter_map(|p| p.to_str())) || compiles)
         && (task.deps.as_deref() == Some("gcc") || task.depfile.is_some()))
-        || compiles
+        || (compiles
+            && task
+                .cmdline
+                .as_deref()
+                .and_then(command_program)
+                .is_some_and(is_c_compiler_driver))
         || consumes_preprocessed_fortran(task)
+}
+
+/// A C or C++ compiler driver by its file name: `gcc`, `g++`, `cc`, `c++`,
+/// `clang`, `clang++`, with a target prefix (`x86_64-unknown-linux-musl-gcc`)
+/// or a version suffix (`clang-22`, `gcc-14`).
+pub fn is_c_compiler_driver(program: &str) -> bool {
+    let base = program.rsplit('/').next().unwrap_or(program);
+    let base = match base.rsplit_once('-') {
+        Some((head, v)) if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.') => {
+            head
+        }
+        _ => base,
+    };
+    let name = base.rsplit('-').next().unwrap_or(base);
+    matches!(name, "gcc" | "g++" | "cc" | "c++" | "clang" | "clang++")
 }
 
 /// The command provably COMPILES, whatever its output is called.
@@ -46034,6 +46056,39 @@ mod compiler_assignment_tests {
         // assignments and a `CC` operand are not compiler assignments.
         assert!(compiler_assignment_bare_programs("env CC=/nix/store/z/bin/gcc tool").is_empty());
         assert!(compiler_assignment_bare_programs("env CFLAGS= LD=ld tool CC").is_empty());
+    }
+
+    /// The program that lets a `-c` with no depfile stand as a compile.
+    #[test]
+    fn a_c_compiler_driver_is_named_by_its_file_name_only() {
+        use super::is_c_compiler_driver as cc;
+        for yes in [
+            "/nix/store/x-clang-wrapper/bin/clang",
+            "gcc",
+            "g++",
+            "cc",
+            "c++",
+            "clang++",
+            "clang-22",
+            "gcc-14.2",
+            "x86_64-unknown-linux-musl-gcc",
+            "aarch64-linux-gnu-g++",
+        ] {
+            assert!(cc(yes), "{yes}");
+        }
+        // Controls: `-c` means something else to these.
+        for no in [
+            "tar",
+            "python3",
+            "grep",
+            "/bin/sh",
+            "gcc-ar",
+            "clang-format",
+            "ccache",
+            "ld",
+        ] {
+            assert!(!cc(no), "{no}");
+        }
     }
 }
 
