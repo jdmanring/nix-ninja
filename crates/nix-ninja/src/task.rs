@@ -4061,6 +4061,7 @@ impl Runner {
             // file that is absent there is fatal. Same undeclared-read family
             // as the `--filelist` arm and the glib-mkenums reader.
             let gir_positional = gir_positional_sources_invocation(scanner_args);
+            let gir_filters = gir_filter_cmd_operands(scanner_args);
             let gir_gdump = in_tree_scanner_gdump(scanner_args, &self.config.build_dir);
             let protoc = protoc_invocation(&args);
             // Import roots the protoc reader resolves through; never carried
@@ -4978,6 +4979,13 @@ impl Runner {
                             None => referenced.push(p),
                         }
                     }
+                }
+            }
+            // The script a scanner filter command runs (graphene's
+            // identfilter.py), pushed after the closure so it seeds no walk.
+            if let Some(words) = &gir_filters {
+                for p in gir_filter_cmd_referenced_paths(&self.config.build_dir, &cd_dir, words) {
+                    referenced.push(p);
                 }
             }
             // AN IN-TREE SCANNER READS ITS OWN BUILD TREE'S `gdump.c`.
@@ -18671,6 +18679,65 @@ fn gir_positional_sources_invocation(args: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// The operands of the filter commands a `g-ir-scanner` run executes. The
+/// scanner pipes every identifier (`--identifier-filter-cmd`) or symbol
+/// (`--symbol-filter-cmd`) through the command the flag's value spells, and
+/// that value is a whole command line in ONE argv token: graphene 1.10.8
+/// passes `'--identifier-filter-cmd=<python3> /build/source/src/identfilter.py'`,
+/// no edge declares the script, and the gir task died `can't open file
+/// '/build/source/src/identfilter.py'`. Every word of every value is returned;
+/// the caller keeps only files that exist in the project tree, so the store
+/// interpreter is dropped there.
+fn gir_filter_cmd_operands(args: &[String]) -> Option<Vec<String>> {
+    let program = args
+        .iter()
+        .position(|a| a.rsplit('/').next() == Some("g-ir-scanner"))?;
+    let mut out = Vec::new();
+    let mut it = args[program + 1..].iter();
+    while let Some(a) = it.next() {
+        let value = ["--identifier-filter-cmd", "--symbol-filter-cmd"]
+            .iter()
+            .find_map(|flag| match a.strip_prefix(flag) {
+                Some("") => it.next().cloned(),
+                Some(rest) => rest.strip_prefix('=').map(str::to_string),
+                None => None,
+            });
+        if let Some(v) = value {
+            out.extend(shell_words::split(&v).unwrap_or_default());
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Resolve filter-command operands to the RELATIVE spellings the wiring
+/// keeps, against the directory the command runs in. Only regular files in
+/// the project tree are carried: a store interpreter, or a word that is not a
+/// path, yields nothing.
+fn gir_filter_cmd_referenced_paths(
+    build_dir: &Path,
+    cd_dir: &Path,
+    words: &[String],
+) -> Vec<String> {
+    let root = build_dir.join(cd_dir);
+    let mut out = Vec::new();
+    for w in words {
+        let abs = lexical_join(&root, Path::new(w));
+        if !abs.is_file() || !same_project_tree(build_dir, &abs) {
+            continue;
+        }
+        if let Some(rel) = relative_from(&abs, &root) {
+            let s = rel.to_string_lossy().into_owned();
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
 /// A GLIB GENERATOR RUN (`glib-mkenums`, `glib-genmarshal`) NAMES ITS INPUTS
 /// **BARE**, with no
 /// directory in the token at all. The generic relative-argument branch below
@@ -18807,6 +18874,7 @@ fn cwd_named_referenced_paths(
 mod its_and_swig_reader_tests {
     use super::{
         cwd_named_referenced_paths, flatc_invocation, flatc_referenced_paths,
+        gir_filter_cmd_operands, gir_filter_cmd_referenced_paths,
         gir_positional_sources_invocation, glib_mkenums_invocation, its_rule_targets,
         msgfmt_invocation, msgfmt_its_referenced_paths, proto_imports, protoc_invocation,
         protoc_referenced_paths, protoc_wrapper_roots, swig_invocation, swig_referenced_paths,
@@ -18815,6 +18883,62 @@ mod its_and_swig_reader_tests {
     use super::{gir_filelist_referenced_paths, node_script_requires};
     use super::{referenced_file_rel, rewritten_cd_dir, StoreDir};
     use std::path::{Path, PathBuf};
+
+    /// graphene 1.10.8's gir edge, the filter flag as task drv
+    /// `7jsrmzs70p3k0jm1qmbq029bn8qz7gfv` spells it: one argv token holding
+    /// a whole command. Both flags, both spellings; nothing without a flag.
+    #[test]
+    fn a_gir_filter_command_yields_every_word_of_its_value() {
+        let cmd = "env CC=gcc /s/gi-dev/bin/g-ir-scanner --quiet --namespace=Graphene \
+                   '--identifier-filter-cmd=/s/py/bin/python3 /build/source/src/identfilter.py' \
+                   --output src/Graphene-1.0.gir";
+        let argv = shell_words::split(cmd).unwrap();
+        assert_eq!(
+            gir_filter_cmd_operands(&argv).unwrap(),
+            vec!["/s/py/bin/python3", "/build/source/src/identfilter.py"]
+        );
+        let sep: Vec<String> = ["g-ir-scanner", "--symbol-filter-cmd", "sh ../f.sh", "x.h"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            gir_filter_cmd_operands(&sep).unwrap(),
+            vec!["sh", "../f.sh"]
+        );
+        let none: Vec<String> = ["g-ir-scanner", "--filelist=fl", "--output", "o.gir"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(gir_filter_cmd_operands(&none), None);
+        let other: Vec<String> = ["python3", "--identifier-filter-cmd=sh f.sh"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(gir_filter_cmd_operands(&other), None);
+    }
+
+    /// The script resolves in the source tree, a sibling of the build dir, and
+    /// comes back as the relative climb the wiring keeps; the interpreter
+    /// outside the project tree and a word that names no file are dropped.
+    /// Control: the same words with the script absent carry nothing.
+    #[test]
+    fn a_gir_filter_script_in_the_tree_is_carried_and_nothing_else_is() {
+        let root = std::env::temp_dir().join(format!("nn-girfilter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("source/build");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::create_dir_all(root.join("source/src")).unwrap();
+        let script = root.join("source/src/identfilter.py");
+        let words = vec![
+            "/nix/store/x-python3/bin/python3".to_string(),
+            script.to_string_lossy().into_owned(),
+            "--strip".to_string(),
+        ];
+        assert!(gir_filter_cmd_referenced_paths(&build, Path::new(""), &words).is_empty());
+        std::fs::write(&script, "import sys\n").unwrap();
+        assert_eq!(
+            gir_filter_cmd_referenced_paths(&build, Path::new(""), &words),
+            vec!["../src/identfilter.py"]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// THE PRODUCTION-SHAPE ARM: the argv read VERBATIM from the failing
     /// derivation `85mh8cgmszj3295m0q9vsh978ji03kbv-ninja-build.drv`, program
