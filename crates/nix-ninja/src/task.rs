@@ -7914,10 +7914,17 @@ mod forwarded_to_tasks_tests {
 /// made Fortran unbuildable: the scan gate read `deps`/`depfile` and the
 /// dynamic gate read `deps` alone, so an edge could be scanned and never given
 /// anything to scan.
+///
+/// A COMMAND THAT PROVABLY COMPILES IS SCANNED WITH NO DEPFILE. A meson
+/// custom target compiling with `-c` declares neither (NetworkManager
+/// 1.58.1's `clang -target bpf -c ../src/core/bpf/clat.bpf.c`), so its
+/// `#include "clat.h"` beside the source was never carried and the task
+/// died on it; real ninja reads the shared disk.
 fn wants_dependency_discovery(task: &Task) -> bool {
-    ((!link_shaped_outputs(task.outputs.iter().filter_map(|p| p.to_str()))
-        || command_is_compile(task.cmdline.as_deref()))
+    let compiles = command_is_compile(task.cmdline.as_deref());
+    ((!link_shaped_outputs(task.outputs.iter().filter_map(|p| p.to_str())) || compiles)
         && (task.deps.as_deref() == Some("gcc") || task.depfile.is_some()))
+        || compiles
         || consumes_preprocessed_fortran(task)
 }
 
