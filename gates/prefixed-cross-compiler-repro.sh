@@ -15,8 +15,9 @@
 #
 # THE COMPILER IS A STUB in a store path this gate adds itself (a gate input
 # must survive a collect): `<store>/bin/x86_64-unknown-linux-musl-gcc`, a
-# `/bin/sh` script writing its `-o` operand. What is under test is the
-# refusal and that the task runs the named program from its inputs; a real
+# `/bin/sh` script writing `ran <its own path>` to its `-o` operand, which
+# the building arms read back, so a PASS means the task ran the named program
+# from its inputs and did not merely leave a file behind; a real
 # cross gcc would cost a toolchain build and decide nothing more.
 #
 # FOUR READINGS, no `cc` anywhere on PATH:
@@ -58,7 +59,7 @@ T=x86_64-unknown-linux-musl-gcc
 mkdir -p "$D/stub/bin"
 cat > "$D/stub/bin/$T" <<'SH'
 #!/bin/sh
-while [ $# -gt 0 ]; do [ "$1" = -o ] && { : > "$2"; exit 0; }; shift; done
+while [ $# -gt 0 ]; do [ "$1" = -o ] && { printf 'ran %s\n' "$0" > "$2"; exit 0; }; shift; done
 exit 1
 SH
 chmod +x "$D/stub/bin/$T"
@@ -87,7 +88,7 @@ PATHX=$STUB/bin drive "$NN" "$TASK" "$D/negative"; NEG_RC=$?
 fixture "$D/control" "$STUB/bin/$T";            drive "$CTL_NN" "$CTL_TASK" "$D/control" -t drv; CTL_RC=$?
 fixture "$D/control-bare" "$T";     PATHX=$STUB/bin drive "$CTL_NN" "$CTL_TASK" "$D/control-bare" -t drv; CTLB_RC=$?
 refused() { command grep -c "$REFUSAL" "$1/err"; }
-built() { [ -f "$1/conf102-1-1.o" ] && echo yes || echo no; }
+built() { [ -s "$1/conf102-1-1.o" ] && command grep -q "^ran .*/$T\$" "$1/conf102-1-1.o" && echo yes || echo no; }
 echo "subject rc=$SRC_RC object=$(built "$D/subject"); bare rc=$BARE_RC object=$(built "$D/bare"); negative rc=$NEG_RC refused=$(refused "$D/negative"); control($CTL_REV) rc=$CTL_RC refused=$(refused "$D/control"), bare rc=$CTLB_RC refused=$(refused "$D/control-bare")"
 command grep -q "sh -c 'x86_64-unknown-linux-musl-gcc -c -o ./conf102-1-1.o ./conf102-1-1.c'" "$D/negative/build.ninja" \
   || { echo "NO ANSWER: the negative fixture did not quote its command as intended"; exit 2; }

@@ -35346,8 +35346,9 @@ fn cc_lookup_is_implied<'a>(cmdline: &str, outs: impl Iterator<Item = &'a str>) 
 /// (`.../x86_64-unknown-linux-musl-gcc -c -o ./conf102-1-1.o ./conf102-1-1.c`,
 /// abduco-static, configuration B). Read as naming no toolchain, an object
 /// output implied a PATH lookup of `cc` and every such edge was refused, though
-/// it asks PATH for nothing. A prefixed name in any other position (inside
-/// `sh -c`, after `&&`) would be looked up in the sandbox and is not counted.
+/// it asks PATH for nothing. A bare prefixed name that is not the program
+/// (inside `sh -c`, or a later command after `&&`) would be looked up in the
+/// sandbox and is not counted.
 /// Only the refusal reads this; whether the wrapper rides is
 /// `command_names_toolchain`'s, unchanged, so an edge whose `cc` resolves
 /// emits as before.
