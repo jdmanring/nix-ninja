@@ -9297,6 +9297,7 @@ fn build_task_derivation(
         for name in script_bare_programs(cmdline)
             .into_iter()
             .chain(tool_flag_bare_programs(cmdline))
+            .chain(compiler_assignment_bare_programs(cmdline))
         {
             if let Ok(Some(sp)) = which_store_path_opt(&task.store_dir, &name) {
                 let entry = format!("{}/bin", task.store_dir.display(&sp));
@@ -35875,6 +35876,26 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
     out
 }
 
+/// The compiler a command hands a tool by bare name in a `CC=`/`CXX=`
+/// assignment: meson runs g-ir-scanner under `env ... CC=gcc ...`, and the
+/// scanner execs that name. The PATH carries `cc`'s wrapper, which is not
+/// always the one that ships the name: NetworkManager 1.58.1 has clang
+/// ahead of gcc, so `cc` is clang's and the NM-1.0 gir task died `command
+/// 'gcc' failed: No such file or directory` (B, task `lqgp6awp`).
+pub fn compiler_assignment_bare_programs(cmdline: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in cmdline.split_whitespace() {
+        let Some(v) = t.strip_prefix("CC=").or_else(|| t.strip_prefix("CXX=")) else {
+            continue;
+        };
+        let v = v.trim_matches(|c| c == '"' || c == '\'');
+        if !v.is_empty() && !v.contains('/') && !out.iter().any(|o| o == v) {
+            out.push(v.to_string());
+        }
+    }
+    out
+}
+
 /// Programs `cmdline` runs by BARE NAME through text the driver can read:
 /// - a shell script it runs: the first `.sh` token that is the program or
 ///   follows `sh`/`bash`;
@@ -45614,5 +45635,29 @@ mod ical_glib_generator_tests {
         )
         .is_empty());
         assert!(ical_glib_generator_writes("cp bin/ical-glib-src-generator x", bd).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod compiler_assignment_tests {
+    use super::compiler_assignment_bare_programs;
+
+    #[test]
+    fn a_bare_compiler_handed_by_assignment_is_a_program_and_a_path_is_not() {
+        // meson's g-ir-scanner wrapper, as NetworkManager's NM-1.0 gir edge runs it.
+        assert_eq!(
+            compiler_assignment_bare_programs(
+                "env PKG_CONFIG=/nix/store/x-pkg-config/bin/pkg-config CC=gcc CFLAGS= /nix/store/y/bin/g-ir-scanner --quiet"
+            ),
+            vec!["gcc".to_string()]
+        );
+        assert_eq!(
+            compiler_assignment_bare_programs("env CC=\"clang\" CXX=clang++ tool"),
+            vec!["clang".to_string(), "clang++".to_string()]
+        );
+        // Controls: an absolute compiler asks PATH for nothing; other
+        // assignments and a `CC` operand are not compiler assignments.
+        assert!(compiler_assignment_bare_programs("env CC=/nix/store/z/bin/gcc tool").is_empty());
+        assert!(compiler_assignment_bare_programs("env CFLAGS= LD=ld tool CC").is_empty());
     }
 }
