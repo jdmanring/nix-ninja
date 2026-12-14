@@ -3894,6 +3894,57 @@ if [ "${PY:-0}" -lt 1 ]; then
   echo "FAIL: a python program named without .py does not carry the modules beside it - the import will fail"; exit 1
 fi
 
+# ---- ARM 64: a python codegen whose rule declares a name it never opens -----
+# MEASURED on libqmi 1.36 (configuration B, 2026-12-14, task drv `2d9gkm5k`):
+# `qmi-codegen` opens `opts.output + ".c"`, `".h"` and `".md"`, meson declares
+# `.c`, `.h` and `.sections`, and the task died `declared output
+# .../qmi-pbm.sections was not written by the command`; the `.md` it writes is
+# what the gtk-doc edge reads by path and no edge declares. Subject: the
+# stamp for the never-opened `.sections` and the `.md` as an output. Negative:
+# libmbim's shape, whose script opens exactly what its rule declares, gets
+# no stamp. Programs are in-tree python scripts by absolute path (`-t drv`
+# runs nothing). Control: 20b7f88, the parent of the fix.
+GC_REV=$(git -C "$REPO" rev-parse "${NN_GC_REV:-20b7f88}") || exit 2
+GC_DRV=${NN_GC_DRV:-$(b "git+file://$REPO?rev=$GC_REV#nix-ninja")}
+GC_TASK=${NN_GC_TASK:-$(b "git+file://$REPO?rev=$GC_REV#nix-ninja-task")}
+S64=$D/codegen; mkdir -p "$S64/source/build-aux/qmi" "$S64/source/build-aux/mbim" "$S64/source/build/src/gen"
+printf '#!/nix/store/00000000000000000000000000000000-python3-3.14/bin/python3\nc = open(opts.output + ".c", "w")\nh = open(opts.output + ".h", "w")\ns = open(opts.output + ".md", "w")\n' > "$S64/source/build-aux/qmi/qmi-codegen"
+printf '#!/nix/store/00000000000000000000000000000000-python3-3.14/bin/python3\nc = open(opts.output + ".c", "w")\nh = open(opts.output + ".h", "w")\ns = open(opts.output + ".sections", "w")\n' > "$S64/source/build-aux/mbim/mbim-codegen"
+chmod +x "$S64/source/build-aux/qmi/qmi-codegen" "$S64/source/build-aux/mbim/mbim-codegen"
+printf 'rule qmi\n  command = %s/source/build-aux/qmi/qmi-codegen --input x.json --output src/gen/qmi-pbm\nrule mbim\n  command = %s/source/build-aux/mbim/mbim-codegen --input y.json --output src/gen/mbim-basic\nbuild src/gen/qmi-pbm.c src/gen/qmi-pbm.h src/gen/qmi-pbm.sections: qmi\nbuild src/gen/mbim-basic.c src/gen/mbim-basic.h src/gen/mbim-basic.sections: mbim\n' \
+  "$S64" "$S64" > "$S64/source/build/build.ninja"
+cg_read() { # <driver> <task> <tag>: floor stamp md mbim-stamp
+  drive "$1" "$2" "$S64/source/build" src/gen/qmi-pbm.c > "$D/codegen-qmi.$3.json" \
+    || { echo "NO ANSWER: the qmi codegen drive ($3) did not emit a derivation"; tail -3 "$S64/source/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S64/source/build" src/gen/mbim-basic.c > "$D/codegen-mbim.$3.json" \
+    || { echo "NO ANSWER: the mbim codegen drive ($3) did not emit a derivation"; tail -3 "$S64/source/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/codegen-qmi.$3.json" 'src/gen/qmi-pbm.c') $(carries "$D/codegen-qmi.$3.json" "touch '[^']*qmi-pbm[.]sections'") $(carries_outputs "$D/codegen-qmi.$3.json" 'src/gen/qmi-pbm.md') $(carries "$D/codegen-mbim.$3.json" "touch '[^']*mbim-basic[.]sections'")"
+}
+CG_HERE=$(cg_read "$NN" "$TASK" here) || { echo "$CG_HERE"; exit 2; }
+CG_CTL=$(cg_read "$GC_DRV" "$GC_TASK" ctl) || { echo "$CG_CTL"; exit 2; }
+read -r CG_FLOOR CG_STAMP CG_MD CG_MBIM <<EOT
+$CG_HERE
+EOT
+read -r CGC_FLOOR CGC_STAMP CGC_MD CGC_MBIM <<EOT
+$CG_CTL
+EOT
+echo "codegen floor=$CG_FLOOR stamp=$CG_STAMP md=$CG_MD mbim-stamp=$CG_MBIM; control($GC_REV) floor=$CGC_FLOOR stamp=$CGC_STAMP md=$CGC_MD mbim-stamp=$CGC_MBIM"
+if [ "${CG_FLOOR:-0}" -lt 1 ] || [ "${CGC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a codegen drive does not declare its own .c output, so its counts are not readings"; exit 2
+fi
+if [ "$((CGC_STAMP + CGC_MD))" -ge 1 ]; then
+  echo "NO ANSWER: $GC_REV already stamps or declares the codegen's files, so the fixture does not model the class"; exit 2
+fi
+if [ "${CG_STAMP:-0}" -lt 1 ]; then
+  echo "FAIL: a codegen's declared output it never opens is not stamped - the task's written-output check will fail"; exit 1
+fi
+if [ "${CG_MD:-0}" -lt 1 ]; then
+  echo "FAIL: a file a codegen opens and no rule declares is not an output - its readers will not find it"; exit 1
+fi
+if [ "${CG_MBIM:-0}" -ge 1 ]; then
+  echo "FAIL: a codegen whose rule declares what it opens is stamped - its emission moved"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -3912,4 +3963,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, and a python program named without .py carries the modules beside it"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, and a python codegen's never-opened declared name is stamped and its undeclared write declared"
