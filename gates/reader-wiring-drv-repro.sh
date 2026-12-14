@@ -3854,6 +3854,44 @@ if [ "${PI:-0}" -lt 1 ]; then
   echo "FAIL: a perl command does not carry the directory it glues to -I - the script will die Can't locate in @INC"; exit 1
 fi
 
+# ---- ARM 63: the modules beside a python program named without .py --------
+# MEASURED on libqmi (configuration B, 2026-12-14, task drv `1fsffbxx`): the
+# edge runs `/build/source/build-aux/qmi-codegen/qmi-codegen --input ...
+# --output ...`, a python script by its shebang with no `.py` in its name,
+# and it imports `Client` from beside it; the task carried the script alone
+# and died `No module named 'Client'` (libmbim the same, `ObjectList`). The
+# program is named by absolute path in the SOURCE tree beside the build dir,
+# no `cd`; the script itself is the floor on both sides. Control: 68224e1,
+# the parent of the fix.
+GY_REV=$(git -C "$REPO" rev-parse "${NN_GY_REV:-68224e1}") || exit 2
+GY_DRV=${NN_GY_DRV:-$(b "git+file://$REPO?rev=$GY_REV#nix-ninja")}
+GY_TASK=${NN_GY_TASK:-$(b "git+file://$REPO?rev=$GY_REV#nix-ninja-task")}
+S63=$D/pyprog; mkdir -p "$S63/source/build-aux/codegen" "$S63/source/data" "$S63/source/build/src"
+printf '#!/usr/bin/env python3\nimport Client\n' > "$S63/source/build-aux/codegen/codegen"
+chmod +x "$S63/source/build-aux/codegen/codegen"
+printf 'X = 1\n' > "$S63/source/build-aux/codegen/Client.py"
+printf '{}\n' > "$S63/source/data/svc.json"
+printf 'rule gen\n  command = %s/source/build-aux/codegen/codegen --input %s/source/data/svc.json --output src/gen\nbuild src/gen.c: gen\n' \
+  "$S63" "$S63" > "$S63/source/build/build.ninja"
+drive "$NN" "$TASK" "$S63/source/build" src/gen.c > "$D/pyprog.json" \
+  || { echo "NO ANSWER: the python program drive did not emit a derivation"; tail -3 "$S63/source/build/drive.err"; exit 2; }
+drive "$GY_DRV" "$GY_TASK" "$S63/source/build" src/gen.c > "$D/pyprog.ctl.json" \
+  || { echo "NO ANSWER: $GY_REV emitted no derivation for the python program fixture"; tail -3 "$S63/source/build/drive.err"; exit 2; }
+PY_FLOOR=$(carries_inputs "$D/pyprog.json" 'codegen/codegen:')
+PY_CTL_FLOOR=$(carries_inputs "$D/pyprog.ctl.json" 'codegen/codegen:')
+PY=$(carries_inputs "$D/pyprog.json" 'codegen/Client.py')
+PY_CTL=$(carries_inputs "$D/pyprog.ctl.json" 'codegen/Client.py')
+echo "python program sibling here=$PY floor=$PY_FLOOR; control($GY_REV) $PY_CTL floor=$PY_CTL_FLOOR"
+if [ "${PY_FLOOR:-0}" -lt 1 ] || [ "${PY_CTL_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a python program drive does not carry the program it runs, so its counts are not readings"; exit 2
+fi
+if [ "${PY_CTL:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $GY_REV already carries the program's sibling module, so the fixture does not model the class"; exit 2
+fi
+if [ "${PY:-0}" -lt 1 ]; then
+  echo "FAIL: a python program named without .py does not carry the modules beside it - the import will fail"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -3872,4 +3910,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, and a perl command carries the directory it glues to -I"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, and a python program named without .py carries the modules beside it"
