@@ -3860,22 +3860,24 @@ fi
 # --output ...`, a python script by its shebang with no `.py` in its name,
 # and it imports `Client` from beside it; the task carried the script alone
 # and died `No module named 'Client'` (libmbim the same, `ObjectList`). The
-# program is named by absolute path in the SOURCE tree beside the build dir,
-# no `cd`; the script itself is the floor on both sides. Control: 68224e1,
-# the parent of the fix.
+# fixture takes libmbim's production shape (stored drv `0jdq14m8`): a `cd`
+# into a build subdir, then the program by absolute path in the SOURCE tree
+# beside the build dir, its shebang an absolute store-style interpreter; the
+# script itself is the floor on both sides. Control: 68224e1, the parent of
+# the fix.
 GY_REV=$(git -C "$REPO" rev-parse "${NN_GY_REV:-68224e1}") || exit 2
 GY_DRV=${NN_GY_DRV:-$(b "git+file://$REPO?rev=$GY_REV#nix-ninja")}
 GY_TASK=${NN_GY_TASK:-$(b "git+file://$REPO?rev=$GY_REV#nix-ninja-task")}
-S63=$D/pyprog; mkdir -p "$S63/source/build-aux/codegen" "$S63/source/data" "$S63/source/build/src"
-printf '#!/usr/bin/env python3\nimport Client\n' > "$S63/source/build-aux/codegen/codegen"
+S63=$D/pyprog; mkdir -p "$S63/source/build-aux/codegen" "$S63/source/data" "$S63/source/build/src/glib"
+printf '#!/nix/store/00000000000000000000000000000000-python3-3.14/bin/python3\nimport Client\n' > "$S63/source/build-aux/codegen/codegen"
 chmod +x "$S63/source/build-aux/codegen/codegen"
 printf 'X = 1\n' > "$S63/source/build-aux/codegen/Client.py"
 printf '{}\n' > "$S63/source/data/svc.json"
-printf 'rule gen\n  command = %s/source/build-aux/codegen/codegen --input %s/source/data/svc.json --output src/gen\nbuild src/gen.c: gen\n' \
-  "$S63" "$S63" > "$S63/source/build/build.ninja"
-drive "$NN" "$TASK" "$S63/source/build" src/gen.c > "$D/pyprog.json" \
+printf 'rule gen\n  command = cd %s/source/build/src/glib && %s/source/build-aux/codegen/codegen --input %s/source/data/svc.json --output gen\nbuild src/glib/gen.c: gen\n' \
+  "$S63" "$S63" "$S63" > "$S63/source/build/build.ninja"
+drive "$NN" "$TASK" "$S63/source/build" src/glib/gen.c > "$D/pyprog.json" \
   || { echo "NO ANSWER: the python program drive did not emit a derivation"; tail -3 "$S63/source/build/drive.err"; exit 2; }
-drive "$GY_DRV" "$GY_TASK" "$S63/source/build" src/gen.c > "$D/pyprog.ctl.json" \
+drive "$GY_DRV" "$GY_TASK" "$S63/source/build" src/glib/gen.c > "$D/pyprog.ctl.json" \
   || { echo "NO ANSWER: $GY_REV emitted no derivation for the python program fixture"; tail -3 "$S63/source/build/drive.err"; exit 2; }
 PY_FLOOR=$(carries_inputs "$D/pyprog.json" 'codegen/codegen:')
 PY_CTL_FLOOR=$(carries_inputs "$D/pyprog.ctl.json" 'codegen/codegen:')
