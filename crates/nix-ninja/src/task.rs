@@ -4025,7 +4025,7 @@ impl Runner {
         let mut reader_store_paths: Vec<StorePath> = Vec::new();
         let mut copy_inputs = false;
         if let Some(cmdline) = &cmdline {
-            let args = shell_words::split(cmdline)?;
+            let args = split_glued_perl_include(shell_words::split(cmdline)?, cmdline);
             // Read before the loop consumes `args`: see the `cmake -P` pass
             // at the end of it.
             let cmake_p_script = cmake_script_arg(&args).map(str::to_string);
@@ -18883,6 +18883,30 @@ mod its_and_swig_reader_tests {
     use super::{gir_filelist_referenced_paths, node_script_requires};
     use super::{referenced_file_rel, rewritten_cd_dir, StoreDir};
     use std::path::{Path, PathBuf};
+
+    /// libical 3.0.20's generator edge, argv as task drv
+    /// `yra137j7pxx97mwmnyyg870z04b57p29` spells it: behind a `cd`, perl by
+    /// store path, the include dir glued. The control is a compiler's glued
+    /// `-I`, which stays one word.
+    #[test]
+    fn a_perl_commands_glued_include_dir_becomes_its_own_word() {
+        let cmd = "cd /build/source/build/src/libical && /s/perl-5.42.3/bin/perl \
+                   -I/build/source/scripts/ /build/source/scripts//mkderivedproperties.pl \
+                   -i x.c.in -c p.csv";
+        let got = super::split_glued_perl_include(shell_words::split(cmd).unwrap(), cmd);
+        let i = got.iter().position(|a| a == "-I").unwrap();
+        assert_eq!(got[i + 1], "/build/source/scripts/");
+        let sep = "perl -I /d/ g.pl";
+        assert_eq!(
+            super::split_glued_perl_include(shell_words::split(sep).unwrap(), sep),
+            vec!["perl", "-I", "/d/", "g.pl"]
+        );
+        let cc = "gcc -I/build/source/include -c a.c";
+        assert_eq!(
+            super::split_glued_perl_include(shell_words::split(cc).unwrap(), cc),
+            vec!["gcc", "-I/build/source/include", "-c", "a.c"]
+        );
+    }
 
     /// graphene 1.10.8's gir edge, the filter flag as task drv
     /// `7jsrmzs70p3k0jm1qmbq029bn8qz7gfv` spells it: one argv token holding
@@ -35997,6 +36021,33 @@ fn names_named_toolchain_needs_path(cmdline: &str) -> bool {
             TOOLCHAIN_TOOLS.contains(&base)
         })
         .any(|t| !t.starts_with('/'))
+}
+
+/// A perl command's glued `-I<dir>` as the separated pair `-I`, `<dir>`,
+/// for input discovery only. The directory argument arm carries a directory
+/// that stands as its own word and never sees one glued to its flag, so
+/// libical 3.0.20's `perl -I/build/source/scripts/ .../mkderivedproperties.pl`
+/// carried the script alone and died `Can't locate readvaluesfile.pl in
+/// @INC`, while the same script under `-I /build/source/scripts/` carried
+/// the directory and ran. Every other command keeps its argv.
+fn split_glued_perl_include(args: Vec<String>, cmdline: &str) -> Vec<String> {
+    let is_perl = command_program(cmdline)
+        .and_then(|p| p.rsplit('/').next())
+        .is_some_and(|b| b == "perl" || b.starts_with("perl5"));
+    if !is_perl {
+        return args;
+    }
+    let mut out = Vec::with_capacity(args.len());
+    for a in args {
+        match a.strip_prefix("-I") {
+            Some(dir) if !dir.is_empty() => {
+                out.push("-I".to_string());
+                out.push(dir.to_string());
+            }
+            _ => out.push(a),
+        }
+    }
+    out
 }
 
 fn command_program(cmdline: &str) -> Option<&str> {
