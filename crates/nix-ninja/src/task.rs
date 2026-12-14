@@ -44697,6 +44697,20 @@ mod shiboken_scan_tests {
         assert!(!reaches(&bare.unwrap()), "the roots are what reach it");
     }
 
+    /// Every root spelling shiboken takes becomes one include flag, in argv
+    /// order: each `:` entry of `--include-paths=` and
+    /// `--system-include-paths=`, and `-I`; an empty entry is dropped.
+    #[test]
+    fn every_root_spelling_becomes_an_include_flag() {
+        let (scan, seeds) = shiboken_scan(
+            "shiboken6 --include-paths=a:b: --system-include-paths=c:d -Ie \
+             --typesystem-paths=t x.h t.xml",
+        )
+        .expect("a shiboken run over a header");
+        assert_eq!(scan, "shiboken -Ia -Ib -Ic -Id -Ie");
+        assert_eq!(seeds, vec![PathBuf::from("x.h")]);
+    }
+
     /// Only shiboken triggers it, and only when it is handed a header.
     #[test]
     fn other_programs_and_headerless_runs_plan_nothing() {
