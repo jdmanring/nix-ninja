@@ -4053,24 +4053,28 @@ GN_TASK=${NN_GN_TASK:-$(b "git+file://$REPO?rev=$GN_REV#nix-ninja-task")}
 S67=$D/nodepcc; mkdir -p "$S67/source/src/bpf" "$S67/source/build/src/bpf"
 printf '#include "clat.h"\nint x;\n' > "$S67/source/src/bpf/clat.bpf.c"
 printf '#define CLAT 1\n' > "$S67/source/src/bpf/clat.h"
-printf 'rule cc\n  command = %s/bin/gcc -O2 -c ../src/bpf/clat.bpf.c -o src/bpf/clat.o\nrule gen\n  command = %s/bin/true gen object src/bpf/obj.o ../src/bpf/clat.bpf.c\nbuild src/bpf/clat.o: cc ../src/bpf/clat.bpf.c\nbuild src/bpf/obj.o: gen ../src/bpf/clat.bpf.c\n' \
-  "$CC" "$CU" > "$S67/source/build/build.ninja"
-gn_read() { # <driver> <task> <tag>: floor header gen-header
+# A second negative, the shape a2d6f8f closed: a `-c` that is not a compile
+# (`tar -c`, `python3 -c`) handed to a program that is not a compiler driver.
+printf 'rule cc\n  command = %s/bin/gcc -O2 -c ../src/bpf/clat.bpf.c -o src/bpf/clat.o\nrule gen\n  command = %s/bin/true gen object src/bpf/obj.o ../src/bpf/clat.bpf.c\nrule notcc\n  command = %s/bin/true -c ../src/bpf/clat.bpf.c src/bpf/notcc.o\nbuild src/bpf/clat.o: cc ../src/bpf/clat.bpf.c\nbuild src/bpf/obj.o: gen ../src/bpf/clat.bpf.c\nbuild src/bpf/notcc.o: notcc ../src/bpf/clat.bpf.c\n' \
+  "$CC" "$CU" "$CU" > "$S67/source/build/build.ninja"
+gn_read() { # <driver> <task> <tag>: floor header gen-header notcc-header
   drive "$1" "$2" "$S67/source/build" src/bpf/clat.o > "$D/nodepcc.$3.json" \
     || { echo "NO ANSWER: the depfile-less compile drive ($3) did not emit a derivation"; tail -3 "$S67/source/build/drive.err"; exit 2; }
   drive "$1" "$2" "$S67/source/build" src/bpf/obj.o > "$D/nodepcc-gen.$3.json" \
     || { echo "NO ANSWER: the non-compile drive ($3) did not emit a derivation"; tail -3 "$S67/source/build/drive.err"; exit 2; }
-  echo "$(carries_inputs "$D/nodepcc.$3.json" 'clat.bpf.c') $(carries_inputs "$D/nodepcc.$3.json" 'src/bpf/clat.h') $(carries_inputs "$D/nodepcc-gen.$3.json" 'clat.h')"
+  drive "$1" "$2" "$S67/source/build" src/bpf/notcc.o > "$D/nodepcc-notcc.$3.json" \
+    || { echo "NO ANSWER: the non-compiler -c drive ($3) did not emit a derivation"; tail -3 "$S67/source/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/nodepcc.$3.json" 'clat.bpf.c') $(carries_inputs "$D/nodepcc.$3.json" 'src/bpf/clat.h') $(carries_inputs "$D/nodepcc-gen.$3.json" 'clat.h') $(carries_inputs "$D/nodepcc-notcc.$3.json" 'clat.h')"
 }
 GN_HERE=$(gn_read "$NN" "$TASK" here) || { echo "$GN_HERE"; exit 2; }
 GN_CTL=$(gn_read "$GN_DRV" "$GN_TASK" ctl) || { echo "$GN_CTL"; exit 2; }
-read -r GN_FLOOR GN_HDR GN_GEN <<EOT
+read -r GN_FLOOR GN_HDR GN_GEN GN_NOTCC <<EOT
 $GN_HERE
 EOT
-read -r GNC_FLOOR GNC_HDR GNC_GEN <<EOT
+read -r GNC_FLOOR GNC_HDR GNC_GEN GNC_NOTCC <<EOT
 $GN_CTL
 EOT
-echo "depfile-less compile floor=$GN_FLOOR header=$GN_HDR gen-header=$GN_GEN; control($GN_REV) floor=$GNC_FLOOR header=$GNC_HDR gen-header=$GNC_GEN"
+echo "depfile-less compile floor=$GN_FLOOR header=$GN_HDR gen-header=$GN_GEN notcc-header=$GN_NOTCC; control($GN_REV) floor=$GNC_FLOOR header=$GNC_HDR gen-header=$GNC_GEN notcc-header=$GNC_NOTCC"
 if [ "${GN_FLOOR:-0}" -lt 1 ] || [ "${GNC_FLOOR:-0}" -lt 1 ]; then
   echo "NO ANSWER: a depfile-less compile drive does not carry its own source, so its counts are not readings"; exit 2
 fi
@@ -4082,6 +4086,9 @@ if [ "${GN_HDR:-0}" -lt 1 ]; then
 fi
 if [ "${GN_GEN:-0}" -ge 1 ]; then
   echo "FAIL: a custom command that does not compile carries the source's header - its emission moved"; exit 1
+fi
+if [ "${GN_NOTCC:-0}" -ge 1 ]; then
+  echo "FAIL: a -c handed to a program that is not a compiler driver carries the source's header - its emission moved"; exit 1
 fi
 
 # ---- ARM 68: the compiler a CC assignment hands a command by bare name ------
@@ -4239,4 +4246,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, and a rustc run carries the module files its crate root names"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, and a rustc run carries the module files its crate root names"
