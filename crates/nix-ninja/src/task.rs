@@ -2930,6 +2930,7 @@ impl Runner {
                         .chain(vapigen_vapi(c, &config.build_dir))
                         .chain(bison_side_headers(c, &config.build_dir))
                         .chain(shiboken_written_headers(c, &paths))
+                        .chain(codegen_undeclared_writes(c, &config.build_dir, &paths))
                         .chain(particleshadergen_writes(c, &config.build_dir))
                         .chain(docbookl10nhelper_writes(c, &config.build_dir))
                         .chain(css_js_tsconfig_writes(c, &config.build_dir))
@@ -11975,6 +11976,7 @@ pub fn stamped_outputs(cmdline: &str, build_dir: &Path, outputs: &[PathBuf]) -> 
     v.extend(gdbus_unwritten_outputs(cmdline, build_dir, outputs));
     v.extend(cmake_dotted_stamp_outputs(outputs));
     v.extend(shiboken_written_headers(cmdline, outputs));
+    v.extend(codegen_unwritten_outputs(cmdline, build_dir, outputs));
     dedup_paths(&v)
 }
 
@@ -13036,6 +13038,86 @@ pub fn css_js_tsconfig_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 /// command cannot say, so the edge also stamps every one of these
 /// (`build_task_derivation`): one it did not write is an empty file that no
 /// generated source includes.
+/// What a python codegen run as the command's program writes beside its
+/// `--output <base>`: the build-relative base and every `<ext>` the script
+/// opens as `opts.output + "<ext>"`. libqmi 1.36's `qmi-codegen` opens
+/// `.c`, `.h` and `.md` while its meson rule declares `.c`, `.h` and
+/// `.sections`, so the declared name is never written (the task's written
+/// output check failed on `qmi-pbm.sections`) and the written `.md`, which
+/// the gtk-doc edge reads by path, is declared nowhere. Read from the
+/// script, so a codegen whose rule declares what it opens (libmbim's)
+/// yields nothing to stamp or add. None unless the program is a readable
+/// python script and the command names `--output`.
+fn codegen_output_spec(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let args = shell_words::split(cmdline).ok()?;
+    let at = args
+        .iter()
+        .position(|a| a == "--output" || a.starts_with("--output="))?;
+    let base = match args[at].strip_prefix("--output=") {
+        Some(v) => v.to_string(),
+        None => args.get(at + 1)?.clone(),
+    };
+    let run_dir = build_dir.join(rewritten_cd_dir(&args));
+    let program = lexical_join(&run_dir, Path::new(command_program(cmdline)?));
+    if !has_python_shebang(&program) {
+        return None;
+    }
+    let text = fs::read_to_string(&program).ok()?;
+    let mut exts: Vec<String> = Vec::new();
+    for quote in ['"', '\''] {
+        let needle = format!("opts.output + {quote}");
+        for (i, _) in text.match_indices(&needle) {
+            let rest = &text[i + needle.len()..];
+            if let Some(end) = rest.find(quote) {
+                let ext = &rest[..end];
+                if !ext.is_empty() && !exts.iter().any(|e| e == ext) {
+                    exts.push(ext.to_string());
+                }
+            }
+        }
+    }
+    if exts.is_empty() {
+        return None;
+    }
+    let base = relative_from(&lexical_join(&run_dir, Path::new(&base)), build_dir)?;
+    Some((base, exts))
+}
+
+/// Declared `<base>.<x>` outputs the codegen never opens (stamped).
+pub fn codegen_unwritten_outputs(
+    cmdline: &str,
+    build_dir: &Path,
+    declared: &[PathBuf],
+) -> Vec<PathBuf> {
+    let Some((base, exts)) = codegen_output_spec(cmdline, build_dir) else {
+        return Vec::new();
+    };
+    let prefix = format!("{}.", base.display());
+    declared
+        .iter()
+        .filter(|d| {
+            let s = d.to_string_lossy();
+            s.starts_with(&prefix) && !exts.iter().any(|e| *s == format!("{}{e}", base.display()))
+        })
+        .cloned()
+        .collect()
+}
+
+/// `<base><ext>` files the codegen opens and no output declares.
+pub fn codegen_undeclared_writes(
+    cmdline: &str,
+    build_dir: &Path,
+    declared: &[PathBuf],
+) -> Vec<PathBuf> {
+    let Some((base, exts)) = codegen_output_spec(cmdline, build_dir) else {
+        return Vec::new();
+    };
+    exts.iter()
+        .map(|e| PathBuf::from(format!("{}{e}", base.display())))
+        .filter(|p| !declared.contains(p))
+        .collect()
+}
+
 pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
     let is_shiboken = cmdline.split_whitespace().any(|t| {
         matches!(
@@ -14152,6 +14234,7 @@ fn undeclared_outputs(
             .chain(docbookl10nhelper_writes(c, build_dir))
             .chain(css_js_tsconfig_writes(c, build_dir))
             .chain(shiboken_written_headers(c, declared))
+            .chain(codegen_undeclared_writes(c, build_dir, declared))
         {
             if !v.contains(&h) && !declared.contains(&h) {
                 v.push(h);
@@ -45022,6 +45105,88 @@ mod shiboken_scan_tests {
             shiboken_scan("shiboken6-genpyi --include-paths=a x.h"),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod codegen_output_spec_tests {
+    use super::{codegen_undeclared_writes, codegen_unwritten_outputs};
+    use std::path::PathBuf;
+
+    fn tree(tag: &str, writes: &[&str]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("nn-codegen-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("build-aux/cg")).unwrap();
+        std::fs::create_dir_all(root.join("build/src/gen")).unwrap();
+        let mut body = String::from("#!/nix/store/x-python3/bin/python3\n");
+        for (i, e) in writes.iter().enumerate() {
+            body.push_str(&format!("f{i} = open(opts.output + \"{e}\", 'w')\n"));
+        }
+        std::fs::write(root.join("build-aux/cg/cg"), body).unwrap();
+        root
+    }
+
+    fn decl(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    /// libqmi 1.36's shape: the script opens `.md`, meson declares
+    /// `.sections`. The control is libmbim's shape, where the script opens
+    /// what the rule declares: nothing to stamp, nothing to add.
+    #[test]
+    fn a_codegen_declaring_a_name_it_never_opens_is_stamped_and_its_write_added() {
+        let qmi = tree("qmi", &[".c", ".h", ".md"]);
+        let cmd = format!(
+            "{}/build-aux/cg/cg --input x.json --output src/gen/qmi-pbm",
+            qmi.display()
+        );
+        let build = qmi.join("build");
+        let declared = decl(&[
+            "src/gen/qmi-pbm.c",
+            "src/gen/qmi-pbm.h",
+            "src/gen/qmi-pbm.sections",
+        ]);
+        assert_eq!(
+            codegen_unwritten_outputs(&cmd, &build, &declared),
+            decl(&["src/gen/qmi-pbm.sections"])
+        );
+        assert_eq!(
+            codegen_undeclared_writes(&cmd, &build, &declared),
+            decl(&["src/gen/qmi-pbm.md"])
+        );
+        // Behind a `cd` into a build subdir, `--output` absolute.
+        let cd = format!(
+            "cd {b}/src/gen && {r}/build-aux/cg/cg --input x.json --output {b}/src/gen/qmi-pbm",
+            b = build.display(),
+            r = qmi.display()
+        );
+        assert_eq!(
+            codegen_unwritten_outputs(&cd, &build, &declared),
+            decl(&["src/gen/qmi-pbm.sections"])
+        );
+
+        let mbim = tree("mbim", &[".c", ".h", ".sections"]);
+        let cmd = format!(
+            "{}/build-aux/cg/cg --input x.json --output src/gen/mbim-basic",
+            mbim.display()
+        );
+        let declared = decl(&[
+            "src/gen/mbim-basic.c",
+            "src/gen/mbim-basic.h",
+            "src/gen/mbim-basic.sections",
+        ]);
+        assert!(codegen_unwritten_outputs(&cmd, &mbim.join("build"), &declared).is_empty());
+        assert!(codegen_undeclared_writes(&cmd, &mbim.join("build"), &declared).is_empty());
+
+        // A program that is not a python script yields nothing.
+        std::fs::write(qmi.join("build-aux/cg/cg"), "\x7fELF opts.output + \".md\"").unwrap();
+        let cmd = format!("{}/build-aux/cg/cg --output src/gen/qmi-pbm", qmi.display());
+        assert!(
+            codegen_unwritten_outputs(&cmd, &build, &decl(&["src/gen/qmi-pbm.sections"]))
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&qmi);
+        let _ = std::fs::remove_dir_all(&mbim);
     }
 }
 
