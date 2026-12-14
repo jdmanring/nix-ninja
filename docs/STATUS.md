@@ -9,11 +9,11 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.152**, the one `Cargo.toml` carries and the
+The development version is **0.3.153**, the one `Cargo.toml` carries and the
 newest changelog row. The inherited `0.1` correctness and `0.2` performance
 milestones are complete; `0.3` real-package resilience is in progress. The
 first two numbers name the milestone and the third counts verified deliverables
-inside it, so 152 says how much of `0.3` is done, not that `0.3` is met. The
+inside it, so 153 says how much of `0.3` is done, not that `0.3` is met. The
 tagged release is `v0.3.0`; the tree carries commits after it. See
 [the release policy](RELEASE_POLICY.md).
 
@@ -28,7 +28,7 @@ published at [github.com/jdmanring/nix-ninja](https://github.com/jdmanring/nix-n
 
 ## Public verification surface
 
-`gates/` carries 92 scripts. Most are per-class arms: each reproduces one
+`gates/` carries 93 scripts. Most are per-class arms: each reproduces one
 driver defect and fails on the revision before its fix, which is why they are
 the evidence a closed class carries rather than prose about it. They build
 what they need, so they take minutes and a working nix, and they are meant to
@@ -74,7 +74,7 @@ narrative level. The class-by-class table, its per-class gates and their round
 logs are not in this repository, so a reader cannot audit an individual closed
 class here yet. Nothing on this page should be read as a per-class verdict.
 
-The private ledger is currently 219 rows. It includes closed classes, classes
+The private ledger is currently 220 rows. It includes closed classes, classes
 under investigation, and inherited issues. It is not copied into this page
 because copying it would create a second live record with different test
 preconditions, round logs and consumer details.
