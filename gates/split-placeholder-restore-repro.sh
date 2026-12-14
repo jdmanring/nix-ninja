@@ -140,4 +140,51 @@ fi
 if [ "$head_rc" -ne 0 ] && ! grep -q 'placeholder survived the restore' "$D/head.err"; then
   echo "FAIL: head failed (rc=$head_rc) without naming the residue"; tail -8 "$D/head.err"; exit 1
 fi
-echo "PASS: the control ships $control_w placeholder windows silently; head ships none (rc=$head_rc, refusing with the residue named when nonzero)"
+
+# ---- A WHOLE PLACEHOLDER INSIDE A COMPRESSED DEBUG SECTION -----------------
+# gstreamer 1.28.9 (B, 2026-12-14): config.h's LIBDIR literal reached
+# `.debug_info` whole, `--compress-debug-sections=zlib` hid it from the
+# restore, and the inflating residue scan refused libgstreamer-1.0.so. Fixture:
+# the literal in config.h under `-g3 -gz=zlib`, which puts the macro text in a
+# zlib `.debug_macro`. Control: c8eddf2, the parent of the fix, which refuses
+# the object; head must place it with the real path inside the inflated
+# section and no placeholder window anywhere.
+ZREV=${NN_ZDEBUG_CONTROL_REV:-c8eddf23f356c6c48c985bd8bf6c17729164beec}
+NN_ZCTL=$(b "git+file://$REPO?rev=$ZREV#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for $ZREV"; exit 2; }
+inflated() { # FILE NEEDLE: placeholder windows and NEEDLE count over raw bytes and every inflated zlib section
+  "$PY" - "$1" "$PLACEHOLDER" "$2" <<'EOF'
+import sys, struct, zlib
+b = open(sys.argv[1], "rb").read(); h = sys.argv[2].encode(); n = sys.argv[3].encode()
+parts = [b]
+shoff, = struct.unpack_from("<Q", b, 0x28); es, cnt = struct.unpack_from("<HH", b, 0x3a)
+for i in range(cnt):
+    s = struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * es)
+    if s[2] & 0x800 and b[s[4]:s[4] + 4] == b"\x01\x00\x00\x00":
+        parts.append(zlib.decompress(b[s[4] + 24:s[4] + s[5]]))
+print(sum(1 for p in parts for i in range(len(h) - 7) if h[i:i+8] in p), sum(p.count(n) for p in parts), len(parts) - 1)
+EOF
+}
+zarm() { # $1 label $2 driver
+  mkdir -p "$D/$1/build"
+  printf '#define LIBDIR "%s/lib"\n' "$FAKE_OUT" > "$D/$1/build/config.h"
+  printf '#include <stdlib.h>\n#include <string.h>\n#include "config.h"\nchar *libdir(void) { return strdup(LIBDIR); }\n' > "$D/$1/main.c"
+  printf 'rule cc\n  command = %s/bin/gcc -O2 -g3 -gz=zlib -I. -c $in -o $out\n  deps = gcc\nbuild main.o: cc ../main.c | config.h\n' "$CC" > "$D/$1/build/build.ninja"
+  ( cd "$D/$1/build" && PATH="$2/bin:$PATH" nix-ninja main.o ) > "$D/$1.out" 2> "$D/$1.err"; rc=$?
+  obj="$D/$1/build/main.o"
+  if [ -e "$obj" ]; then r=$(inflated "$obj" "$FAKE_OUT"); else r="none none none"; fi
+  set -- "$1" $r
+  echo "$1: rc=$rc windows=$2 real=$3 compressed-sections=$4 residue-named=$(command grep -c 'placeholder survived the restore' "$D/$1.err")"
+  eval "${1}_rc=$rc ${1}_w=$2 ${1}_real=$3 ${1}_z=$4"
+}
+zarm zcontrol "$NN_ZCTL"
+zarm zhead "$NN_HEAD"
+if [ "$zcontrol_rc" -eq 0 ] || ! grep -q 'placeholder survived the restore' "$D/zcontrol.err"; then
+  echo "NO ANSWER: $ZREV did not refuse the compressed-section fixture (rc=$zcontrol_rc), so it does not model the class"; tail -5 "$D/zcontrol.err"; exit 2
+fi
+if [ "$zhead_rc" -ne 0 ] || [ "$zhead_w" = none ]; then
+  echo "FAIL: head did not place the object whose placeholder sits in a compressed debug section (rc=$zhead_rc)"; tail -8 "$D/zhead.err"; exit 1
+fi
+if [ "$zhead_z" -lt 1 ] || [ "$zhead_w" -ne 0 ] || [ "$zhead_real" -lt 1 ]; then
+  echo "FAIL: head's placed object: compressed sections=$zhead_z, placeholder windows=$zhead_w, real path=$zhead_real"; exit 1
+fi
+echo "PASS: the control ships $control_w placeholder windows silently; head ships none (rc=$head_rc, refusing with the residue named when nonzero); a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"
