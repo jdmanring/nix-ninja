@@ -3993,6 +3993,52 @@ if [ "${GS_PLACED:-0}" -ge 1 ]; then
   echo "FAIL: an output an earlier pass placed (newer than build.ninja) was seeded"; exit 1
 fi
 
+# ---- ARM 66: the header libical's source generator writes undeclared --------
+# MEASURED on libical 3.0.20 (configuration B, 2026-12-14, failing compile
+# drv `b3vks22p`): `ical-glib-src-generator` writes `libical-glib.h` under a
+# fixed name in the directory it runs in, CMake declares it nowhere, and
+# every TU including `libical-glib-private.h` died `libical-glib.h: No such
+# file or directory`. Fixture: CMake's shape, a `cd` into the build subdir
+# and the generator by absolute path. Negative: the same edge shape running
+# another program declares no header. Control: ea8a7d6, the parent.
+GG_REV=$(git -C "$REPO" rev-parse "${NN_GG_REV:-ea8a7d6}") || exit 2
+GG_DRV=${NN_GG_DRV:-$(b "git+file://$REPO?rev=$GG_REV#nix-ninja")}
+GG_TASK=${NN_GG_TASK:-$(b "git+file://$REPO?rev=$GG_REV#nix-ninja-task")}
+S66=$D/icalgen; mkdir -p "$S66/source/tools" "$S66/source/build/bin" "$S66/source/build/src/glib"
+for g in ical-glib-src-generator other-generator; do
+  printf '#!/bin/sh\nexit 0\n' > "$S66/source/build/bin/$g"; chmod +x "$S66/source/build/bin/$g"
+done
+printf 'rule gen\n  command = cd %s/source/build/src/glib && %s/source/build/bin/ical-glib-src-generator %s/source/tools\nrule other\n  command = cd %s/source/build/src/glib && %s/source/build/bin/other-generator %s/source/tools\nbuild src/glib/i-cal-a.c src/glib/i-cal-a.h: gen\nbuild src/glib/o-a.c: other\n' \
+  "$S66" "$S66" "$S66" "$S66" "$S66" "$S66" > "$S66/source/build/build.ninja"
+gg_read() { # <driver> <task> <tag>: floor header other-header
+  drive "$1" "$2" "$S66/source/build" src/glib/i-cal-a.c > "$D/icalgen.$3.json" \
+    || { echo "NO ANSWER: the generator drive ($3) did not emit a derivation"; tail -3 "$S66/source/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S66/source/build" src/glib/o-a.c > "$D/icalgen-other.$3.json" \
+    || { echo "NO ANSWER: the other-program drive ($3) did not emit a derivation"; tail -3 "$S66/source/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/icalgen.$3.json" 'src/glib/i-cal-a.c') $(carries_outputs "$D/icalgen.$3.json" 'src/glib/libical-glib.h') $(carries_outputs "$D/icalgen-other.$3.json" 'libical-glib.h')"
+}
+GG_HERE=$(gg_read "$NN" "$TASK" here) || { echo "$GG_HERE"; exit 2; }
+GG_CTL=$(gg_read "$GG_DRV" "$GG_TASK" ctl) || { echo "$GG_CTL"; exit 2; }
+read -r GG_FLOOR GG_HDR GG_OTHER <<EOT
+$GG_HERE
+EOT
+read -r GGC_FLOOR GGC_HDR GGC_OTHER <<EOT
+$GG_CTL
+EOT
+echo "ical generator floor=$GG_FLOOR header=$GG_HDR other-header=$GG_OTHER; control($GG_REV) floor=$GGC_FLOOR header=$GGC_HDR other-header=$GGC_OTHER"
+if [ "${GG_FLOOR:-0}" -lt 1 ] || [ "${GGC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a generator drive does not declare its own i-cal-a.c, so its counts are not readings"; exit 2
+fi
+if [ "${GGC_HDR:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $GG_REV already declares libical-glib.h, so the fixture does not model the class"; exit 2
+fi
+if [ "${GG_HDR:-0}" -lt 1 ]; then
+  echo "FAIL: the header libical's generator writes is not an output - every libical-glib TU misses it"; exit 1
+fi
+if [ "${GG_OTHER:-0}" -ge 1 ]; then
+  echo "FAIL: an edge running another program declares libical-glib.h - its emission moved"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -4011,4 +4057,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, and a declared output configure already wrote is carried and copied in"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, and the header libical's source generator writes is declared"
