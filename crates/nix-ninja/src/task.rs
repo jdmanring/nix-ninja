@@ -8050,13 +8050,7 @@ fn build_task_derivation(
     let unwritten: Vec<PathBuf> = task
         .cmdline
         .as_deref()
-        .map(|c| {
-            let mut v = vapigen_unwritten_outputs(c, &task.build_dir, &task.outputs);
-            v.extend(gdbus_unwritten_outputs(c, &task.build_dir, &task.outputs));
-            v.extend(cmake_dotted_stamp_outputs(&task.outputs));
-            v.extend(shiboken_written_headers(c, &task.outputs));
-            v
-        })
+        .map(|c| stamped_outputs(c, &task.build_dir, &task.outputs))
         .unwrap_or_default();
     let cmdline = &if unwritten.is_empty() {
         cmdline.clone()
@@ -11941,6 +11935,19 @@ fn rewrite_ancestor_paths_ups(cmdline: &str, build_dir: &Path, extra_ups: usize)
         ancestor = dir.parent();
     }
     cmdline
+}
+
+/// The outputs an edge's command may not write and so stamps with `touch`
+/// after it runs (`build_task_derivation`), each named once in first-seen
+/// order. A build can list one output twice (kcoreaddons 6.26's shiboken
+/// edge carried each wrapper source twice), so the helpers repeat what they
+/// derive from it; an edge with no repeat keeps its list byte for byte.
+pub fn stamped_outputs(cmdline: &str, build_dir: &Path, outputs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut v = vapigen_unwritten_outputs(cmdline, build_dir, outputs);
+    v.extend(gdbus_unwritten_outputs(cmdline, build_dir, outputs));
+    v.extend(cmake_dotted_stamp_outputs(outputs));
+    v.extend(shiboken_written_headers(cmdline, outputs));
+    dedup_paths(&v)
 }
 
 /// First occurrence of each path, order preserved.
@@ -44741,5 +44748,26 @@ mod shiboken_written_headers_tests {
             super::undeclared_outputs(&outs, Some(cmd), std::path::Path::new("/b"))
                 .contains(&PathBuf::from("python/KCoreAddons/kcoreaddons_python.h"))
         );
+    }
+
+    /// THE STAMP: the list `build_task_derivation` touches. kcoreaddons'
+    /// edge, spelled as the real one (`cd` then bare `shiboken6`), carried
+    /// each wrapper source twice and touched each header twice; each is
+    /// named once, in first-seen order.
+    #[test]
+    fn each_written_header_is_stamped_once() {
+        let src = |n: &str| PathBuf::from(format!("python/KCoreAddons/{n}"));
+        let outs = vec![
+            src("kcoreaddons_module_wrapper.cpp"),
+            src("kaboutdata_wrapper.cpp"),
+            src("kcoreaddons_module_wrapper.cpp"),
+            src("kaboutdata_wrapper.cpp"),
+        ];
+        let cmd = "cd /b/python && shiboken6 --include-paths=/b/src:/s/lib h.h t.xml";
+        assert_eq!(
+            super::stamped_outputs(cmd, std::path::Path::new("/b"), &outs),
+            vec![src("kcoreaddons_python.h"), src("kaboutdata_wrapper.h")]
+        );
+        assert!(super::stamped_outputs("cp a b", std::path::Path::new("/b"), &outs).is_empty());
     }
 }
