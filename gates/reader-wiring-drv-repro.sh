@@ -4129,6 +4129,98 @@ if [ "${GA2_ABS:-0}" -ge 1 ]; then
   echo "FAIL: a CC assignment by absolute path put its program on PATH - its emission moved"; exit 1
 fi
 
+# ---- ARM 69: the program a python script's subprocess variable holds -------
+# MEASURED on glibmm 2.90.0 (configuration B, 2026-12-14, task drv
+# `yjjk6glx`): `compile-schemas.py` builds `cmd = [\n 'glib-compile-schemas',
+# ...]` and runs `subprocess.run(cmd)`; the reader read only list literals,
+# so the tool never reached PATH and the task died `FileNotFoundError`.
+# Fixture: that shape naming swig (on the drive PATH). Negative: a script
+# handing `subprocess.run` a variable no list is assigned to names nothing.
+# Control: 4134f39, the parent.
+SV_REV=$(git -C "$REPO" rev-parse "${NN_SV_REV:-4134f39}") || exit 2
+SV_DRV=${NN_SV_DRV:-$(b "git+file://$REPO?rev=$SV_REV#nix-ninja")}
+SV_TASK=${NN_SV_TASK:-$(b "git+file://$REPO?rev=$SV_REV#nix-ninja-task")}
+S69=$D/subvar; mkdir -p "$S69/source/build-aux" "$S69/source/build"
+printf "import subprocess\ncmd = [\n    'swig',\n    '--strict',\n]\nsubprocess.run(cmd, check=True)\n" > "$S69/source/build-aux/compile-schemas.py"
+printf "import subprocess, sys\nargs = sys.argv[1:]\nsubprocess.run(args, check=True)\n" > "$S69/source/build-aux/run-args.py"
+printf 'rule var\n  command = %s/bin/python3 %s/source/build-aux/compile-schemas.py gschemas.compiled\nrule novar\n  command = %s/bin/python3 %s/source/build-aux/run-args.py args.out\nbuild gschemas.compiled: var\nbuild args.out: novar\n' \
+  "$PY3" "$S69" "$PY3" "$S69" > "$S69/source/build/build.ninja"
+sv_read() { # <driver> <task> <tag>: floor var novar
+  drive "$1" "$2" "$S69/source/build" gschemas.compiled > "$D/subvar.$3.json" \
+    || { echo "NO ANSWER: the subprocess-variable drive ($3) did not emit a derivation"; tail -3 "$S69/source/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S69/source/build" args.out > "$D/subvar-none.$3.json" \
+    || { echo "NO ANSWER: the unassigned-variable drive ($3) did not emit a derivation"; tail -3 "$S69/source/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/subvar.$3.json" 'gschemas.compiled') $(path_has "$D/subvar.$3.json" "$SWIG/bin") $(path_has "$D/subvar-none.$3.json" "$SWIG/bin")"
+}
+SV_HERE=$(sv_read "$NN" "$TASK" here) || { echo "$SV_HERE"; exit 2; }
+SV_CTL=$(sv_read "$SV_DRV" "$SV_TASK" ctl) || { echo "$SV_CTL"; exit 2; }
+read -r SV_FLOOR SV_VAR SV_NOVAR <<EOT
+$SV_HERE
+EOT
+read -r SVC_FLOOR SVC_VAR SVC_NOVAR <<EOT
+$SV_CTL
+EOT
+echo "subprocess variable floor=$SV_FLOOR var=$SV_VAR novar=$SV_NOVAR; control($SV_REV) floor=$SVC_FLOOR var=$SVC_VAR novar=$SVC_NOVAR"
+if [ "${SV_FLOOR:-0}" -lt 1 ] || [ "${SVC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a subprocess-variable drive does not declare its own output, so its counts are not readings"; exit 2
+fi
+if [ "${SVC_VAR:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $SV_REV already carries the program the variable holds, so the fixture does not model the class"; exit 2
+fi
+if [ "${SV_VAR:-0}" -lt 1 ]; then
+  echo "FAIL: the program a python script's subprocess variable holds is not on the task's PATH"; exit 1
+fi
+if [ "${SV_NOVAR:-0}" -ge 1 ]; then
+  echo "FAIL: a subprocess variable no list is assigned to put a program on PATH - its emission moved"; exit 1
+fi
+
+# ---- ARM 70: the module files a rustc run's crate root names ---------------
+# MEASURED on gstreamer 1.28.9 (configuration B, 2026-12-14, task drv
+# `wc04xqpa`): meson runs `rustc ... ../libs/gst/helpers/ptp/main.rs`, whose
+# `mod log;` (and `args`, `clock`) no edge declares; the task died `file not
+# found for module`. Fixture: a crate root with `mod log;` and log.rs beside
+# it, plus a `#[path]` module. Negative: a .rs file beside them that nothing
+# names is not carried. rustc is a stand-in (`-t drv` runs nothing).
+# Control: cb4dcff, the parent.
+RM_REV=$(git -C "$REPO" rev-parse "${NN_RM_REV:-cb4dcff}") || exit 2
+RM_DRV=${NN_RM_DRV:-$(b "git+file://$REPO?rev=$RM_REV#nix-ninja")}
+RM_TASK=${NN_RM_TASK:-$(b "git+file://$REPO?rev=$RM_REV#nix-ninja-task")}
+RS=$(px 'writeShellScriptBin "rustc" "exit 0"')
+[ -x "$RS/bin/rustc" ] || { echo "NO ANSWER: the rustc stand-in did not build"; exit 2; }
+S70=$D/rustmod; mkdir -p "$S70/source/src/ptp/sys" "$S70/source/build"
+printf 'mod log;\n#[path = "sys/unix.rs"]\nmod clock;\nfn main() {}\n' > "$S70/source/src/ptp/main.rs"
+printf 'pub fn log() {}\n' > "$S70/source/src/ptp/log.rs"
+printf 'pub fn now() {}\n' > "$S70/source/src/ptp/sys/unix.rs"
+printf 'pub fn unused() {}\n' > "$S70/source/src/ptp/unrelated.rs"
+printf 'rule rustc\n  command = %s/bin/rustc --edition=2021 --crate-type bin --crate-name ptp_helper -o ptp-helper ../src/ptp/main.rs\nbuild ptp-helper: rustc ../src/ptp/main.rs\n' \
+  "$RS" > "$S70/source/build/build.ninja"
+rm_read() { # <driver> <task> <tag>: floor log path unrelated
+  drive "$1" "$2" "$S70/source/build" ptp-helper > "$D/rustmod.$3.json" \
+    || { echo "NO ANSWER: the rustc drive ($3) did not emit a derivation"; tail -3 "$S70/source/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/rustmod.$3.json" 'src/ptp/main.rs') $(carries_inputs "$D/rustmod.$3.json" 'src/ptp/log.rs') $(carries_inputs "$D/rustmod.$3.json" 'src/ptp/sys/unix.rs') $(carries_inputs "$D/rustmod.$3.json" 'unrelated.rs')"
+}
+RM_HERE=$(rm_read "$NN" "$TASK" here) || { echo "$RM_HERE"; exit 2; }
+RM_CTL=$(rm_read "$RM_DRV" "$RM_TASK" ctl) || { echo "$RM_CTL"; exit 2; }
+read -r RM_FLOOR RM_LOG RM_PATH RM_UNREL <<EOT
+$RM_HERE
+EOT
+read -r RMC_FLOOR RMC_LOG RMC_PATH RMC_UNREL <<EOT
+$RM_CTL
+EOT
+echo "rustc modules floor=$RM_FLOOR log=$RM_LOG path-attr=$RM_PATH unrelated=$RM_UNREL; control($RM_REV) floor=$RMC_FLOOR log=$RMC_LOG path-attr=$RMC_PATH unrelated=$RMC_UNREL"
+if [ "${RM_FLOOR:-0}" -lt 1 ] || [ "${RMC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a rustc drive does not carry its own crate root, so its counts are not readings"; exit 2
+fi
+if [ "$((RMC_LOG + RMC_PATH))" -ge 1 ]; then
+  echo "NO ANSWER: $RM_REV already carries the crate's module files, so the fixture does not model the class"; exit 2
+fi
+if [ "${RM_LOG:-0}" -lt 1 ] || [ "${RM_PATH:-0}" -lt 1 ]; then
+  echo "FAIL: a rustc run does not carry the module files its crate root names"; exit 1
+fi
+if [ "${RM_UNREL:-0}" -ge 1 ]; then
+  echo "FAIL: a rustc run carries a .rs file its crate never names - its emission moved"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -4147,4 +4239,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes, and the compiler a CC assignment names by bare name is on the task's PATH"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, and a rustc run carries the module files its crate root names"
