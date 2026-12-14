@@ -3705,6 +3705,78 @@ if [ "${C59_NEG:-0}" -ge 1 ]; then
   echo "FAIL: a non-step edge writing into SOURCE_DIR declares the tree"; exit 1
 fi
 
+# ---- ARM 60: a shiboken binding edge's parse closure and written headers ---
+# MEASURED on kcoreaddons 6.26.0 with Python bindings on (configuration B,
+# 2026-12-13): the binding edge runs `cd <build>/python && shiboken6 ...
+# --include-paths=<a>:<b>:... <src>/python/bindings.h <src>/python/
+# typesystem_kcoreaddons.xml`; bindings.h includes the configure-time
+# forwarding header `<build>/src/lib/KAboutComponent`, which includes the
+# SOURCE header `kaboutdata.h` through a root named only in --include-paths,
+# and the task died `'kaboutdata.h' file not found`. Its wrapper compiles
+# then died on `kcoreaddons_python.h` and `kmemoryinfo_wrapper.h`, written
+# by shiboken beside the declared sources and declared by no edge. Three
+# hooks fix it: `shiboken_scan` plans the walk at task assembly (the
+# `moc_scan` or_else), `shiboken_written_headers` in `undeclared_outputs`
+# makes the headers outputs, and the same helper in `build_task_derivation`
+# stamps them with `&& touch`. This arm reads all three in the emitted
+# derivation; the fourth hook, the ride to consumers through the undeclared
+# files chain, is not observable through a single-target `-t drv` drive and
+# is not claimed here.
+#
+# THE TOOL IS A STUB under the build root, named by absolute host path (as
+# arm 21's vapigen): the trigger matches the token's file name, and `-t drv`
+# runs nothing. The argv keeps the real shape: the leading `cd`, two
+# `:`-joined --include-paths values, a quoted --typesystem-paths, the
+# positional header and typesystem from the SOURCE tree.
+# Control: the parent of the first shiboken commit, where none of the four
+# readings may be carried.
+SHB_REV=$(git -C "$REPO" rev-parse "${NN_SHB_REV:-e94d06d}") || exit 2
+SHB_DRV=${NN_SHB_DRV:-$(b "git+file://$REPO?rev=$SHB_REV#nix-ninja")}
+SHB_TASK=${NN_SHB_TASK:-$(b "git+file://$REPO?rev=$SHB_REV#nix-ninja-task")}
+S60=$D/shiboken/pkg
+mkdir -p "$S60/src/lib" "$S60/python" "$S60/build/src/lib" "$S60/build/python/KCoreAddons" "$S60/build/tools"
+printf '#include "kfoo.h"\nclass KAboutData {};\n' > "$S60/src/lib/kaboutdata.h"
+printf 'struct KFoo {};\n' > "$S60/src/lib/kfoo.h"
+printf '#include "kaboutdata.h"\n' > "$S60/build/src/lib/KAboutComponent"
+printf '#include <KAboutComponent>\n' > "$S60/python/bindings.h"
+printf '<typesystem package="KCoreAddons"/>\n' > "$S60/python/typesystem_kcoreaddons.xml"
+printf '#!/bin/sh\nexit 0\n' > "$S60/build/tools/shiboken6"; chmod +x "$S60/build/tools/shiboken6"
+printf 'rule shb\n  command = cd %s/build/python && %s/build/tools/shiboken6 --enable-pyside-extensions --include-paths=%s/src/lib/io/:%s/build/src/lib --include-paths=%s/src/lib --typesystem-paths="%s" --output-directory=%s/build/python %s/python/bindings.h %s/python/typesystem_kcoreaddons.xml\nbuild python/KCoreAddons/kcoreaddons_module_wrapper.cpp python/KCoreAddons/kaboutdata_wrapper.cpp: shb %s/python/bindings.h %s/python/typesystem_kcoreaddons.xml\n' \
+  "$S60" "$S60" "$S60" "$S60" "$S60" "$S60" "$S60" "$S60" "$S60" "$S60" "$S60" > "$S60/build/build.ninja"
+drive "$NN" "$TASK" "$S60/build" python/KCoreAddons/kcoreaddons_module_wrapper.cpp > "$D/shiboken.json" \
+  || { echo "NO ANSWER: the shiboken drive did not emit a derivation"; tail -3 "$S60/build/drive.err"; exit 2; }
+drive "$SHB_DRV" "$SHB_TASK" "$S60/build" python/KCoreAddons/kcoreaddons_module_wrapper.cpp > "$D/shiboken.ctl.json" \
+  || { echo "NO ANSWER: $SHB_REV emitted no derivation for the shiboken fixture"; tail -3 "$S60/build/drive.err"; exit 2; }
+shb_read() { # <json>: walk(kaboutdata.h) walk(kfoo.h) module-header wrapper-header touch
+  printf '%s %s %s %s %s' "$(carries_inputs "$1" 'src/lib/kaboutdata.h')" "$(carries_inputs "$1" 'src/lib/kfoo.h')" \
+    "$(carries_outputs "$1" 'KCoreAddons/kcoreaddons_python.h')" "$(carries_outputs "$1" 'KCoreAddons/kaboutdata_wrapper.h')" \
+    "$(carries "$1" "touch '[^']*KCoreAddons/kcoreaddons_python[.]h'")"
+}
+SB_FLOOR=$(carries_outputs "$D/shiboken.json" 'KCoreAddons/kaboutdata_wrapper.cpp')
+SB_CTL_FLOOR=$(carries_outputs "$D/shiboken.ctl.json" 'KCoreAddons/kaboutdata_wrapper.cpp')
+read -r SB_WALK SB_WALK2 SB_MODH SB_WRAPH SB_TOUCH <<EOT
+$(shb_read "$D/shiboken.json")
+EOT
+read -r SBC_WALK SBC_WALK2 SBC_MODH SBC_WRAPH SBC_TOUCH <<EOT
+$(shb_read "$D/shiboken.ctl.json")
+EOT
+echo "shiboken walk kaboutdata.h=$SB_WALK kfoo.h=$SB_WALK2 outputs python.h=$SB_MODH wrapper.h=$SB_WRAPH touch=$SB_TOUCH floor=$SB_FLOOR; control($SHB_REV) $SBC_WALK $SBC_WALK2 $SBC_MODH $SBC_WRAPH $SBC_TOUCH floor=$SB_CTL_FLOOR"
+if [ "${SB_FLOOR:-0}" -lt 1 ] || [ "${SB_CTL_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a shiboken drive does not declare its own wrapper source, so its counts are not readings"; exit 2
+fi
+if [ "$((SBC_WALK + SBC_WALK2 + SBC_MODH + SBC_WRAPH + SBC_TOUCH))" -ge 1 ]; then
+  echo "NO ANSWER: $SHB_REV already carries part of the shiboken fix, so the fixture does not model the class"; exit 2
+fi
+if [ "${SB_WALK:-0}" -lt 1 ] || [ "${SB_WALK2:-0}" -lt 1 ]; then
+  echo "FAIL: a shiboken edge does not carry the source headers its parse reaches through --include-paths"; exit 1
+fi
+if [ "${SB_MODH:-0}" -lt 1 ] || [ "${SB_WRAPH:-0}" -lt 1 ]; then
+  echo "FAIL: a shiboken edge does not output the module and wrapper headers it writes"; exit 1
+fi
+if [ "${SB_TOUCH:-0}" -lt 1 ]; then
+  echo "FAIL: a shiboken edge does not stamp the headers it may not write"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -3723,4 +3795,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, and a custom ExternalProject step declares the SOURCE_DIR it writes into"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, and a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes"
