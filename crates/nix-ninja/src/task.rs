@@ -36001,25 +36001,64 @@ fn shell_c_strings(toks: &[&str]) -> Vec<String> {
 
 /// The first string of each `subprocess.<call>(` list literal in a Python
 /// script, comment lines skipped: `subprocess.Popen(['doxygen', '-'])`
-/// names `doxygen`. A call handed a variable names nothing.
+/// names `doxygen`. A call handed a bare variable takes the list that
+/// variable is first assigned: glibmm 2.90.0's `compile-schemas.py` builds
+/// `cmd = ['glib-compile-schemas', ...]` and runs `subprocess.run(cmd)`, and
+/// the task died `FileNotFoundError: ... 'glib-compile-schemas'` (B, task
+/// `yjjk6glx`). Any other argument names nothing.
 fn python_subprocess_programs(text: &str, out: &mut Vec<String>) {
     let code: String = text
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n");
+    let ident_end = |s: &str| {
+        s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(s.len())
+    };
+    // The code after `<name> = [`, from the bracket on (the list may span lines).
+    let assigned_list = |name: &str| -> Option<&str> {
+        let mut at = 0;
+        for l in code.split_inclusive('\n') {
+            let start = at + (l.len() - l.trim_start().len());
+            at += l.len();
+            let Some(r) = code[start..at].strip_prefix(name) else {
+                continue;
+            };
+            let r = r.trim_start();
+            let Some(r) = r.strip_prefix('=').filter(|r| !r.starts_with('=')) else {
+                continue;
+            };
+            if r.trim_start().starts_with('[') {
+                let off = at - r.len() + (r.len() - r.trim_start().len()) + 1;
+                return Some(&code[off.min(code.len())..]);
+            }
+        }
+        None
+    };
     let mut rest = code.as_str();
     while let Some(i) = rest.find("subprocess.") {
         rest = &rest[i + "subprocess.".len()..];
-        let call = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(rest.len());
-        let Some(list) = rest[call..]
+        let call = ident_end(rest);
+        let Some(arg) = rest[call..]
             .trim_start()
             .strip_prefix('(')
-            .and_then(|r| r.trim_start().strip_prefix('['))
             .map(str::trim_start)
         else {
+            continue;
+        };
+        let list = match arg.strip_prefix('[') {
+            Some(l) => Some(l),
+            None => {
+                let n = ident_end(arg);
+                let after = arg[n..].trim_start();
+                (n > 0 && (after.starts_with(')') || after.starts_with(',')))
+                    .then(|| assigned_list(&arg[..n]))
+                    .flatten()
+            }
+        };
+        // A list spanning lines starts its first string on the next one.
+        let Some(list) = list.map(str::trim_start) else {
             continue;
         };
         let Some(q @ ('"' | '\'')) = list.chars().next() else {
@@ -41623,6 +41662,26 @@ mod script_bare_programs_tests {
         assert_eq!(direct, vec!["doxygen".to_string()]);
         assert_eq!(operand, vec!["doxygen".to_string()]);
         assert!(unrun.is_empty(), "{unrun:?}");
+    }
+
+    /// glibmm 2.90.0's `compile-schemas.py`: the argv is a list assigned to a
+    /// name over several lines, and the call is handed the name. Controls: a
+    /// name never assigned a list, and a same-prefixed name, run nothing.
+    #[test]
+    fn a_python_script_names_the_program_its_subprocess_variable_holds() {
+        let mut got = Vec::new();
+        super::python_subprocess_programs(
+            "import subprocess\ncmdx = ['wrong']\ncmd = [\n  'glib-compile-schemas',\n  '--strict',\n]\n\
+             result = subprocess.run(cmd)\n",
+            &mut got,
+        );
+        assert_eq!(got, vec!["glib-compile-schemas".to_string()]);
+        let mut none = Vec::new();
+        super::python_subprocess_programs(
+            "import subprocess\nargs = sys.argv[1:]\nsubprocess.run(args)\nsubprocess.run(cmd)\n",
+            &mut none,
+        );
+        assert!(none.is_empty(), "{none:?}");
     }
 }
 
