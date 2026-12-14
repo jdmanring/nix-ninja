@@ -4064,6 +4064,7 @@ impl Runner {
             // as the `--filelist` arm and the glib-mkenums reader.
             let gir_positional = gir_positional_sources_invocation(scanner_args);
             let gir_filters = gir_filter_cmd_operands(scanner_args);
+            let rustc_root = rustc_crate_root(&args);
             let gir_gdump = in_tree_scanner_gdump(scanner_args, &self.config.build_dir);
             let protoc = protoc_invocation(&args);
             // Import roots the protoc reader resolves through; never carried
@@ -5050,6 +5051,23 @@ impl Runner {
             if let Some(words) = &gir_filters {
                 for p in gir_filter_cmd_referenced_paths(&self.config.build_dir, &cd_dir, words) {
                     referenced.push(p);
+                }
+            }
+            // A RUSTC RUN READS ITS CRATE'S MODULE TREE, which no edge declares
+            // (gstreamer's PTP helper). Spelled relative to the `cd` target,
+            // as the gir filter reader above spells its words.
+            if let Some(r) = &rustc_root {
+                let base = self.config.build_dir.join(&cd_dir);
+                for f in rust_module_files(&lexical_join(&base, Path::new(r))) {
+                    if !same_project_tree(&self.config.build_dir, &f) {
+                        continue;
+                    }
+                    if let Some(rel) = relative_from(&f, &base) {
+                        let s = rel.to_string_lossy().into_owned();
+                        if !referenced.contains(&s) {
+                            referenced.push(s);
+                        }
+                    }
                 }
             }
             // AN IN-TREE SCANNER READS ITS OWN BUILD TREE'S `gdump.c`.
@@ -19009,6 +19027,139 @@ fn gir_filter_cmd_operands(args: &[String]) -> Option<Vec<String>> {
         return None;
     }
     Some(out)
+}
+
+/// The crate root a `rustc` run compiles: its positional `.rs`, past the
+/// values of the flags that take one. gstreamer 1.28.9's PTP helper is
+/// `rustc ... --crate-name gst_ptp_helper_test ... ../libs/gst/helpers/ptp/main.rs`.
+pub fn rustc_crate_root(args: &[String]) -> Option<String> {
+    const TAKES_VALUE: &[&str] = &[
+        "-C",
+        "--codegen",
+        "--crate-type",
+        "--edition",
+        "--crate-name",
+        "--emit",
+        "--extern",
+        "--cfg",
+        "--check-cfg",
+        "-L",
+        "-l",
+        "--target",
+        "-o",
+        "--out-dir",
+        "--cap-lints",
+        "-A",
+        "-W",
+        "-D",
+        "-F",
+        "--color",
+        "--error-format",
+        "--json",
+        "--sysroot",
+        "--print",
+        "--explain",
+        "--crate-attr",
+        "-Z",
+    ];
+    let at = args
+        .iter()
+        .position(|a| Path::new(a).file_name().and_then(|n| n.to_str()) == Some("rustc"))?;
+    let mut it = args[at + 1..].iter();
+    let mut root = None;
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "&&" | ";" | "|" => break,
+            f if TAKES_VALUE.contains(&f) => {
+                it.next();
+            }
+            s if s.ends_with(".rs") && !s.starts_with('-') => root = Some(s.to_string()),
+            _ => {}
+        }
+    }
+    root
+}
+
+/// The files a crate's module tree names, read from its root by rustc's own
+/// lookup: `mod name;` is `<dir>/name.rs` or `<dir>/name/mod.rs`, where
+/// `<dir>` is the file's directory for the root or a `mod.rs` and
+/// `<dir>/<stem>` otherwise; `#[path = "p"]` on the line before names the
+/// file beside the declaring one; `include!`, `include_str!` and
+/// `include_bytes!` literals name files beside it. rustc reads every one and
+/// no edge declares them: the PTP helper's task died `file not found for
+/// module` for `log`, `args` and `clock` (B, task `wc04xqpa`). Lexical, so a
+/// module behind a `cfg` is carried anyway, over-declaring as the include
+/// walk does. The root itself is not returned.
+pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
+    const LIMIT: usize = 10_000;
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::from([root.to_path_buf()]);
+    let mut queue: Vec<(PathBuf, bool)> = vec![(root.to_path_buf(), true)];
+    let literal = |s: &str| s.split('"').nth(1).map(str::to_string);
+    while let Some((file, owns_dir)) = queue.pop() {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let Some(dir) = file.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        let mod_dir = if owns_dir || file.file_name().is_some_and(|n| n == "mod.rs") {
+            dir.clone()
+        } else {
+            dir.join(file.file_stem().unwrap_or_default())
+        };
+        let mut path_attr: Option<String> = None;
+        for line in text.lines() {
+            let t = line.trim();
+            if t.starts_with("//") {
+                continue;
+            }
+            let mut found: Vec<(PathBuf, bool)> = Vec::new();
+            for mac in ["include!(", "include_str!(", "include_bytes!("] {
+                if let Some(lit) = t.split_once(mac).and_then(|(_, r)| literal(r)) {
+                    found.push((dir.join(lit), false));
+                }
+            }
+            if let Some(p) = t.strip_prefix("#[path").and_then(literal) {
+                path_attr = Some(p);
+                continue;
+            }
+            let decl = t
+                .strip_prefix("pub")
+                .map(|r| match r.trim_start().strip_prefix('(') {
+                    Some(v) => v.split_once(')').map_or("", |(_, r)| r),
+                    None => r,
+                })
+                .unwrap_or(t)
+                .trim_start();
+            if let Some(rest) = decl.strip_prefix("mod ") {
+                let rest = rest.trim_start();
+                let n = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len());
+                if n > 0 && rest[n..].trim_start().starts_with(';') {
+                    let name = &rest[..n];
+                    match path_attr.take() {
+                        Some(p) => found.push((dir.join(p), true)),
+                        None => {
+                            found.push((mod_dir.join(format!("{name}.rs")), false));
+                            found.push((mod_dir.join(name).join("mod.rs"), false));
+                        }
+                    }
+                }
+            }
+            if !t.starts_with("#[") {
+                path_attr = None;
+            }
+            for (c, owns) in found {
+                if out.len() < LIMIT && c.is_file() && seen.insert(c.clone()) {
+                    out.push(c.clone());
+                    queue.push((c, owns));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Resolve filter-command operands to the RELATIVE spellings the wiring
@@ -45718,5 +45869,69 @@ mod compiler_assignment_tests {
         // assignments and a `CC` operand are not compiler assignments.
         assert!(compiler_assignment_bare_programs("env CC=/nix/store/z/bin/gcc tool").is_empty());
         assert!(compiler_assignment_bare_programs("env CFLAGS= LD=ld tool CC").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod rust_module_tests {
+    use super::{rust_module_files, rustc_crate_root};
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_crate_root_names_every_module_file_rustc_reads_and_nothing_else() {
+        let d = std::env::temp_dir().join(format!("nn-rust-mods-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let p = d.join("ptp");
+        fs::create_dir_all(p.join("args")).unwrap();
+        fs::create_dir_all(p.join("clock")).unwrap();
+        fs::create_dir_all(p.join("x")).unwrap();
+        let w = |rel: &str, text: &str| fs::write(p.join(rel), text).unwrap();
+        w(
+            "main.rs",
+            "// mod commented;\nmod log;\npub(crate) mod args;\npub mod clock;\n\
+             #[path = \"x/y.rs\"]\nmod z;\nconst D: &str = include_str!(\"data.txt\");\nfn main() {}\n",
+        );
+        w("log.rs", "pub fn f() {}\n");
+        w("args.rs", "mod inner;\n");
+        w("args/inner.rs", "\n");
+        w("clock/mod.rs", "\n");
+        w("x/y.rs", "\n");
+        w("data.txt", "x\n");
+        w("commented.rs", "\n");
+        w("unrelated.rs", "\n");
+        let mut got = rust_module_files(&p.join("main.rs"));
+        got.sort();
+        let mut want: Vec<PathBuf> = [
+            "args.rs",
+            "args/inner.rs",
+            "clock/mod.rs",
+            "data.txt",
+            "log.rs",
+            "x/y.rs",
+        ]
+        .iter()
+        .map(|r| p.join(r))
+        .collect();
+        want.sort();
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(got, want);
+
+        let argv: Vec<String> =
+            "rustc -C linker=gcc --crate-type bin --edition=2018 --crate-name t \
+             --emit dep-info=t.d --cfg 'x=\"y\"' --extern c=libc.rlib -L libs ../libs/ptp/main.rs"
+                .split(' ')
+                .map(String::from)
+                .collect();
+        assert_eq!(
+            rustc_crate_root(&argv).as_deref(),
+            Some("../libs/ptp/main.rs")
+        );
+        let gcc: Vec<String> = ["gcc", "-c", "a.rs"].map(String::from).to_vec();
+        assert_eq!(
+            rustc_crate_root(&gcc),
+            None,
+            "only a rustc run has a crate root"
+        );
     }
 }
