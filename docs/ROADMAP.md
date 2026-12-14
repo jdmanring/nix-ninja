@@ -13,13 +13,13 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.150** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.151** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 150 says how much of `0.3`
+counts verified deliverables inside the milestone, so 151 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
@@ -998,8 +998,9 @@ After it, in order of measured saving, each measured before it is designed:
   miss would not always fail loudly. It re-keys every banked compile, so it
   is decided at a boundary. Header narrowing on the local discovery route is
   implemented behind `NIX_NINJA_NARROW_COMPILE_INPUTS` (0.3.150), off by
-  default; turning it on is that boundary decision, and how many compiles it
-  keeps whole is unmeasured. The static route and unread non-header inputs
+  default; turning it on is that boundary decision. Measured on one package
+  (kcoreaddons, 0.3.151), 57 of 60 compiles narrow with identical output; a
+  large tree is unmeasured. The static route and unread non-header inputs
   remain.
 - Materialization into the build tree: its share of a re-check, and whether
   placement can be lazy or use hard links (`copy_not_link` names what must
