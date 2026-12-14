@@ -19270,13 +19270,15 @@ pub fn rustc_crate_root(args: &[String]) -> Option<String> {
 /// The files a crate's module tree names, read from its root by rustc's own
 /// lookup: `mod name;` is `<dir>/name.rs` or `<dir>/name/mod.rs`, where
 /// `<dir>` is the file's directory for the root or a `mod.rs` and
-/// `<dir>/<stem>` otherwise; `#[path = "p"]` on the line before names the
+/// `<dir>/<stem>` otherwise; a `path = "p"` attribute (`#[path]` or inside
+/// `#[cfg_attr]`, on the declaration's line or the lines before) names the
 /// file beside the declaring one; `include!`, `include_str!` and
 /// `include_bytes!` literals name files beside it. rustc reads every one and
 /// no edge declares them: the PTP helper's task died `file not found for
 /// module` for `log`, `args` and `clock` (B, task `wc04xqpa`). Lexical, so a
 /// module behind a `cfg` is carried anyway, over-declaring as the include
-/// walk does. The root itself is not returned.
+/// walk does; an attribute spanning lines is not read. The root itself is
+/// not returned.
 pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
     const LIMIT: usize = 10_000;
     let mut out: Vec<PathBuf> = Vec::new();
@@ -19297,7 +19299,7 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
         };
         let mut path_attr: Option<String> = None;
         for line in text.lines() {
-            let t = line.trim();
+            let mut t = line.trim();
             if t.starts_with("//") {
                 continue;
             }
@@ -19307,8 +19309,15 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
                     found.push((dir.join(lit), false));
                 }
             }
-            if let Some(p) = t.strip_prefix("#[path").and_then(literal) {
-                path_attr = Some(p);
+            // Leading attributes: a `path` value is kept for the declaration,
+            // which may follow on this line or a later one.
+            while let Some((attr, rest)) = t.strip_prefix("#[").and_then(|a| a.split_once(']')) {
+                if let Some(p) = attr_path_value(attr) {
+                    path_attr = Some(p);
+                }
+                t = rest.trim_start();
+            }
+            if t.is_empty() || t.starts_with("#[") {
                 continue;
             }
             let decl = t
@@ -19335,9 +19344,7 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
                     }
                 }
             }
-            if !t.starts_with("#[") {
-                path_attr = None;
-            }
+            path_attr = None;
             for (c, owns) in found {
                 if out.len() < LIMIT && c.is_file() && seen.insert(c.clone()) {
                     out.push(c.clone());
@@ -19347,6 +19354,26 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// The literal a `path = "..."` item in an attribute's text assigns:
+/// `path = "x.rs"` or `cfg_attr(feature = "f", path = "x.rs")`.
+fn attr_path_value(attr: &str) -> Option<String> {
+    let mut rest = attr;
+    while let Some(i) = rest.find("path") {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + 4..].trim_start();
+        rest = &rest[i + 4..];
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        if let Some(v) = after.strip_prefix('=').map(str::trim_start) {
+            if let Some(v) = v.strip_prefix('"') {
+                return v.split_once('"').map(|(lit, _)| lit.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Resolve filter-command operands to the RELATIVE spellings the wiring
@@ -46110,8 +46137,17 @@ mod rust_module_tests {
         w(
             "main.rs",
             "// mod commented;\nmod log;\npub(crate) mod args;\npub mod clock;\n\
-             #[path = \"x/y.rs\"]\nmod z;\nconst D: &str = include_str!(\"data.txt\");\nfn main() {}\n",
+             #[path = \"x/y.rs\"]\nmod z;\nconst D: &str = include_str!(\"data.txt\");\nfn main() {}\n\
+             #[cfg(unix)] mod sys;\n#[cfg_attr(feature = \"f\", path = \"x/imp.rs\")]\n#[allow(dead_code)]\nmod imp;\n\
+             #[cfg(not(unix))]\nfn after_an_attribute() {}\nmod later;\n\
+             #[cfg(unix)] #[path = \"x/two.rs\"] mod two;\n",
         );
+        w("sys.rs", "\n");
+        w("x/imp.rs", "\n");
+        w("later.rs", "\n");
+        w("x/two.rs", "\n");
+        w("two.rs", "\n");
+        w("imp.rs", "\n");
         w("log.rs", "pub fn f() {}\n");
         w("args.rs", "mod inner;\n");
         w("args/inner.rs", "\n");
@@ -46127,7 +46163,11 @@ mod rust_module_tests {
             "args/inner.rs",
             "clock/mod.rs",
             "data.txt",
+            "later.rs",
             "log.rs",
+            "sys.rs",
+            "x/imp.rs",
+            "x/two.rs",
             "x/y.rs",
         ]
         .iter()
