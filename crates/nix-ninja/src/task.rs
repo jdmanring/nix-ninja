@@ -4096,6 +4096,24 @@ impl Runner {
             // direction, because it names a file under the cd target and
             // the upload path resolves against the build root.
             let cd_dir = rewritten_cd_dir(&args);
+            // An argument spelling a carried input through directories that
+            // hold no input, on the command line or in meson's pickle; the
+            // prefixes ride beside the qrc climbs.
+            let pickled_argv = meson_pickled_argv(cmdline, &self.config.build_dir);
+            for d in input_climb_dirs(&self.config.build_dir, &cd_dir, args.iter(), |p| {
+                input_set.contains_key(p)
+            })
+            .into_iter()
+            .chain(input_climb_dirs(
+                &self.config.build_dir,
+                Path::new(""),
+                pickled_argv.iter().flatten(),
+                |p| input_set.contains_key(p),
+            )) {
+                if !qrc_make_dirs.contains(&d) {
+                    qrc_make_dirs.push(d);
+                }
+            }
             let cd_depth = cd_dir
                 .components()
                 .filter(|c| matches!(c, std::path::Component::Normal(_)))
@@ -36704,6 +36722,76 @@ fn meson_exe_wrapped(cmdline: &str) -> Option<(&str, Option<&str>)> {
     None
 }
 
+/// The argv of any command meson PICKLED (`meson --internal exe --unpickle
+/// <dat>`), read from the pickle; None for any other command or a pickle that
+/// does not read.
+fn meson_pickled_argv(cmdline: &str, build_dir: &Path) -> Option<Vec<String>> {
+    let (_, Some(dat)) = meson_exe_wrapped(cmdline)? else {
+        return None;
+    };
+    std::fs::read(build_dir.join(dat))
+        .ok()
+        .and_then(|bytes| meson_pickle_cmd_args(&bytes))
+}
+
+/// The directories, build-relative, that an argument spelling a CARRIED
+/// input passes through and nothing creates. The kernel resolves `..`
+/// physically, so each level must exist though nothing is read from it:
+/// libcamera's `gen-gst-controls.py` (pickled by meson) opens
+/// `../include/libcamera/../../src/libcamera/control_ids_core.yaml`, the yaml
+/// rode in, `include/libcamera` held no input, and the task died `No such
+/// file or directory`. An argument that names no carried input adds nothing.
+pub fn input_climb_dirs<'a>(
+    build_dir: &Path,
+    cd_dir: &Path,
+    args: impl Iterator<Item = &'a String>,
+    carried: impl Fn(&Path) -> bool,
+) -> Vec<String> {
+    let mut dirs = Vec::new();
+    for a in args {
+        if a.starts_with('/') || a.starts_with('-') {
+            continue;
+        }
+        let rel = rebase_post_cd(cd_dir, a);
+        let climbs = leading_parent_components(&rel);
+        let rest: PathBuf = rel.components().skip(climbs).collect();
+        if !rest
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+            || !carried(&normalize_build_path_lexical(&rel))
+        {
+            continue;
+        }
+        let ups: PathBuf = std::iter::repeat_n("..", climbs).collect();
+        let raw = lexical_join(build_dir, &ups).join(rest);
+        push_climb_prefixes(build_dir, &raw, &mut dirs);
+    }
+    dirs
+}
+
+#[cfg(test)]
+mod input_climb_dirs_tests {
+    use super::input_climb_dirs;
+    use std::path::Path;
+
+    #[test]
+    fn a_carried_input_spelled_through_empty_dirs_creates_them() {
+        let build = Path::new("/build/source/build");
+        let carried = |p: &Path| p == Path::new("../src/libcamera/control_ids_core.yaml");
+        let args: Vec<String> = [
+            "--template",
+            "../include/libcamera/../../src/libcamera/control_ids_core.yaml",
+            "../include/other/../../src/libcamera/not_carried.yaml",
+            "../src/libcamera/control_ids_core.yaml",
+            "-I../include/x/../../src",
+        ]
+        .map(String::from)
+        .to_vec();
+        let got = input_climb_dirs(build, Path::new(""), args.iter(), carried);
+        assert_eq!(got, vec!["../include", "../include/libcamera"]);
+    }
+}
+
 /// The argv of a `g-ir-scanner` run that meson PICKLED, read from the
 /// pickle; None for any other command. gobject-introspection 1.86.0 builds
 /// its own girs as `meson --internal exe --unpickle
@@ -36725,9 +36813,7 @@ fn meson_pickled_scanner_argv(
         return None;
     };
     let path = build_dir.join(dat);
-    let argv = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| meson_pickle_cmd_args(&bytes));
+    let argv = meson_pickled_argv(cmdline, build_dir);
     if argv.is_none() && report {
         eprintln!(
             "nix-ninja: meson pickle {} not read; the g-ir-scanner sources and \
