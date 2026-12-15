@@ -19272,7 +19272,9 @@ pub fn rustc_crate_root(args: &[String]) -> Option<String> {
 /// `<dir>` is the file's directory for the root or a `mod.rs` and
 /// `<dir>/<stem>` otherwise; a `path = "p"` attribute (`#[path]` or inside
 /// `#[cfg_attr]`, on the declaration's line or the lines before) names the
-/// file beside the declaring one; `include!`, `include_str!` and
+/// file beside the declaring one, and a `cfg_attr` one leaves the default
+/// files carried too, since its condition is not evaluated here;
+/// `include!`, `include_str!` and
 /// `include_bytes!` literals name files beside it. rustc reads every one and
 /// no edge declares them: the PTP helper's task died `file not found for
 /// module` for `log`, `args` and `clock` (B, task `wc04xqpa`). Lexical, so a
@@ -19297,7 +19299,8 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
         } else {
             dir.join(file.file_stem().unwrap_or_default())
         };
-        let mut path_attr: Option<String> = None;
+        // The path, and whether a `cfg_attr` condition decides it.
+        let mut path_attr: Option<(String, bool)> = None;
         for line in text.lines() {
             let mut t = line.trim();
             if t.starts_with("//") {
@@ -19313,7 +19316,7 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
             // which may follow on this line or a later one.
             while let Some((attr, rest)) = t.strip_prefix("#[").and_then(|a| a.split_once(']')) {
                 if let Some(p) = attr_path_value(attr) {
-                    path_attr = Some(p);
+                    path_attr = Some((p, attr.trim_start().starts_with("cfg_attr")));
                 }
                 t = rest.trim_start();
             }
@@ -19335,12 +19338,18 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
                     .unwrap_or(rest.len());
                 if n > 0 && rest[n..].trim_start().starts_with(';') {
                     let name = &rest[..n];
-                    match path_attr.take() {
-                        Some(p) => found.push((dir.join(p), true)),
-                        None => {
-                            found.push((mod_dir.join(format!("{name}.rs")), false));
-                            found.push((mod_dir.join(name).join("mod.rs"), false));
+                    // A `cfg_attr` path is taken only when its condition
+                    // holds, so the default files are read otherwise.
+                    let default = match path_attr.take() {
+                        Some((p, conditional)) => {
+                            found.push((dir.join(p), true));
+                            conditional
                         }
+                        None => true,
+                    };
+                    if default {
+                        found.push((mod_dir.join(format!("{name}.rs")), false));
+                        found.push((mod_dir.join(name).join("mod.rs"), false));
                     }
                 }
             }
@@ -46148,6 +46157,8 @@ mod rust_module_tests {
         w("x/two.rs", "\n");
         w("two.rs", "\n");
         w("imp.rs", "\n");
+        // Control: a plain `#[path]` is unconditional, so `z.rs` is never read.
+        w("z.rs", "\n");
         w("log.rs", "pub fn f() {}\n");
         w("args.rs", "mod inner;\n");
         w("args/inner.rs", "\n");
@@ -46163,6 +46174,7 @@ mod rust_module_tests {
             "args/inner.rs",
             "clock/mod.rs",
             "data.txt",
+            "imp.rs",
             "later.rs",
             "log.rs",
             "sys.rs",
