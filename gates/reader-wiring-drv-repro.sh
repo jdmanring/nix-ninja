@@ -4288,26 +4288,30 @@ fi
 NS_REV=$(git -C "$REPO" rev-parse "${NN_NS_REV:-86c1da8}") || exit 2
 NS_DRV=${NN_NS_DRV:-$(b "git+file://$REPO?rev=$NS_REV#nix-ninja")}
 NS_TASK=${NN_NS_TASK:-$(b "git+file://$REPO?rev=$NS_REV#nix-ninja-task")}
-S72=$D/nspkg; mkdir -p "$S72/src/ipc/mojo/public/tools/mojom" "$S72/src/ipc/data" "$S72/build"
-printf 'import sys\nimport mojo.public.tools.mojom.mojom_parser as parser\nopen(sys.argv[1], "w").close()\n' > "$S72/src/ipc/parser.py"
+S72=$D/nspkg; mkdir -p "$S72/src/ipc/mojo/public/tools/mojom" "$S72/src/ipc/mojo/public/tools/bindings" "$S72/src/ipc/tools/diagnosis" "$S72/src/ipc/data" "$S72/build"
+printf 'import sys\nimport mojo.public.tools.mojom.mojom_parser as parser\nimport mojo.public.tools.bindings.mojom_bindings_generator as generator\nopen(sys.argv[1], "w").close()\n' > "$S72/src/ipc/parser.py"
+# The bindings generator splices Chromium's `_GetDirAbove("mojo")/tools/diagnosis`
+# for crbug_1001171 (libcamera task qbf4738g, after 8d0df40 carried `mojo/`).
+printf 'import os\nimport sys\nsys.path.append(\n    os.path.join(_GetDirAbove("mojo"), "tools", "diagnosis"))\nimport crbug_1001171\n' > "$S72/src/ipc/mojo/public/tools/bindings/mojom_bindings_generator.py"
+printf 'Z = 1\n' > "$S72/src/ipc/tools/diagnosis/crbug_1001171.py"
 printf 'X = 1\n' > "$S72/src/ipc/mojo/public/tools/mojom/mojom_parser.py"
 printf 'Y = 1\n' > "$S72/src/ipc/data/unrelated_data.py"
 printf 'rule gen\n  command = %s/bin/python3 ../src/ipc/parser.py $out\nbuild core_mojom_module: gen ../src/ipc/parser.py\n' \
   "$PY3" > "$S72/build/build.ninja"
-ns_read() { # <driver> <task> <tag>: floor mojom unrelated
+ns_read() { # <driver> <task> <tag>: floor mojom unrelated crbug
   drive "$1" "$2" "$S72/build" core_mojom_module > "$D/nspkg.$3.json" \
     || { echo "NO ANSWER: the namespace-package drive ($3) did not emit a derivation"; tail -3 "$S72/build/drive.err"; exit 2; }
-  echo "$(carries_inputs "$D/nspkg.$3.json" 'ipc/parser.py') $(carries_inputs "$D/nspkg.$3.json" 'mojom/mojom_parser.py') $(carries_inputs "$D/nspkg.$3.json" 'unrelated_data.py')"
+  echo "$(carries_inputs "$D/nspkg.$3.json" 'ipc/parser.py') $(carries_inputs "$D/nspkg.$3.json" 'mojom/mojom_parser.py') $(carries_inputs "$D/nspkg.$3.json" 'unrelated_data.py') $(carries_inputs "$D/nspkg.$3.json" 'crbug_1001171.py')"
 }
 NS_HERE=$(ns_read "$NN" "$TASK" here) || { echo "$NS_HERE"; exit 2; }
 NS_CTL=$(ns_read "$NS_DRV" "$NS_TASK" ctl) || { echo "$NS_CTL"; exit 2; }
-read -r NS_FLOOR NS_MOJOM NS_UNREL <<EOT
+read -r NS_FLOOR NS_MOJOM NS_UNREL NS_CRBUG <<EOT
 $NS_HERE
 EOT
-read -r NSC_FLOOR NSC_MOJOM NSC_UNREL <<EOT
+read -r NSC_FLOOR NSC_MOJOM NSC_UNREL NSC_CRBUG <<EOT
 $NS_CTL
 EOT
-echo "namespace package floor=$NS_FLOOR mojom=$NS_MOJOM unrelated=$NS_UNREL; control($NS_REV) floor=$NSC_FLOOR mojom=$NSC_MOJOM unrelated=$NSC_UNREL"
+echo "namespace package floor=$NS_FLOOR mojom=$NS_MOJOM unrelated=$NS_UNREL crbug=$NS_CRBUG; control($NS_REV) floor=$NSC_FLOOR mojom=$NSC_MOJOM unrelated=$NSC_UNREL crbug=$NSC_CRBUG"
 if [ "${NS_FLOOR:-0}" -lt 1 ] || [ "${NSC_FLOOR:-0}" -lt 1 ]; then
   echo "NO ANSWER: a python drive does not carry its own script, so its counts are not readings"; exit 2
 fi
@@ -4319,6 +4323,9 @@ if [ "${NS_MOJOM:-0}" -lt 1 ]; then
 fi
 if [ "${NS_UNREL:-0}" -ge 1 ]; then
   echo "FAIL: a directory no module imports was carried - its emission moved"; exit 1
+fi
+if [ "${NS_CRBUG:-0}" -lt 1 ]; then
+  echo "FAIL: the module a namespace import reaches is not read for its _GetDirAbove sys.path splice"; exit 1
 fi
 
 # ---- ARM 73: a path a cmake -P script hands to its own function -----------
