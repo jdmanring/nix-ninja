@@ -7744,6 +7744,10 @@ fn command_scoped(key: &str) -> Option<&'static [&'static str]> {
         // Chromium's node.py runs `NODEJS_EXECUTABLE`, which qtwebengine's
         // nested ninja edge sets with `cmake -E env` and nothing else does.
         "NODEJS_EXECUTABLE" => Some(&["node.py"]),
+        // perl's setup hook appends `$dep/lib/perl5/site_perl` per build
+        // input. pulseaudio's `xmltoman` needs XML::Parser through it, under
+        // meson's `--internal exe` wrapper, which names perl's store path.
+        "PERL5LIB" => Some(&["perl"]),
         _ => None,
     }
 }
@@ -7886,6 +7890,28 @@ mod forwarded_to_tasks_tests {
             other.into_iter()
         ));
         assert!(super::scoped_key_reaches("PYTHONPATH", None, none()));
+    }
+
+    /// pulseaudio's man pages: meson's exe wrapper runs perl by store path
+    /// and xmltoman dies without XML::Parser. A compile in the same build
+    /// keys as it did.
+    #[test]
+    fn the_perl_library_path_reaches_perl_alone() {
+        use std::path::Path;
+        let k = "PERL5LIB";
+        assert!(forwarded_to_tasks(k));
+        assert!(!forwarded_to_tasks("PERL5LIB_EXTRA"));
+        let none = std::iter::empty::<&Path>;
+        assert!(super::scoped_key_reaches(
+            k,
+            Some("/nix/store/n45z-meson-1.12.1/bin/meson --internal exe --capture man/pacmd.1 -- /nix/store/kp7s-perl-5.42.3/bin/perl ../man/xmltoman man/pacmd.1.xml"),
+            none()
+        ));
+        assert!(!super::scoped_key_reaches(
+            k,
+            Some("gcc -Isrc -c ../src/pulse/context.c -o context.o"),
+            none()
+        ));
     }
 
     /// The silent half, and the reason it is not a NIX_ PREFIX like the
