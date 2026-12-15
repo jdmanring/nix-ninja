@@ -4321,6 +4321,49 @@ if [ "${NS_UNREL:-0}" -ge 1 ]; then
   echo "FAIL: a directory no module imports was carried - its emission moved"; exit 1
 fi
 
+# ---- ARM 73: a path a cmake -P script hands to its own function -----------
+# MEASURED on libaom 3.15.2 (configuration B, 2026-12-14, leaf `ish77qr9`):
+# the aom.pc edge runs `cmake -DAOM_CONFIG_DIR=... -P pkg_config.cmake`, which
+# calls `extract_version_string("${AOM_CONFIG_DIR}/config/aom_version.h" ..)`;
+# util.cmake's `file(STRINGS)` reads the configure-written header, and the
+# task died `cannot be read`. Negative: a composed path that is not on disk.
+# Control: 4a6f4f3, the parent.
+AP_REV=$(git -C "$REPO" rev-parse "${NN_AP_REV:-4a6f4f3}") || exit 2
+AP_DRV=${NN_AP_DRV:-$(b "git+file://$REPO?rev=$AP_REV#nix-ninja")}
+AP_TASK=${NN_AP_TASK:-$(b "git+file://$REPO?rev=$AP_REV#nix-ninja-task")}
+S73=$D/aompc; mkdir -p "$S73/source/cmake" "$S73/source/build/config"
+printf 'include("${AOM_ROOT}/cmake/util.cmake")\nextract_version_string("${AOM_CONFIG_DIR}/config/aom_version.h" aom_version)\ncheck_absent("${AOM_CONFIG_DIR}/config/absent_version.h")\nfile(WRITE "${AOM_CONFIG_DIR}/aom.pc" "${aom_version}")\n' > "$S73/source/cmake/pkg_config.cmake"
+printf 'function(extract_version_string version_file out)\n  file(STRINGS "${version_file}" v REGEX "VERSION_STRING_NOSP")\nendfunction()\n' > "$S73/source/cmake/util.cmake"
+printf '#define VERSION_STRING_NOSP "v3.15.2"\n' > "$S73/source/build/config/aom_version.h"
+printf 'rule pc\n  command = cd %s && %s -DAOM_CONFIG_DIR=%s -DAOM_ROOT=%s -P %s/cmake/pkg_config.cmake\nbuild aom.pc: pc\n' \
+  "$S73/source/build" "$CMAKE_BIN" "$S73/source/build" "$S73/source" "$S73/source" > "$S73/source/build/build.ninja"
+ap_read() { # <driver> <task> <tag>: floor version absent
+  drive "$1" "$2" "$S73/source/build" aom.pc > "$D/aompc.$3.json" \
+    || { echo "NO ANSWER: the aom.pc drive ($3) did not emit a derivation"; tail -3 "$S73/source/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/aompc.$3.json" 'cmake/pkg_config.cmake') $(carries_inputs "$D/aompc.$3.json" 'config/aom_version.h') $(carries_inputs "$D/aompc.$3.json" 'absent_version.h')"
+}
+AP_HERE=$(ap_read "$NN" "$TASK" here) || { echo "$AP_HERE"; exit 2; }
+AP_CTL=$(ap_read "$AP_DRV" "$AP_TASK" ctl) || { echo "$AP_CTL"; exit 2; }
+read -r AP_FLOOR AP_VER AP_ABS <<EOT
+$AP_HERE
+EOT
+read -r APC_FLOOR APC_VER APC_ABS <<EOT
+$AP_CTL
+EOT
+echo "cmake function path floor=$AP_FLOOR version=$AP_VER absent=$AP_ABS; control($AP_REV) floor=$APC_FLOOR version=$APC_VER absent=$APC_ABS"
+if [ "${AP_FLOOR:-0}" -lt 1 ] || [ "${APC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a cmake -P drive does not carry its own script, so its counts are not readings"; exit 2
+fi
+if [ "${APC_VER:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $AP_REV already carries the composed header, so the fixture does not model the class"; exit 2
+fi
+if [ "${AP_VER:-0}" -lt 1 ]; then
+  echo "FAIL: a path a cmake -P script hands to its own function is not carried"; exit 1
+fi
+if [ "${AP_ABS:-0}" -ge 1 ]; then
+  echo "FAIL: a composed path absent from disk was carried"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -4339,4 +4382,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, and a namespace package a python script imports rides"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, and a path a cmake -P script hands to its own function rides"
