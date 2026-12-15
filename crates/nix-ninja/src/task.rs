@@ -27054,6 +27054,44 @@ mod closure_step_tests {
     }
 }
 
+/// Whether a directory beside an importing module is a package python can
+/// import from there: a regular package (`__init__.py`), or a directory
+/// without one that a module beside it imports by name, which PEP 420 makes a
+/// namespace package. libcamera's `utils/codegen/ipc/parser.py` imports
+/// `mojo.public.tools.mojom.mojom_parser` through three such levels. A
+/// stdlib name is never one: the stdlib module wins on sys.path.
+pub fn sibling_python_package(dir: &Path, imported: &[String]) -> bool {
+    dir.is_dir()
+        && (dir.join("__init__.py").is_file()
+            || dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| !PY_STDLIB.contains(&n) && imported.iter().any(|i| i == n)))
+}
+
+#[cfg(test)]
+mod sibling_python_package_tests {
+    use super::{sibling_python_package, Scratch};
+    use std::fs;
+
+    #[test]
+    fn a_namespace_directory_counts_only_where_a_sibling_imports_it() {
+        let d = Scratch::new(format!("nn-nspkg-{}", std::process::id()));
+        for sub in ["mojo/public/tools", "regular", "data", "json"] {
+            fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        fs::write(d.join("regular/__init__.py"), "").unwrap();
+        let imported: Vec<String> = ["mojo", "json"].map(String::from).to_vec();
+        assert!(sibling_python_package(&d.join("mojo"), &imported));
+        assert!(sibling_python_package(&d.join("regular"), &[]));
+        // Not imported, and no __init__.py: a data directory.
+        assert!(!sibling_python_package(&d.join("data"), &imported));
+        // A stdlib name resolves to the stdlib, never a directory beside it.
+        assert!(!sibling_python_package(&d.join("json"), &imported));
+        assert!(!sibling_python_package(&d.join("absent"), &imported));
+    }
+}
+
 fn upload_python_closure_uncached(
     rpc_client: &Arc<BuilderRpcClient>,
     build_dir: &Path,
@@ -27136,18 +27174,19 @@ fn upload_python_closure_uncached(
             .flatten()
             .collect();
         entries.sort_by_key(|e| e.path());
+        let imported = python_import_names(&dir)?;
         for entry in entries {
             let p = entry.path();
             if p.extension().is_some_and(|e| e == "py") && p.is_file() {
                 out.push(new_opaque_file(rpc_client, build_dir, p)?);
             } else if p.is_dir() && p.file_name().is_some_and(|n| n == "node_modules") {
                 upload_dir(&p, out)?;
-            } else if p.is_dir() && p.join("__init__.py").is_file() && upload_dir(&p, out)? {
+            } else if sibling_python_package(&p, &imported) && upload_dir(&p, out)? {
                 queue.push(p);
             }
         }
         // Imports this directory's files make that nothing here satisfies.
-        let unsatisfied: Vec<String> = python_import_names(&dir)?
+        let unsatisfied: Vec<String> = imported
             .into_iter()
             .filter(|name| {
                 !PY_STDLIB.contains(&name.as_str())
