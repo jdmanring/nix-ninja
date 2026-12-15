@@ -4448,6 +4448,57 @@ if [ "${CL_OTHER:-0}" -ge 1 ]; then
   echo "FAIL: a climb to a file the task does not carry created a directory - its emission moved"; exit 1
 fi
 
+# ---- ARM 75: the man tree a doxygen run writes undeclared -------------------
+# MEASURED on editorconfig-core-c (configuration B, 2026-12-14, round 5):
+# the html edge runs `doxygen <build>/doc/Doxyfile` (GENERATE_MAN = YES,
+# MAN_EXTENSION = .3) from the source doc dir and declares only
+# `doc/html/index.html`; install died `file INSTALL cannot find
+# <build>/doc/man/man3`. Negative: the man1 edge declares its page under
+# man/man1 and gains no tree. Control: 05c94e9, the parent.
+DM_REV=$(git -C "$REPO" rev-parse "${NN_DM_REV:-05c94e9}") || exit 2
+DM_DRV=${NN_DM_DRV:-$(b "git+file://$REPO?rev=$DM_REV#nix-ninja")}
+DM_TASK=${NN_DM_TASK:-$(b "git+file://$REPO?rev=$DM_REV#nix-ninja-task")}
+DOXY=$(px 'writeShellScriptBin "doxygen" "exit 0"')
+S75=$D/doxyman; mkdir -p "$S75/source/doc" "$S75/source/build/doc"
+for sec in 3 1; do
+  printf 'OUTPUT_DIRECTORY = %s\nGENERATE_MAN = YES\nMAN_OUTPUT = man\nMAN_EXTENSION = .%s\nMAN_SUBDIR =\n' "$S75/source/build/doc" "$sec" > "$S75/source/build/doc/Doxyfile-$sec"
+done
+printf 'rule doxy\n  command = cd %s/doc && %s/bin/doxygen "%s/doc/$conf"\nbuild doc/html/index.html: doxy\n  conf = Doxyfile-3\nbuild doc/man/man1/editorconfig.1: doxy\n  conf = Doxyfile-1\n' \
+  "$S75/source" "$DOXY" "$S75/source/build" > "$S75/source/build/build.ninja"
+dm_outs() { python3 -c "
+import json,sys
+try: d=json.load(open('$1'))
+except Exception: print(0); sys.exit()
+print(sum(v.get('env',{}).get('NIX_NINJA_OUTPUTS','').count(':$2:') for v in d.values()))"; }
+dm_read() { # <driver> <task> <tag>: floor man3 man1-tree
+  drive "$1" "$2" "$S75/source/build" doc/html/index.html > "$D/doxyman.$3.json" \
+    || { echo "NO ANSWER: the doxygen html drive ($3) did not emit a derivation"; tail -3 "$S75/source/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S75/source/build" doc/man/man1/editorconfig.1 > "$D/doxyman1.$3.json" \
+    || { echo "NO ANSWER: the doxygen man1 drive ($3) did not emit a derivation"; tail -3 "$S75/source/build/drive.err"; exit 2; }
+  echo "$(dm_outs "$D/doxyman.$3.json" doc/html/index.html) $(dm_outs "$D/doxyman.$3.json" doc/man/man3) $(dm_outs "$D/doxyman1.$3.json" doc/man/man1)"
+}
+DM_HERE=$(dm_read "$NN" "$TASK" here) || { echo "$DM_HERE"; exit 2; }
+DM_CTL=$(dm_read "$DM_DRV" "$DM_TASK" ctl) || { echo "$DM_CTL"; exit 2; }
+read -r DM_FLOOR DM_MAN3 DM_MAN1 <<EOT
+$DM_HERE
+EOT
+read -r DMC_FLOOR DMC_MAN3 DMC_MAN1 <<EOT
+$DM_CTL
+EOT
+echo "doxygen man floor=$DM_FLOOR man3=$DM_MAN3 man1-tree=$DM_MAN1; control($DM_REV) floor=$DMC_FLOOR man3=$DMC_MAN3 man1-tree=$DMC_MAN1"
+if [ "${DM_FLOOR:-0}" -lt 1 ] || [ "${DMC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a doxygen drive does not declare its own index, so its counts are not readings"; exit 2
+fi
+if [ "${DMC_MAN3:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $DM_REV already declares the man tree, so the fixture does not model the class"; exit 2
+fi
+if [ "${DM_MAN3:-0}" -lt 1 ]; then
+  echo "FAIL: the man tree a doxygen run writes is not declared"; exit 1
+fi
+if [ "${DM_MAN1:-0}" -ge 1 ]; then
+  echo "FAIL: an edge declaring its own man page gained the man tree - its emission moved"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -4466,4 +4517,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, and the directories a pickled argument climbs through to a carried input are created"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, and the man tree a doxygen run writes is declared"
