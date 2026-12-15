@@ -7777,18 +7777,32 @@ fn scoped_key_reaches<'a>(
     mut inputs: impl Iterator<Item = &'a Path>,
 ) -> bool {
     command_scoped(key).is_none_or(|programs| {
-        cmdline.is_some_and(|c| programs.iter().any(|p| c.contains(p)))
-            || cmdline.is_some_and(|c| {
-                gresource_preprocess_programs(c)
-                    .iter()
-                    .any(|t| programs.contains(&t.as_str()))
+        cmdline.is_some_and(|c| {
+            programs.iter().any(|p| {
+                if TOKEN_SCOPED.contains(&key) {
+                    c.split_whitespace()
+                        .any(|t| t.trim_matches(['"', '\'']).rsplit('/').next() == Some(*p))
+                } else {
+                    c.contains(p)
+                }
             })
-            || inputs.any(|i| {
-                i.file_name()
-                    .is_some_and(|n| programs.iter().any(|p| n == *p))
-            })
+        }) || cmdline.is_some_and(|c| {
+            gresource_preprocess_programs(c)
+                .iter()
+                .any(|t| programs.contains(&t.as_str()))
+        }) || inputs.any(|i| {
+            i.file_name()
+                .is_some_and(|n| programs.iter().any(|p| n == *p))
+        })
     })
 }
+
+/// Scoped keys whose program name is also common text inside the paths a
+/// command passes: `perl` sits in `superlu` and in the
+/// `-I<perl>/lib/perl5/.../CORE` of a compile that embeds perl, so a
+/// substring match would hand such a compile the key and re-key it. These
+/// match a whole command token whose file name is the program.
+const TOKEN_SCOPED: &[&str] = &["PERL5LIB"];
 
 fn command_scoped(key: &str) -> Option<&'static [&'static str]> {
     match key {
@@ -7967,6 +7981,30 @@ mod forwarded_to_tasks_tests {
         assert!(!super::scoped_key_reaches(
             k,
             Some("gcc -Isrc -c ../src/pulse/context.c -o context.o"),
+            none()
+        ));
+        // A bare `perl` runs perl as surely as its store path does.
+        assert!(super::scoped_key_reaches(
+            k,
+            Some("perl ../doc/gen.pl > doc/gen.1"),
+            none()
+        ));
+        // `perl` as text inside a path is not a perl run: a compile that
+        // embeds perl and a link against superlu keep their keys.
+        assert!(!super::scoped_key_reaches(
+            k,
+            Some("gcc -I/nix/store/kp7s-perl-5.42.3/lib/perl5/5.42.3/x86_64-linux/CORE -c ../src/if_perl.c -o if_perl.o"),
+            none()
+        ));
+        assert!(!super::scoped_key_reaches(
+            k,
+            Some("gcc -o solver solver.o /nix/store/q1w2-superlu-7.0.0/lib/libsuperlu.so"),
+            none()
+        ));
+        // msgfmt stays a substring match: meson's `msgfmthelper` runs it.
+        assert!(super::scoped_key_reaches(
+            "GETTEXTDATADIRS",
+            Some("/nix/store/n45z-meson-1.12.1/bin/meson --internal msgfmthelper --msgfmt=/nix/store/g7h8-gettext-0.26/bin/msgfmt in.desktop.in out.desktop desktop po"),
             none()
         ));
     }
