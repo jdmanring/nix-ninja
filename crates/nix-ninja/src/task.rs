@@ -13312,6 +13312,43 @@ pub fn docbookl10nhelper_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf>
     docbookl10nhelper_writes_checked(cmdline, build_dir).unwrap_or_default()
 }
 
+/// The size report pybind11's `tools/libsize.py <lib> <save>` writes. The
+/// test module's link edge runs it POST_BUILD and declares only the module,
+/// so the report stayed in the sandbox, and on a later pass the copy the
+/// build dir held reached the task as a read-only input and the rewrite died
+/// `Errno 30` (pybind11 3.1.0, configuration B, task `g8chmw8h`). Declared,
+/// it is an output, and a copy already in the tree is an edit-in-place input
+/// the task copies writable. A relative `<save>` resolves against the last
+/// `cd` before the script.
+pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let Some(at) = toks.iter().position(|t| {
+        Path::new(t.trim_matches('"'))
+            .file_name()
+            .is_some_and(|n| n == "libsize.py")
+    }) else {
+        return Vec::new();
+    };
+    let Some(save) = toks.get(at + 2).map(|t| t.trim_matches('"')) else {
+        return Vec::new();
+    };
+    if matches!(save, "&&" | ";" | "|" | "||") {
+        return Vec::new();
+    }
+    let cwd = toks[..at]
+        .windows(3)
+        .rev()
+        .find(|w| w[0] == "cd" && w[2] == "&&")
+        .map_or(build_dir.to_path_buf(), |w| {
+            build_dir.join(w[1].trim_matches('"'))
+        });
+    let file = normalize_build_path_lexical(&cwd.join(save));
+    relative_from(&file, build_dir)
+        .filter(|rel| rel.is_relative() && !rel.starts_with(".."))
+        .into_iter()
+        .collect()
+}
+
 /// The header libical's `ical-glib-src-generator <tools> <api>` writes
 /// under a fixed name in the directory it runs in (`generator.c`,
 /// `fopen("libical-glib.h", "w")`). CMake lists it among the library's
@@ -14772,6 +14809,7 @@ fn undeclared_outputs(
             .chain(particleshadergen_writes(c, build_dir))
             .chain(docbookl10nhelper_writes(c, build_dir))
             .chain(ical_glib_generator_writes(c, build_dir))
+            .chain(libsize_report_writes(c, build_dir))
             .chain(css_js_tsconfig_writes(c, build_dir))
             .chain(shiboken_written_headers(c, declared))
             .chain(codegen_undeclared_writes(c, build_dir, declared))
@@ -42471,6 +42509,40 @@ mod vapigen_reader_tests {
         );
         assert_eq!(got, vec![md.to_string_lossy().into_owned()]);
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod libsize_report_tests {
+    use super::libsize_report_writes;
+    use std::path::{Path, PathBuf};
+
+    /// pybind11's link edge as the B round ran it: the report is declared,
+    /// absolute or spelled under the command's `cd`; a link that runs no
+    /// libsize.py and a report outside the build dir declare nothing.
+    #[test]
+    fn the_report_a_libsize_run_writes_is_declared() {
+        let b = Path::new("/build/source/build");
+        let link = "/bin/g++ -shared -o tests/m.so tests/a.o && cd /build/source/build/tests && /nix/store/p-python3/bin/python3.14 /build/source/tests/../tools/libsize.py";
+        assert_eq!(
+            libsize_report_writes(
+                &format!("{link} /build/source/build/tests/m.so /build/source/build/tests/sosize-m.so.txt"),
+                b
+            ),
+            vec![PathBuf::from("tests/sosize-m.so.txt")]
+        );
+        assert_eq!(
+            libsize_report_writes(&format!("{link} m.so sosize-m.so.txt"), b),
+            vec![PathBuf::from("tests/sosize-m.so.txt")]
+        );
+        assert!(libsize_report_writes(&format!("{link} m.so /tmp/sosize.txt"), b).is_empty());
+        assert!(libsize_report_writes("/bin/g++ -shared -o tests/m.so tests/a.o", b).is_empty());
+        // The wiring: the link edge's undeclared outputs carry it.
+        let cmd = format!("{link} m.so sosize-m.so.txt");
+        assert!(
+            super::undeclared_outputs(&[PathBuf::from("tests/m.so")], Some(&cmd), b)
+                .contains(&PathBuf::from("tests/sosize-m.so.txt"))
+        );
     }
 }
 
