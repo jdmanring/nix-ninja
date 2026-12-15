@@ -9382,6 +9382,7 @@ fn build_task_derivation(
             .into_iter()
             .chain(tool_flag_bare_programs(cmdline))
             .chain(compiler_assignment_bare_programs(cmdline))
+            .chain(gresource_preprocess_programs(cmdline))
         {
             if let Ok(Some(sp)) = which_store_path_opt(&task.store_dir, &name) {
                 let entry = format!("{}/bin", task.store_dir.display(&sp));
@@ -36601,6 +36602,60 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
     out
 }
 
+/// The tools `glib-compile-resources` execs by bare name for the
+/// `preprocess=` options its manifests name: `to-pixdata` runs
+/// `gdk-pixbuf-pixdata`, `xml-stripblanks` runs `xmllint` and
+/// `json-stripblanks` runs `json-glib-format` (glib's gio/glib-compile-
+/// resources.c). greybird's dark theme manifest asks for `to-pixdata`, and the
+/// task died `gdk-pixbuf-pixdata is not in PATH` (B, task `4v7a04w3`). A
+/// manifest is read where the command spells it (absolute, or against its
+/// leading `cd`).
+pub fn gresource_preprocess_programs(cmdline: &str) -> Vec<String> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    if !toks.iter().any(|t| {
+        Path::new(t)
+            .file_name()
+            .is_some_and(|n| n == "glib-compile-resources")
+    }) {
+        return Vec::new();
+    }
+    let cd = match toks.as_slice() {
+        ["cd", d, "&&", ..] => Some(Path::new(d.trim_matches('"'))),
+        _ => None,
+    };
+    let mut out: Vec<String> = Vec::new();
+    for t in toks.iter().filter(|t| t.ends_with(".gresource.xml")) {
+        let p = Path::new(t.trim_matches('"'));
+        let p = match cd {
+            Some(d) if p.is_relative() => d.join(p),
+            _ => p.to_path_buf(),
+        };
+        let Ok(text) = fs::read_to_string(&p) else {
+            continue;
+        };
+        for rest in text.split("preprocess=").skip(1) {
+            let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+                continue;
+            };
+            let Some(end) = rest[1..].find(q) else {
+                continue;
+            };
+            for opt in rest[1..1 + end].split(',').map(str::trim) {
+                let tool = match opt {
+                    "to-pixdata" => "gdk-pixbuf-pixdata",
+                    "xml-stripblanks" => "xmllint",
+                    "json-stripblanks" => "json-glib-format",
+                    _ => continue,
+                };
+                if !out.iter().any(|o| o == tool) {
+                    out.push(tool.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The compiler a command hands a tool by bare name in a `CC=`/`CXX=`
 /// assignment: meson runs g-ir-scanner under `env ... CC=gcc ...`, and the
 /// scanner execs that name. The PATH carries `cc`'s wrapper, which is not
@@ -42358,6 +42413,48 @@ mod vapigen_reader_tests {
         );
         assert_eq!(got, vec![md.to_string_lossy().into_owned()]);
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod gresource_preprocess_tests {
+    use super::{gresource_preprocess_programs, Scratch};
+
+    /// greybird's dark theme manifest, run the way its meson edge runs it:
+    /// `to-pixdata` and `xml-stripblanks` each name their tool once; a
+    /// manifest with no preprocess option and another program name nothing.
+    #[test]
+    fn a_manifest_preprocess_option_names_the_tool_it_runs() {
+        let d = Scratch::new(format!("nn-gres-pre-{}", std::process::id()));
+        std::fs::write(
+            d.join("gtk.gresource.xml"),
+            "<gresources><gresource prefix=\"/org/gtk\">\n\
+             <file preprocess=\"to-pixdata\">assets/a.png</file>\n\
+             <file preprocess='xml-stripblanks,to-pixdata'>ui/b.ui</file>\n\
+             <file>gtk.css</file>\n</gresource></gresources>\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("plain.gresource.xml"),
+            "<gresources><file>x.css</file></gresources>\n",
+        )
+        .unwrap();
+        let run = |m: &str| {
+            format!(
+                "/nix/store/x-glib-2.90.1-dev/bin/glib-compile-resources {} --target out.gresource",
+                d.join(m).display()
+            )
+        };
+        assert_eq!(
+            gresource_preprocess_programs(&run("gtk.gresource.xml")),
+            vec!["gdk-pixbuf-pixdata", "xmllint"]
+        );
+        assert!(gresource_preprocess_programs(&run("plain.gresource.xml")).is_empty());
+        assert!(gresource_preprocess_programs(&format!(
+            "cat {}",
+            d.join("gtk.gresource.xml").display()
+        ))
+        .is_empty());
     }
 }
 
