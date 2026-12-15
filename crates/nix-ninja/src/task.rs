@@ -4128,6 +4128,13 @@ impl Runner {
                     qrc_make_dirs.push(d);
                 }
             }
+            // A mojom parser resolves `import "x.mojom";` against its
+            // `--input-root`s, the protoc shape. meson pickles the argv and
+            // runs it from the build dir, so that spelling has no `cd`.
+            let mojom = match pickled_argv.as_deref().and_then(mojom_invocation) {
+                Some(m) => Some((m, PathBuf::new())),
+                None => mojom_invocation(&args).map(|m| (m, cd_dir.clone())),
+            };
             let cd_depth = cd_dir
                 .components()
                 .filter(|c| matches!(c, std::path::Component::Normal(_)))
@@ -4949,6 +4956,14 @@ impl Runner {
                 for p in got {
                     referenced.push(p);
                 }
+            }
+            if let Some(((roots, mojoms), run_dir)) = &mojom {
+                referenced.extend(protoc_referenced_paths(
+                    &self.config.build_dir,
+                    run_dir,
+                    roots,
+                    mojoms,
+                ));
             }
             // A `g-ir-scanner` READS ITS SOURCES FROM A FILELIST IT NAMES, so
             // the file is on the command line and the files it LISTS are not.
@@ -18074,6 +18089,32 @@ fn protoc_referenced_paths(
         }
     }
     out
+}
+
+/// The `--input-root`s and `--mojoms` of a mojom parser run, or None when the
+/// command names no `--mojoms`. libcamera's softisp mojom module edge parses
+/// `softisp.mojom`, which imports `include/libcamera/ipa/core.mojom` from the
+/// source root; no edge declares it, and the task died `"include/libcamera/
+/// ipa/core.mojom" does not exist in any of ['/build/source']`
+/// (configuration B). The imports resolve through `protoc_referenced_paths`.
+pub fn mojom_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    let at = args.iter().position(|a| a == "--mojoms")?;
+    let mojoms: Vec<String> = args[at + 1..]
+        .iter()
+        .take_while(|a| !a.starts_with("--") && !matches!(a.as_str(), "&&" | ";" | "|"))
+        .filter(|a| a.ends_with(".mojom"))
+        .cloned()
+        .collect();
+    let roots: Vec<String> = args
+        .windows(2)
+        .filter(|w| w[0] == "--input-root")
+        .map(|w| w[1].clone())
+        .chain(
+            args.iter()
+                .filter_map(|a| a.strip_prefix("--input-root=").map(str::to_string)),
+        )
+        .collect();
+    (!mojoms.is_empty() && !roots.is_empty()).then_some((roots, mojoms))
 }
 
 /// The `--vapidir` roots and `--pkg` names of a valac run, or None when the
@@ -42540,6 +42581,51 @@ mod vapigen_reader_tests {
         );
         assert_eq!(got, vec![md.to_string_lossy().into_owned()]);
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod mojom_import_tests {
+    use super::{mojom_invocation, protoc_referenced_paths};
+    use std::path::Path;
+
+    /// libcamera's softisp module edge as meson pickles it: the import of
+    /// `core.mojom` resolves under `--input-root` and is spelled relative to
+    /// the build dir; an import no root holds, and a command with no
+    /// `--mojoms`, add nothing.
+    #[test]
+    fn a_mojom_import_resolves_under_its_input_root() {
+        let d = super::Scratch::new(format!("nn-mojom-import-{}", std::process::id()));
+        let ipa = d.join("include/libcamera/ipa");
+        std::fs::create_dir_all(&ipa).unwrap();
+        std::fs::create_dir_all(d.join("build")).unwrap();
+        std::fs::write(ipa.join("core.mojom"), "module ipa;\n").unwrap();
+        std::fs::write(
+            ipa.join("softisp.mojom"),
+            "module ipa.soft;\nimport \"include/libcamera/ipa/core.mojom\";\nimport \"include/libcamera/ipa/absent.mojom\";\n",
+        )
+        .unwrap();
+        let src = d.to_string_lossy().into_owned();
+        let argv: Vec<String> = [
+            "/src/utils/codegen/ipc/parser.py",
+            "--output-root",
+            "/build",
+            "--input-root",
+            &src,
+            "--mojoms",
+            "../include/libcamera/ipa/softisp.mojom",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (roots, mojoms) = mojom_invocation(&argv).expect("a mojom parser run");
+        let got = protoc_referenced_paths(&d.join("build"), Path::new(""), &roots, &mojoms);
+        assert_eq!(got, vec!["../include/libcamera/ipa/core.mojom".to_string()]);
+        let plain: Vec<String> = ["python3", "gen.py", "--input-root", &src]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(mojom_invocation(&plain).is_none());
     }
 }
 
