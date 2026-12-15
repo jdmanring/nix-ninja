@@ -388,6 +388,9 @@ pub fn producer_index_of(graph: &graph::Graph) -> ProducerIndex {
     use std::collections::BTreeMap;
     let mut files: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
     let mut trees: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
+    // The trees each edge declares beside its files (`undeclared_trees`), so
+    // the index answers for a directory only where the task carries it.
+    let mut edge_trees: HashMap<graph::BuildId, Vec<PathBuf>> = HashMap::new();
     for fid in graph.files.by_id.all_ids() {
         let file = &graph.files.by_id[fid];
         let Some(bid) = file.input else {
@@ -401,7 +404,18 @@ pub fn producer_index_of(graph: &graph::Graph) -> ProducerIndex {
         }
         let name = file.name.clone();
         let p = Path::new(&name);
-        if let Some(dir) = p.parent().filter(|d| is_tree_path(d)) {
+        let declared = edge_trees.entry(bid).or_insert_with(|| {
+            let outs: Vec<PathBuf> = graph.builds[bid]
+                .outs()
+                .iter()
+                .map(|f| PathBuf::from(&graph.files.by_id[*f].name))
+                .collect();
+            undeclared_trees(&outs)
+        });
+        if let Some(dir) = p
+            .parent()
+            .filter(|d| is_tree_path(d) && declared.iter().any(|t| t == d))
+        {
             trees
                 .entry(dir.to_string_lossy().into_owned())
                 .or_default()
@@ -12417,6 +12431,15 @@ fn dedup_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+/// Whether an edge declares syncqt's `<M>_syncqt_timestamp`, the mark of
+/// the one rule that writes an undeclared `include/<Module>` tree.
+fn declares_syncqt_timestamp(outputs: &[PathBuf]) -> bool {
+    outputs.iter().any(|o| {
+        o.file_name()
+            .is_some_and(|f| f.to_string_lossy().ends_with("_syncqt_timestamp"))
+    })
+}
+
 /// The `include/<Module>` root shared by a rule's declared outputs, when at
 /// least two of them agree on it. Returns None when the rule declares no
 /// include-tree outputs or when they disagree - a single output would make
@@ -12432,6 +12455,17 @@ fn common_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
     // outputs as a co-output, and is_tree_path() recognises it downstream.
     if let Some(r) = autogen_include_root(outputs) {
         return Some(r);
+    }
+    // ONLY SYNCQT'S OWN EDGE, recognised by the timestamp it declares (every
+    // one of the 90 stored syncqt task derivations that carried the tree
+    // declares `<M>_syncqt_timestamp`). Any other generator writing one file
+    // under `include/<X>/` was handed the whole directory: glslang's
+    // intrinsic-header edge claimed the configure-written
+    // `include/glslang/build_info.h`, and the deferral it produced was a
+    // cycle; two libcamera mojom edges each claimed `include/libcamera`, and
+    // the second copied into the first's read-only tree.
+    if !declares_syncqt_timestamp(outputs) {
+        return None;
     }
     let mut roots: Vec<PathBuf> = Vec::new();
     for o in outputs {
@@ -15679,10 +15713,7 @@ pub fn syncqt_earlier_products<'a>(
     produced: impl Fn(&Path) -> bool,
     mtime: impl Fn(&Path) -> Option<std::time::SystemTime>,
 ) -> Vec<PathBuf> {
-    let syncqt = declared.iter().any(|o| {
-        o.file_name()
-            .is_some_and(|f| f.to_string_lossy().ends_with("_syncqt_timestamp"))
-    });
+    let syncqt = declares_syncqt_timestamp(declared);
     let (true, Some(configured), None) = (syncqt, configured, autogen_include_root(declared))
     else {
         return Vec::new();
@@ -43301,7 +43332,7 @@ mod unresolved_include_defer_tests {
     fn qt_widgets_index() -> (ProducerIndex, n2::graph::FileId) {
         let g = graph_of(
             "rule syncqt\n  command = syncqt $out\n\
-             build include/QtWidgets/QtWidgetsVersion include/QtWidgets/QtWidgets: syncqt\n\
+             build src/widgets/Widgets_syncqt_timestamp include/QtWidgets/QtWidgetsVersion include/QtWidgets/QtWidgets: syncqt\n\
              rule cc\n  command = gcc -c $in -o $out\n\
              build main.o: cc main.cpp\n",
         );
@@ -43668,7 +43699,7 @@ mod unresolved_include_defer_tests {
         vp.insert(PathBuf::from("include/QtCore/QtCore"), held);
         let g = graph_of(
             "rule syncqt\n  command = syncqt $out\n\
-             build include/QtCore/QtCoreVersion include/QtCore/QtCore: syncqt\n",
+             build src/corelib/Core_syncqt_timestamp include/QtCore/QtCoreVersion include/QtCore/QtCore: syncqt\n",
         );
         let mut idx = ProducerIndex {
             files: Default::default(),
@@ -43721,6 +43752,64 @@ mod unresolved_include_defer_tests {
         assert!(!idx.trees.contains_key("src/widgets"));
     }
 
+    /// glslang 16.6.0's intrinsic-header edge (build.ninja, configure kept)
+    /// declares one file under `include/glslang/` and runs order-only after
+    /// the library. It does not own the directory: cmake wrote
+    /// `include/glslang/build_info.h` at configure time, and a compile
+    /// including it through `-I<build>/include` is not a miss. The control is
+    /// qtbase's syncqt edge, which still indexes its tree; libcamera's two
+    /// mojom edges declare no tree either.
+    #[test]
+    fn only_the_syncqt_edge_owns_its_include_directory() {
+        let _g = super::CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::current_dir().unwrap();
+        let d = super::Scratch::new(format!("nn-include-owner-{}", std::process::id()));
+        let build = d.join("build");
+        std::fs::create_dir_all(build.join("include/glslang")).unwrap();
+        std::fs::write(build.join("include/glslang/build_info.h"), "#define V 1\n").unwrap();
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        let tu = d.join("src/ShaderLang.cpp");
+        std::fs::write(&tu, "#include \"glslang/build_info.h\"\n").unwrap();
+        let g = graph_of(
+            "rule CUSTOM_COMMAND\n  command = $COMMAND\n\
+             build include/glslang/glsl_intrinsic_header.h: CUSTOM_COMMAND || glslang/libglslang.so\n  \
+             COMMAND = python3 gen_extension_headers.py -o include/glslang/glsl_intrinsic_header.h\n\
+             build src/corelib/Core_syncqt_timestamp include/QtCore/QtCoreVersion: CUSTOM_COMMAND\n  \
+             COMMAND = syncqt\n",
+        );
+        let idx = producer_index_of(&g);
+        assert!(!idx.trees.contains_key("include/glslang"));
+        assert!(idx
+            .files
+            .contains_key("include/glslang/glsl_intrinsic_header.h"));
+        assert!(
+            idx.trees.contains_key("include/QtCore"),
+            "syncqt still owns its tree"
+        );
+        let cmd = format!(
+            "c++ -I{}/include -c {} -o x.o",
+            build.display(),
+            tu.display()
+        );
+        std::env::set_current_dir(&build).unwrap();
+        let got = first_miss(&idx, &[tu], &cmd, &build, None, &[]);
+        std::env::set_current_dir(prev).unwrap();
+        assert!(
+            got.is_none(),
+            "a configure-written header is on disk, not produced"
+        );
+        use super::common_include_root;
+        use std::path::PathBuf as PB;
+        assert_eq!(
+            common_include_root(&[PB::from("include/glslang/glsl_intrinsic_header.h")]),
+            None
+        );
+        assert_eq!(
+            common_include_root(&[PB::from("include/libcamera/ipa/core.mojom-module")]),
+            None
+        );
+    }
+
     /// qtbase's Bootstrap compiles, which build today: `<QtCore/
     /// qcompilerdetection.h>` through `-I<build>/include`, supplied by the
     /// include/QtCore tree the task CARRIES, which the static arm cannot look
@@ -43743,7 +43832,7 @@ mod unresolved_include_defer_tests {
         );
         let g = graph_of(
             "rule syncqt\n  command = syncqt $out\n\
-             build include/QtCore/QtCoreVersion include/QtCore/QtCore: syncqt\n",
+             build src/corelib/Core_syncqt_timestamp include/QtCore/QtCoreVersion include/QtCore/QtCore: syncqt\n",
         );
         let idx = super::producer_index_of(&g);
         std::env::set_current_dir(&build).unwrap();
