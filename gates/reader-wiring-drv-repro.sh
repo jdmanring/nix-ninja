@@ -4398,6 +4398,8 @@ class ExecutableSerialisation: pass
 ExecutableSerialisation.__module__ = m.__name__
 m.ExecutableSerialisation = ExecutableSerialisation
 sys.modules[m.__name__] = m
+for parent in ("mesonbuild", "mesonbuild.utils"):
+    sys.modules.setdefault(parent, types.ModuleType(parent))
 for path, arg in ((sys.argv[1], "../include/libcamera/../../src/libcamera/control_ids_core.yaml"),
                   (sys.argv[2], "../include/other/../../src/libcamera/not_carried.yaml")):
     e = ExecutableSerialisation()
