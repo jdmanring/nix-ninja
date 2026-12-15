@@ -4364,6 +4364,81 @@ if [ "${AP_ABS:-0}" -ge 1 ]; then
   echo "FAIL: a composed path absent from disk was carried"; exit 1
 fi
 
+# ---- ARM 74: the directories a pickled argument climbs through -------------
+# MEASURED on libcamera (configuration B, 2026-12-14, task drv `smrffjjv`):
+# meson pickles `gen-gst-controls.py ...
+# ../include/libcamera/../../src/libcamera/control_ids_core.yaml`; the yaml
+# rode in as a declared input, `include/libcamera` held no input, and the
+# kernel's physical `..` died `No such file or directory`. The pickle is
+# written by python in the opcode shape of a meson ExecutableSerialisation.
+# Negative: a second edge naming the same climb for a file it does not carry
+# creates nothing. Control: 6f4152e, the parent.
+CL_REV=$(git -C "$REPO" rev-parse "${NN_CL_REV:-6f4152e}") || exit 2
+CL_DRV=${NN_CL_DRV:-$(b "git+file://$REPO?rev=$CL_REV#nix-ninja")}
+CL_TASK=${NN_CL_TASK:-$(b "git+file://$REPO?rev=$CL_REV#nix-ninja-task")}
+PYREAL=$(px python3)
+[ -x "$PYREAL/bin/python3" ] || { echo "NO ANSWER: python3 did not resolve for arm 74"; exit 2; }
+S74=$D/climb; mkdir -p "$S74/source/include/libcamera" "$S74/source/include/other" "$S74/source/src/libcamera" "$S74/source/build/meson-private"
+printf 'controls: []\n' > "$S74/source/src/libcamera/control_ids_core.yaml"
+printf 'controls: []\n' > "$S74/source/src/libcamera/other.yaml"
+CL_SHA=11dbdd75be29f44fb5f05ec23022629e23599dea
+CL_DAT=$S74/source/build/meson-private/meson_exe_gen-gst-controls.py_$CL_SHA.dat
+CL_DAT2=$S74/source/build/meson-private/meson_exe_gen-other.py_$CL_SHA.dat
+"$PYREAL/bin/python3" - "$CL_DAT" "$CL_DAT2" <<'PY' || { echo "NO ANSWER: the arm 74 pickle was not written"; exit 2; }
+import pickle, sys, types
+m = types.ModuleType("mesonbuild.utils.core")
+class ExecutableSerialisation: pass
+ExecutableSerialisation.__module__ = m.__name__
+m.ExecutableSerialisation = ExecutableSerialisation
+sys.modules[m.__name__] = m
+for path, arg in ((sys.argv[1], "../include/libcamera/../../src/libcamera/control_ids_core.yaml"),
+                  (sys.argv[2], "../include/other/../../src/libcamera/not_carried.yaml")):
+    e = ExecutableSerialisation()
+    e.cmd_args = ["/src/gen-gst-controls.py", "--output", "out.cpp", arg]
+    e.env = None
+    open(path, "wb").write(pickle.dumps(e, protocol=4))
+PY
+printf 'rule gen\n  command = %s/bin/meson --internal exe --unpickle %s\nrule other\n  command = %s/bin/meson --internal exe --unpickle %s\nbuild gstlibcamera-controls.cpp: gen ../src/libcamera/control_ids_core.yaml\nbuild other.cpp: other ../src/libcamera/other.yaml\n' \
+  "$MESON" "$CL_DAT" "$MESON" "$CL_DAT2" > "$S74/source/build/build.ninja"
+cl_dirs() { # <json>: count of make-dir entries naming include/libcamera
+  python3 -c "
+import json,sys
+try: d=json.load(open('$1'))
+except Exception: print(0); sys.exit()
+print(sum(v.get('env',{}).get('NIX_NINJA_MAKE_DIRS','').count('include/libcamera') for v in d.values()))"; }
+cl_read() { # <driver> <task> <tag>: floor dirs other-dirs
+  drive "$1" "$2" "$S74/source/build" gstlibcamera-controls.cpp > "$D/climb.$3.json" \
+    || { echo "NO ANSWER: the pickled-climb drive ($3) did not emit a derivation"; tail -3 "$S74/source/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S74/source/build" other.cpp > "$D/climb-other.$3.json" \
+    || { echo "NO ANSWER: the uncarried-climb drive ($3) did not emit a derivation"; tail -3 "$S74/source/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/climb.$3.json" 'control_ids_core.yaml') $(cl_dirs "$D/climb.$3.json") $(python3 -c "
+import json,sys
+try: d=json.load(open('$D/climb-other.$3.json'))
+except Exception: print(0); sys.exit()
+print(sum(v.get('env',{}).get('NIX_NINJA_MAKE_DIRS','').count('include/other') for v in d.values()))")"
+}
+CL_HERE=$(cl_read "$NN" "$TASK" here) || { echo "$CL_HERE"; exit 2; }
+CL_CTL=$(cl_read "$CL_DRV" "$CL_TASK" ctl) || { echo "$CL_CTL"; exit 2; }
+read -r CL_FLOOR CL_DIRS CL_OTHER <<EOT
+$CL_HERE
+EOT
+read -r CLC_FLOOR CLC_DIRS CLC_OTHER <<EOT
+$CL_CTL
+EOT
+echo "pickled climb floor=$CL_FLOOR dirs=$CL_DIRS uncarried=$CL_OTHER; control($CL_REV) floor=$CLC_FLOOR dirs=$CLC_DIRS uncarried=$CLC_OTHER"
+if [ "${CL_FLOOR:-0}" -lt 1 ] || [ "${CLC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a pickled drive does not carry its declared yaml, so its counts are not readings"; exit 2
+fi
+if [ "${CLC_DIRS:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $CL_REV already creates the climbed directory, so the fixture does not model the class"; exit 2
+fi
+if [ "${CL_DIRS:-0}" -lt 1 ]; then
+  echo "FAIL: the directory a pickled argument climbs through to a carried input is not created"; exit 1
+fi
+if [ "${CL_OTHER:-0}" -ge 1 ]; then
+  echo "FAIL: a climb to a file the task does not carry created a directory - its emission moved"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -4382,4 +4457,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, and a path a cmake -P script hands to its own function rides"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, and the directories a pickled argument climbs through to a carried input are created"
