@@ -27168,6 +27168,55 @@ pub fn sibling_python_package(dir: &Path, imported: &[String]) -> bool {
                 .is_some_and(|n| !PY_STDLIB.contains(&n) && imported.iter().any(|i| i == n)))
 }
 
+/// The deepest existing directory below `pkg` each dotted import in `dir`'s
+/// files descends to, for imports whose first segment is `pkg`'s name:
+/// `import mojo.public.tools.bindings.mojom_bindings_generator` gives
+/// `mojo/public/tools/bindings`. Directories strictly below `pkg` only.
+pub fn python_dotted_import_dirs(dir: &Path, pkg: &Path) -> Result<Vec<PathBuf>> {
+    let Some(name) = pkg.file_name().and_then(|n| n.to_str()) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir)
+        .map_err(|e| anyhow!("read_dir({}) for dotted imports: {e}", dir.display()))?
+        .flatten()
+    {
+        let p = entry.path();
+        if p.extension().is_none_or(|e| e != "py") {
+            continue;
+        }
+        let Ok(body) = fs::read_to_string(&p) else {
+            continue;
+        };
+        for line in body.lines() {
+            let line = line.trim_start();
+            let Some(rest) = line
+                .strip_prefix("import ")
+                .or_else(|| line.strip_prefix("from "))
+            else {
+                continue;
+            };
+            let dotted = rest.split([' ', ',']).next().unwrap_or("");
+            let mut segs = dotted.split('.');
+            if segs.next() != Some(name) {
+                continue;
+            }
+            let mut d = pkg.to_path_buf();
+            for s in segs {
+                if !d.join(s).is_dir() {
+                    break;
+                }
+                d.push(s);
+            }
+            if d != pkg && !out.contains(&d) {
+                out.push(d);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod sibling_python_package_tests {
     use super::{sibling_python_package, Scratch};
@@ -27281,6 +27330,15 @@ fn upload_python_closure_uncached(
             } else if p.is_dir() && p.file_name().is_some_and(|n| n == "node_modules") {
                 upload_dir(&p, out)?;
             } else if sibling_python_package(&p, &imported) && upload_dir(&p, out)? {
+                // A namespace level has no `__init__.py` to make its children
+                // siblings of anything, so the module a dotted import reaches
+                // below it is queued directly: its own imports and sys.path
+                // splices are read there.
+                if !p.join("__init__.py").is_file() {
+                    for d in python_dotted_import_dirs(&dir, &p)? {
+                        queue.push(d);
+                    }
+                }
                 queue.push(p);
             }
         }
@@ -28640,6 +28698,14 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
                 Some(V::P(p))
             }
             ("abspath" | "normpath" | "realpath", [a]) => Some(V::P(norm(&as_path(a)))),
+            // Chromium's `_GetDirAbove(name)`, copied into libcamera's mojo
+            // tools: the directory holding the nearest ancestor of this file
+            // named `name`.
+            ("_GetDirAbove", [V::S(name)]) => norm(file)
+                .ancestors()
+                .find(|a| a.file_name().is_some_and(|f| f == name.as_str()))
+                .and_then(Path::parent)
+                .map(|p| V::P(p.to_path_buf())),
             ("dirname", [a]) => {
                 let n = norm(&as_path(a));
                 Some(V::P(match n.components().next_back() {
@@ -32649,6 +32715,42 @@ mod normalize_output_tests {
         let dirs = python_syspath_dirs(&tools).unwrap();
         assert_eq!(dirs, vec![node]);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// libcamera's mojo tools: generate.py imports the bindings generator
+    /// through namespace levels, and that generator splices
+    /// `_GetDirAbove("mojo")/tools/diagnosis` for `crbug_1001171`.
+    #[test]
+    fn a_namespace_import_reaches_the_module_whose_splice_names_get_dir_above() {
+        use super::{python_dotted_import_dirs, python_syspath_dirs, Scratch};
+        use std::fs;
+        let root = Scratch::new(format!("nn-getdirabove-{}", std::process::id()));
+        let ipc = root.join("utils/codegen/ipc");
+        let bindings = ipc.join("mojo/public/tools/bindings");
+        let diagnosis = ipc.join("tools/diagnosis");
+        fs::create_dir_all(&bindings).unwrap();
+        fs::create_dir_all(&diagnosis).unwrap();
+        fs::create_dir_all(ipc.join("mojo/public/js")).unwrap();
+        fs::write(
+            ipc.join("generate.py"),
+            "import mojo.public.tools.bindings.mojom_bindings_generator as generator\n",
+        )
+        .unwrap();
+        fs::write(
+            bindings.join("mojom_bindings_generator.py"),
+            "import os\nimport sys\nsys.path.append(\n    os.path.join(_GetDirAbove(\"mojo\"), \"tools\", \"diagnosis\"))\nimport crbug_1001171\n",
+        )
+        .unwrap();
+        fs::write(diagnosis.join("crbug_1001171.py"), "").unwrap();
+        assert_eq!(
+            python_dotted_import_dirs(&ipc, &ipc.join("mojo")).unwrap(),
+            vec![bindings.clone()]
+        );
+        assert_eq!(python_syspath_dirs(&bindings).unwrap(), vec![diagnosis]);
+        // A name no import descends through reaches nothing.
+        assert!(python_dotted_import_dirs(&ipc, &ipc.join("tools"))
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
