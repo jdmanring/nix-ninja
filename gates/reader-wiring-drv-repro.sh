@@ -4507,6 +4507,12 @@ fi
 # tools, as the outer build's does. Subject: the preprocess edge's task PATH
 # carries each tool's bin. Negative: an edge whose manifest names no
 # preprocess option carries neither. Control: 75b0ca8, the parent.
+# MEASURED next on greybird (round 7, task hkgabjd9): with the tool on PATH,
+# gdk-pixbuf-pixdata died `Couldn't recognize the image file format` on an
+# SVG asset, because GDK_PIXBUF_MODULE_FILE (exported by gdk-pixbuf's setup
+# hook) never reached the task. Subject two: the preprocess edge carries the
+# variable and its store path; the plain edge carries neither. Fixed at
+# 92992db; the control stays 75b0ca8.
 GP_REV=$(git -C "$REPO" rev-parse "${NN_GP_REV:-75b0ca8}") || exit 2
 GP_DRV=${NN_GP_DRV:-$(b "git+file://$REPO?rev=$GP_REV#nix-ninja")}
 GP_TASK=${NN_GP_TASK:-$(b "git+file://$REPO?rev=$GP_REV#nix-ninja-task")}
@@ -4514,6 +4520,9 @@ GP_PIX=$(px 'writeShellScriptBin "gdk-pixbuf-pixdata" "exit 0"')
 GP_XML=$(px 'writeShellScriptBin "xmllint" "exit 0"')
 [ -x "$GP_PIX/bin/gdk-pixbuf-pixdata" ] && [ -x "$GP_XML/bin/xmllint" ] \
   || { echo "NO ANSWER: a gresource preprocess stand-in did not build"; exit 2; }
+mkdir -p "$D/pixcache"; printf '# loaders cache fixture\n' > "$D/pixcache/loaders.cache"
+GP_CACHE=$(nix --extra-experimental-features "$FEAT" store add --name pixbuf-loaders-fixture "$D/pixcache")
+[ -n "$GP_CACHE" ] || { echo "NO ANSWER: nix store add produced no path for arm 76"; exit 2; }
 S76=$D/grespre; mkdir -p "$S76/src/assets" "$S76/build"
 printf '<gresources><gresource prefix="/t"><file preprocess="to-pixdata">assets/a.png</file><file preprocess="xml-stripblanks">assets/b.ui</file></gresource></gresources>\n' > "$S76/src/theme.gresource.xml"
 printf '<gresources><gresource prefix="/t"><file>assets/a.png</file></gresource></gresources>\n' > "$S76/src/plain.gresource.xml"
@@ -4530,6 +4539,7 @@ gp_drive() { # <driver> <task> <target>
     NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $FEAT" \
     NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
+    GDK_PIXBUF_MODULE_FILE="$GP_CACHE/loaders.cache" \
     "$1/bin/nix-ninja" -t drv "$3" 2>"$S76/build/drive.err"
   )
 }
@@ -4538,17 +4548,17 @@ gp_read() { # <driver> <task> <tag>: floor pixdata xmllint plain-pixdata
     || { echo "NO ANSWER: the gresource preprocess drive ($3) did not emit a derivation"; tail -3 "$S76/build/drive.err"; exit 2; }
   gp_drive "$1" "$2" plain.c > "$D/grespre-plain.$3.json" \
     || { echo "NO ANSWER: the plain gresource drive ($3) did not emit a derivation"; tail -3 "$S76/build/drive.err"; exit 2; }
-  echo "$(carries_inputs "$D/grespre.$3.json" 'theme.gresource.xml') $(path_has "$D/grespre.$3.json" "$GP_PIX/bin") $(path_has "$D/grespre.$3.json" "$GP_XML/bin") $(path_has "$D/grespre-plain.$3.json" "$GP_PIX/bin")"
+  echo "$(carries_inputs "$D/grespre.$3.json" 'theme.gresource.xml') $(path_has "$D/grespre.$3.json" "$GP_PIX/bin") $(path_has "$D/grespre.$3.json" "$GP_XML/bin") $(path_has "$D/grespre-plain.$3.json" "$GP_PIX/bin") $(carries "$D/grespre.$3.json" "${GP_CACHE##*/}") $(carries "$D/grespre-plain.$3.json" 'GDK_PIXBUF_MODULE_FILE\|'"${GP_CACHE##*/}")"
 }
 GP_HERE=$(gp_read "$NN" "$TASK" here) || { echo "$GP_HERE"; exit 2; }
 GP_CTL=$(gp_read "$GP_DRV" "$GP_TASK" ctl) || { echo "$GP_CTL"; exit 2; }
-read -r GP_FLOOR GP_PIXN GP_XMLN GP_PLAIN <<EOT
+read -r GP_FLOOR GP_PIXN GP_XMLN GP_PLAIN GP_ENV GP_PLAINENV <<EOT
 $GP_HERE
 EOT
-read -r GPC_FLOOR GPC_PIXN GPC_XMLN GPC_PLAIN <<EOT
+read -r GPC_FLOOR GPC_PIXN GPC_XMLN GPC_PLAIN GPC_ENV GPC_PLAINENV <<EOT
 $GP_CTL
 EOT
-echo "gresource preprocess floor=$GP_FLOOR pixdata=$GP_PIXN xmllint=$GP_XMLN plain-pixdata=$GP_PLAIN; control($GP_REV) floor=$GPC_FLOOR pixdata=$GPC_PIXN xmllint=$GPC_XMLN plain-pixdata=$GPC_PLAIN"
+echo "gresource preprocess floor=$GP_FLOOR pixdata=$GP_PIXN xmllint=$GP_XMLN plain-pixdata=$GP_PLAIN loaders=$GP_ENV plain-loaders=$GP_PLAINENV; control($GP_REV) floor=$GPC_FLOOR pixdata=$GPC_PIXN xmllint=$GPC_XMLN plain-pixdata=$GPC_PLAIN loaders=$GPC_ENV plain-loaders=$GPC_PLAINENV"
 if [ "${GP_FLOOR:-0}" -lt 1 ] || [ "${GPC_FLOOR:-0}" -lt 1 ]; then
   echo "NO ANSWER: a gresource drive does not carry its own manifest, so its counts are not readings"; exit 2
 fi
@@ -4560,6 +4570,61 @@ if [ "${GP_PIXN:-0}" -lt 1 ] || [ "${GP_XMLN:-0}" -lt 1 ]; then
 fi
 if [ "${GP_PLAIN:-0}" -ge 1 ]; then
   echo "FAIL: a manifest with no preprocess option put gdk-pixbuf-pixdata on PATH - its emission moved"; exit 1
+fi
+if [ "${GPC_ENV:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $GP_REV already forwards the loaders cache, so the fixture does not model the class"; exit 2
+fi
+if [ "${GP_ENV:-0}" -lt 1 ]; then
+  echo "FAIL: the pixbuf loaders cache did not reach the to-pixdata task"; exit 1
+fi
+if [ "${GP_PLAINENV:-0}" -ge 1 ]; then
+  echo "FAIL: the pixbuf loaders cache reached a gresource task with no to-pixdata - its emission moved"; exit 1
+fi
+
+# ---- ARM 77: the size report a libsize.py run writes ------------------------
+# MEASURED on pybind11 3.1.0 (configuration B, round 6, task g8chmw8h): the
+# test module's link edge runs `tools/libsize.py <lib> <save>` POST_BUILD and
+# declares only the module; a report already in the build dir reached the
+# task read-only and the rewrite died `Errno 30`. Subject: the report is an
+# output of the link edge, absolute and relative under its `cd`. Negative: a
+# link with no libsize.py declares none. Control: 92992db, the parent.
+LS_REV=$(git -C "$REPO" rev-parse "${NN_LS_REV:-92992db}") || exit 2
+LS_DRV=${NN_LS_DRV:-$(b "git+file://$REPO?rev=$LS_REV#nix-ninja")}
+LS_TASK=${NN_LS_TASK:-$(b "git+file://$REPO?rev=$LS_REV#nix-ninja-task")}
+S77=$D/libsize; mkdir -p "$S77/src/tools" "$S77/build/tests"
+: > "$S77/src/tools/libsize.py"; printf 'x\n' > "$S77/src/m.c"
+printf '9579408\n' > "$S77/build/tests/sosize-m.so.txt"
+printf 'rule ln\n  command = cp $in $out && cd %s/build/tests && %s/bin/python3 %s/src/tools/libsize.py %s/build/tests/m.so %s/build/tests/sosize-m.so.txt\nrule lnrel\n  command = cp $in $out && cd tests && %s/bin/python3 ../../src/tools/libsize.py r.so sosize-r.so.txt\nrule cp\n  command = cp $in $out\nbuild tests/m.so: ln ../src/m.c\nbuild tests/r.so: lnrel ../src/m.c\nbuild tests/n.so: cp ../src/m.c\n' \
+  "$S77" "$PYS" "$S77" "$S77" "$S77" "$PYS" > "$S77/build/build.ninja"
+ls_read() { # <driver> <task> <tag>: floor abs rel none
+  drive "$1" "$2" "$S77/build" tests/m.so > "$D/libsize.$3.json" \
+    || { echo "NO ANSWER: the libsize drive ($3) did not emit a derivation"; tail -3 "$S77/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S77/build" tests/r.so > "$D/libsize-rel.$3.json" \
+    || { echo "NO ANSWER: the relative libsize drive ($3) did not emit a derivation"; tail -3 "$S77/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S77/build" tests/n.so > "$D/libsize-none.$3.json" \
+    || { echo "NO ANSWER: the plain link drive ($3) did not emit a derivation"; tail -3 "$S77/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/libsize.$3.json" 'tests/m.so') $(carries_outputs "$D/libsize.$3.json" 'tests/sosize-m.so.txt') $(carries_outputs "$D/libsize-rel.$3.json" 'tests/sosize-r.so.txt') $(carries_outputs "$D/libsize-none.$3.json" 'sosize')"
+}
+LS_HERE=$(ls_read "$NN" "$TASK" here) || { echo "$LS_HERE"; exit 2; }
+LS_CTL=$(ls_read "$LS_DRV" "$LS_TASK" ctl) || { echo "$LS_CTL"; exit 2; }
+read -r LS_FLOOR LS_ABS LS_REL LS_NONE <<EOT
+$LS_HERE
+EOT
+read -r LSC_FLOOR LSC_ABS LSC_REL LSC_NONE <<EOT
+$LS_CTL
+EOT
+echo "libsize report floor=$LS_FLOOR abs=$LS_ABS rel=$LS_REL none=$LS_NONE; control($LS_REV) floor=$LSC_FLOOR abs=$LSC_ABS rel=$LSC_REL none=$LSC_NONE"
+if [ "${LS_FLOOR:-0}" -lt 1 ] || [ "${LSC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a libsize drive does not declare its own module, so its counts are not readings"; exit 2
+fi
+if [ "$((LSC_ABS + LSC_REL))" -ge 1 ]; then
+  echo "NO ANSWER: $LS_REV already declares the report, so the fixture does not model the class"; exit 2
+fi
+if [ "${LS_ABS:-0}" -lt 1 ] || [ "${LS_REL:-0}" -lt 1 ]; then
+  echo "FAIL: the report a libsize.py run writes is not declared (abs=$LS_ABS rel=$LS_REL)"; exit 1
+fi
+if [ "${LS_NONE:-0}" -ge 1 ]; then
+  echo "FAIL: a link that runs no libsize.py declared a report - its emission moved"; exit 1
 fi
 
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
@@ -4580,4 +4645,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, and the tools a gresource manifest's preprocess options run are on the task's PATH"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, and the report a libsize.py run writes is declared"
