@@ -7749,6 +7749,11 @@ fn scoped_key_reaches<'a>(
 ) -> bool {
     command_scoped(key).is_none_or(|programs| {
         cmdline.is_some_and(|c| programs.iter().any(|p| c.contains(p)))
+            || cmdline.is_some_and(|c| {
+                gresource_preprocess_programs(c)
+                    .iter()
+                    .any(|t| programs.contains(&t.as_str()))
+            })
             || inputs.any(|i| {
                 i.file_name()
                     .is_some_and(|n| programs.iter().any(|p| n == *p))
@@ -7766,6 +7771,11 @@ fn command_scoped(key: &str) -> Option<&'static [&'static str]> {
         // input. pulseaudio's `xmltoman` needs XML::Parser through it, under
         // meson's `--internal exe` wrapper, which names perl's store path.
         "PERL5LIB" => Some(&["perl"]),
+        // gdk-pixbuf's setup hook exports the loaders cache (librsvg's SVG
+        // loader among them). gdk-pixbuf-pixdata, run by a gresource
+        // manifest's `to-pixdata`, failed without it `Couldn't recognize the
+        // image file format` on greybird's SVG assets (configuration B).
+        "GDK_PIXBUF_MODULE_FILE" => Some(&["gdk-pixbuf-pixdata", "gdk-pixbuf-csource"]),
         _ => None,
     }
 }
@@ -7928,6 +7938,54 @@ mod forwarded_to_tasks_tests {
         assert!(!super::scoped_key_reaches(
             k,
             Some("gcc -Isrc -c ../src/pulse/context.c -o context.o"),
+            none()
+        ));
+    }
+
+    /// The loaders cache reaches a task that runs gdk-pixbuf-pixdata, by
+    /// name or through a gresource manifest's `to-pixdata`, and no compile
+    /// against gdk-pixbuf's headers.
+    #[test]
+    fn the_pixbuf_loaders_cache_reaches_the_pixdata_run_alone() {
+        use std::path::Path;
+        let k = "GDK_PIXBUF_MODULE_FILE";
+        assert!(forwarded_to_tasks(k));
+        let none = std::iter::empty::<&Path>;
+        let d = super::Scratch::new(format!("nn-pixbuf-cache-{}", std::process::id()));
+        std::fs::write(
+            d.join("pix.gresource.xml"),
+            "<gresources><file preprocess=\"to-pixdata\">a.png</file></gresources>\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("css.gresource.xml"),
+            "<gresources><file>gtk.css</file></gresources>\n",
+        )
+        .unwrap();
+        let gcr = |m: &str| {
+            format!(
+                "/nix/store/x-glib-dev/bin/glib-compile-resources {} --target t.gresource",
+                d.join(m).display()
+            )
+        };
+        assert!(super::scoped_key_reaches(
+            k,
+            Some(&gcr("pix.gresource.xml")),
+            none()
+        ));
+        assert!(!super::scoped_key_reaches(
+            k,
+            Some(&gcr("css.gresource.xml")),
+            none()
+        ));
+        assert!(super::scoped_key_reaches(
+            k,
+            Some("/nix/store/y-gdk-pixbuf-2.44.8-dev/bin/gdk-pixbuf-csource --raw icon.png"),
+            none()
+        ));
+        assert!(!super::scoped_key_reaches(
+            k,
+            Some("gcc -I/nix/store/y-gdk-pixbuf-2.44.8-dev/include/gdk-pixbuf-2.0 -c a.c -o a.o"),
             none()
         ));
     }
