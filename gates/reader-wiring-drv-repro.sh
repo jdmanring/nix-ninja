@@ -4277,6 +4277,38 @@ fi
 if [ "${PL_CC:-0}" -ge 1 ]; then
   echo "FAIL: PERL5LIB reached a compile task, so the forward is not command-scoped - its emission moved"; exit 1
 fi
+# A compile that EMBEDS perl names perl's store path in its `-I` (vim's
+# if_perl, weechat, irssi), so a substring match on `perl` handed it the key
+# and re-keyed it. The forward is matched by a whole command token. Control:
+# 010c3be, whose substring match carries the key into this compile.
+PT_REV=$(git -C "$REPO" rev-parse "${NN_PT_REV:-010c3be}") || exit 2
+PT_DRV=${NN_PT_DRV:-$(b "git+file://$REPO?rev=$PT_REV#nix-ninja")}
+PT_TASK=${NN_PT_TASK:-$(b "git+file://$REPO?rev=$PT_REV#nix-ninja-task")}
+S71B=$D/perlcc; mkdir -p "$S71B/src" "$S71B/build"; cp "$S71/src/a.c" "$S71B/src/a.c"
+printf 'rule cc\n  command = gcc -I%s/lib/perl5 -c $in -o $out\nbuild a.o: cc ../src/a.c\n' "$PERL" > "$S71B/build/build.ninja"
+pt_read() { # <driver> <task> <tag>: floor perl-embedding-compile
+  PERL5LIB="$PL_STORE/lib/perl5/site_perl" drive "$1" "$2" "$S71B/build" a.o > "$D/perlcc.$3.json" \
+    || { echo "NO ANSWER: the perl-embedding compile drive ($3) did not emit a derivation"; tail -3 "$S71B/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/perlcc.$3.json" 'a.o') $(carries "$D/perlcc.$3.json" 'PERL5LIB\|'"${PL_STORE##*/}")"
+}
+PT_HERE=$(pt_read "$NN" "$TASK" here) || { echo "$PT_HERE"; exit 2; }
+PT_CTL=$(pt_read "$PT_DRV" "$PT_TASK" ctl) || { echo "$PT_CTL"; exit 2; }
+read -r PT_FLOOR PT_CC <<EOT
+$PT_HERE
+EOT
+read -r PTC_FLOOR PTC_CC <<EOT
+$PT_CTL
+EOT
+echo "perl5lib token floor=$PT_FLOOR embed-compile=$PT_CC; control($PT_REV) floor=$PTC_FLOOR embed-compile=$PTC_CC"
+if [ "${PT_FLOOR:-0}" -lt 1 ] || [ "${PTC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the perl-embedding compile does not declare its own output, so its count is not a reading"; exit 2
+fi
+if [ "${PTC_CC:-0}" -lt 1 ]; then
+  echo "NO ANSWER: $PT_REV does not carry PERL5LIB into the perl-embedding compile, so the fixture does not model the class"; exit 2
+fi
+if [ "${PT_CC:-0}" -ge 1 ]; then
+  echo "FAIL: PERL5LIB reached a compile that only names perl's store path - its emission moved"; exit 1
+fi
 
 # ---- ARM 72: a namespace package a python script imports -------------------
 # MEASURED on libcamera (configuration B, 2026-12-14, task drv `vz6555d7`):
