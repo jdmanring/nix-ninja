@@ -24146,6 +24146,13 @@ fn included_paths_walk(
             }
         }
     }
+    for raw in cmake_composed_first_args(text) {
+        if let Some(path) = expand_cmake_vars(&raw, vars) {
+            if path.contains('/') && !out.contains(&path) {
+                out.push(path);
+            }
+        }
+    }
     match saved {
         Some(v) => vars.insert("CMAKE_CURRENT_LIST_DIR".into(), v),
         None => vars.remove("CMAKE_CURRENT_LIST_DIR"),
@@ -24243,6 +24250,39 @@ fn cmake_call_bodies(text: &str, name: &str) -> Vec<String> {
         };
         out.push(rest[open + 1..open + close].to_string());
         rest = &rest[open + close..];
+    }
+    out
+}
+
+/// The first argument of every call that composes a path from variables,
+/// unexpanded and unquoted: libaom's `pkg_config.cmake` hands
+/// `"${AOM_CONFIG_DIR}/config/aom_version.h"` to its own
+/// `extract_version_string`, whose `file(STRINGS)` in another file reads it,
+/// and the aom.pc task died `cannot be read`. A first argument with no `${`
+/// is a keyword or a name (`message(FATAL_ERROR`, `string(FIND`), never this.
+pub fn cmake_composed_first_args(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    for (open, _) in text.match_indices('(') {
+        let name_start = text[..open]
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(0, |i| i + 1);
+        if name_start == open
+            || !bytes[name_start].is_ascii_alphabetic()
+            || line_is_comment(text, name_start)
+        {
+            continue;
+        }
+        let Some(first) = text[open + 1..]
+            .split([')', ' ', '\t', '\n'])
+            .find(|t| !t.is_empty())
+        else {
+            continue;
+        };
+        let first = first.trim_matches('"');
+        if first.contains("${") && !out.iter().any(|o| o == first) {
+            out.push(first.to_string());
+        }
     }
     out
 }
@@ -25399,6 +25439,47 @@ find_package(Ninja 1.7.2 REQUIRED)
             );
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// libaom 3.15's aom.pc edge (task `ish77qr9`): the script hands a path
+    /// it composes to a function another file defines, and only that
+    /// function's `file(STRINGS)` reads it. Negative: a composed path that
+    /// is not on disk, and a keyword-first call.
+    #[test]
+    fn a_path_a_script_hands_to_its_own_function_is_staged() {
+        let root = std::env::temp_dir().join(format!("nn-aompc-rw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (src, build) = (root.join("source"), root.join("source/build"));
+        touch(
+            &src.join("cmake/pkg_config.cmake"),
+            "include(\"${AOM_ROOT}/cmake/util.cmake\")\n\
+             extract_version_string(\"${AOM_CONFIG_DIR}/config/aom_version.h\" aom_version)\n\
+             check_absent(\"${AOM_CONFIG_DIR}/config/absent.h\")\n\
+             message(STATUS \"${AOM_CONFIG_DIR}/config/status.h\")\n",
+        );
+        touch(
+            &src.join("cmake/util.cmake"),
+            "function(extract_version_string version_file out)\n\
+             \x20 file(STRINGS \"${version_file}\" v REGEX \"VERSION_STRING_NOSP\")\n\
+             endfunction()\n",
+        );
+        touch(
+            &build.join("config/aom_version.h"),
+            "#define VERSION_STRING_NOSP \"v3\"\n",
+        );
+        touch(&build.join("config/status.h"), "");
+        let cmdline = format!(
+            "cd {b} && /nix/store/alba1v6yhnp6j9r61vi1cvvqd613l5xk-cmake-4.5.0/bin/cmake \
+             -DAOM_CONFIG_DIR={b} -DAOM_ROOT={s} -P {s}/cmake/pkg_config.cmake",
+            b = build.display(),
+            s = src.display()
+        );
+        let got = staged_by_cmake_p(&cmdline, &build);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(got.contains(Path::new("config/aom_version.h")), "{got:?}");
+        assert!(got.contains(Path::new("../cmake/util.cmake")), "{got:?}");
+        assert!(!got.contains(Path::new("config/absent.h")), "{got:?}");
+        assert!(!got.contains(Path::new("config/status.h")), "{got:?}");
     }
 
     /// freerdp's manpage edge, its own declared output: after the sections
