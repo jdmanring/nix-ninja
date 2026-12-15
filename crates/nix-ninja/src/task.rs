@@ -14377,8 +14377,89 @@ fn doxygen_html_output(declared: &[PathBuf], cmdline: &str, build_dir: &Path) ->
     {
         return None;
     }
+    let (doxyfile, _) = doxygen_run(cmdline, build_dir)?;
+    let text = std::fs::read_to_string(&doxyfile).ok()?;
+    if text.is_empty() {
+        return None;
+    }
+    if doxyfile_tag_value(&text, "GENERATE_HTML").is_some_and(|v| v == "NO") {
+        return None;
+    }
+    let outdir = doxyfile_tag_value(&text, "OUTPUT_DIRECTORY")?;
+    let outdir = PathBuf::from(outdir);
+    // CMake absolutizes a relative OUTPUT_DIRECTORY against the target's
+    // binary dir, which is the stamp's own directory.
+    let abs = if outdir.is_absolute() {
+        outdir
+    } else {
+        let stamp_dir = declared.iter().find_map(|o| {
+            o.extension()
+                .is_some_and(|e| e == "stamp")
+                .then(|| o.parent())
+                .flatten()
+        })?;
+        build_dir.join(stamp_dir).join(&outdir)
+    };
+    let html = doxyfile_tag_value(&text, "HTML_OUTPUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("html"));
+    in_tree_output_dir(&abs.join(html), build_dir)
+}
+
+/// A directory under the build dir, build-relative and normalized; None for
+/// the build root, a climb, an escape or another tree.
+fn in_tree_output_dir(abs: &Path, build_dir: &Path) -> Option<PathBuf> {
+    let rel = relative_from(abs, build_dir)?;
+    if !matches!(
+        rel.components().next(),
+        Some(std::path::Component::Normal(_))
+    ) || !same_project_tree(build_dir, abs)
+    {
+        return None;
+    }
+    Some(normalize_build_path_lexical(&rel))
+}
+
+/// The man-page directory a `doxygen` run writes when its Doxyfile says
+/// `GENERATE_MAN = YES`: `<OUTPUT_DIRECTORY>/<MAN_OUTPUT>/<MAN_SUBDIR>`,
+/// with doxygen's defaults (`man`, and `man` plus `MAN_EXTENSION` without
+/// its dot, `.3` by default, a leading `3` when the section is not numeric).
+/// editorconfig-core-c 0.12's html edge declares `html/index.html` and runs
+/// doxygen with section 3, and install died `file INSTALL cannot find
+/// <build>/doc/man/man3`. None where the edge already declares an output in
+/// that directory (its man1 and man5 edges declare their page and ignore
+/// the rest), or for a directory outside the build tree.
+fn doxygen_man_output(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Option<PathBuf> {
+    if declared.is_empty() {
+        return None;
+    }
+    let (doxyfile, cwd) = doxygen_run(cmdline, build_dir)?;
+    let text = std::fs::read_to_string(&doxyfile).ok()?;
+    if doxyfile_tag_value(&text, "GENERATE_MAN").is_none_or(|v| v != "YES") {
+        return None;
+    }
+    let outdir =
+        doxyfile_tag_value(&text, "OUTPUT_DIRECTORY").map_or_else(|| cwd.clone(), |o| cwd.join(o));
+    let man = outdir.join(doxyfile_tag_value(&text, "MAN_OUTPUT").unwrap_or_else(|| "man".into()));
+    let subdir = doxyfile_tag_value(&text, "MAN_SUBDIR").unwrap_or_else(|| {
+        let ext = doxyfile_tag_value(&text, "MAN_EXTENSION").unwrap_or_else(|| ".3".into());
+        let ext = ext.trim_start_matches('.');
+        if ext.starts_with(|c: char| c.is_ascii_digit()) {
+            format!("man{ext}")
+        } else {
+            format!("man3{ext}")
+        }
+    });
+    let rel = in_tree_output_dir(&lexical_join(Path::new(""), &man.join(subdir)), build_dir)?;
+    (!declared.iter().any(|o| o.starts_with(&rel))).then_some(rel)
+}
+
+/// The Doxyfile a command's `doxygen` run reads, and the directory it runs
+/// in (the last `cd` before it, else the build dir); None when no `doxygen`
+/// names a readable file.
+fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut base = build_dir.to_path_buf();
-    let mut doxyfile: Option<PathBuf> = None;
+    let mut doxyfile: Option<(PathBuf, PathBuf)> = None;
     for seg in cmdline.split("&&") {
         let Ok(toks) = shell_words::split(seg) else {
             continue;
@@ -14410,51 +14491,12 @@ fn doxygen_html_output(declared: &[PathBuf], cmdline: &str, build_dir: &Path) ->
                 base.join(p)
             };
             if abs.is_file() {
-                doxyfile = Some(abs);
+                doxyfile = Some((abs, base.clone()));
             }
             break;
         }
     }
-    let doxyfile = doxyfile?;
-    let text = std::fs::read_to_string(&doxyfile).ok()?;
-    if text.is_empty() {
-        return None;
-    }
-    if doxyfile_tag_value(&text, "GENERATE_HTML").is_some_and(|v| v == "NO") {
-        return None;
-    }
-    let outdir = doxyfile_tag_value(&text, "OUTPUT_DIRECTORY")?;
-    let outdir = PathBuf::from(outdir);
-    // CMake absolutizes a relative OUTPUT_DIRECTORY against the target's
-    // binary dir, which is the stamp's own directory.
-    let abs = if outdir.is_absolute() {
-        outdir
-    } else {
-        let stamp_dir = declared.iter().find_map(|o| {
-            o.extension()
-                .is_some_and(|e| e == "stamp")
-                .then(|| o.parent())
-                .flatten()
-        })?;
-        build_dir.join(stamp_dir).join(&outdir)
-    };
-    let html = doxyfile_tag_value(&text, "HTML_OUTPUT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("html"));
-    let abs = abs.join(html);
-    let rel = relative_from(&abs, build_dir)?;
-    // Outputs stay under the build dir: a climb (`../src`-style) or an
-    // escape is refused, whatever the same-tree gate said.
-    if !matches!(
-        rel.components().next(),
-        Some(std::path::Component::Normal(_))
-    ) {
-        return None;
-    }
-    if !same_project_tree(build_dir, &abs) {
-        return None;
-    }
-    Some(normalize_build_path_lexical(&rel))
+    doxyfile
 }
 
 #[cfg(test)]
@@ -14527,6 +14569,46 @@ mod doxygen_output_tests {
             "OUTPUT_DIRECTORY = /other/docs\nGENERATE_HTML = YES\n",
         );
         assert!(got.as_os_str().is_empty());
+    }
+
+    /// editorconfig-core-c 0.12's doc edges, through `undeclared_outputs`:
+    /// the html edge runs doxygen with section 3 and declares only
+    /// `html/index.html`, so `man/man3` rides it; the man1 edge declares its
+    /// page there and gains nothing; GENERATE_MAN = NO gains nothing.
+    #[test]
+    fn a_doxygen_man_tree_rides_the_edge_that_writes_it_undeclared() {
+        let root = Scratch::new(format!("nn-doxy-man-{}", std::process::id()));
+        let build = root.join("source/build");
+        fs::create_dir_all(build.join("doc")).unwrap();
+        fs::create_dir_all(root.join("source/doc")).unwrap();
+        let doxyfile = |name: &str, section: &str, man: &str| {
+            fs::write(
+                build.join("doc").join(name),
+                format!(
+                    "OUTPUT_DIRECTORY = {}\nGENERATE_MAN = {man}\nMAN_OUTPUT = man\nMAN_EXTENSION = .{section}\nMAN_SUBDIR =\n",
+                    build.join("doc").display()
+                ),
+            )
+            .unwrap();
+        };
+        doxyfile("Doxyfile", "3", "YES");
+        doxyfile("Doxyfile-1", "1", "YES");
+        doxyfile("Doxyfile-off", "3", "NO");
+        let cmd = |name: &str| {
+            format!(
+                "cd {s}/doc && /nix/store/x-doxygen-1.17.0/bin/doxygen \"{b}/doc/{name}\"",
+                s = root.join("source").display(),
+                b = build.display()
+            )
+        };
+        let html = [PathBuf::from("doc/html/index.html")];
+        let got = undeclared_outputs(&html, Some(&cmd("Doxyfile")), &build);
+        assert!(got.contains(&PathBuf::from("doc/man/man3")), "{got:?}");
+        let page = [PathBuf::from("doc/man/man1/editorconfig.1")];
+        let got = undeclared_outputs(&page, Some(&cmd("Doxyfile-1")), &build);
+        assert!(!got.iter().any(|p| p.starts_with("doc/man")), "{got:?}");
+        let got = undeclared_outputs(&html, Some(&cmd("Doxyfile-off")), &build);
+        assert!(!got.iter().any(|p| p.starts_with("doc/man")), "{got:?}");
     }
 }
 
@@ -14654,7 +14736,10 @@ fn undeclared_outputs(
                 v.push(w);
             }
         }
-        if let Some(dir) = doxygen_html_output(declared, c, build_dir) {
+        for dir in doxygen_html_output(declared, c, build_dir)
+            .into_iter()
+            .chain(doxygen_man_output(declared, c, build_dir))
+        {
             if !v.contains(&dir) {
                 v.push(dir);
             }
