@@ -4627,6 +4627,53 @@ if [ "${LS_NONE:-0}" -ge 1 ]; then
   echo "FAIL: a link that runs no libsize.py declared a report - its emission moved"; exit 1
 fi
 
+# ---- ARM 78: an include directory belongs to syncqt's edge alone ----------
+# MEASURED on glslang 16.6.0 (configuration B, round 6; configure kept in
+# scratch): the intrinsic-header edge declares one file under include/glslang
+# and runs order-only after the library; the driver gave it the whole
+# directory, the compile including the configure-written
+# include/glslang/build_info.h deferred on it, and the cycle guard aborted.
+# libcamera's two mojom edges each claimed include/libcamera (task pkzprwad,
+# `Read-only file system`). Subjects: the glslang compile carries
+# build_info.h; the mojom edge declares no include/libcamera tree. Control:
+# 98cb908, the parent of 107d39e.
+IT_REV=$(git -C "$REPO" rev-parse "${NN_IT_REV:-98cb908}") || exit 2
+IT_DRV=${NN_IT_DRV:-$(b "git+file://$REPO?rev=$IT_REV#nix-ninja")}
+IT_TASK=${NN_IT_TASK:-$(b "git+file://$REPO?rev=$IT_REV#nix-ninja-task")}
+S78=$D/inctree; mkdir -p "$S78/src" "$S78/build/include/glslang" "$S78/build/include/libcamera/ipa"
+printf '#define GLSLANG_VERSION_MAJOR 16\n' > "$S78/build/include/glslang/build_info.h"
+printf '#include "glslang/build_info.h"\nint f(void){return GLSLANG_VERSION_MAJOR;}\n' > "$S78/src/ShaderLang.c"
+printf 'x\n' > "$S78/src/core.mojom"
+printf 'rule cc\n  command = gcc -I%s/build/include -c $in -o $out\nrule link\n  command = cp $in $out\nrule gen\n  command = cp $in $out\nbuild ShaderLang.o: cc ../src/ShaderLang.c\nbuild libglslang.so: link ShaderLang.o\nbuild include/glslang/glsl_intrinsic_header.h: gen ../src/core.mojom || libglslang.so\nbuild include/libcamera/ipa/core.mojom-module: gen ../src/core.mojom\nbuild include/libcamera/ipa/soft.mojom-module: gen ../src/core.mojom || include/libcamera/ipa/core.mojom-module\nbuild all: phony ShaderLang.o include/glslang/glsl_intrinsic_header.h include/libcamera/ipa/soft.mojom-module\n' \
+  "$S78" > "$S78/build/build.ninja"
+it_read() { # <driver> <task> <tag>: compile-rc build_info mojom-floor mojom-tree
+  drive "$1" "$2" "$S78/build" ShaderLang.o > "$D/inctree-cc.$3.json"; rc=$?
+  drive "$1" "$2" "$S78/build" include/libcamera/ipa/soft.mojom-module > "$D/inctree-mojom.$3.json" \
+    || { echo "NO ANSWER: the mojom drive ($3) did not emit a derivation"; tail -3 "$S78/build/drive.err"; exit 2; }
+  echo "$rc $(carries_inputs "$D/inctree-cc.$3.json" 'include/glslang/build_info.h') $(carries_outputs "$D/inctree-mojom.$3.json" 'include/libcamera/ipa/soft.mojom-module') $(carries_outputs "$D/inctree-mojom.$3.json" ':include/libcamera:')"
+}
+IT_HERE=$(it_read "$NN" "$TASK" here) || { echo "$IT_HERE"; exit 2; }
+IT_CTL=$(it_read "$IT_DRV" "$IT_TASK" ctl) || { echo "$IT_CTL"; exit 2; }
+read -r IT_RC IT_INFO IT_MFLOOR IT_MTREE <<EOT
+$IT_HERE
+EOT
+read -r ITC_RC ITC_INFO ITC_MFLOOR ITC_MTREE <<EOT
+$IT_CTL
+EOT
+echo "include tree compile-rc=$IT_RC build_info=$IT_INFO mojom-floor=$IT_MFLOOR mojom-tree=$IT_MTREE; control($IT_REV) compile-rc=$ITC_RC build_info=$ITC_INFO mojom-floor=$ITC_MFLOOR mojom-tree=$ITC_MTREE"
+if [ "${IT_MFLOOR:-0}" -lt 1 ] || [ "${ITC_MFLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a mojom drive does not declare its own module, so its counts are not readings"; exit 2
+fi
+if [ "${ITC_MTREE:-0}" -lt 1 ]; then
+  echo "NO ANSWER: $IT_REV does not declare the include/libcamera tree, so the fixture does not model the class"; exit 2
+fi
+if [ "${IT_MTREE:-0}" -ge 1 ]; then
+  echo "FAIL: a non-syncqt edge still declares an include/<X> tree"; exit 1
+fi
+if [ "${IT_RC:-1}" -ne 0 ] || [ "${IT_INFO:-0}" -lt 1 ]; then
+  echo "FAIL: the compile including the configure-written header did not emit it as an input (rc=$IT_RC build_info=$IT_INFO)"; exit 1
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -4645,4 +4692,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, and the report a libsize.py run writes is declared"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, and an include directory belongs to syncqt's edge alone"
