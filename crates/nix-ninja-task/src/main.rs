@@ -628,10 +628,7 @@ fn main() -> Result<()> {
     if let Some(prelude) = &prelude {
         eprintln!("nix-ninja-task: Sourcing prelude {prelude}");
     }
-    let exit_code = spawn_process(&prelude::command_with_prelude(
-        &cli.cmdline,
-        prelude.is_some(),
-    ))?;
+    let exit_code = spawn_process(Path::new("."), &cli.cmdline, prelude.as_deref())?;
     if exit_code != 0 {
         println!("nix-ninja-task: Failed with exit code {exit_code}");
         std::process::exit(exit_code);
@@ -1241,10 +1238,11 @@ fn cd_prologue_dir(cmdline: &str) -> Option<&str> {
 /// its position. An absolute target is left alone - that is a path outside
 /// the task's tree and creating it would be the sandbox escape the path
 /// rewriting exists to prevent.
-fn ensure_cd_target(cmdline: &str) -> Result<()> {
+fn ensure_cd_target(base: &Path, cmdline: &str) -> Result<()> {
     if let Some(dir) = cd_prologue_dir(cmdline) {
-        if !Path::new(dir).is_dir() {
-            fs::create_dir_all(dir)
+        let target = base.join(dir);
+        if !target.is_dir() {
+            fs::create_dir_all(&target)
                 .map_err(|e| anyhow::anyhow!("create_dir_all({dir}) for a cd prologue: {e}"))?;
         }
     }
@@ -1594,21 +1592,34 @@ fn archived_by_cmake_script(
     out
 }
 
-fn spawn_process(cmdline: &str) -> Result<i32> {
-    ensure_cd_target(cmdline)?;
+/// Run CMDLINE under `/bin/sh -c` in DIR, sourcing PRELUDE first when given.
+///
+/// The `cd` prologue is read from the BARE command, before the prelude line
+/// is composed in front of it: `cd_prologue_dir` recognises a prologue only
+/// at the start of the string, so reading the composed one found none and a
+/// step that enters a directory no input creates failed only when a prelude
+/// was set.
+fn spawn_process(dir: &Path, cmdline: &str, prelude: Option<&str>) -> Result<i32> {
+    ensure_cd_target(dir, cmdline)?;
+    let composed = prelude::command_with_prelude(cmdline, prelude.is_some());
+    let cmdline = composed.as_str();
     // Under ninja's `-v` the driver declares one more output and names it
     // here, and the command's transcript has to reach it. An output is how
     // the text crosses the sandbox: the driver sees no stream of this process,
     // and the build result it receives carries no command output. The driver's
     // `task.rs` records why the daemon's own log is not the route.
     if let Some(log_path) = env::var_os("NIX_NINJA_VERBOSE_LOG") {
-        return spawn_process_teed(cmdline, Path::new(&log_path));
+        return spawn_process_teed(dir, cmdline, prelude, Path::new(&log_path));
     }
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", cmdline])
+        .current_dir(dir)
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .envs(env::vars());
+    if let Some(p) = prelude {
+        cmd.env(prelude::TASK_PRELUDE_VAR, p);
+    }
 
     let output = cmd.status()?;
     Ok(output.code().unwrap_or(1))
@@ -1626,7 +1637,12 @@ fn spawn_process(cmdline: &str) -> Result<i32> {
 /// its `-v` banner to stderr and its own diagnostics to both, and CMake parses
 /// the two as one stream because that is what an inherited terminal gives it.
 /// Splitting them here would interleave differently than the build did.
-fn spawn_process_teed(cmdline: &str, log_path: &Path) -> Result<i32> {
+fn spawn_process_teed(
+    dir: &Path,
+    cmdline: &str,
+    prelude: Option<&str>,
+    log_path: &Path,
+) -> Result<i32> {
     use std::io::{Read, Write};
 
     if let Some(parent) = log_path.parent() {
@@ -1638,12 +1654,15 @@ fn spawn_process_teed(cmdline: &str, log_path: &Path) -> Result<i32> {
         })?;
     }
     let mut cmd = Command::new("/bin/sh");
-    let mut child = cmd
-        .args(["-c", cmdline])
+    cmd.args(["-c", cmdline])
+        .current_dir(dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .envs(env::vars())
-        .spawn()?;
+        .envs(env::vars());
+    if let Some(p) = prelude {
+        cmd.env(prelude::TASK_PRELUDE_VAR, p);
+    }
+    let mut child = cmd.spawn()?;
 
     // One draining thread per pipe, so a command that fills one while the
     // reader waits on the other cannot deadlock.
@@ -1688,6 +1707,28 @@ mod cd_prologue_tests {
         // A `cd` with no `&&` is not a prologue - it is the whole command,
         // and it changes nothing for the process that follows it.
         assert_eq!(cd_prologue_dir("cd src/svg"), None);
+    }
+
+    /// A prelude is composed in FRONT of the command, so a prologue read from
+    /// the composed string is never found and the step fails to enter a
+    /// directory no input creates. Run through `spawn_process` itself, with
+    /// and without a no-op prelude, in a directory holding nothing.
+    #[test]
+    fn a_prelude_keeps_the_cd_prologue() {
+        let root = std::env::temp_dir().join(format!("nn-cd-prelude-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (case, prelude) in [("bare", false), ("prelude", true)] {
+            let dir = root.join(case);
+            std::fs::create_dir_all(&dir).unwrap();
+            let p = dir.join("prelude.sh");
+            std::fs::write(&p, ":\n").unwrap();
+            let prelude = prelude.then(|| p.to_str().unwrap().to_owned());
+            let rc = super::spawn_process(&dir, "cd sub/dir && touch ok", prelude.as_deref())
+                .unwrap();
+            assert_eq!(rc, 0, "{case}: the step must enter its cd target");
+            assert!(dir.join("sub/dir/ok").is_file(), "{case}: ran in the target");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
