@@ -11,13 +11,19 @@
 #
 # Answers, each from emitted derivation JSON (`nix-ninja -t drv`):
 #   1. link inputs: base vs head, the set difference by input name
-#   2. the commit's claim: a configure-only change (a cache variable no
-#      compile or link reads) moves the BASE link emission and not the HEAD one
+#   2. what moves each link, one cause per arm, ALL IN ONE DIRECTORY except
+#      the last (the build path is in five bookkeeping files, so comparing
+#      two directories confounds every other cause with it):
+#      2a  configure re-run with identical values
+#      2b  configure re-run with a cache variable no compile or link reads
+#          changed
+#      2c  identical values configured in a different directory
 #   3. a compile edge is byte identical base vs head (blanket is gated off
 #      for compiles)
 # Controls, run before any answer prints:
 #   determinism  one driver, one tree, two emissions: identical
-#   sensitivity  a changed link flag moves the HEAD link emission
+#   sensitivity  a changed link flag, in the same directory, moves the HEAD
+#                link emission
 # Exit: 0 answered, 2 NO ANSWER.
 set -uo pipefail
 say() { printf '%s\n' "$*"; }
@@ -77,9 +83,13 @@ CM
   printf '#define BK_VERSION 1\n' > "$dir/src/config.h.in"
   printf 'int inner(void){return 7;}\n' > "$dir/src/inner.c"
   printf '#include "config.h"\nint inner(void);\nint main(void){return inner()+BK_VERSION;}\n' > "$dir/src/main.c"
+  reconf "$@"
+}
+reconf() { # reconf DIR CACHE_VALUE LINK_FLAG: configure, or re-run it in place
+  local dir=$1
   ( cd "$dir" && env -i HOME="$D" PATH="$GATE_PATH" cmake -G Ninja -S src -B build \
       -DCMAKE_C_COMPILER="$CC/bin/gcc" -DUNUSED_KNOB="$2" -DAPP_LINK_FLAG="$3" ) \
-      > "$dir/cmake.log" 2>&1 || die "cmake configure failed in $dir: $(tail -3 "$dir/cmake.log")"
+      >> "$dir/cmake.log" 2>&1 || die "cmake configure failed in $dir: $(tail -3 "$dir/cmake.log")"
 }
 e() { # e DRIVER DIR TARGET: the pricer's emit, blanket left at its default
   ( cd "$2/build" && env -i HOME="$D" PATH="$1/bin:$GATE_PATH" \
@@ -88,9 +98,8 @@ e() { # e DRIVER DIR TARGET: the pricer's emit, blanket left at its default
 }
 
 mkproj "$D/p1" default ""
-mkproj "$D/p2" changed ""
-mkproj "$D/p3" default "-Wl,--as-needed"
-for p in p1 p2 p3; do [ -f "$D/$p/build/build.ninja" ] || die "$p has no build.ninja"; done
+mkproj "$D/p2" default ""
+for p in p1 p2; do [ -f "$D/$p/build/build.ninja" ] || die "$p has no build.ninja"; done
 [ -f "$D/p1/build/CMakeCache.txt" ] && [ -f "$D/p1/build/cmake_install.cmake" ] && [ -d "$D/p1/build/CMakeFiles" ] \
   || die "the configure wrote none of the bookkeeping the subject filters; the fixture cannot see it"
 # The link and compile targets, read from the manifest rather than assumed.
@@ -115,10 +124,20 @@ if [ "$H1" != "$H1b" ] || [ "$B1" != "$B1b" ]; then
   K=$TMPDIR/nn-bkprice-kept; mkdir -p "$K"; for v in H1 H1b B1 B1b; do printf '%s' "${!v}" > "$K/$v.out"; done; cp "$D/emit.err" "$K/" 2>/dev/null; say "  raw emissions kept in $K"
   die "determinism control failed: one driver emitted two derivations for one tree"
 fi
+# The compile edge and the link inputs are read before p1 is reconfigured.
+CB=$(j "$DRV_BASE" "$D/p1" "$COMPILE") || exit 2
+CH=$(j "$DRV_HEAD" "$D/p1" "$COMPILE") || exit 2
+# 2a, 2b and the sensitivity control re-run configure in p1 itself.
+reconf "$D/p1" default ""
+B2a=$(j "$DRV_BASE" "$D/p1" "$LINK") || exit 2; H2a=$(j "$DRV_HEAD" "$D/p1" "$LINK") || exit 2
+reconf "$D/p1" changed ""
+B2b=$(j "$DRV_BASE" "$D/p1" "$LINK") || exit 2; H2b=$(j "$DRV_HEAD" "$D/p1" "$LINK") || exit 2
+reconf "$D/p1" changed "-Wl,--as-needed"
+H3=$(j "$DRV_HEAD" "$D/p1" "$LINK") || exit 2
+B2c=$(j "$DRV_BASE" "$D/p2" "$LINK") || exit 2; H2c=$(j "$DRV_HEAD" "$D/p2" "$LINK") || exit 2
 say "determinism  OK"
-H3=$(j "$DRV_HEAD" "$D/p3" "$LINK") || exit 2
-[ "$H1" != "$H3" ] || die "sensitivity control failed: a changed link flag did not move the head link emission"
-say "sensitivity  OK  a changed link flag moves the head link emission"
+[ "$H2b" != "$H3" ] || die "sensitivity control failed: a changed link flag did not move the head link emission"
+say "sensitivity  OK  a changed link flag, same directory, moves the head link emission"
 
 # 1. what the link receives, by input name (store paths name the content).
 names() { jq -r '[.. | objects | (.inputSrcs? // .inputs?.srcs? // empty)] | flatten | .[] ' 2>/dev/null | sed 's|^/nix/store/[a-z0-9]*-||' | sort -u; }
@@ -129,15 +148,23 @@ comm -23 "$D/base.inputs" "$D/head.inputs" | sed 's/^/   dropped  /'
 comm -13 "$D/base.inputs" "$D/head.inputs" | sed 's/^/   added    /'
 [ "$B1" = "$H1" ] && say "   link emission: IDENTICAL" || say "   link emission: MOVED (re-keys this link once)"
 
-# 2. the commit's claim.
-B2=$(j "$DRV_BASE" "$D/p2" "$LINK") || exit 2
-H2=$(j "$DRV_HEAD" "$D/p2" "$LINK") || exit 2
-say "2. configure-only change (UNUSED_KNOB default -> changed):"
-[ "$B1" != "$B2" ] && say "   base link: MOVED" || say "   base link: unchanged"
-[ "$H1" != "$H2" ] && say "   head link: MOVED" || say "   head link: unchanged"
+# 2. what moves each link, one cause per arm.
+mv_() { [ "$1" != "$2" ] && echo MOVED || echo unchanged; }
+# why A B: the input sources one emission has and the other lacks, by full
+# store name, so an input whose CONTENT changed shows as one dropped and one
+# added under the same file name. Nothing printed for an unchanged pair.
+why() { [ "$1" = "$2" ] && return 0
+  comm -3 <(printf '%s' "$1" | jq -r '[.. | objects | (.inputSrcs? // .inputs?.srcs? // empty)] | flatten | .[]' | sed 's|^/nix/store/||' | sort -u) \
+          <(printf '%s' "$2" | jq -r '[.. | objects | (.inputSrcs? // .inputs?.srcs? // empty)] | flatten | .[]' | sed 's|^/nix/store/||' | sort -u) \
+    | sed 's/^\t/      after   /; t; s/^/      before  /'
+  diff <(printf '%s' "$1" | jq -S 'del(.. | .srcs?, .inputSrcs?)') <(printf '%s' "$2" | jq -S 'del(.. | .srcs?, .inputSrcs?)') \
+    | command grep '^[<>]' | head -6 | cut -c1-200 | sed 's/^/      outside the input sources: /'; true; }
+say "2a. configure re-run, identical values:      base link $(mv_ "$B1" "$B2a"), head link $(mv_ "$H1" "$H2a")"
+say "    head:"; why "$H1" "$H2a"
+say "2b. configure re-run, UNUSED_KNOB changed:   base link $(mv_ "$B2a" "$B2b"), head link $(mv_ "$H2a" "$H2b")"
+say "2c. identical values, another directory:     base link $(mv_ "$B1" "$B2c"), head link $(mv_ "$H1" "$H2c")"
+say "    base:"; why "$B1" "$B2c"
 
 # 3. a compile is outside the blanket on both sides.
-CB=$(j "$DRV_BASE" "$D/p1" "$COMPILE") || exit 2
-CH=$(j "$DRV_HEAD" "$D/p1" "$COMPILE") || exit 2
 [ "$CB" = "$CH" ] && say "3. compile $COMPILE: IDENTICAL" || say "3. compile $COMPILE: MOVED"
 say "configuration A (local mode, -t drv); blanket at its default limit"
