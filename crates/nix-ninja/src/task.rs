@@ -10000,6 +10000,12 @@ fn build_dynamic_task_derivation(
         b"builder-rpc-v0"[..].into(),
     );
 
+    // It writes one derivation to the store. On a remote builder that store
+    // write happens there and comes back, and the builder needs the task's
+    // sources copied to it first.
+    drv.env
+        .insert(b"preferLocalBuild"[..].into(), b"1"[..].into());
+
     // Serialize the derivation and add it to the nix store
     let drv_json = serde_json::to_string(&input_drv)?;
     let drv_json_name = format!("drv-{}.json", input_drv.name);

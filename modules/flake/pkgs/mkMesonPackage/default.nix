@@ -189,6 +189,10 @@ let
 
     requiredSystemFeatures = [ "builder-rpc-v0" ];
 
+    # Configuring and writing the build graph mostly add files and
+    # derivations to the store, which a remote builder would send back.
+    preferLocalBuild = true;
+
     # Ours first, then the caller's, which would otherwise be replaced in
     # silence; running last lets it override what ours exports.
     preConfigure = ''

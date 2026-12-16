@@ -54,6 +54,10 @@ let
 
     requiredSystemFeatures = [ "builder-rpc-v0" ];
 
+    # Configuring and writing the build graph mostly add files and
+    # derivations to the store, which a remote builder would send back.
+    preferLocalBuild = true;
+
     # CMake's configure-time try-compiles (cmTC_* targets) must run under
     # real ninja: nix-ninja in NIX_NINJA_DRV mode submits the outer output,
     # and a second submission from a probe is refused as a duplicate. Same

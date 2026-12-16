@@ -83,6 +83,10 @@
                 expr = map (d: d.dontFixup or false) [ meson cmake ];
                 expected = [ true true ];
               };
+              testPreferLocalBuild = {
+                expr = map (d: d.preferLocalBuild or false) [ meson cmake ];
+                expected = [ true true ];
+              };
             };
           in
           pkgs.runCommand "nix-ninja-helpers-keep-caller-args" { } (
