@@ -10110,7 +10110,7 @@ fn report_progress(n_tasks: u64) {
              file adds {} s/{} calls ({} s on cache hits), \
              scan {}/{} parsed, \
              discovery cache {}/{} hits, \
-             rss {} MiB{}{}{}{}{}",
+             rss {} MiB{}{}{}{}{}{}",
         RESOLVE_MS.load(Ordering::Relaxed) / 1000,
         NT_WORKLIST_MS.load(Ordering::Relaxed) / 1000,
         NT_CMDLINE_MS.load(Ordering::Relaxed) / 1000,
@@ -10146,6 +10146,7 @@ fn report_progress(n_tasks: u64) {
         prune,
         include_search,
         crate::narrow::stats_clause(),
+        phases_clause(),
     );
 }
 
@@ -28537,6 +28538,45 @@ mod heap_bound_tests {
         );
     }
 }
+/// The run's serial phases outside the resolve loop, whose own sections
+/// `RESOLVE_MS` and its siblings already time. Parse and the build-dir walk
+/// run before any task; the scheduler's wait is the time the scheduler
+/// thread sat in `Runner::wait` with nothing to prepare. The clause prints
+/// preparation (`RESOLVE_MS`) in the same unit beside the wait, because the
+/// whole-second figure earlier in the line reads 0 for most packages.
+#[derive(Clone, Copy)]
+pub enum Phase {
+    Parse,
+    BuildDirWalk,
+    SchedulerWait,
+}
+
+static PHASE_MS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Runs `f`, adding its wall time to `phase`'s total.
+pub fn time_phase<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
+    let t0 = std::time::Instant::now();
+    let out = f();
+    PHASE_MS[phase as usize].fetch_add(
+        t0.elapsed().as_millis() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    out
+}
+
+/// The phase clause of the stats line.
+fn phases_clause() -> String {
+    let ms = |p: Phase| PHASE_MS[p as usize].load(std::sync::atomic::Ordering::Relaxed);
+    format!(
+        ", phases parse {} ms, build-dir walk {} ms, prepare {} ms, scheduler waited {} ms",
+        ms(Phase::Parse),
+        ms(Phase::BuildDirWalk),
+        RESOLVE_MS.load(std::sync::atomic::Ordering::Relaxed),
+        ms(Phase::SchedulerWait)
+    )
+}
+
 // Hoisted from inside the resolve loop so report_progress can read it: the
 // summary is now printed at the end of a run as well as every 500 tasks.
 static RESOLVE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

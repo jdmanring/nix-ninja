@@ -129,7 +129,7 @@ pub fn build(
     config: BuildConfig,
     rpc_client: &Arc<BuilderRpcClient>,
 ) -> Result<Built> {
-    let mut loader = load_file(build_filename)?;
+    let mut loader = task::time_phase(task::Phase::Parse, || load_file(build_filename))?;
     let targets = requested_targets(targets, &loader)?;
 
     let tools = task::Tools::new(&config.store_dir)?;
@@ -164,7 +164,9 @@ pub fn build(
     // implicit-input blanket, so the walk bought it nothing; its headers
     // arrive through deps = gcc.
     if std::env::var_os("NIX_NINJA_NO_BUILD_DIR_SCAN").is_none() {
-        runner.read_build_dir(&mut loader.graph)?;
+        task::time_phase(task::Phase::BuildDirWalk, || {
+            runner.read_build_dir(&mut loader.graph)
+        })?;
     }
 
     // THE STATIC PRODUCER INDEX, built before the schedule starts and
@@ -925,7 +927,9 @@ impl<'a> Scheduler<'a> {
                 break;
             }
 
-            let (bid, ok, defer) = self.runner.wait(&mut self.graph.files)?;
+            let (bid, ok, defer) = task::time_phase(task::Phase::SchedulerWait, || {
+                self.runner.wait(&mut self.graph.files)
+            })?;
             running -= 1;
             if ok {
                 if let Some(defer) = defer {
