@@ -3550,7 +3550,7 @@ impl Runner {
             // names (its depfile, outputs it writes undeclared, copy-stamp
             // writes) is not placed for this edge, which is counted stale.
             cmdline: None,
-            desc: build.desc.clone(),
+            desc: task_desc(build.desc.as_deref(), &self.config.build_dir),
             deps: build.deps.clone(),
             rspfile: None,
             depfile: build.depfile.clone(),
@@ -6509,7 +6509,7 @@ impl Runner {
             build_deps: build.dependencies.clone(),
             store_dir: self.config.store_dir.clone(),
             cmdline,
-            desc: build.desc.clone(),
+            desc: task_desc(build.desc.as_deref(), &self.config.build_dir),
             deps: build.deps.clone(),
             // A graph-declared rspfile wins; the discovered @-file fills
             // the slot only when the edge declares none (guarded above).
@@ -12335,6 +12335,15 @@ pub fn respell_rsp_args(orig: &str, from_end: &[usize]) -> Result<String> {
         }
     }
     Ok(c)
+}
+
+/// The description a task carries into its derivation's arguments, with
+/// build-dir paths relativized as in the command line. A description that
+/// spells the build dir absolutely would otherwise key the task on where the
+/// build ran: a checkout path in local mode, the same on every machine only
+/// inside a sandbox.
+fn task_desc(desc: Option<&str>, build_dir: &Path) -> Option<String> {
+    desc.map(|desc| rewrite_cmdline(desc, build_dir))
 }
 
 fn rewrite_cmdline(cmdline: &str, build_dir: &Path) -> String {
@@ -47101,5 +47110,29 @@ mod store_path_regex_tests {
         let cmdline = format!("gcc -ffile-prefix-map={SCRUBBED}=/x -I{VALID}/include -c a.c");
         let got = extract_store_paths(&store, &re, &cmdline).expect("extraction must not fail");
         assert!(got.is_empty(), "{got:?}");
+    }
+}
+
+#[cfg(test)]
+mod task_desc_tests {
+    use super::task_desc;
+    use std::path::Path;
+
+    #[test]
+    fn build_dir_paths_in_a_description_are_relative() {
+        let build_dir = Path::new("/home/u/src/proj/build");
+        assert_eq!(
+            task_desc(
+                Some("Generating /home/u/src/proj/build/relu_hip/relu.hip"),
+                build_dir
+            )
+            .as_deref(),
+            Some("Generating relu_hip/relu.hip")
+        );
+        assert_eq!(
+            task_desc(Some("Linking C shared library libx.so"), build_dir).as_deref(),
+            Some("Linking C shared library libx.so")
+        );
+        assert_eq!(task_desc(None, build_dir), None);
     }
 }
