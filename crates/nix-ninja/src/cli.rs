@@ -149,6 +149,13 @@ pub struct Cli {
     #[arg(long)]
     pub system: Option<String>,
 
+    /// Let a build step run a program from the host, outside the Nix store
+    /// and the project (e.g. a toolchain only the host has). Such a step is
+    /// built without the sandbox (`__noChroot`), which the daemon allows
+    /// only under `sandbox = relaxed`; every other step keeps it.
+    #[arg(long, default_value = "false", env = "NIX_NINJA_ALLOW_HOST_COMMANDS")]
+    pub allow_host_commands: bool,
+
     #[arg(long, default_value = "false", env = "NIX_NINJA_DRV", hide = true)]
     pub is_output_derivation: bool,
 
@@ -424,11 +431,16 @@ fn invocation(cli: &Cli) -> String {
         .map(|s| format!(" system={s}"))
         .unwrap_or_default();
     format!(
-        "v={} x={} driver={}{} {}",
+        "v={} x={} driver={}{}{} {}",
         cli.verbose,
         cli.expand_rspfile,
         crate::resolve_cache::driver_stamp(),
         flag_system,
+        if cli.allow_host_commands {
+            " host=1"
+        } else {
+            ""
+        },
         env.join(" ")
     )
     .trim_end()
@@ -866,6 +878,7 @@ fn build(cli: &Cli, build_dir: &Path, rpc_client: &Arc<BuilderRpcClient>) -> Res
         build_dir: build_dir.to_path_buf(),
         store_dir: cli.store_dir.clone(),
         is_output_derivation: cli.is_output_derivation,
+        allow_host_commands: cli.allow_host_commands,
         emit_only: cli.tool.is_some(),
         // -j0 means "auto": the machine's core count. The old reading of
         // 0 as "infinity" is what let one TU's codegen fan-out spawn

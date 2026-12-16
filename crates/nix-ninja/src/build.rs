@@ -20,6 +20,8 @@ pub struct BuildConfig {
     pub build_dir: PathBuf,
     pub store_dir: StoreDir,
     pub is_output_derivation: bool,
+    /// `--allow-host-commands`.
+    pub allow_host_commands: bool,
     /// A subtool asked what the driver WOULD emit. `-t drv` and `-t compdb`
     /// answer a question about the graph and must not build anything, and
     /// the outer-output write placement is the one step that otherwise
@@ -143,6 +145,7 @@ pub fn build(
             build_dir: config.build_dir,
             store_dir: config.store_dir,
             is_output_derivation: config.is_output_derivation,
+            allow_host_commands: config.allow_host_commands,
             emit_only: config.emit_only,
             jobs: config.jobs,
             // Ninja's own per-edge concurrency classes. The parser has always
