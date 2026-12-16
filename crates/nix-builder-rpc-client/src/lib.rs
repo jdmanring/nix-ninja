@@ -1445,11 +1445,19 @@ pub struct BuilderRpcClient {
     /// direction is re-upload, never a stale store path - the same posture
     /// resolve_cache states for its own entries.
     ///
-    /// Two threads racing the same fresh path both upload; the result is
-    /// content-addressed so that is wasted work rather than a wrong answer,
-    /// and holding the lock across an upload would serialize every upload in
-    /// the round.
+    /// The lock is never held across an upload, which would serialize every
+    /// upload in the round; `nar_in_flight` makes a second caller for the
+    /// same path wait for the first instead.
     nar_uploads: Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
+
+    /// Canonical paths being uploaded right now. Without it two threads
+    /// that missed `nar_uploads` for one fresh path both NAR-encoded and
+    /// sent it: the include scans of concurrent steps reach the same
+    /// headers, and one recorded build sent about 1,600 files 10,248 times
+    /// (Tobias Mayer's measurement, tobim/nix-ninja 2de9e62). Only a key
+    /// with a stamp is claimed: an unstattable one can never hit, so a
+    /// waiter would gain nothing.
+    nar_in_flight: InFlight<PathBuf>,
 }
 
 // Wall-clock attribution for the realise RPC.
@@ -1598,27 +1606,28 @@ pub fn placement_width(raw: Option<&str>, pool_max: usize) -> std::result::Resul
     }
 }
 
-/// The derivations being realised by this client's requests in flight. A
-/// request claims all of its derivations or none, and waits only while
-/// holding none, so two requests cannot each hold what the other waits for.
+/// The keys this client's requests in flight are working on: derivations
+/// being realised (`in_flight`), files being uploaded (`nar_in_flight`). A
+/// request claims all of its keys or none, and waits only while holding
+/// none, so two requests cannot each hold what the other waits for.
 #[derive(Default)]
-pub struct InFlight {
-    held: Mutex<std::collections::HashSet<String>>,
+pub struct InFlight<K = String> {
+    held: Mutex<std::collections::HashSet<K>>,
     released: std::sync::Condvar,
 }
 
 /// What `InFlight::claim` did.
-pub enum Claim<'a> {
-    /// Every derivation asked for is now this request's until the guard drops.
-    Held(InFlightGuard<'a>),
+pub enum Claim<'a, K: Eq + std::hash::Hash = String> {
+    /// Every key asked for is now this request's until the guard drops.
+    Held(InFlightGuard<'a, K>),
     /// Another request held one of them; it has released it, and nothing is
     /// claimed. The caller asks again from the top: the outputs are realised
     /// by now, or the failure is recorded.
     Waited,
 }
 
-impl InFlight {
-    pub fn claim(&self, drvs: Vec<String>) -> Claim<'_> {
+impl<K: Eq + std::hash::Hash + Clone> InFlight<K> {
+    pub fn claim(&self, drvs: Vec<K>) -> Claim<'_, K> {
         let mut held = self.held.lock().unwrap();
         if drvs.iter().any(|d| held.contains(d)) {
             while drvs.iter().any(|d| held.contains(d)) {
@@ -1632,12 +1641,12 @@ impl InFlight {
 }
 
 /// Releases a claim on drop, unwinding included, and wakes every waiter.
-pub struct InFlightGuard<'a> {
-    owner: &'a InFlight,
-    drvs: Vec<String>,
+pub struct InFlightGuard<'a, K: Eq + std::hash::Hash = String> {
+    owner: &'a InFlight<K>,
+    drvs: Vec<K>,
 }
 
-impl Drop for InFlightGuard<'_> {
+impl<K: Eq + std::hash::Hash> Drop for InFlightGuard<'_, K> {
     fn drop(&mut self) {
         let mut held = self.owner.held.lock().unwrap();
         for d in &self.drvs {
@@ -2178,6 +2187,7 @@ impl BuilderRpcClient {
             failed: Default::default(),
             in_flight: Default::default(),
             nar_uploads: Default::default(),
+            nar_in_flight: Default::default(),
         })
     }
 
@@ -2349,22 +2359,27 @@ impl BuilderRpcClient {
                 .as_nanos();
             Some((md.len(), mtime))
         });
-        if let Some(sp) = nar_stamp_hit(&self.nar_uploads, key, stamp) {
+        let (sp, served) =
+            nar_single_flight(&self.nar_uploads, &self.nar_in_flight, key, stamp, || {
+                NAR_UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // The INNER upload, not the timed public wrapper: this call is
+                // already inside one, and calling the wrapper counted every
+                // miss twice and nested its duration inside its own total.
+                // Measured on two recorded runs, where the reported call count
+                // was exactly hits + 2 * uploads.
+                self.add_to_store_nar_inner(name, path)
+            })?;
+        if served != NarServed::Uploaded {
+            if served == NarServed::Joined {
+                NAR_JOINED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            // A joined call's time includes its wait for the upload it joined.
             NAR_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             ADD_HIT_US.fetch_add(
                 t0.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
-            return Ok(sp);
         }
-        NAR_UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // The INNER upload, not the timed public wrapper: this call is
-        // already inside one, and calling the wrapper counted every miss
-        // twice and nested its duration inside its own total. Measured on
-        // two recorded runs, where the reported call count was exactly
-        // hits + 2 * uploads.
-        let sp = self.add_to_store_nar_inner(name, path)?;
-        remember_nar_stamp(&self.nar_uploads, key, stamp, &sp);
         Ok(sp)
     }
 
@@ -3305,12 +3320,17 @@ fn parse_unix_remote(remote: &str) -> Result<PathBuf> {
 /// by the driver's tick so the saving is measurable rather than asserted.
 static NAR_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static NAR_UPLOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Hits that waited for another caller's upload of the same path; counted
+/// in `NAR_HITS` as well.
+static NAR_JOINED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// `(hits, uploads)` for the NAR memo.
-pub fn nar_upload_stats() -> (u64, u64) {
+/// `(hits, uploads, joined)` for the NAR memo; `joined` is a subset of
+/// `hits`, the uploads `nar_in_flight` saved.
+pub fn nar_upload_stats() -> (u64, u64, u64) {
     (
         NAR_HITS.load(std::sync::atomic::Ordering::Relaxed),
         NAR_UPLOADS.load(std::sync::atomic::Ordering::Relaxed),
+        NAR_JOINED.load(std::sync::atomic::Ordering::Relaxed),
     )
 }
 
@@ -3947,6 +3967,63 @@ fn nar_stamp_hit(
     (*s == size && *m == mtime).then(|| sp.clone())
 }
 
+/// How `nar_single_flight` answered one call.
+#[derive(Debug, PartialEq, Eq)]
+enum NarServed {
+    /// From the stamp cache at once.
+    Hit,
+    /// From the cache after another caller's upload of the same path, which
+    /// this call would otherwise have repeated.
+    Joined,
+    /// By this call's own upload.
+    Uploaded,
+}
+
+/// The stamp-cache lookup with at most one upload per path in flight.
+///
+/// A miss claims the path in `in_flight` and looks again before uploading,
+/// because another caller may have finished the upload between the miss and
+/// the claim. A caller that finds the path claimed waits, holding nothing,
+/// and starts over: the cache answers if the upload succeeded, and if it
+/// failed this caller uploads in its turn and meets its own outcome. A
+/// panicking upload releases the claim on unwind (`InFlightGuard`).
+///
+/// Extracted, like `nar_stamp_hit`, so the decision is testable without a
+/// daemon: `upload` is the only part that needs one.
+fn nar_single_flight(
+    map: &Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
+    in_flight: &InFlight<PathBuf>,
+    key: &Path,
+    stamp: Option<(u64, u128)>,
+    upload: impl FnOnce() -> Result<StorePath>,
+) -> Result<(StorePath, NarServed)> {
+    let mut claim = None;
+    let mut first_look = true;
+    loop {
+        if let Some(sp) = nar_stamp_hit(map, key, stamp) {
+            let served = if first_look {
+                NarServed::Hit
+            } else {
+                NarServed::Joined
+            };
+            return Ok((sp, served));
+        }
+        first_look = false;
+        if stamp.is_none() || claim.is_some() {
+            break;
+        }
+        if let Claim::Held(guard) = in_flight.claim(vec![key.to_path_buf()]) {
+            claim = Some(guard);
+        }
+    }
+    let sp = upload()?;
+    remember_nar_stamp(map, key, stamp, &sp);
+    // Released only once the cache holds the answer: a waiter woken before
+    // would miss again and repeat the upload.
+    drop(claim);
+    Ok((sp, NarServed::Uploaded))
+}
+
 fn remember_nar_stamp(
     map: &Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
     key: &Path,
@@ -4172,6 +4249,125 @@ mod nar_stamp_hit_tests {
             Some((12, 34))
         )
         .is_none());
+    }
+}
+
+#[cfg(test)]
+mod nar_single_flight_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn sp() -> StorePath {
+        "00000000000000000000000000000000-x"
+            .parse()
+            .expect("fixture store path must parse")
+    }
+
+    /// A second caller for a path being uploaded waits and takes the first
+    /// upload's store path. Without the claim it misses the cache at once
+    /// and uploads the same file again: the duplicate this exists to stop.
+    #[test]
+    fn a_second_caller_joins_the_upload_in_flight() {
+        let map = &Mutex::new(HashMap::new());
+        let in_flight = &InFlight::<PathBuf>::default();
+        let key = Path::new("/build/include/shared.h");
+        let stamp = Some((12, 34));
+        let uploads = &AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            let (started_tx, started_rx) = mpsc::channel();
+            let (finish_tx, finish_rx) = mpsc::channel::<()>();
+            let first = s.spawn(move || {
+                nar_single_flight(map, in_flight, key, stamp, || {
+                    uploads.fetch_add(1, Ordering::SeqCst);
+                    started_tx.send(()).unwrap();
+                    finish_rx.recv().unwrap();
+                    Ok(sp())
+                })
+                .unwrap()
+            });
+            started_rx.recv().unwrap();
+            let (done_tx, done_rx) = mpsc::channel();
+            s.spawn(move || {
+                let r = nar_single_flight(map, in_flight, key, stamp, || {
+                    uploads.fetch_add(1, Ordering::SeqCst);
+                    Ok(sp())
+                });
+                done_tx.send(r.unwrap()).unwrap();
+            });
+            assert!(
+                done_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+                "the second caller returned while the first upload was in flight"
+            );
+            finish_tx.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), (sp(), NarServed::Uploaded));
+            assert_eq!(
+                done_rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+                (sp(), NarServed::Joined)
+            );
+        });
+        assert_eq!(uploads.load(Ordering::SeqCst), 1, "one upload for one file");
+    }
+
+    /// A failed upload is not adopted: the waiter uploads in its turn.
+    #[test]
+    fn a_waiter_uploads_itself_after_a_failed_upload() {
+        let map = &Mutex::new(HashMap::new());
+        let in_flight = &InFlight::<PathBuf>::default();
+        let key = Path::new("/build/gen.h");
+        let stamp = Some((1, 2));
+        std::thread::scope(|s| {
+            let (started_tx, started_rx) = mpsc::channel();
+            let (finish_tx, finish_rx) = mpsc::channel::<()>();
+            let first = s.spawn(move || {
+                nar_single_flight(map, in_flight, key, stamp, || {
+                    started_tx.send(()).unwrap();
+                    finish_rx.recv().unwrap();
+                    Err(Error::Nar("fixture failure".into()))
+                })
+            });
+            started_rx.recv().unwrap();
+            let second = s
+                .spawn(move || nar_single_flight(map, in_flight, key, stamp, || Ok(sp())).unwrap());
+            finish_tx.send(()).unwrap();
+            assert!(first.join().unwrap().is_err());
+            assert_eq!(second.join().unwrap(), (sp(), NarServed::Uploaded));
+        });
+    }
+
+    /// An unstattable key never hits, so it never waits on a claim: it
+    /// uploads even while the same path is claimed.
+    #[test]
+    fn an_unstattable_key_does_not_wait() {
+        let map = &Mutex::new(HashMap::new());
+        let in_flight = &InFlight::<PathBuf>::default();
+        let key = Path::new("/build/vanished.c");
+        let Claim::Held(held) = in_flight.claim(vec![key.to_path_buf()]) else {
+            panic!("an idle path is claimed");
+        };
+        let (tx, rx) = mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                tx.send(nar_single_flight(map, in_flight, key, None, || Ok(sp())).unwrap())
+                    .unwrap()
+            });
+            let answer = rx.recv_timeout(Duration::from_secs(10));
+            // Released before asserting, so a waiting caller fails the test
+            // rather than hanging the scope's join.
+            drop(held);
+            assert_eq!(answer.ok(), Some((sp(), NarServed::Uploaded)));
+        });
+    }
+
+    #[test]
+    fn a_cached_path_is_a_hit_without_an_upload() {
+        let key = Path::new("/build/main.c");
+        let map = &Mutex::new(HashMap::from([(key.to_path_buf(), (5, 6, sp()))]));
+        let r = nar_single_flight(map, &InFlight::default(), key, Some((5, 6)), || {
+            panic!("a cached path is not uploaded")
+        });
+        assert_eq!(r.unwrap(), (sp(), NarServed::Hit));
     }
 }
 
