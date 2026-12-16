@@ -176,5 +176,5 @@ EOF
     echo "devstore:   ok (the build fails with \$out unset; that IS the feature)"
     echo "devstore: PASS - $DEVSTORE is usable for nix-ninja iteration"
     ;;
-  *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac
