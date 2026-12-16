@@ -5484,8 +5484,7 @@ impl Runner {
         const IMPLICIT_INPUTS_LIMIT: usize = 512;
         // OVERRIDABLE, so the blanket's correctness consequences can be
         // MEASURED rather than argued. Setting the limit to 0 turns it off
-        // for a whole run; unset, the constant above is the value and every
-        // emitted derivation is byte-identical to what upstream emits.
+        // for a whole run; unset, the constant above is the value.
         // Read once per process: this runs per task, and env::var on a hot
         // path for a value that cannot change mid-run is waste.
         static IMPLICIT_LIMIT: std::sync::OnceLock<Result<usize, String>> =
@@ -16531,13 +16530,16 @@ pub fn is_driver_state(path: &Path) -> bool {
     })
 }
 
-/// A file CMake or Ninja writes at the top of the build directory to drive
-/// the build itself. It records everything configuration saw, the outer
-/// output path included (`cmake_install.cmake`), so swept into a task it
-/// re-keys that task whenever any of it changes, though no link or custom
-/// command reads it unnamed. A command that names one still gets it through
-/// the command-line route; only the blanket skips it. A nested project's
-/// copies (`sub/build.ninja`) are kept.
+/// A file the generator writes at the top of the build directory to drive the
+/// build itself: CMake's `build.ninja`, `cmake_install.cmake`,
+/// `CMakeCache.txt` and `CMakeFiles/`, and the `compile_commands.json` both
+/// CMake and Meson write. It records what configuration saw, the build path
+/// and the outer output path included (`cmake_install.cmake`), so swept into
+/// a task it re-keys that task whenever any of it changes or the build moves.
+/// A command that names one still gets it through the command-line route;
+/// only the blanket skips it. A nested project's copies (`sub/build.ninja`)
+/// are kept. Ninja's own state files never reach here: the walk skips them
+/// (`is_driver_state`).
 pub fn is_build_system_bookkeeping(path: &Path) -> bool {
     if path
         .components()
@@ -16553,8 +16555,6 @@ pub fn is_build_system_bookkeeping(path: &Path) -> bool {
                 | "cmake_install.cmake"
                 | "CMakeCache.txt"
                 | "compile_commands.json"
-                | ".ninja_log"
-                | ".ninja_deps"
         )
     )
 }
