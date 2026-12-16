@@ -47,7 +47,6 @@ let
       cmake
       coreutils
       ninja
-      nix
       nix-ninja
       nix-ninja-task
       patchelf
@@ -75,6 +74,12 @@ let
 
     # Ours first, then the caller's, as in mkMesonPackage.
     preConfigure = ''
+      # Only the binary: as a build input, nix's dev output propagates its
+      # libraries' dev outputs and their dependencies (boost) into the
+      # package's own search paths, where a package with its own boost found
+      # two. The driver needs only `nix` on PATH, which resolves to the same
+      # store path either way.
+      export PATH="${lib.getBin nix}/bin:$PATH"
       export NIX_NINJA_DRV="true"
       export NINJA="${nix-ninja}/bin/nix-ninja"
       export NIX_CONFIG="extra-experimental-features = nix-command ca-derivations dynamic-derivations"
@@ -89,6 +94,11 @@ let
     # stdenv adds a -rpath with a self reference but self references are not
     # allowed by text output.
     NIX_NO_SELF_RPATH = true;
+
+    # The driver submits the output itself and `$out` only stands in for
+    # stdenv, so fixup has nothing to do and fails where it writes there
+    # (a package's propagated inputs to `$out/nix-support`).
+    dontFixup = true;
 
     __contentAddressed = true;
     outputHashMode = "text";

@@ -39,6 +39,8 @@
             meson = pkgs.mkMesonPackage common;
             mesonCached = pkgs.mkMesonPackage (common // { useConfigureCache = true; });
             cmake = pkgs.mkCMakePackage (common // { cmakeFlags = [ "-DCALLER=1" ]; });
+            # The nix the overlay hands both helpers.
+            nixPkg = inputs.nix.packages.${pkgs.stdenv.hostPlatform.system}.nix;
             failures = lib.runTests {
               testMesonPreConfigure = {
                 expr = lib.hasSuffix "caller-pre" meson.preConfigure;
@@ -63,6 +65,23 @@
               testCMakePassthru = {
                 expr = [ (cmake.callerKey or null) (cmake ? target) ];
                 expected = [ "kept" true ];
+              };
+              # nix reaches the package as a binary on PATH, never as a build
+              # input whose dev output would propagate its libraries. Compared
+              # as text: a regex may not carry a store-path reference.
+              # Input membership is by drvPath: stdenv swaps nix for its -dev
+              # output, which shares the derivation but not the store path.
+              testNixOnPathNotAnInput = {
+                expr = map (d: [
+                  (lib.hasInfix (builtins.unsafeDiscardStringContext "export PATH=\"${lib.getBin nixPkg}/bin:$PATH\"")
+                    (builtins.unsafeDiscardStringContext d.preConfigure))
+                  (builtins.elem nixPkg.drvPath (map (i: i.drvPath or null) d.nativeBuildInputs))
+                ]) [ meson cmake ];
+                expected = [ [ true false ] [ true false ] ];
+              };
+              testFixupSkipped = {
+                expr = map (d: d.dontFixup or false) [ meson cmake ];
+                expected = [ true true ];
               };
             };
           in
