@@ -17,9 +17,11 @@ pub struct Cli {
     #[arg(long = "store-dir", env = "NIX_STORE", default_value = "/nix/store")]
     pub store_dir: StoreDir,
 
-    /// Directory prefix to recreate sources via symlinks.
-    #[arg(long = "build-dir", default_value = "/build/source/build")]
-    pub build_dir: PathBuf,
+    /// Directory prefix to recreate sources via symlinks [default:
+    /// $NIX_BUILD_TOP/source/build, or /build/source/build when
+    /// NIX_BUILD_TOP is not set]
+    #[arg(long = "build-dir")]
+    pub build_dir: Option<PathBuf>,
 
     /// Optional build target description.
     #[arg(long)]
@@ -116,6 +118,10 @@ fn main() -> Result<()> {
     // autogen plan, rewritten against the cwd, lost its sources). Resolve
     // each input with the root clamped and deepen only for one that ends
     // OUTSIDE /build, which is the case the defence was written for.
+    let cli_build_dir = cli
+        .build_dir
+        .clone()
+        .unwrap_or_else(|| default_build_dir(env::var_os("NIX_BUILD_TOP")));
     let build_dir = {
         let escapes = |dir: &std::path::Path| -> usize {
             inputs
@@ -140,12 +146,11 @@ fn main() -> Result<()> {
             .map(|i| leading_ups(&i.build_path))
             .max()
             .unwrap_or(0);
-        let below_build = cli
-            .build_dir
+        let below_build = cli_build_dir
             .strip_prefix("/build")
             .map(|r| r.components().count())
             .unwrap_or(usize::MAX);
-        let mut b = cli.build_dir.clone();
+        let mut b = cli_build_dir.clone();
         if below_build != usize::MAX && max_up > below_build && escapes(&b) > 0 {
             for i in 0..(max_up - below_build) {
                 b.push(format!("nnd{i}"));
@@ -943,6 +948,17 @@ fn partition_edit_in_place(
     inputs
         .into_iter()
         .partition(|i| declared.contains(i.build_path.as_path()))
+}
+
+/// The directory in which the task recreates the build directory.
+///
+/// Combines `nix_build_top` with `source/build`, falling back to
+/// /build/source/build when it is unset.
+fn default_build_dir(nix_build_top: Option<std::ffi::OsString>) -> PathBuf {
+    nix_build_top
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/build"))
+        .join("source/build")
 }
 
 fn copy_outputs_to_placeholders(store_dir: &StoreDir, outputs: &[DerivedFile]) -> Result<()> {
@@ -1972,5 +1988,28 @@ mod cmake_archive_tests {
     fn a_call_body_ends_at_the_first_parenthesis() {
         let bodies = cmake_call_bodies("file(A B)\nfile(C D)", "file");
         assert_eq!(bodies, vec!["A B".to_string(), "C D".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod default_build_dir_tests {
+    use super::default_build_dir;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn defaults_to_nix_build_top_when_set() {
+        assert_eq!(
+            default_build_dir(Some(OsString::from("/tmp/scratchpad"))),
+            PathBuf::from("/tmp/scratchpad/source/build")
+        );
+    }
+
+    #[test]
+    fn falls_back_to_build_when_unset() {
+        assert_eq!(
+            default_build_dir(None),
+            PathBuf::from("/build/source/build")
+        );
     }
 }
