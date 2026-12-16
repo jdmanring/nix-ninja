@@ -13,13 +13,13 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.160** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.161** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 160 says how much of `0.3`
+counts verified deliverables inside the milestone, so 161 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
@@ -778,12 +778,13 @@ original environment before the second depends on it.
   closed by comparing the package with plain nixpkgs, not by its build
   succeeding. The reader for each member is a shape, so the next undeclared
   writer is found the same way, one package at a time.
-- **A tree output loses its dotfiles.** OPEN. wayland's `-doc` lacks
-  `book/.nojekyll`: the task binary's tree copy skips every name that starts
-  with a dot, though it was written to skip tools' state DIRECTORIES
-  (`.syncqt_staging` excepted). The fix changes what a task writes, so it
-  moves the task ABI and re-keys banked outputs under the stable-builder
-  knob; it waits for a batched re-key rather than landing alone.
+- **A tree output loses its dotfiles.** FIXED in 0.3.161 (`43373c9`).
+  wayland's `-doc` lacked `book/.nojekyll`: the task binary's tree copy
+  skipped every name that starts with a dot, though it was written to skip
+  tools' state DIRECTORIES (`.syncqt_staging` excepted). Only dot
+  directories are skipped now; on configuration B wayland's `-doc` carries
+  the file, 1 dot file in 86 files as plain nixpkgs has. The change alters
+  what a task writes, so the task ABI moves with the pin that takes it.
 
 Not a fifth class: the preprocessor fallback is now skipped when the TU is a
 declared-but-unwritten generated file (the confirming `gcc -M` would die on
