@@ -170,6 +170,8 @@ impl Tools {
 #[derive(Clone)]
 struct Task {
     system: String,
+    /// `--allow-host-commands`: see `host_commands`.
+    allow_host_commands: bool,
     wrapper_vars: HashMap<String, String>,
     /// Pre-rewrite `wrapper_vars`, for the raw arm's `-D`/`-U` check.
     wrapper_vars_raw: HashMap<String, String>,
@@ -710,6 +712,9 @@ pub struct RunnerConfig {
     pub build_dir: PathBuf,
     pub store_dir: StoreDir,
     pub is_output_derivation: bool,
+    /// Build a task whose command runs a program from the host without the
+    /// sandbox. Off unless asked for.
+    pub allow_host_commands: bool,
     /// See BuildConfig::emit_only. A query about the graph must not build.
     pub emit_only: bool,
     /// Maximum tasks in flight. The `-j` flag parsed this and nothing
@@ -3540,6 +3545,7 @@ impl Runner {
         }
         Some(Task {
             system: self.config.system.clone(),
+            allow_host_commands: self.config.allow_host_commands,
             wrapper_vars: HashMap::new(),
             wrapper_vars_raw: HashMap::new(),
             input_srcs: Vec::new(),
@@ -6505,6 +6511,7 @@ impl Runner {
 
         Ok(Task {
             system: self.config.system.clone(),
+            allow_host_commands: self.config.allow_host_commands,
             wrapper_vars,
             wrapper_vars_raw,
             input_srcs,
@@ -9704,6 +9711,19 @@ fn build_task_derivation(
         }
         drv.env
             .insert(b"PATH"[..].into(), path.join(":").into_bytes().into());
+    }
+
+    // A PROGRAM ONLY THE HOST HAS (Apple's Metal toolchain lives under
+    // /var/run on recent macOS) cannot run in a sandbox. Asked for, the task
+    // that runs one is built without it; every other task keeps it, and with
+    // the flag off nothing here changes what is emitted.
+    if needs_no_chroot(
+        task.allow_host_commands,
+        &task.store_dir,
+        &task.build_dir,
+        cmdline,
+    ) {
+        drv.env.insert(b"__noChroot"[..].into(), b"1"[..].into());
     }
 
     // For debugging purposes:
@@ -37948,6 +37968,30 @@ fn absolute_file_candidate(arg: &str) -> Option<&str> {
 /// directory is "outside the project tree and not ours to upload" - with a
 /// test asserting `/etc/passwd` is refused. What was missing was a caller
 /// asking it, which is what this function is.
+/// The programs a command runs from the host: absolute, outside the store,
+/// and outside the project tree (an in-tree script reaches the sandbox as an
+/// input and needs no host access). Every segment of a composed command
+/// counts, each read past its assignments, `:`, `cd` pair and `env`.
+// ponytail: segments are split lexically on `&&`, `||`, `;`, `|`; a separator
+// inside quotes yields a junk segment, which matters only with the flag on and
+// then at most lifts the sandbox for that one task
+pub fn host_commands<'a>(store_dir: &StoreDir, build_dir: &Path, cmdline: &'a str) -> Vec<&'a str> {
+    cmdline
+        .split([';', '|', '&', '\n'])
+        .filter_map(command_program)
+        .filter(|p| {
+            let p = Path::new(p);
+            !p.starts_with(store_dir.to_path()) && host_path_not_this_trees_to_carry(build_dir, p)
+        })
+        .collect()
+}
+
+/// Whether a task is built without the sandbox: only when the build allowed
+/// host commands AND this task's command runs one.
+pub fn needs_no_chroot(allow: bool, store_dir: &StoreDir, build_dir: &Path, cmdline: &str) -> bool {
+    allow && !host_commands(store_dir, build_dir, cmdline).is_empty()
+}
+
 fn host_path_not_this_trees_to_carry(build_dir: &Path, include: &Path) -> bool {
     include.is_absolute() && !same_project_tree(build_dir, include)
 }
@@ -47329,5 +47373,53 @@ mod passed_env_names_tests {
             passed_env_names(Some("NIX_NINJA_TASK_PRELUDE A"), None, true),
             ["NIX_NINJA_TASK_PRELUDE", "A"]
         );
+    }
+}
+
+#[cfg(test)]
+mod host_commands_tests {
+    use super::{host_commands, needs_no_chroot, StoreDir};
+    use std::path::Path;
+
+    const METAL: &str = "/var/run/com.apple.security.cryptexd/mnt/Metal.xctoolchain/usr/bin/metal";
+    const CLANG: &str =
+        "/nix/store/0c0dpqbqhn4wpp0a1cyl9iw7wl0m5c5x-clang-wrapper-21.1.8/bin/clang++";
+
+    fn store() -> StoreDir {
+        StoreDir::new(Path::new("/nix/store")).unwrap()
+    }
+
+    #[test]
+    fn only_absolute_programs_outside_the_store_and_tree_count() {
+        let b = Path::new("/build/source/build");
+        let s = store();
+        assert_eq!(
+            host_commands(&s, b, &format!("{METAL} -c k.metal -o k.air")),
+            [METAL]
+        );
+        assert!(host_commands(&s, b, &format!("{CLANG} -c a.cc")).is_empty());
+        assert!(host_commands(&s, b, "clang++ -c a.cc").is_empty());
+        assert!(host_commands(&s, b, "../gen.sh out.h").is_empty());
+        assert!(host_commands(&s, b, "/build/source/tools/gen.sh out.h").is_empty());
+    }
+
+    // Every segment of a composed command, past CMake's guards and `cd`.
+    #[test]
+    fn a_host_program_anywhere_in_a_composed_command_counts() {
+        let b = Path::new("/build/source/build");
+        let s = store();
+        let cmd = format!(": && cd shaders && {CLANG} -E x.h | {METAL} -c - -o x.air && :");
+        assert_eq!(host_commands(&s, b, &cmd), [METAL]);
+    }
+
+    // The flag is the gate: a host program without it keeps the sandbox.
+    #[test]
+    fn the_sandbox_is_lifted_only_when_allowed_and_needed() {
+        let b = Path::new("/build/source/build");
+        let s = store();
+        let metal = format!("{METAL} -c k.metal");
+        assert!(needs_no_chroot(true, &s, b, &metal));
+        assert!(!needs_no_chroot(false, &s, b, &metal));
+        assert!(!needs_no_chroot(true, &s, b, &format!("{CLANG} -c a.cc")));
     }
 }
