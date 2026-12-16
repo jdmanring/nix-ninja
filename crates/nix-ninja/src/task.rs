@@ -5546,10 +5546,13 @@ impl Runner {
         // `build_dir_inputs` before falling back to a filesystem test that
         // an unbuilt output fails. Shrinking the map at the walk would drop
         // such an input from COMPILES too, which this gate excludes.
-        if !is_gcc_task && self.build_dir_inputs.len() <= implicit_limit {
-            for input in self.build_dir_inputs.values() {
-                input_set.insert(input.build_path.clone(), input.clone());
-            }
+        for input in blanket_inputs(
+            self.build_dir_inputs.values(),
+            |input| &input.build_path,
+            is_gcc_task,
+            implicit_limit,
+        ) {
+            input_set.insert(input.build_path.clone(), input.clone());
         }
 
         // ONE CHOKE POINT for the rule above, rather than a guard in each of
@@ -16408,6 +16411,53 @@ pub fn is_driver_state(path: &Path) -> bool {
             || n.starts_with(".ninja_deps")
             || n.starts_with(".ninja_state_start")
     })
+}
+
+/// A file CMake or Ninja writes at the top of the build directory to drive
+/// the build itself. It records everything configuration saw, the outer
+/// output path included (`cmake_install.cmake`), so swept into a task it
+/// re-keys that task whenever any of it changes, though no link or custom
+/// command reads it unnamed. A command that names one still gets it through
+/// the command-line route; only the blanket skips it. A nested project's
+/// copies (`sub/build.ninja`) are kept.
+pub fn is_build_system_bookkeeping(path: &Path) -> bool {
+    if path
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str() == "CMakeFiles")
+    {
+        return true;
+    }
+    matches!(
+        path.to_str(),
+        Some(
+            "build.ninja"
+                | "cmake_install.cmake"
+                | "CMakeCache.txt"
+                | "compile_commands.json"
+                | ".ninja_log"
+                | ".ninja_deps"
+        )
+    )
+}
+
+/// The build-dir files a task takes because no edge declares them: none for
+/// a compile, none when the walk found more than `limit`, and never the
+/// build system's bookkeeping. The limit counts the whole walk, bookkeeping
+/// included, so the switch reads the same as the `implicit-input blanket`
+/// line that reports it.
+pub fn blanket_inputs<'a, T: 'a>(
+    inputs: impl ExactSizeIterator<Item = &'a T>,
+    build_path: impl Fn(&T) -> &Path,
+    is_gcc_task: bool,
+    limit: usize,
+) -> Vec<&'a T> {
+    if is_gcc_task || inputs.len() > limit {
+        return Vec::new();
+    }
+    inputs
+        .filter(|input| !is_build_system_bookkeeping(build_path(input)))
+        .collect()
 }
 
 /// EXTRACTED SO THE WIRING CAN BE PINNED. Reverting the symlink arm to the
@@ -47064,5 +47114,81 @@ mod rust_module_tests {
             None,
             "only a rustc run has a crate root"
         );
+    }
+}
+
+#[cfg(test)]
+mod build_system_bookkeeping_tests {
+    use super::{blanket_inputs, is_build_system_bookkeeping};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn bookkeeping_files_are_recognized() {
+        for path in [
+            "build.ninja",
+            "cmake_install.cmake",
+            "CMakeCache.txt",
+            "compile_commands.json",
+            "CMakeFiles/CMakeConfigureLog.yaml",
+            "CMakeFiles/_relu_cpu.dir/cmake_clean.cmake",
+        ] {
+            assert!(is_build_system_bookkeeping(Path::new(path)), "{path}");
+        }
+        for path in [
+            "config.h",
+            "gen/version.h",
+            "relu_hip/relu.hip",
+            "sub/build.ninja",
+            "sub/CMakeFiles/x.dir/link.txt",
+        ] {
+            assert!(!is_build_system_bookkeeping(Path::new(path)), "{path}");
+        }
+    }
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    fn taken(walk: &[PathBuf], is_gcc_task: bool, limit: usize) -> Vec<String> {
+        let mut out: Vec<String> = blanket_inputs(walk.iter(), |p| p.as_path(), is_gcc_task, limit)
+            .into_iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        out.sort();
+        out
+    }
+
+    // The blanket a link or custom command receives: configure-generated
+    // files no edge declares, without the files that record the whole
+    // configuration. Reverting the filter in `blanket_inputs` fails this.
+    #[test]
+    fn blanket_drops_bookkeeping_and_keeps_configure_files() {
+        let walk = paths(&[
+            "config.h",
+            "version.script",
+            "build.ninja",
+            "cmake_install.cmake",
+            "CMakeCache.txt",
+            "CMakeFiles/app.dir/link.txt",
+        ]);
+        assert_eq!(taken(&walk, false, 100), ["config.h", "version.script"]);
+    }
+
+    // The two gates the blanket had before the filter, unchanged: a compile
+    // takes nothing, and the limit counts the whole walk (six here), not
+    // what survives the filter (two).
+    #[test]
+    fn blanket_gates_are_unchanged() {
+        let walk = paths(&[
+            "config.h",
+            "version.script",
+            "build.ninja",
+            "cmake_install.cmake",
+            "CMakeCache.txt",
+            "CMakeFiles/app.dir/link.txt",
+        ]);
+        assert!(taken(&walk, true, 100).is_empty());
+        assert!(taken(&walk, false, 5).is_empty());
+        assert_eq!(taken(&walk, false, 6).len(), 2);
     }
 }
