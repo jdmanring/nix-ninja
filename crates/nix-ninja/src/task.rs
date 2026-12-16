@@ -38018,13 +38018,26 @@ fn absolute_file_candidate(arg: &str) -> Option<&str> {
 /// directory is "outside the project tree and not ours to upload" - with a
 /// test asserting `/etc/passwd` is refused. What was missing was a caller
 /// asking it, which is what this function is.
+fn host_path_not_this_trees_to_carry(build_dir: &Path, include: &Path) -> bool {
+    include.is_absolute() && !same_project_tree(build_dir, include)
+}
+
 /// The programs a command runs from the host: absolute, outside the store,
 /// and outside the project tree (an in-tree script reaches the sandbox as an
 /// input and needs no host access). Every segment of a composed command
 /// counts, each read past its assignments, `:`, `cd` pair and `env`.
-// ponytail: segments are split lexically on `&&`, `||`, `;`, `|`; a separator
-// inside quotes yields a junk segment, which matters only with the flag on and
-// then at most lifts the sandbox for that one task
+///
+/// LEXICAL, and wrong in both directions, each only with the flag on. A
+/// separator inside quotes starts a junk segment: `sed 's|/usr/local|/opt|'`
+/// reads as running `/usr/local`, so that task loses its sandbox needlessly.
+/// A host program the split cannot reach is missed: inside `sh -c '...'`, or
+/// after a shell keyword (`if ...; then /usr/bin/ld ...`); that task keeps
+/// its sandbox and fails there, loudly. "Outside the project tree" is
+/// `same_project_tree`, which compares first path components, so on a
+/// platform whose temporary and host paths share one (`/private` on macOS)
+/// a host program under it reads as in-tree.
+// ponytail: lexical split, no shell parser; parse the command when a real
+// build trips either direction above
 pub fn host_commands<'a>(store_dir: &StoreDir, build_dir: &Path, cmdline: &'a str) -> Vec<&'a str> {
     cmdline
         .split([';', '|', '&', '\n'])
@@ -38040,10 +38053,6 @@ pub fn host_commands<'a>(store_dir: &StoreDir, build_dir: &Path, cmdline: &'a st
 /// host commands AND this task's command runs one.
 pub fn needs_no_chroot(allow: bool, store_dir: &StoreDir, build_dir: &Path, cmdline: &str) -> bool {
     allow && !host_commands(store_dir, build_dir, cmdline).is_empty()
-}
-
-fn host_path_not_this_trees_to_carry(build_dir: &Path, include: &Path) -> bool {
-    include.is_absolute() && !same_project_tree(build_dir, include)
 }
 
 /// Whether `target` sits in the same top-level tree as `base` (their
@@ -47479,6 +47488,24 @@ mod host_commands_tests {
         let s = store();
         let cmd = format!(": && cd shaders && {CLANG} -E x.h | {METAL} -c - -o x.air && :");
         assert_eq!(host_commands(&s, b, &cmd), [METAL]);
+        // Each separator on its own, so dropping one from the split fails.
+        for sep in [" ; ", "\n", " | ", " && ", " || "] {
+            let cmd = format!("{CLANG} -c a.cc{sep}{METAL} -c k.metal");
+            assert_eq!(host_commands(&s, b, &cmd), [METAL], "separator {sep:?}");
+        }
+    }
+
+    // The two known errors of a lexical split, pinned so a parser that fixes
+    // either is noticed and the doc comment updated with it.
+    #[test]
+    fn the_lexical_split_errs_in_both_documented_directions() {
+        let b = Path::new("/build/source/build");
+        let s = store();
+        assert_eq!(
+            host_commands(&s, b, "sed -e 's|/usr/local|/opt|g' in.txt > out.txt"),
+            ["/usr/local", "/opt"]
+        );
+        assert!(host_commands(&s, b, &format!("sh -c '{METAL} -c k.metal'")).is_empty());
     }
 
     // The flag is the gate: a host program without it keeps the sandbox.
