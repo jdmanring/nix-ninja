@@ -283,13 +283,15 @@ cover `vendor-n2/`, which is Apache-2.0 and carries its own license file.
 ## Origins
 
 nix-ninja was started by [PDT Partners][pdt] as
-[pdtpartners/nix-ninja][upstream], and this repository continues it. The
-original design, the `0.1` and `0.2` milestones, and the vendored n2 are theirs,
+[pdtpartners/nix-ninja][upstream], and this repository continues it independently. 
+The original design, the `0.1` and `0.2` milestones, and the vendored n2 are theirs,
 and their MIT license is retained in `LICENSE` below.
 
-Upstream's last commit was in May 2026 and development has since moved here,
-where it is active. The lineage matters for the parts that were inherited; the
-roadmap and everything after `0.2` are this project's.
+Upstream's last commit was in May 2026 and development has since continued independently 
+here, where it is active. The lineage matters for the parts that were inherited; the
+roadmap and everything after `0.2` are this project's.  The intention of this project 
+is to provide progress back upstream if it is desired.  Otherwise this fork will be 
+maintained on it's own.
 
 ## License
 
