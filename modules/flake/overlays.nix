@@ -122,19 +122,21 @@
         inherit cargoArtifacts;
         pname = "nix-ninja-task";
         cargoExtraArgs = "-p nix-ninja-task";
+        # Every task derivation refers to nix-ninja-task, so a change to its
+        # store path rebuilds every task of every build: only the sources it
+        # is built from belong here. It depends on no other workspace crate.
+        # vendor-n2 is a named workspace member, and cargo refuses to load
+        # the workspace without its manifest and the targets that manifest
+        # declares (src/lib.rs, the two benches); its other sources stay out.
         src = lib.fileset.toSource {
           root = ../../.;
           fileset = inputs.globset.lib.globs ../../. [
             "Cargo.{toml,lock}"
-            "crates/nix-{libstore,ninja-task}/Cargo.toml"
-            "crates/nix-{libstore,ninja-task}/**/*.rs"
-            "crates/deps-infer/Cargo.toml"
-            "crates/deps-infer/**/*.rs"
-            # deps-infer's n2 is the vendored copy since the rspfile fix;
-            # this allowlist is why an untracked or unlisted vendor dir
-            # fails only in the flake build while cargo builds fine.
+            "crates/nix-ninja-task/Cargo.toml"
+            "crates/nix-ninja-task/**/*.rs"
             "vendor-n2/Cargo.toml"
-            "vendor-n2/**/*.rs"
+            "vendor-n2/src/lib.rs"
+            "vendor-n2/benches/*.rs"
           ];
         };
       });

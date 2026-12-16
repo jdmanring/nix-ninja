@@ -1009,9 +1009,10 @@ After it, in order of measured saving, each measured before it is designed:
   the qtbase build pass, resolution is 6.5 s and derivation adds 36 s of
   thread time against 456 s of daemon realise, so the cache is a small win.
 - A width the consumer can change while a driver runs. n2's `Runner` reads
-  `parallelism` on every scheduling tick, but `vendor-n2` is inside the
-  task binary's fileset, so the knob belongs on the driver's side of
-  admission. n2 has no jobserver client. Measure first whether the daemon's
+  `parallelism` on every scheduling tick. The task binary's fileset keeps
+  only n2's manifest, `src/lib.rs` and benches, so a knob in n2's `Runner`
+  no longer moves the task binary, unless it touches `lib.rs`. n2 has no
+  jobserver client. Measure first whether the daemon's
   `max-jobs` on the inner connection also binds.
 
 ### 11. Cache discovery outputs across retries (qtwebengine priority)

@@ -45,8 +45,9 @@ Saxum banks hundreds of thousands of per-TU outputs. Two independent tests
 decide whether an edit spends them; passing the first is not enough.
 
 1. **Fileset test.** `nix-ninja-task`'s `src` in `modules/flake/overlays.nix`
-   is an allowlist: `Cargo.{toml,lock}`, `crates/nix-{libstore,ninja-task}`,
-   `crates/deps-infer`, `vendor-n2`. An edit inside it (tests included)
+   is an allowlist: `Cargo.{toml,lock}`, `crates/nix-ninja-task`, and of
+   `vendor-n2` only the manifest, `src/lib.rs` and `benches/*.rs` (cargo
+   cannot load the workspace without them). An edit inside it (tests included)
    moves the task binary, builder of every PLAIN task derivation, re-keying
    every banked compile. The driver (`crates/nix-ninja`) is outside it, but
    `build_dynamic_task_derivation` makes it the builder of every DYNAMIC
@@ -311,7 +312,8 @@ on B without a pin bump.
 - `crates/nix-ninja-task`: builder of every task; materialises inputs
   (`derived_file.rs`, `create_symlinks`), runs, patches rpaths
   (`patchelf.rs`, `assemble_rpath`). `crates/deps-infer`: include scanner
-  (`retrieve_c_includes_checked`, `canonicalize_cached`), in the fileset; a
+  (`retrieve_c_includes_checked`, `canonicalize_cached`), outside the
+  task fileset since the trim; a
   header reached through a link is declared canonical AND as spelled
   (`extract_includes`), store spellings excepted.
   `crates/nix-builder-rpc-client`: `builder-rpc-v0`.
