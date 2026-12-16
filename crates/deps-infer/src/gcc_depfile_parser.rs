@@ -114,7 +114,7 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
             .find(|f| arg.starts_with(*f))
         {
             // Pass the flag and directory as two arguments. nvcc does not
-            // a directory that is directly attached to the flag.
+            // accept a directory that is directly attached to the flag.
             if arg.len() > flag.len() {
                 include_flags.push(flag.to_string());
                 include_flags.push(arg[flag.len()..].to_string());
@@ -330,7 +330,14 @@ mod tests {
                 .collect();
             assert_eq!(
                 args,
-                ["-isystem", "/usr/include/boost", "-MM", "-MF", "deps.d", "file.cu"],
+                [
+                    "-isystem",
+                    "/usr/include/boost",
+                    "-MM",
+                    "-MF",
+                    "deps.d",
+                    "file.cu"
+                ],
                 "unexpected arguments for '{cmdline}'"
             );
         }
