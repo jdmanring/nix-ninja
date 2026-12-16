@@ -6406,7 +6406,7 @@ impl Runner {
         // only what the task EXECUTES changes. The `@rsp` respelling is
         // re-applied by argv index, since it appends a suffix to whichever
         // spelling the token had.
-        let cmdline = if self.config.build_dir.starts_with("/build/") {
+        let cmdline = if at_exact_mirror(&self.config.build_dir) {
             match (&build.cmdline, &cmdline) {
                 (Some(orig), Some(_)) => {
                     // Textual, like the rewrite above: re-joining split
@@ -12393,13 +12393,27 @@ pub fn respell_rsp_args(orig: &str, from_end: &[usize]) -> Result<String> {
     Ok(c)
 }
 
-/// The description a task carries into its derivation's arguments, with
-/// build-dir paths relativized as in the command line. A description that
-/// spells the build dir absolutely would otherwise key the task on where the
-/// build ran: a checkout path in local mode, the same on every machine only
-/// inside a sandbox.
+/// Whether the task runs at the very path the build was configured at. A
+/// build dir under `/build/` is a sandbox's own, the same on every machine,
+/// so what was written for it resolves as written and is shipped verbatim.
+fn at_exact_mirror(build_dir: &Path) -> bool {
+    build_dir.starts_with("/build/")
+}
+
+/// The description a task carries into its derivation's arguments. Outside
+/// the exact mirror, build-dir paths in it are made relative: a description
+/// that spells a checkout path would key the task on where the build ran.
+/// At the mirror it is kept verbatim, as the command line is, because the
+/// path is the same everywhere and rewriting it would only re-key the task.
+/// Plain path text, not a command: no `cd` prologue handling applies.
 fn task_desc(desc: Option<&str>, build_dir: &Path) -> Option<String> {
-    desc.map(|desc| rewrite_cmdline(desc, build_dir))
+    desc.map(|desc| {
+        if at_exact_mirror(build_dir) {
+            desc.to_owned()
+        } else {
+            rewrite_ancestor_paths(desc, build_dir)
+        }
+    })
 }
 
 fn rewrite_cmdline(cmdline: &str, build_dir: &Path) -> String {
@@ -47261,6 +47275,25 @@ mod task_desc_tests {
             Some("Linking C shared library libx.so")
         );
         assert_eq!(task_desc(None, build_dir), None);
+        // Text, not a command: a leading `cd` is kept, its path relativized.
+        assert_eq!(
+            task_desc(
+                Some("cd /home/u/src/proj/build/docs && Generating docs"),
+                build_dir
+            )
+            .as_deref(),
+            Some("cd docs && Generating docs")
+        );
+    }
+
+    /// At the exact mirror the command line ships verbatim, and so does the
+    /// description: the path is the same on every machine there, so a
+    /// rewrite would only re-key the task.
+    #[test]
+    fn a_description_at_the_exact_mirror_is_kept_verbatim() {
+        let build_dir = Path::new("/build/source/build");
+        let desc = "Generating /build/source/build/gen/x.h";
+        assert_eq!(task_desc(Some(desc), build_dir).as_deref(), Some(desc));
     }
 }
 
