@@ -6,21 +6,30 @@
 #
 # Usage:  hf-port-wiring.sh [BASE_REV [HEAD_TREE]]
 #   BASE_REV   a revision WITHOUT the ports: the control that proves the
-#              description fixture reaches the rewrite. Default 77a6eda
-#              (0.3.158), the last release before them; a revision built
-#              from git, never a store path, so a collect cannot void it.
+#              description and blanket fixtures reach their code. Default
+#              d0d9028 (0.3.159), the last release before them; a revision
+#              built from git, never a store path, so a collect cannot void it.
 #   HEAD_TREE  checkout to check; default: the tree this script lives in
 # Run under local/with-nix-lock, beside no other nix work. Configuration A.
 #
 # Arms (each names its control; a control that does not hold is NO ANSWER):
-#   W1 NIX_NINJA_PASSTHROUGH_ENV forwards its names    ctl: unset, absent
+#   W1 NIX_NINJA_PASSTHROUGH_ENV and NIX_NINJA_PASS_ENV both forward, together
+#        ctl: unlisted, absent
 #   W2 NIX_NINJA_TASK_PRELUDE is forwarded and is an input   ctl: unset, absent
 #   W3 --allow-host-commands lifts the sandbox on a host-program step only
 #        ctl: flag off on that step; flag on for a step running no host program
 #   W4 a description naming the build dir is emitted relative
 #        ctl: the base driver emits it absolute
-#   W5 a real build: the prelude's value reaches the command's output
-#        ctl: a prelude that exits 3 fails the step
+#   W5 a real build: the prelude's value reaches the command's output, and a
+#        prelude that fails (last command `false`, which only the step's
+#        `|| exit 1` turns into a failure) fails the step
+#   W6 --system sets the emitted platform     ctl: unset, the host's
+#   W7 a real build: a step whose `cd` target holds no input runs under a
+#        prelude         ctl: the same step builds without one
+#   W8 the blanket drops an unnamed CMakeCache.txt and keeps config.h
+#        ctl: the base driver carries both
+# NOT driven here: the store-path pattern and the NIX_BUILD_TOP default (unit
+# tests only), and the later-pass record's new fields.
 # Exit: 0 every arm PASS, 1 any FAIL, 2 NO ANSWER.
 set -uo pipefail
 say() { printf '%s\n' "$*"; }
@@ -29,7 +38,7 @@ FAILS=0
 pass() { say "PASS  $*"; }
 fail() { say "FAIL  $*"; FAILS=$((FAILS + 1)); }
 
-BASE_REV=${1:-77a6eda20c937890b874017f9ebb7a294eaf5cf3}
+BASE_REV=${1:-d0d90286b922b2519fcbdc8145e607dcfc295de1}
 GATES=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The tree this script lives in: walk up to Cargo.toml, so the published copy
 # (gates/) and the private symlink (local/gates/) both find the repository root.
@@ -63,7 +72,7 @@ GATE_PATH="$CU/bin:$SH/bin:$NIXP/bin:$TASK/bin:$PE/bin"
 
 # Prelude scripts, added to the store the way a build passes one.
 printf 'export WIRED_FROM_PRELUDE=from-prelude\n' > "$D/prelude-ok.sh"
-printf 'exit 3\n' > "$D/prelude-bad.sh"
+printf 'false\n' > "$D/prelude-bad.sh"
 PRE_OK=$(nix store add-file "$D/prelude-ok.sh" 2>>"$D/nix-build.err") || die "cannot add the prelude to the store"
 PRE_BAD=$(nix store add-file "$D/prelude-bad.sh" 2>>"$D/nix-build.err") || die "cannot add the failing prelude"
 
@@ -76,9 +85,15 @@ rule gen
   description = Generating $B/\$out
 rule hostgen
   command = /usr/bin/true && touch \$out
+rule cdgen
+  command = cd $B/sub/dir && touch $B/\$out
 build wired.txt: gen
 build host.txt: hostgen
+build cd.txt: cdgen
 NINJA
+# Configure leftovers no edge declares, for the blanket arm (W8).
+printf 'CMAKE_BUILD_TYPE:STRING=\n' > "$B/CMakeCache.txt"
+printf '#define WIRED 1\n' > "$B/config.h"
 
 emit() { # emit DRIVER TARGET [ARG|NAME=VALUE ...]: -t drv JSON on stdout; NAME=VALUE join env, --x are args
   local drv=$1 tgt=$2; shift 2
@@ -97,10 +112,12 @@ args()   { jq -r '[.. | objects | select(has("env")) | .args // []] | flatten | 
 need() { [ -n "$1" ] || die "empty emission for $2: $(tail -3 "$D/emit.err")"; printf '%s' "$1" | jq -e . >/dev/null || die "emission for $2 is not JSON"; }
 
 # W1
-E=$(emit "$DRV_HEAD" wired.txt NIX_NINJA_PASSTHROUGH_ENV=WIRED WIRED=hello); need "$E" W1
-C=$(emit "$DRV_HEAD" wired.txt WIRED=hello); need "$C" W1-ctl
-[ -z "$(printf '%s' "$C" | envkey WIRED)" ] || die "W1 control: WIRED reached the task without being listed"
-[ "$(printf '%s' "$E" | envkey WIRED)" = hello ] && pass "W1 NIX_NINJA_PASSTHROUGH_ENV forwards WIRED" || fail "W1 WIRED not forwarded by NIX_NINJA_PASSTHROUGH_ENV"
+E=$(emit "$DRV_HEAD" wired.txt NIX_NINJA_PASSTHROUGH_ENV=WIRED NIX_NINJA_PASS_ENV=OTHER WIRED=hello OTHER=there); need "$E" W1
+C=$(emit "$DRV_HEAD" wired.txt WIRED=hello OTHER=there); need "$C" W1-ctl
+[ -z "$(printf '%s' "$C" | envkey WIRED)$(printf '%s' "$C" | envkey OTHER)" ] || die "W1 control: a variable reached the task without being listed"
+[ "$(printf '%s' "$E" | envkey WIRED) $(printf '%s' "$E" | envkey OTHER)" = "hello there" ] \
+  && pass "W1 both lists forward their names in one run" \
+  || fail "W1 WIRED=[$(printf '%s' "$E" | envkey WIRED)] OTHER=[$(printf '%s' "$E" | envkey OTHER)]"
 
 # W2
 E=$(emit "$DRV_HEAD" wired.txt NIX_NINJA_TASK_PRELUDE="$PRE_OK"); need "$E" W2
@@ -126,18 +143,41 @@ elif printf '%s' "$E" | args | grep -xF -- "--description=Generating wired.txt" 
 else fail "W4 no relative description in args: $(printf '%s' "$E" | args | grep -i generat)"; fi
 
 # W5: real builds on A.
-run() { # run PRELUDE: build wired.txt, print rc
-  rm -f "$B/wired.txt"
+run() { # run PRELUDE TARGET: build TARGET (PRELUDE empty: none), print rc
+  rm -f "$B/$2"
   ( cd "$B" && env -i HOME="$D" PATH="$DRV_HEAD/bin:$GATE_PATH" NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
-      NIX_CONFIG="experimental-features = $F" NIX_NINJA_TASK_PRELUDE="$1" \
-      "$DRV_HEAD/bin/nix-ninja" wired.txt >>"$D/run.log" 2>&1 ); echo $?
+      NIX_CONFIG="experimental-features = $F" ${1:+NIX_NINJA_TASK_PRELUDE="$1"} \
+      "$DRV_HEAD/bin/nix-ninja" "$2" >>"$D/run.log" 2>&1 ); echo $?
 }
-rc=$(run "$PRE_BAD")
-[ "$rc" != 0 ] || die "W5 control: a prelude that exits 3 did not fail the step (rc 0); the prelude is not sourced"
-rc=$(run "$PRE_OK")
-if [ "$rc" = 0 ] && [ "$(cat "$B/wired.txt" 2>/dev/null)" = "from-prelude unset" ]; then
-  pass "W5 the prelude's value reaches the command (failing prelude: step failed)"
+rc_bad=$(run "$PRE_BAD" wired.txt)
+rc=$(run "$PRE_OK" wired.txt)
+if [ "$rc_bad" = 0 ]; then fail "W5 a failing prelude did not fail the step (rc 0)"
+elif [ "$rc" = 0 ] && [ "$(cat "$B/wired.txt" 2>/dev/null)" = "from-prelude unset" ]; then
+  pass "W5 the prelude's value reaches the command, and a failing prelude fails the step"
 else fail "W5 rc=$rc output [$(cat "$B/wired.txt" 2>/dev/null)]: $(tail -5 "$D/run.log")"; fi
 
+# W6
+ES=$(emit "$DRV_HEAD" wired.txt --system=aarch64-linux); need "$ES" W6
+sys() { jq -r '[.. | objects | select(has("env")) | .system // empty] | first // empty'; }
+E6=$(emit "$DRV_HEAD" wired.txt); need "$E6" W6-ctl
+[ "$(printf '%s' "$E6" | sys)" = x86_64-linux ] || die "W6 control: the unflagged emission is not x86_64-linux: [$(printf '%s' "$E6" | sys)]"
+[ "$(printf '%s' "$ES" | sys)" = aarch64-linux ] && pass "W6 --system sets the emitted platform" || fail "W6 system [$(printf '%s' "$ES" | sys)]"
+
+# W7: the cd target sub/dir holds no input, so only the task creates it.
+rc_ctl=$(run "" cd.txt)
+[ "$rc_ctl" = 0 ] || die "W7 control: the cd step fails without a prelude (rc $rc_ctl); the fixture is broken: $(tail -5 "$D/run.log")"
+rm -rf "$B/sub"
+rc=$(run "$PRE_OK" cd.txt)
+[ "$rc" = 0 ] && [ -f "$B/cd.txt" ] && pass "W7 a cd step whose target holds no input runs under a prelude" || fail "W7 rc=$rc: $(tail -5 "$D/run.log")"
+
+# W8
+EB8=$(emit "$DRV_BASE" wired.txt); need "$EB8" W8-ctl
+printf '%s' "$EB8" | srcs | grep -x '.*-CMakeCache.txt' >/dev/null && printf '%s' "$EB8" | srcs | grep -x '.*-config.h' >/dev/null \
+  || die "W8 control: the base blanket does not carry both CMakeCache.txt and config.h; the fixture does not reach the blanket"
+E8=$(emit "$DRV_HEAD" wired.txt); need "$E8" W8
+if printf '%s' "$E8" | srcs | grep -x '.*-CMakeCache.txt' >/dev/null; then fail "W8 the head blanket still carries CMakeCache.txt"
+elif printf '%s' "$E8" | srcs | grep -x '.*-config.h' >/dev/null; then pass "W8 the blanket drops CMakeCache.txt and keeps config.h"
+else fail "W8 the head blanket lost config.h too"; fi
+
 say "configuration A"
-if [ "$FAILS" = 0 ]; then echo "PASS: every ported call site is wired (W1-W5)"; else echo "FAIL: $FAILS arm(s)"; exit 1; fi
+if [ "$FAILS" = 0 ]; then echo "PASS: every wiring arm holds (W1-W8)"; else echo "FAIL: $FAILS arm(s)"; exit 1; fi
