@@ -399,6 +399,8 @@ fn invocation(cli: &Cli) -> String {
         "NIX_NINJA_IMPLICIT_INPUTS_LIMIT",
         "NIX_NINJA_NARROW_COMPILE_INPUTS",
         "NIX_NINJA_PASS_ENV",
+        "NIX_NINJA_PASSTHROUGH_ENV",
+        "NIX_NINJA_TASK_PRELUDE",
         "NIX_NINJA_RAW_OUTER_PATHS",
         "NIX_NINJA_SYSTEM",
         "NIX_NINJA_DRV",
