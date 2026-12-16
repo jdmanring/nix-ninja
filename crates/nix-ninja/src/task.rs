@@ -16553,12 +16553,7 @@ pub fn is_build_system_bookkeeping(path: &Path) -> bool {
     }
     matches!(
         path.to_str(),
-        Some(
-            "build.ninja"
-                | "cmake_install.cmake"
-                | "CMakeCache.txt"
-                | "compile_commands.json"
-        )
+        Some("build.ninja" | "cmake_install.cmake" | "CMakeCache.txt" | "compile_commands.json")
     )
 }
 
