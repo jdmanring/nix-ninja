@@ -1936,12 +1936,7 @@ impl Runner {
         rpc_client: Arc<BuilderRpcClient>,
         config: RunnerConfig,
     ) -> Result<Self> {
-        let store_dir_str = config.store_dir.to_string();
-        let pattern = format!(
-            r"{}\/[a-z0-9]{{32}}-[0-9a-zA-Z\+\-\._\?=]+",
-            regex::escape(&store_dir_str)
-        );
-        let store_regex = Regex::new(&pattern)?;
+        let store_regex = store_path_regex(&config.store_dir)?;
 
         // Load the cross-round resolve cache before any task resolves,
         // and seed the client's NAR stamp cache from the previous run so
@@ -10671,6 +10666,17 @@ fn store_paths_named_below(
         .unwrap()
         .insert(dir.to_path_buf(), found.clone());
     Ok(found)
+}
+
+/// Returns a regex that matches store paths in `store_dir`.
+///
+/// The hash part only matches characters of Nix's base-32 alphabet.
+fn store_path_regex(store_dir: &StoreDir) -> Result<Regex> {
+    let pattern = format!(
+        r"{}\/[0-9a-df-np-sv-z]{{32}}-[0-9a-zA-Z\+\-\._\?=]+",
+        regex::escape(store_dir.as_ref())
+    );
+    Ok(Regex::new(&pattern)?)
 }
 
 fn extract_store_paths(
@@ -20980,7 +20986,7 @@ mod its_and_swig_reader_tests {
         use super::Scratch;
         let d = Scratch::new(format!("nn-tree-store-{}", std::process::id()));
         let store = super::StoreDir::new(Path::new("/nix/store")).unwrap();
-        let re = regex::Regex::new(r"/nix/store\/[a-z0-9]{32}-[0-9a-zA-Z\+\-\._\?=]+").unwrap();
+        let re = super::store_path_regex(&store).unwrap();
         std::fs::create_dir_all(d.join("dtd")).unwrap();
         std::fs::write(
             d.join("dtd/x.dtd"),
@@ -40909,8 +40915,7 @@ mod outer_output_input_tests {
         let out = out.as_str();
         std::env::set_var("outputs", "out");
         std::env::set_var("out", out);
-        let re =
-            regex::Regex::new(r"/nix/store\/[a-z0-9]{32}-[0-9a-zA-Z\+\-\._\?=]+").expect("regex");
+        let re = super::store_path_regex(&store).expect("regex");
         let cmdline = format!("gcc -I{out}/private/nss -I{out}/public/nss -c a.c -o a.o");
         let got = super::extract_store_paths(&store, &re, &cmdline).expect("extract");
         assert!(
@@ -47064,5 +47069,37 @@ mod rust_module_tests {
             None,
             "only a rustc run has a crate root"
         );
+    }
+}
+
+#[cfg(test)]
+mod store_path_regex_tests {
+    use super::{extract_store_paths, store_path_regex, StoreDir};
+    use std::path::Path;
+
+    // Nix's base-32 alphabet has no e, o, t or u. nixpkgs writes an
+    // all-'e' hash where it scrubs a reference (remove-references-to), so
+    // such a string can reach a command line.
+    const SCRUBBED: &str = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-glibc-2.40";
+    const VALID: &str = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-glibc-2.40";
+
+    #[test]
+    fn only_base32_hashes_match() {
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let re = store_path_regex(&store).unwrap();
+        assert!(re.is_match(VALID));
+        assert!(!re.is_match(SCRUBBED));
+    }
+
+    // Before the alphabet was narrowed the scrubbed path matched, failed to
+    // parse, and the `?` aborted the whole edge. The valid path is absent
+    // from the store, so it is skipped by the existence check either way.
+    #[test]
+    fn a_scrubbed_hash_does_not_abort_extraction() {
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let re = store_path_regex(&store).unwrap();
+        let cmdline = format!("gcc -ffile-prefix-map={SCRUBBED}=/x -I{VALID}/include -c a.c");
+        let got = extract_store_paths(&store, &re, &cmdline).expect("extraction must not fail");
+        assert!(got.is_empty(), "{got:?}");
     }
 }
