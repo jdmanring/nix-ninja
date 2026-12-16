@@ -5,6 +5,7 @@ use nix_ninja_task::derived_file::{
     copy_tree, create_symlinks_with, split_encoded_list, store_output, DerivedFile,
 };
 use nix_ninja_task::patchelf;
+use nix_ninja_task::prelude;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -618,7 +619,19 @@ fn main() -> Result<()> {
 
     // Spawn cmdline process via sh like ninja upstream does.
     println!("nix-ninja-task: Running: /bin/sh -c \"{}\"", cli.cmdline);
-    let exit_code = spawn_process(&cli.cmdline)?;
+    // A prelude the build supplies is sourced first, for settings that must
+    // be computed when the task runs (a thread count from NIX_BUILD_CORES)
+    // rather than fixed in the derivation.
+    let prelude = env::var(prelude::TASK_PRELUDE_VAR)
+        .ok()
+        .filter(|p| !p.is_empty());
+    if let Some(prelude) = &prelude {
+        println!("nix-ninja-task: Sourcing prelude {prelude}");
+    }
+    let exit_code = spawn_process(&prelude::command_with_prelude(
+        &cli.cmdline,
+        prelude.is_some(),
+    ))?;
     if exit_code != 0 {
         println!("nix-ninja-task: Failed with exit code {exit_code}");
         std::process::exit(exit_code);

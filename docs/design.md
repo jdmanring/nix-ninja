@@ -297,6 +297,8 @@ repeated here.
 | `NIX_NINJA_IMPLICIT_INPUTS_LIMIT` | The implicit-input blanket sweeps every undeclared file in the build directory into a task, and applies only while that set is no larger than this. `0` switches the blanket off, which is what a test of a discovery mechanism wants: with the blanket on, the file under test arrives whether or not the mechanism found it. Default 512. |
 | `NIX_NINJA_NO_BUILD_DIR_SCAN` | Set to anything, including the empty string, to skip the build-directory walk entirely. Presence is the whole test, so `=0` also disables it. |
 | `NIX_NINJA_PASS_ENV` | Whitespace-separated names to forward into every task on top of the built-in allowlist. A name that is not itself set is an error rather than a skip, because a silently dropped variable surfaces as a build failure inside a sandbox. |
+| `NIX_NINJA_PASSTHROUGH_ENV` | The same list under huggingface/nix-ninja's name; both are read and their names joined. |
+| `NIX_NINJA_TASK_PRELUDE` | A script in the store that each task sources before its command, for settings computed when the task runs (a thread count from `NIX_BUILD_CORES`). It is forwarded like a `NIX_NINJA_PASS_ENV` name, so it becomes a task input; a failing prelude fails the task. |
 | `NIX_NINJA_RESOLVE_CACHE` | `0` disables the resolve cache, `1` enables it. Unset, it is on outside a nix build and off inside one, since a sandbox starts with no cache to read. |
 | `NIX_NINJA_KEEP_GOING` | `1` continues past a failed edge instead of stopping at the first. The run still exits nonzero, carrying the failure count. |
 | `NIX_NINJA_ASSUME_LTO` | `1` treats a link as LTO even where no flag on the command line says so. Any other value reads as unset. |

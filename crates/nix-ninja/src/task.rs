@@ -7823,6 +7823,34 @@ fn command_scoped(key: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+/// huggingface/nix-ninja's name for the list `NIX_NINJA_PASS_ENV` holds. Both
+/// are read and their names joined, so a build written for either forwards
+/// the same variables; the validation is this tree's (an unset name is an
+/// error, not a skip).
+pub const PASSTHROUGH_ENV_VAR: &str = "NIX_NINJA_PASSTHROUGH_ENV";
+
+/// The variables forwarded by request: every name either list holds, then the
+/// task prelude when one is set, since the task sources it by that name. Each
+/// name once, in that order.
+pub fn passed_env_names(
+    pass_env: Option<&str>,
+    passthrough_env: Option<&str>,
+    prelude_set: bool,
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let listed = [pass_env, passthrough_env]
+        .into_iter()
+        .flatten()
+        .flat_map(str::split_whitespace);
+    let prelude = prelude_set.then_some(nix_ninja_task::prelude::TASK_PRELUDE_VAR);
+    for name in listed.chain(prelude) {
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
 fn forwarded_to_every_task(key: &str) -> bool {
     key.starts_with("NIX_CFLAGS_COMPILE")
         || key.starts_with("NIX_LDFLAGS")
@@ -8453,11 +8481,16 @@ fn build_task_derivation(
     // matching input was added. Each of those produces a derivation that looks
     // correct and fails inside the sandbox somewhere unrelated, which is the
     // most expensive shape a build error can have.
-    if let Ok(pass) = env::var("NIX_NINJA_PASS_ENV") {
-        for name in pass.split_whitespace() {
+    {
+        for name in passed_env_names(
+            env::var("NIX_NINJA_PASS_ENV").ok().as_deref(),
+            env::var(PASSTHROUGH_ENV_VAR).ok().as_deref(),
+            env::var(nix_ninja_task::prelude::TASK_PRELUDE_VAR).is_ok_and(|p| !p.is_empty()),
+        ) {
+            let name = name.as_str();
             let value = env::var(name).map_err(|_| {
                 anyhow!(
-                    "NIX_NINJA_PASS_ENV names {name}, which is not set. \
+                    "NIX_NINJA_PASS_ENV or NIX_NINJA_PASSTHROUGH_ENV names {name}, which is not set. \
                      An allowlist entry is a request to forward something; \
                      silently skipping it is how a typo becomes a sandbox \
                      failure thousands of tasks later."
@@ -8482,9 +8515,9 @@ fn build_task_derivation(
                     // from inside the sandbox. Forwarding it produces a task
                     // that names a file it cannot open.
                     return Err(anyhow!(
-                        "NIX_NINJA_PASS_ENV names {name}={value}, an absolute path \
-                         outside {}. It would be forwarded into the task with no \
-                         corresponding input, and the sandbox has no such file.",
+                        "forwarding {name}={value}, an absolute path outside {}: \
+                         it would reach the task with no corresponding input, and \
+                         the sandbox has no such file.",
                         AsRef::<Path>::as_ref(&task.store_dir).display()
                     ));
                 }
@@ -47063,6 +47096,42 @@ mod rust_module_tests {
             rustc_crate_root(&gcc),
             None,
             "only a rustc run has a crate root"
+        );
+    }
+}
+
+#[cfg(test)]
+mod passed_env_names_tests {
+    use super::passed_env_names;
+
+    #[test]
+    fn nothing_is_passed_unless_asked() {
+        assert!(passed_env_names(None, None, false).is_empty());
+        assert!(passed_env_names(Some(""), Some("  "), false).is_empty());
+    }
+
+    // A build written for either fork's variable forwards the same names.
+    #[test]
+    fn both_list_names_are_read_and_joined_once() {
+        assert_eq!(passed_env_names(Some("A B"), None, false), ["A", "B"]);
+        assert_eq!(passed_env_names(None, Some("A\nB"), false), ["A", "B"]);
+        assert_eq!(
+            passed_env_names(Some("A B"), Some("B C"), false),
+            ["A", "B", "C"]
+        );
+    }
+
+    // The task sources the prelude by this name, so a set prelude is passed
+    // whether or not a list names it, and only once if one does.
+    #[test]
+    fn a_set_prelude_is_passed() {
+        assert_eq!(
+            passed_env_names(None, None, true),
+            ["NIX_NINJA_TASK_PRELUDE"]
+        );
+        assert_eq!(
+            passed_env_names(Some("NIX_NINJA_TASK_PRELUDE A"), None, true),
+            ["NIX_NINJA_TASK_PRELUDE", "A"]
         );
     }
 }
