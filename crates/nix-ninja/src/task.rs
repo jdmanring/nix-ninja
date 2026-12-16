@@ -10802,7 +10802,12 @@ fn extract_store_paths(
 ) -> Result<Vec<StorePath>> {
     let mut store_paths = Vec::new();
     for cap in store_regex.find_iter(s) {
-        let store_path: StorePath = store_dir.parse(cap.as_str())?;
+        // A match the pattern admits but Nix does not (a name past Nix's
+        // length limit, run together with the text after it) cannot be an
+        // input; skipping it costs nothing, aborting the edge costs the edge.
+        let Ok(store_path) = store_dir.parse::<StorePath>(cap.as_str()) else {
+            continue;
+        };
         if store_path.is_derivation() {
             continue;
         }
@@ -47322,6 +47327,19 @@ mod store_path_regex_tests {
         let re = store_path_regex(&store).unwrap();
         let cmdline = format!("gcc -ffile-prefix-map={SCRUBBED}=/x -I{VALID}/include -c a.c");
         let got = extract_store_paths(&store, &re, &cmdline).expect("extraction must not fail");
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    // A name past Nix's length limit matches the pattern and fails to parse;
+    // it used to abort the edge.
+    #[test]
+    fn an_unparseable_match_does_not_abort_extraction() {
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let re = store_path_regex(&store).unwrap();
+        let long = format!("{VALID}{}", "-x".repeat(120));
+        assert!(re.is_match(&long));
+        let got = extract_store_paths(&store, &re, &format!("gcc -I{long}/include -c a.c"))
+            .expect("extraction must not fail");
         assert!(got.is_empty(), "{got:?}");
     }
 
