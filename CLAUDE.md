@@ -191,8 +191,10 @@ in the SAME change. The single global re-key was taken at pin `b00dfaf`
 only `/nn-task`. Never assume the fileset axis is quiet: read the task
 `drvPath`.
 
-**Batch every re-keying change and pay once**; landing them one at a time
-has lost days. Build leftovers are DISPOSABLE and the disk has a budget:
+**Re-key cost never holds work in this tree** (James, 2026-12-16): Saxum
+conforms to nix-ninja's progress. Price every change and record the price;
+the consumer pays it once, at a bump boundary of its choosing (re-keys
+reaching a running round one at a time have lost days). Build leftovers are DISPOSABLE and the disk has a budget:
 at every boundary measure the store, its database and any binary cache in
 ON-DISK bytes (`du -x`; a NAR sum counts every hard-linked file once per
 path and overstated the store by 1.7 TiB) and collect. Nix's whole-store
