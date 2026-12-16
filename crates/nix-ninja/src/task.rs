@@ -7863,7 +7863,10 @@ pub fn passed_env_names(
 /// spells the store directory but names no valid store path, and an absolute
 /// path outside the store, which no sandboxed task can open. The second is
 /// allowed when the build asked for host access (`--allow-host-commands`),
-/// whose tasks may run outside the sandbox and read it.
+/// whose tasks may run outside the sandbox and read it. The pattern's known
+/// over-match applies here as well: in a `-fmacro-prefix-map=<path>=...`
+/// spelling it takes `<path>=` as a store path, which then fails as an
+/// input the daemon cannot find, loudly.
 pub fn pass_env_inputs(
     store_dir: &StoreDir,
     store_regex: &Result<Regex>,
@@ -47296,6 +47299,20 @@ mod store_path_regex_tests {
         let cmdline = format!("gcc -ffile-prefix-map={SCRUBBED}=/x -I{VALID}/include -c a.c");
         let got = extract_store_paths(&store, &re, &cmdline).expect("extraction must not fail");
         assert!(got.is_empty(), "{got:?}");
+    }
+
+    // A KNOWN OVER-MATCH, recorded as huggingface/nix-ninja records it. A
+    // store name may contain `=`, so the left side of a prefix map is matched
+    // with its `=`. That path does not exist and `extract_store_paths` skips
+    // it; excluding `=` would refuse real names that carry one.
+    #[test]
+    fn a_prefix_map_left_side_matches_with_its_equals_sign() {
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let re = store_path_regex(&store).unwrap();
+        let dev = "/nix/store/0c0dpqbqhn4wpp0a1cyl9iw7wl0m5c5x-nix-2.36.0-dev";
+        let flags = format!("-isystem {dev}/include -fmacro-prefix-map={dev}={SCRUBBED}");
+        let got: Vec<&str> = re.find_iter(&flags).map(|m| m.as_str()).collect();
+        assert_eq!(got, vec![dev.to_owned(), format!("{dev}=")]);
     }
 }
 
