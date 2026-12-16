@@ -81,6 +81,7 @@ fn leading_ups(p: &std::path::Path) -> usize {
 }
 
 fn main() -> Result<()> {
+    let started = std::time::Instant::now();
     let cli = Cli::parse();
 
     let raw_inputs = inline_or_pass_as_file(cli.inputs.clone(), "NIX_NINJA_INPUTS")?;
@@ -627,7 +628,9 @@ fn main() -> Result<()> {
     if let Some(prelude) = &prelude {
         eprintln!("nix-ninja-task: Sourcing prelude {prelude}");
     }
+    let command_started = std::time::Instant::now();
     let exit_code = spawn_process(Path::new("."), &cli.cmdline, prelude.as_deref())?;
+    let command_secs = command_started.elapsed().as_secs_f64();
     if exit_code != 0 {
         println!("nix-ninja-task: Failed with exit code {exit_code}");
         std::process::exit(exit_code);
@@ -754,7 +757,35 @@ fn main() -> Result<()> {
     copy_outputs_to_placeholders(&cli.store_dir, &outputs)?;
     producer_alias_symlinks(&cli.store_dir, &outputs, aliases.as_deref());
 
+    println!(
+        "{}",
+        summary_line(
+            started.elapsed().as_secs_f64(),
+            command_secs,
+            children_peak_rss_kib()
+        )
+    );
     Ok(())
+}
+
+/// The one line a successful task ends with: its whole time, the command's
+/// share of it, and the largest resident set any process it waited for
+/// reached, which is what a memory budget for the step needs.
+fn summary_line(total_secs: f64, command_secs: f64, peak_kib: Option<u64>) -> String {
+    let peak = peak_kib.map_or_else(|| "unknown".to_string(), |k| format!("{} MiB", k / 1024));
+    format!(
+        "nix-ninja-task: done in {total_secs:.2} s (command {command_secs:.2} s), peak RSS {peak}"
+    )
+}
+
+/// `ru_maxrss` over the waited-for children: the peak of the largest one,
+/// in KiB on Linux. None if the call fails.
+fn children_peak_rss_kib() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: getrusage writes a whole rusage into the pointer it is given.
+    let rc = unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, usage.as_mut_ptr()) };
+    // SAFETY: rc == 0 means the struct was written.
+    (rc == 0).then(|| unsafe { usage.assume_init() }.ru_maxrss.max(0) as u64)
 }
 
 /// The PRODUCER side of the SONAME-alias class. The build-dir aliases
