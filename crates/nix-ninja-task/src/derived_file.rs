@@ -771,10 +771,10 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         // the exclusion guarded against is closed at its cause instead: the
         // syncqt branch in main() deletes any staging dir that arrived as an
         // input before the tool runs, so syncqt never finds a sync "done".
+        // DIRECTORIES ONLY. A dot FILE is content: mdbook's `.nojekyll` in
+        // wayland 1.25.0's `book` tree was dropped while the plain build
+        // ships it.
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') && name != ".syncqt_staging" {
-            continue;
-        }
         let md = match fs::metadata(&from) {
             Ok(m) => m,
             // A DANGLING LINK IS NOT AN ERROR HERE. A build tree carries
@@ -782,6 +782,9 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
             // failing on one would turn a complete output into no output.
             Err(_) => continue,
         };
+        if md.is_dir() && name.starts_with('.') && name != ".syncqt_staging" {
+            continue;
+        }
         if md.is_dir() {
             copy_tree(&from, &to)?;
         } else {
