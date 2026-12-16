@@ -60,10 +60,12 @@ let
     # and a second submission from a probe is refused as a duplicate. Same
     # dispatch policy as a compiler drop-in shim: probe targets to ninja,
     # everything else to nix-ninja.
+    # The caller's flags follow ours rather than being replaced by them; a
+    # later -D wins in CMake, and a second -G is CMake's own error.
     cmakeFlags = [
       "-GNinja"
       "-DCMAKE_MAKE_PROGRAM=${dispatchNinja}"
-    ];
+    ] ++ args'.cmakeFlags or [ ];
 
     # Real ninja is present only for the try-compile dispatch; keep its
     # nixpkgs setup hook from taking over the phases.
@@ -71,11 +73,12 @@ let
     dontUseNinjaInstall = true;
     dontUseNinjaCheck = true;
 
+    # Ours first, then the caller's, as in mkMesonPackage.
     preConfigure = ''
       export NIX_NINJA_DRV="true"
       export NINJA="${nix-ninja}/bin/nix-ninja"
       export NIX_CONFIG="extra-experimental-features = nix-command ca-derivations dynamic-derivations"
-    '';
+    '' + args'.preConfigure or "";
 
     buildPhase = ''
       runHook preBuild
@@ -91,7 +94,7 @@ let
     outputHashMode = "text";
     outputHashAlgo = "sha256";
 
-    passthru = {
+    passthru = (args'.passthru or { }) // {
       target = builtins.outputOf ninjaDrv.outPath normalizedTarget;
       # THE DISPATCH SCRIPT IS AN INPUT NOTHING ENUMERATES. It reaches the
       # derivation as a store path inside `cmakeFlags`, so it is a real input

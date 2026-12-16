@@ -22,6 +22,55 @@
           inherit cargoArtifacts;
         });
 
+        # mkMesonPackage and mkCMakePackage set preConfigure, cmakeFlags and
+        # passthru for their own use. A caller's value for each must survive,
+        # not be replaced in silence. Reading the attributes builds nothing; a
+        # missing one is a failed case, not an evaluation error, so every case
+        # reports.
+        nix-ninja-helpers-keep-caller-args =
+          let
+            common = {
+              name = "t";
+              src = ./examples/hello;
+              target = "t";
+              preConfigure = "caller-pre";
+              passthru.callerKey = "kept";
+            };
+            meson = pkgs.mkMesonPackage common;
+            mesonCached = pkgs.mkMesonPackage (common // { useConfigureCache = true; });
+            cmake = pkgs.mkCMakePackage (common // { cmakeFlags = [ "-DCALLER=1" ]; });
+            failures = lib.runTests {
+              testMesonPreConfigure = {
+                expr = lib.hasSuffix "caller-pre" meson.preConfigure;
+                expected = true;
+              };
+              testMesonConfigureDrvPreConfigure = {
+                expr = lib.hasSuffix "caller-pre" (mesonCached.configureDrv.preConfigure or "");
+                expected = true;
+              };
+              testCMakePreConfigure = {
+                expr = lib.hasSuffix "caller-pre" cmake.preConfigure;
+                expected = true;
+              };
+              testCMakeFlagsKeepBoth = {
+                expr = [ (builtins.head cmake.cmakeFlags) (lib.last cmake.cmakeFlags) ];
+                expected = [ "-GNinja" "-DCALLER=1" ];
+              };
+              testMesonPassthru = {
+                expr = [ (meson.callerKey or null) (meson ? target) ];
+                expected = [ "kept" true ];
+              };
+              testCMakePassthru = {
+                expr = [ (cmake.callerKey or null) (cmake ? target) ];
+                expected = [ "kept" true ];
+              };
+            };
+          in
+          pkgs.runCommand "nix-ninja-helpers-keep-caller-args" { } (
+            if failures == [ ] then "touch $out"
+            else "echo ${lib.escapeShellArg (builtins.toJSON failures)} >&2; exit 1"
+          );
+
         # Check formatting
         nix-ninja-fmt = craneLib.cargoFmt {
           inherit src;

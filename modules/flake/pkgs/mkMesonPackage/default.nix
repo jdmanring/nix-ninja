@@ -139,9 +139,12 @@ let
     # ("cache the configure") reads as though it would survive both.
     nativeBuildInputs = [ coreutils meson nix-ninja ] ++ nativeBuildInputs;
 
+    # The caller's preConfigure runs after ours, here as in the ninja
+    # derivation: this is where `meson setup` runs on the cached path, so a
+    # step the package needs before configuring has to reach it.
     preConfigure = ''
       export NINJA="${nix-ninja}/bin/nix-ninja"
-    '';
+    '' + args'.preConfigure or "";
 
     # Configure, and stop. The build phase is where nix-ninja would run.
     buildPhase = ''
@@ -187,11 +190,13 @@ let
 
     requiredSystemFeatures = [ "builder-rpc-v0" ];
 
+    # Ours first, then the caller's, which would otherwise be replaced in
+    # silence; running last lets it override what ours exports.
     preConfigure = ''
       export NIX_NINJA_DRV="true"
       export NINJA="${nix-ninja}/bin/nix-ninja"
       export NIX_CONFIG="extra-experimental-features = nix-command ca-derivations dynamic-derivations"
-    '';
+    '' + args'.preConfigure or "";
 
   } // lib.optionalAttrs useConfigureCache {
     # Replace `meson setup` with the cached tree. The spellings inside
@@ -225,8 +230,12 @@ let
     outputHashMode = "text";
     outputHashAlgo = "sha256";
 
-    passthru = {
+    # Merged over the caller's passthru rather than replacing it. passthru is
+    # not part of the derivation, so neither key moves a derivation path.
+    passthru = (args'.passthru or { }) // {
       target = builtins.outputOf ninjaDrv.outPath normalizedTarget;
+    } // lib.optionalAttrs useConfigureCache {
+      inherit configureDrv;
     };
   });
 

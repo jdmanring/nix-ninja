@@ -219,7 +219,7 @@ is what work item 1 is about. This sentence previously claimed every
 unit-testable class had a test here, a universal form the count in `0.3` does
 not support.
 
-The counts, measured on a clean tree rather than stated: 17 checks, of which 10
+The counts, measured on a clean tree rather than stated: 18 checks, of which 10
 are VM tests, and 550 Rust tests across the workspace, all passing. A reader who
 wants a different number can run the same command and get it.
 
