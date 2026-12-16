@@ -384,8 +384,11 @@ where
 // eight input classes this fork already fixes, arriving through a directive
 // nobody has hit yet. Cheaper to carry the upstream spelling now than to
 // rediscover it as a ninth class from a resolved-derivation error.
-static INCLUDE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r##"^\s*#\s*(?:include|embed)\s*(["<])([^">]*)[">]"##).unwrap());
+// `#import` is Objective-C's include-once spelling (also a deprecated GCC
+// extension in C); it pulls in a file exactly as `#include` does.
+static INCLUDE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r##"^\s*#\s*(?:include|embed|import)\s*(["<])([^">]*)[">]"##).unwrap()
+});
 
 /// nasm/yasm spell an include `%include "name"` - always quoted, resolved
 /// through the includer's directory and then -I dirs, same as a quoted C
@@ -2177,6 +2180,19 @@ mod tests {
             captured(r##"#include "foo.h""##),
             Some(("\"".into(), "foo.h".into()))
         );
+        // Objective-C's #import, both spellings
+        assert_eq!(
+            captured(r##"#import "Foo.h""##),
+            Some(("\"".into(), "Foo.h".into()))
+        );
+        assert_eq!(
+            captured("#import <Foundation/Foundation.h>"),
+            Some(("<".into(), "Foundation/Foundation.h".into()))
+        );
+        // C++20 `import` is a declaration, not a directive, and `#important`
+        // is not `#import`
+        assert_eq!(captured("import <vector>;"), None);
+        assert_eq!(captured(r##"#important "x.h""##), None);
 
         // NOT directives: a word in prose, an identifier, a member call, and a
         // string mentioning the directive. Each would fabricate an input.

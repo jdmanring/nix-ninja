@@ -67,8 +67,7 @@ pub fn enabled() -> bool {
     std::env::var(KNOB).as_deref() == Ok("1")
 }
 
-/// C and C++ only: Objective-C's `#import` is a directive the scanner does
-/// not read.
+/// C and C++ only: Objective-C units are not narrowed.
 const UNIT_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "c++", "C"];
 
 /// Flags whose value is the NEXT argument, so the value is never read as a
@@ -180,7 +179,8 @@ fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str>
 
 /// Whether a file uses a directive the include walk does not model, so a
 /// header it reaches could be missing from the walk's answer:
-/// `#include_next`, `#import`, a computed `#include`/`#embed` (a macro, whose
+/// `#include_next`, `#import` (the scanner reads it as an include; kept
+/// whole here as before), a computed `#include`/`#embed` (a macro, whose
 /// arms the walk reads only partly), any `__has_include`, or a C++ module
 /// declaration or import. Also any directive the scanner's line reader
 /// cannot see as the preprocessor does: an include line continued by a
