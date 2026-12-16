@@ -300,7 +300,7 @@ repeated here.
 | `NIX_NINJA_RESOLVE_CACHE` | `0` disables the resolve cache, `1` enables it. Unset, it is on outside a nix build and off inside one, since a sandbox starts with no cache to read. |
 | `NIX_NINJA_KEEP_GOING` | `1` continues past a failed edge instead of stopping at the first. The run still exits nonzero, carrying the failure count. |
 | `NIX_NINJA_ASSUME_LTO` | `1` treats a link as LTO even where no flag on the command line says so. Any other value reads as unset. |
-| `NIX_NINJA_SYSTEM` | Overrides the system string emitted into task derivations when set and non-empty. |
+| `NIX_NINJA_SYSTEM` | Overrides the system string emitted into task derivations when set and non-empty. `--system` overrides both it and the host platform. Linux and darwin (`macos` maps to `darwin`) are mapped; any other platform answers a value naming the override. |
 
 A value that is set but cannot be read is refused rather than replaced by the
 default. The distinction matters most for the blanket limit: a mistyped value

@@ -143,6 +143,12 @@ pub struct Cli {
     #[arg(long = "store-dir", default_value = "/nix/store", env = "NIX_STORE")]
     pub store_dir: StoreDir,
 
+    /// Nix system (e.g. x86_64-linux, aarch64-linux) that generated
+    /// derivations are built for [default: the host system, or
+    /// NIX_NINJA_SYSTEM when set]
+    #[arg(long)]
+    pub system: Option<String>,
+
     #[arg(long, default_value = "false", env = "NIX_NINJA_DRV", hide = true)]
     pub is_output_derivation: bool,
 
@@ -406,11 +412,21 @@ fn invocation(cli: &Cli) -> String {
     // emitted, so no fix to such an edge could take effect: the grit edge
     // emitted the old task under the fixed driver. Within one build every
     // pass runs one driver, so this never differs there.
+    // `--system` is part of how a pass ran: a system-bearing invocation
+    // re-emits derivations under another platform. Only recorded when given,
+    // so the unset record is byte-for-byte what earlier passes wrote.
+    let flag_system = cli
+        .system
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!(" system={s}"))
+        .unwrap_or_default();
     format!(
-        "v={} x={} driver={} {}",
+        "v={} x={} driver={}{} {}",
         cli.verbose,
         cli.expand_rspfile,
         crate::resolve_cache::driver_stamp(),
+        flag_system,
         env.join(" ")
     )
     .trim_end()
@@ -856,6 +872,7 @@ fn build(cli: &Cli, build_dir: &Path, rpc_client: &Arc<BuilderRpcClient>) -> Res
         jobs: resolved_jobs(cli),
         load_limit: cli.load_average,
         verbose: cli.verbose,
+        system: cli.system.clone(),
     };
     // Once per nested driver, and only there: the width the outer edge holds.
     if std::env::var_os(crate::local_edge::JOBS_VAR).is_some() {
