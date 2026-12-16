@@ -7856,6 +7856,52 @@ pub fn passed_env_names(
     names
 }
 
+/// The inputs forwarding NAME=VALUE adds: every store path VALUE names, as
+/// the compiler-wrapper variables are scanned, so a single path, a file
+/// inside one and a `:`-separated list all reach the sandbox.
+///
+/// LOUD where a silent pass would fail later inside the sandbox: a value that
+/// spells the store directory but names no valid store path, and an absolute
+/// path outside the store, which no sandboxed task can open. The second is
+/// allowed when the build asked for host access (`--allow-host-commands`),
+/// whose tasks may run outside the sandbox and read it.
+pub fn pass_env_inputs(
+    store_dir: &StoreDir,
+    store_regex: &Result<Regex>,
+    name: &str,
+    value: &str,
+    host_access: bool,
+) -> Result<Vec<StorePath>> {
+    let re = store_regex
+        .as_ref()
+        .map_err(|e| anyhow!("store path pattern: {e}"))?;
+    let named: Vec<StorePath> = re
+        .find_iter(value)
+        .map(|m| {
+            store_dir
+                .parse(m.as_str())
+                .map_err(|e| anyhow!("{name}={value}: {} is unparseable: {e}", m.as_str()))
+        })
+        .collect::<Result<_>>()?;
+    let store = AsRef::<Path>::as_ref(store_dir);
+    if named.is_empty() && value.contains(store.to_string_lossy().as_ref()) {
+        return Err(anyhow!(
+            "{name}={value} spells {} but names no valid store path",
+            store.display()
+        ));
+    }
+    if named.is_empty() && Path::new(value).is_absolute() && !host_access {
+        return Err(anyhow!(
+            "forwarding {name}={value}, an absolute path outside {}: \
+             it would reach the task with no corresponding input, and \
+             the sandbox has no such file. A build that runs host programs \
+             passes --allow-host-commands.",
+            store.display()
+        ));
+    }
+    Ok(named)
+}
+
 fn forwarded_to_every_task(key: &str) -> bool {
     key.starts_with("NIX_CFLAGS_COMPILE")
         || key.starts_with("NIX_LDFLAGS")
@@ -8487,6 +8533,7 @@ fn build_task_derivation(
     // correct and fails inside the sandbox somewhere unrelated, which is the
     // most expensive shape a build error can have.
     {
+        let store_regex = std::cell::OnceCell::new();
         for name in passed_env_names(
             env::var("NIX_NINJA_PASS_ENV").ok().as_deref(),
             env::var(PASSTHROUGH_ENV_VAR).ok().as_deref(),
@@ -8501,32 +8548,14 @@ fn build_task_derivation(
                      failure thousands of tasks later."
                 )
             })?;
-            match Path::new(&value).strip_prefix(AsRef::<Path>::as_ref(&task.store_dir)) {
-                Ok(rel) => {
-                    let root = rel.components().next().ok_or_else(|| {
-                        anyhow!("{name}={value} is the store root itself, not a store path")
-                    })?;
-                    let full = AsRef::<Path>::as_ref(&task.store_dir).join(root.as_os_str());
-                    let s = full.to_str().ok_or_else(|| {
-                        anyhow!("{name}={value} resolves to a non-UTF-8 store path")
-                    })?;
-                    let sp = task.store_dir.parse(s).map_err(|e| {
-                        anyhow!("{name}={value} is under the store but unparseable: {e}")
-                    })?;
-                    drv.inputs.insert(SingleDerivedPath::Opaque(sp));
-                }
-                Err(_) if Path::new(&value).is_absolute() => {
-                    // An absolute path outside the store can never be reached
-                    // from inside the sandbox. Forwarding it produces a task
-                    // that names a file it cannot open.
-                    return Err(anyhow!(
-                        "forwarding {name}={value}, an absolute path outside {}: \
-                         it would reach the task with no corresponding input, and \
-                         the sandbox has no such file.",
-                        AsRef::<Path>::as_ref(&task.store_dir).display()
-                    ));
-                }
-                Err(_) => {} // not a path; forwarded as a plain value
+            for sp in pass_env_inputs(
+                &task.store_dir,
+                store_regex.get_or_init(|| store_path_regex(&task.store_dir)),
+                name,
+                &value,
+                task.allow_host_commands,
+            )? {
+                drv.inputs.insert(SingleDerivedPath::Opaque(sp));
             }
             drv.env.insert(
                 name.to_string().into_bytes().into(),
@@ -47461,5 +47490,51 @@ mod host_commands_tests {
         assert!(needs_no_chroot(true, &s, b, &metal));
         assert!(!needs_no_chroot(false, &s, b, &metal));
         assert!(!needs_no_chroot(true, &s, b, &format!("{CLANG} -c a.cc")));
+    }
+}
+
+#[cfg(test)]
+mod pass_env_inputs_tests {
+    use super::{pass_env_inputs, store_path_regex};
+    use harmonia_store_path::StoreDir;
+    use std::path::Path;
+
+    const A: &str = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-a";
+    const B: &str = "/nix/store/yd7b19apvrgy9al2zshyyy50ag983f1a-b";
+
+    fn run(value: &str, host: bool) -> anyhow::Result<Vec<String>> {
+        let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let re = store_path_regex(&store);
+        Ok(pass_env_inputs(&store, &re, "V", value, host)?
+            .iter()
+            .map(|sp| store.display(sp).to_string())
+            .collect())
+    }
+
+    #[test]
+    fn every_store_path_a_value_names_is_an_input() {
+        assert_eq!(run(A, false).unwrap(), vec![A]);
+        assert_eq!(run(&format!("{A}/bin/prelude.sh"), false).unwrap(), vec![A]);
+        assert_eq!(
+            run(&format!("{A}/lib/python:{B}/lib/python"), false).unwrap(),
+            vec![A, B]
+        );
+        assert!(
+            run("8", false).unwrap().is_empty(),
+            "a plain value adds nothing"
+        );
+    }
+
+    #[test]
+    fn a_host_path_is_refused_unless_the_build_asked_for_host_access() {
+        assert!(run("/usr/lib/libfoo.so", false).is_err());
+        assert!(run("/usr/lib/libfoo.so", true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_value_spelling_the_store_with_no_valid_path_is_refused() {
+        // A truncated hash, and the store directory itself.
+        assert!(run("/nix/store/hjbdq8s5-a", false).is_err());
+        assert!(run("/nix/store", true).is_err());
     }
 }
