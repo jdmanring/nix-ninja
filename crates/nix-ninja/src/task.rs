@@ -7835,16 +7835,21 @@ fn cc_scoped(key: &str) -> bool {
     key.starts_with("NIX_ENFORCE_NO_NATIVE")
 }
 
-/// A variable only the ld wrapper reads, so it reaches only a task that
-/// links: one that carries the compiler wrapper and writes no objects.
-/// `separateDebugInfo` exports `NIX_SET_BUILD_ID=1` and the wrapper adds
-/// `--build-id` only when it sees it; without it every library a task links
-/// has no build-id and the outer fixup's `-debug` output is empty (qtsvg
-/// 6.11.2: 0 entries against plain nixpkgs' 20). Forwarded to compiles too,
-/// it would re-key every compile of every such package for a flag no
-/// compile reads.
+/// A variable the wrappers read only when they link, so it reaches only a
+/// task that links: one that carries the compiler wrapper and writes no
+/// objects. `separateDebugInfo` exports `NIX_SET_BUILD_ID=1` and the ld
+/// wrapper adds `--build-id` only when it sees it; without it every library
+/// a task links has no build-id and the outer fixup's `-debug` output is
+/// empty (qtsvg 6.11.2: 0 entries against plain nixpkgs' 20). The cc wrapper
+/// adds `NIX_CFLAGS_LINK` only when it links: pkgsStatic sets the link mode
+/// there and stdenv adapters the linker (useMoldLinker's `-fuse-ld=mold`), so
+/// without it such a package's links ran with neither. Forwarded to compiles
+/// too, any of these would re-key every compile of every such package for a
+/// flag no compile reads.
 fn link_scoped(key: &str) -> bool {
-    key.starts_with("NIX_SET_BUILD_ID") || key == "NIX_BUILD_ID_STYLE"
+    key.starts_with("NIX_SET_BUILD_ID")
+        || key == "NIX_BUILD_ID_STYLE"
+        || key.starts_with("NIX_CFLAGS_LINK")
 }
 
 /// A forwarded variable only ONE tool reads, with the program names whose
@@ -8061,6 +8066,8 @@ mod forwarded_to_tasks_tests {
             "NIX_SET_BUILD_ID",
             "NIX_SET_BUILD_ID_x86_64_unknown_linux_gnu",
             "NIX_BUILD_ID_STYLE",
+            "NIX_CFLAGS_LINK",
+            "NIX_CFLAGS_LINK_x86_64_unknown_linux_gnu",
         ] {
             assert!(forwarded_to_tasks(k), "{k}");
             assert!(super::link_scoped(k), "{k}");
