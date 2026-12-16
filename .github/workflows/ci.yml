@@ -10,7 +10,11 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v4
       - name: Setup Nix
@@ -23,7 +27,7 @@ jobs:
           path: |
             /home/runner/.cargo
             target
-          key: ${{ runner.os }}-${{ env.cache-name }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock', '**/.cargo/config.toml', '**/rust-toolchain.toml', '**/flake.nix', '**/flake.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ env.cache-name }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock', '**/.cargo/config.toml', '**/rust-toolchain.toml', '**/flake.nix', '**/flake.lock') }}
       - name: Build
         run: |
           eval "$(nix print-dev-env)"
@@ -111,10 +115,13 @@ jobs:
           exit $fail
 
   integration-test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        # GitHub's arm runners have no KVM, so the VM tests run under
+        # emulation there: slower, but the same tests.
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
         # One entry per registered nixosTest. The lint job's `nix flake check`
         # runs all of these too; this job exists so a failure names the test
         # rather than the check set, and so it can run them in parallel.
