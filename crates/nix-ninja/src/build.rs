@@ -33,6 +33,8 @@ pub struct BuildConfig {
     /// Ninja's `-v`. The edge declares one more output carrying the command's
     /// transcript, which is the only way it crosses the sandbox.
     pub verbose: bool,
+    /// `--system`: overrides `NIX_NINJA_SYSTEM` and the host platform.
+    pub system: Option<String>,
 }
 
 /// The nix system string for the machine this driver is running on.
@@ -44,8 +46,9 @@ pub struct BuildConfig {
 /// `docs/todo.md` for what remains, which is mostly testing this on real
 /// hardware.
 ///
-/// `NIX_NINJA_SYSTEM` overrides it, for cross and remote-builder setups that
-/// legitimately want a platform that is not the host's.
+/// `NIX_NINJA_SYSTEM` overrides it, and the `--system` flag overrides that;
+/// both are for cross and remote-builder setups that legitimately want a
+/// platform that is not the host's.
 ///
 /// Where that override IS and IS NOT reachable, because the first draft of
 /// this comment claimed more than it had: it works for a bare `nix-ninja`
@@ -55,30 +58,53 @@ pub struct BuildConfig {
 /// through. Reproducing #14's emission path under the packaged helpers needs
 /// those helpers to pass it, which they do not yet.
 ///
-/// Deliberately NOT a general Rust-triple-to-nix-system mapping: those two
-/// namings agree for linux and disagree for darwin (`macos` versus `darwin`),
-/// and this tree is linux-only today. A wrong guess for a platform nobody has
-/// tested is worse than an error saying so.
+/// Linux and darwin are mapped: `macos` becomes `darwin` for x86_64 and
+/// aarch64. Nothing else is, and an unmapped platform answers a value that
+/// names the override. Linux is exercised by this tree's corpus; darwin and
+/// aarch64 are untested here.
 fn host_nix_system() -> String {
-    // Filtered on emptiness: `NIX_NINJA_SYSTEM=` is Ok(""), and an empty
-    // string here becomes an empty `drv.platform` in every emitted
-    // derivation.
-    if let Ok(s) = std::env::var("NIX_NINJA_SYSTEM") {
-        if !s.is_empty() {
-            return s;
-        }
+    resolve_system(
+        None,
+        std::env::var("NIX_NINJA_SYSTEM").ok().as_deref(),
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+    )
+}
+
+/// The `--system` flag when given and non-empty, otherwise `host_nix_system`.
+fn selected_system(flag: Option<&str>) -> String {
+    match flag.filter(|s| !s.is_empty()) {
+        Some(s) => s.to_string(),
+        None => host_nix_system(),
     }
-    // These are the driver's COMPILE TARGET, not a runtime reading of the
-    // machine. They agree for a natively built binary, which is every case
-    // this tree has, and they disagree under binfmt emulation or when a
-    // remote builder runs a foreign binary - where a function named
-    // host_nix_system would then name the wrong host. NIX_NINJA_SYSTEM is
-    // the escape hatch for those, and it is the reason the escape hatch is
-    // not only about cross-compilation.
-    let arch = std::env::consts::ARCH;
-    let os = std::env::consts::OS;
+}
+
+/// Resolve the platform with precedence flag > `NIX_NINJA_SYSTEM` > host.
+///
+/// The flag and environment values are parameters so the precedence and
+/// mapping are testable without mutating the process environment. Empty
+/// strings are skipped: `NIX_NINJA_SYSTEM=` is `Ok("")`, and an empty string
+/// here becomes an empty `drv.platform` in every emitted derivation.
+pub fn resolve_system(flag: Option<&str>, env: Option<&str>, arch: &str, os: &str) -> String {
+    if let Some(s) = flag.filter(|s| !s.is_empty()) {
+        return s.to_string();
+    }
+    if let Some(s) = env.filter(|s| !s.is_empty()) {
+        return s.to_string();
+    }
+    nix_system_for(arch, os)
+}
+
+/// The nix system string for a compile-target arch and OS.
+///
+/// These are the driver's COMPILE TARGET, not a runtime reading of the
+/// machine. They agree for a natively built binary and disagree under binfmt
+/// emulation or when a remote builder runs a foreign binary; the override is
+/// the escape hatch for those.
+pub fn nix_system_for(arch: &str, os: &str) -> String {
     match os {
         "linux" => format!("{arch}-linux"),
+        "macos" if arch == "x86_64" || arch == "aarch64" => format!("{arch}-darwin"),
         // Reached only on a platform this has never run on. Naming the
         // override in the value itself means the failure explains its own fix
         // when it surfaces in a derivation that will not build.
@@ -113,7 +139,7 @@ pub fn build(
         tools,
         rpc_client.clone(),
         task::RunnerConfig {
-            system: host_nix_system(),
+            system: selected_system(config.system.as_deref()),
             build_dir: config.build_dir,
             store_dir: config.store_dir,
             is_output_derivation: config.is_output_derivation,
@@ -940,7 +966,7 @@ impl<'a> Scheduler<'a> {
 
 #[cfg(test)]
 mod system_tests {
-    use super::host_nix_system;
+    use super::{host_nix_system, nix_system_for, resolve_system, selected_system};
 
     /// The point of this one is that it must FAIL if the refactor changed what
     /// gets stamped into `drv.platform` on the machine everything was built
@@ -972,6 +998,57 @@ mod system_tests {
         std::env::set_var("NIX_NINJA_SYSTEM", "");
         assert_ne!(host_nix_system(), "");
         std::env::remove_var("NIX_NINJA_SYSTEM");
+    }
+
+    #[test]
+    fn the_flag_beats_the_env_override_beats_the_host() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::remove_var("NIX_NINJA_SYSTEM");
+        let host = host_nix_system();
+        assert_eq!(selected_system(Some("aarch64-linux")), "aarch64-linux");
+        // An empty flag falls through to the host rather than an empty platform.
+        assert_eq!(selected_system(Some("")), host);
+        std::env::set_var("NIX_NINJA_SYSTEM", "aarch64-linux");
+        assert_eq!(selected_system(Some("x86_64-linux")), "x86_64-linux");
+        assert_eq!(selected_system(None), "aarch64-linux");
+        std::env::remove_var("NIX_NINJA_SYSTEM");
+    }
+
+    #[test]
+    fn darwin_is_mapped_from_macos() {
+        assert_eq!(nix_system_for("x86_64", "macos"), "x86_64-darwin");
+        assert_eq!(nix_system_for("aarch64", "macos"), "aarch64-darwin");
+        assert_eq!(nix_system_for("aarch64", "linux"), "aarch64-linux");
+        assert_eq!(
+            nix_system_for("wasm32", "wasi"),
+            "wasm32-wasi-UNSUPPORTED-set-NIX_NINJA_SYSTEM"
+        );
+    }
+
+    #[test]
+    fn precedence_is_flag_then_env_then_host() {
+        assert_eq!(
+            resolve_system(
+                Some("x86_64-linux"),
+                Some("aarch64-linux"),
+                "x86_64",
+                "linux"
+            ),
+            "x86_64-linux"
+        );
+        assert_eq!(
+            resolve_system(None, Some("aarch64-linux"), "x86_64", "linux"),
+            "aarch64-linux"
+        );
+        assert_eq!(
+            resolve_system(None, None, "x86_64", "linux"),
+            "x86_64-linux"
+        );
+        // Empty strings fall through both rungs.
+        assert_eq!(
+            resolve_system(Some(""), Some(""), "aarch64", "macos"),
+            "aarch64-darwin"
+        );
     }
 }
 
