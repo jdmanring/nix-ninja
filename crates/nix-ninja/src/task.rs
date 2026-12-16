@@ -2073,6 +2073,43 @@ impl Runner {
         })
     }
 
+    /// Uploads, before the schedule starts, the source files that `new_task`
+    /// would upload: the declared inputs no build produces. `new_task` runs
+    /// on the scheduler thread and uploads them one at a time when it first
+    /// meets them; done here on `PER_TASK_ADDS` threads, its own uploads
+    /// become NAR stamp hits (tobim/nix-ninja measured 902 serial uploads
+    /// taking 7 of 7.3 s of step preparation on 750 compile steps).
+    ///
+    /// Only the cache is warmed: nothing is recorded as an input, so which
+    /// inputs a task gets is still decided by `new_task` alone, and a file
+    /// that fails here fails again there with the edge's context. A spelling
+    /// whose file name differs from its target's is skipped, because the
+    /// stamp cache is keyed by canonical path and the upload names the store
+    /// object after the spelling: uploading it first would hand that name to
+    /// every later spelling of the same file.
+    pub fn upload_sources_ahead(&self, files: &graph::GraphFiles, fids: Vec<FileId>) {
+        let store_dir = self.config.store_dir.to_string();
+        let mut seen = HashSet::new();
+        let paths: Vec<PathBuf> = fids
+            .into_iter()
+            .filter(|fid| {
+                files.by_id[*fid].input.is_none()
+                    && !self.derived_files.contains_key(fid)
+                    && seen.insert(*fid)
+            })
+            .filter_map(|fid| {
+                upload_ahead_spelling(&files.by_id[fid].name, &store_dir, &self.config.build_dir)
+            })
+            .collect();
+        // Errors are new_task's to report, with the edge named.
+        let _ = new_opaque_files_because(
+            &self.rpc_client,
+            &self.config.build_dir,
+            paths,
+            "sources before scheduling",
+        );
+    }
+
     // Build systems like Meson may generate files via `configure_file` that are
     // not listed as implicit inputs in the build.ninja file. So we must read
     // the build directory and consider them implict inputs for all tasks.
@@ -11871,6 +11908,24 @@ const PER_TASK_ADDS: usize = 8;
 /// four times a minute, invisible in the log. The threshold keeps the line
 /// at zero volume on ordinary edges.
 const UPLOAD_ANNOUNCE_AT: usize = 1_000;
+
+/// The path `Runner::upload_sources_ahead` uploads for a declared input
+/// named `name`, or None where it leaves the input to `new_task`: a store
+/// path by spelling or by target, anything that is not a regular file, a
+/// target outside the build's own tree (`same_project_tree`), and a spelling
+/// whose file name differs from its canonical target's (see that method for
+/// why). Every refusal is a file `new_task` still meets in its turn, so this
+/// pass never uploads what that one would not.
+pub fn upload_ahead_spelling(name: &str, store_dir: &str, build_dir: &Path) -> Option<PathBuf> {
+    let p = PathBuf::from(name);
+    let canonical = fs::canonicalize(&p).ok()?;
+    (!p.starts_with(store_dir)
+        && !canonical.starts_with(store_dir)
+        && same_project_tree(build_dir, &canonical)
+        && canonical.is_file()
+        && canonical.file_name() == p.file_name())
+    .then_some(p)
+}
 
 pub(crate) fn new_opaque_files(
     rpc_client: &Arc<BuilderRpcClient>,
@@ -28540,7 +28595,8 @@ mod heap_bound_tests {
 }
 /// The run's serial phases outside the resolve loop, whose own sections
 /// `RESOLVE_MS` and its siblings already time. Parse and the build-dir walk
-/// run before any task; the scheduler's wait is the time the scheduler
+/// run before any task, sources ahead (`Runner::upload_sources_ahead`) just
+/// before the schedule; the scheduler's wait is the time the scheduler
 /// thread sat in `Runner::wait` with nothing to prepare. The clause prints
 /// preparation (`RESOLVE_MS`) in the same unit beside the wait, because the
 /// whole-second figure earlier in the line reads 0 for most packages.
@@ -28548,11 +28604,12 @@ mod heap_bound_tests {
 pub enum Phase {
     Parse,
     BuildDirWalk,
+    SourcesAhead,
     SchedulerWait,
 }
 
-static PHASE_MS: [std::sync::atomic::AtomicU64; 3] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+static PHASE_MS: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// Runs `f`, adding its wall time to `phase`'s total.
 pub fn time_phase<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
@@ -28569,9 +28626,11 @@ pub fn time_phase<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
 fn phases_clause() -> String {
     let ms = |p: Phase| PHASE_MS[p as usize].load(std::sync::atomic::Ordering::Relaxed);
     format!(
-        ", phases parse {} ms, build-dir walk {} ms, prepare {} ms, scheduler waited {} ms",
+        ", phases parse {} ms, build-dir walk {} ms, sources ahead {} ms, prepare {} ms, \
+         scheduler waited {} ms",
         ms(Phase::Parse),
         ms(Phase::BuildDirWalk),
+        ms(Phase::SourcesAhead),
         RESOLVE_MS.load(std::sync::atomic::Ordering::Relaxed),
         ms(Phase::SchedulerWait)
     )
@@ -47717,5 +47776,45 @@ mod store_path_of_binary_tests {
         assert!(store_path_of_binary(&store, "sh", &root.join("bin/sh"))
             .unwrap()
             .is_none());
+    }
+}
+
+#[cfg(test)]
+mod upload_ahead_spelling_tests {
+    use super::{upload_ahead_spelling, Scratch};
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    #[test]
+    fn only_a_regular_file_of_the_tree_named_as_its_target_is_uploaded_ahead() {
+        let root = Scratch::new(format!("nn-upahead-{}", std::process::id()));
+        let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+        fs::create_dir_all(root.join("real/sub")).unwrap();
+        fs::write(root.join("real/a.c"), "").unwrap();
+        symlink(root.join("real"), root.join("linkdir")).unwrap();
+        symlink(root.join("real/a.c"), root.join("other.c")).unwrap();
+        fs::create_dir_all(root.join("store")).unwrap();
+        fs::write(root.join("store/s.c"), "").unwrap();
+        symlink(root.join("store/s.c"), root.join("s.c")).unwrap();
+        let store = at("store");
+        let ahead = |rel: &str| upload_ahead_spelling(&at(rel), &store, &root);
+
+        assert_eq!(ahead("real/a.c"), Some(root.join("real/a.c")));
+        // Through a linked directory the file name is the target's.
+        assert_eq!(ahead("linkdir/a.c"), Some(root.join("linkdir/a.c")));
+        // A link named otherwise would name the shared upload `other.c`.
+        assert_eq!(ahead("other.c"), None);
+        assert_eq!(ahead("real/sub"), None);
+        assert_eq!(ahead("real/missing.c"), None);
+        assert_eq!(ahead("store/s.c"), None);
+        // Same name, outside the store by spelling, inside it by target.
+        assert_eq!(ahead("s.c"), None);
+        // The control for the tree check: the same file, a build directory in
+        // another top-level tree.
+        assert_eq!(
+            upload_ahead_spelling(&at("real/a.c"), &store, Path::new("/nn-elsewhere/build")),
+            None
+        );
     }
 }

@@ -233,6 +233,9 @@ pub fn build(
     } else {
         eprintln!("nix-ninja: schedule {total} tasks (heap limit {limit} MiB)");
     }
+    task::time_phase(task::Phase::SourcesAhead, || {
+        scheduler.upload_sources_ahead()
+    });
     scheduler.run()?;
 
     // Persist the cross-run caches at end of run, not only on the
@@ -668,6 +671,19 @@ impl<'a> Scheduler<'a> {
 
     pub fn total_wanted(&self) -> usize {
         self.build_states.total_wanted()
+    }
+
+    /// The declared inputs of every wanted build, handed to
+    /// `Runner::upload_sources_ahead`.
+    fn upload_sources_ahead(&mut self) {
+        let fids = self
+            .graph
+            .builds
+            .all_ids()
+            .filter(|&bid| self.build_states.get(bid) != BuildState::Unneeded)
+            .flat_map(|bid| self.graph.builds[bid].ordering_ins().to_vec())
+            .collect();
+        self.runner.upload_sources_ahead(&self.graph.files, fids);
     }
 
     // Check whether a given build is ready, after one of its inputs was
