@@ -105,7 +105,8 @@ fn main() -> Result<()> {
     // climb too, and every driver path that under-computed the depth sent
     // a `..`-heavy input escaping the writable tree (mkdir /src, EACCES).
     // The task knows its FINAL input list, so it deepens its own build
-    // dir with synthetic components until every climb stays under /build.
+    // dir with synthetic components until every climb stays under its build
+    // root (`build_root`: /build in a sandbox, NIX_BUILD_TOP without one).
     //
     // THE MEASURE IS WHERE A CLIMB LANDS, NOT HOW FAR IT CLIMBS. When the
     // driver hands over the real build dir (`/build/<src>/build`, the
@@ -118,11 +119,9 @@ fn main() -> Result<()> {
     // it away (qtsvg, 2026-08-23: cwd became `build/nnd0` and CMake's
     // autogen plan, rewritten against the cwd, lost its sources). Resolve
     // each input with the root clamped and deepen only for one that ends
-    // OUTSIDE /build, which is the case the defence was written for.
-    let cli_build_dir = cli
-        .build_dir
-        .clone()
-        .unwrap_or_else(|| default_build_dir(env::var_os("NIX_BUILD_TOP")));
+    // OUTSIDE the build root, which is the case the defence was written for.
+    let root = build_root(env::var_os("NIX_BUILD_TOP"));
+    let cli_build_dir = task_build_dir(cli.build_dir.clone(), &root);
     let build_dir = {
         let escapes = |dir: &std::path::Path| -> usize {
             inputs
@@ -138,7 +137,7 @@ fn main() -> Result<()> {
                             other => p.push(other),
                         }
                     }
-                    !p.starts_with("/build")
+                    !p.starts_with(&root)
                 })
                 .count()
         };
@@ -148,7 +147,7 @@ fn main() -> Result<()> {
             .max()
             .unwrap_or(0);
         let below_build = cli_build_dir
-            .strip_prefix("/build")
+            .strip_prefix(&root)
             .map(|r| r.components().count())
             .unwrap_or(usize::MAX);
         let mut b = cli_build_dir.clone();
@@ -964,11 +963,29 @@ fn partition_edit_in_place(
 ///
 /// Combines `nix_build_top` with `source/build`, falling back to
 /// /build/source/build when it is unset.
-fn default_build_dir(nix_build_top: Option<std::ffi::OsString>) -> PathBuf {
+/// The directory a task's build tree lives under: NIX_BUILD_TOP when it is
+/// set and non-empty, else `/build`. Inside a sandbox the two agree; a build
+/// run without one (no sandbox, or a platform without it) has a
+/// NIX_BUILD_TOP elsewhere and cannot write `/build`.
+fn build_root(nix_build_top: Option<std::ffi::OsString>) -> PathBuf {
     nix_build_top
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/build"))
-        .join("source/build")
+}
+
+/// The build dir a task runs in. The driver names `/build/...`, the sandbox
+/// path, whenever it passes one; that path is moved under ROOT, so a build
+/// without a sandbox runs where it can write. With ROOT `/build` every path
+/// is returned as given. A path outside `/build` is the caller's and is kept.
+fn task_build_dir(given: Option<PathBuf>, root: &Path) -> PathBuf {
+    match given {
+        None => root.join("source/build"),
+        Some(dir) => match dir.strip_prefix("/build") {
+            Ok(rest) if root != Path::new("/build") => root.join(rest),
+            _ => dir,
+        },
+    }
 }
 
 fn copy_outputs_to_placeholders(store_dir: &StoreDir, outputs: &[DerivedFile]) -> Result<()> {
@@ -1723,10 +1740,13 @@ mod cd_prologue_tests {
             let p = dir.join("prelude.sh");
             std::fs::write(&p, ":\n").unwrap();
             let prelude = prelude.then(|| p.to_str().unwrap().to_owned());
-            let rc = super::spawn_process(&dir, "cd sub/dir && touch ok", prelude.as_deref())
-                .unwrap();
+            let rc =
+                super::spawn_process(&dir, "cd sub/dir && touch ok", prelude.as_deref()).unwrap();
             assert_eq!(rc, 0, "{case}: the step must enter its cd target");
-            assert!(dir.join("sub/dir/ok").is_file(), "{case}: ran in the target");
+            assert!(
+                dir.join("sub/dir/ok").is_file(),
+                "{case}: ran in the target"
+            );
         }
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2047,23 +2067,53 @@ mod cmake_archive_tests {
 
 #[cfg(test)]
 mod default_build_dir_tests {
-    use super::default_build_dir;
+    use super::{build_root, task_build_dir};
     use std::ffi::OsString;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     #[test]
-    fn defaults_to_nix_build_top_when_set() {
+    fn the_root_is_nix_build_top_when_set_and_non_empty() {
         assert_eq!(
-            default_build_dir(Some(OsString::from("/tmp/scratchpad"))),
-            PathBuf::from("/tmp/scratchpad/source/build")
+            build_root(Some(OsString::from("/tmp/scratchpad"))),
+            PathBuf::from("/tmp/scratchpad")
         );
+        assert_eq!(build_root(None), PathBuf::from("/build"));
+        // Set but empty would make every task path relative.
+        assert_eq!(build_root(Some(OsString::new())), PathBuf::from("/build"));
     }
 
     #[test]
-    fn falls_back_to_build_when_unset() {
+    fn defaults_to_source_build_under_the_root() {
         assert_eq!(
-            default_build_dir(None),
+            task_build_dir(None, Path::new("/tmp/scratchpad")),
+            PathBuf::from("/tmp/scratchpad/source/build")
+        );
+        assert_eq!(
+            task_build_dir(None, Path::new("/build")),
             PathBuf::from("/build/source/build")
         );
+    }
+
+    /// The driver names the sandbox path; without a sandbox it moves under
+    /// the root, and inside one (root `/build`) nothing changes.
+    #[test]
+    fn a_driver_given_build_path_moves_under_the_root() {
+        let given = || Some(PathBuf::from("/build/source/build/nnd0"));
+        assert_eq!(
+            task_build_dir(given(), Path::new("/tmp/nb")),
+            PathBuf::from("/tmp/nb/source/build/nnd0")
+        );
+        assert_eq!(
+            task_build_dir(given(), Path::new("/build")),
+            PathBuf::from("/build/source/build/nnd0")
+        );
+        // Outside /build it is the caller's path, kept as given; and a
+        // prefix is a whole component, so /buildx is not under /build.
+        for kept in ["/work/b", "/buildx/b"] {
+            assert_eq!(
+                task_build_dir(Some(PathBuf::from(kept)), Path::new("/tmp/nb")),
+                PathBuf::from(kept)
+            );
+        }
     }
 }

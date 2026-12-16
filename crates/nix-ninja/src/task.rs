@@ -12066,6 +12066,13 @@ fn new_opaque_file(
 /// Fortran probe is what fails - `local/fortran-probe.sh` drives the one
 /// construct that reads a path out of a file rather than off the command
 /// line.
+///
+/// SANDBOX ONLY. The task places its build tree under NIX_BUILD_TOP
+/// (`build_root` in `nix-ninja-task`), which is `/build` inside a sandbox
+/// and elsewhere without one. A path written INTO a file with this value
+/// (the `*DependInfo.json` rewrite) is therefore right only in a sandbox; a
+/// build without one runs the task elsewhere and the file still names
+/// `/build/source/build`.
 const TASK_SANDBOX_BUILD_DIR: &str = "/build/source/build";
 
 /// Where the task will actually run, which is what a path inside an uploaded
