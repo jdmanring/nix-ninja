@@ -10697,19 +10697,48 @@ fn which_store_path_opt(store_dir: &StoreDir, binary_name: &str) -> Result<Optio
         )
     })?;
 
-    if !canonical_path.starts_with(store_dir) {
+    store_path_of_binary(store_dir, binary_name, &canonical_path)
+}
+
+/// The store path holding CANONICAL, the fully resolved file a PATH lookup of
+/// BINARY_NAME found, or `None` when it lies outside the store.
+///
+/// The store path is the first component below the store directory, however
+/// deep the file sits. Callers put `<store path>/bin` on a task's PATH, so a
+/// file outside that directory is accepted only when `<store path>/bin`
+/// carries BINARY_NAME anyway: npm's `bin/npm` links into
+/// `lib/node_modules`, and its package's `bin/` holds the name. Anywhere else
+/// (a top-level binary another package's `bin/` links to) is refused, as the
+/// lookup always refused it, rather than answered with a PATH that cannot run
+/// the command. A name spelled as a path is run by that path and needs no
+/// PATH entry.
+pub fn store_path_of_binary(
+    store_dir: &StoreDir,
+    binary_name: &str,
+    canonical: &Path,
+) -> Result<Option<StorePath>> {
+    let store = AsRef::<Path>::as_ref(store_dir);
+    let Ok(rel) = canonical.strip_prefix(store) else {
         return Ok(None);
+    };
+    let top = rel
+        .components()
+        .next()
+        .ok_or_else(|| anyhow!("{binary_name} resolves to the store directory itself"))?;
+    let root = store.join(top);
+    let bin = root.join("bin");
+    let in_bin = canonical.parent() == Some(bin.as_path());
+    if !in_bin && !binary_name.contains('/') && !bin.join(binary_name).exists() {
+        return Err(anyhow!(
+            "{binary_name} resolves to {}, outside {}, which does not carry it: \
+             no PATH entry this task can be given would run it",
+            canonical.display(),
+            bin.display()
+        ));
     }
-
-    let store_path_dir = canonical_path
-        .parent() // Get bin/ directory
-        .and_then(|p| p.parent()) // Get the store path ($out)
-        .ok_or_else(|| anyhow!("Cannot determine store path from binary: {}", binary_name))?
-        .to_str()
-        .context("Path was not valid UTF-8")?;
-
+    let root = root.to_str().context("Path was not valid UTF-8")?;
     store_dir
-        .parse(store_path_dir)
+        .parse(root)
         .context("Failed to parse store path")
         .map(Some)
 }
@@ -47575,5 +47604,59 @@ mod pass_env_inputs_tests {
         // A truncated hash, and the store directory itself.
         assert!(run("/nix/store/hjbdq8s5-a", false).is_err());
         assert!(run("/nix/store", true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod store_path_of_binary_tests {
+    use super::{store_path_of_binary, Scratch, StoreDir};
+    use std::fs;
+
+    const P1: &str = "hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-tool";
+    const P2: &str = "yd7b19apvrgy9al2zshyyy50ag983f1a-nodejs";
+    const P3: &str = "0c0dpqbqhn4wpp0a1cyl9iw7wl0m5c5x-dyndrv";
+
+    #[test]
+    fn the_store_path_is_found_at_any_depth_when_its_bin_runs_the_name() {
+        let root = Scratch::new(format!("nn-spob-{}", std::process::id()));
+        let store_dir = root.join("store");
+        let store = StoreDir::new(&store_dir).unwrap();
+        let name = |p: &str| store_dir.join(p).to_string_lossy().into_owned();
+
+        // The usual layout: answered exactly as before.
+        fs::create_dir_all(store_dir.join(P1).join("bin")).unwrap();
+        fs::write(store_dir.join(P1).join("bin/tool"), "").unwrap();
+        let sp = store_path_of_binary(&store, "tool", &store_dir.join(P1).join("bin/tool"));
+        assert_eq!(store.display(&sp.unwrap().unwrap()).to_string(), name(P1));
+
+        // npm: bin/npm resolves deep into the same package, whose bin/ holds the name.
+        let cli = store_dir
+            .join(P2)
+            .join("lib/node_modules/npm/bin/npm-cli.js");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(&cli, "").unwrap();
+        fs::create_dir_all(store_dir.join(P2).join("bin")).unwrap();
+        fs::write(store_dir.join(P2).join("bin/npm"), "").unwrap();
+        let sp = store_path_of_binary(&store, "npm", &cli).unwrap().unwrap();
+        assert_eq!(store.display(&sp).to_string(), name(P2));
+        // Named by path, its PATH entry does not matter.
+        let by_path = cli.to_string_lossy().into_owned();
+        assert!(store_path_of_binary(&store, &by_path, &cli)
+            .unwrap()
+            .is_some());
+
+        // A top-level binary whose package has no bin/ carrying it: refused,
+        // since `<store path>/bin` on PATH would not run it.
+        fs::create_dir_all(store_dir.join(P3)).unwrap();
+        fs::write(store_dir.join(P3).join("nix-ninja"), "").unwrap();
+        assert!(
+            store_path_of_binary(&store, "nix-ninja", &store_dir.join(P3).join("nix-ninja"))
+                .is_err()
+        );
+
+        // Outside the store: not ours.
+        assert!(store_path_of_binary(&store, "sh", &root.join("bin/sh"))
+            .unwrap()
+            .is_none());
     }
 }
