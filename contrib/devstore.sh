@@ -21,6 +21,13 @@
 # machine can mean building nix; after that it is a store lookup. Override
 # with NIX_NINJA_DEVSTORE_DAEMON=/path/to/nix-daemon.
 #
+# The CLIENT comes from the same place: `run` and `selftest` put the daemon's
+# own bin directory first on PATH when it holds a `nix`. The client evaluates
+# and serialises the derivations, so a host nix at another version can
+# disagree with the store about an experimental feature; the pinned pair
+# takes that variable away. A host without any nix still needs one to
+# resolve the daemon the first time.
+#
 # `sandbox = false` below is deliberate and is the one setting worth arguing
 # about. The store lives under a user-owned directory with no build users
 # group, so builds run as the invoking user and the host filesystem is
@@ -93,6 +100,7 @@ sandbox = false
 trusted-users = $(id -un)
 experimental-features = $FE
 EOF
+  use_pinned_client
   if [ -S "$DEVSTORE/sock/socket" ] && [ -f "$DEVSTORE/pid" ] \
      && kill -0 "$(cat "$DEVSTORE/pid")" 2>/dev/null; then
     return 0
@@ -107,6 +115,14 @@ EOF
   echo "devstore: COULD-NOT-RUN - the daemon never opened its socket." >&2
   tail -5 "$DEVSTORE/daemon.log" >&2
   exit 2
+}
+
+# The pinned client beside the daemon, ahead of the host's.
+use_pinned_client() {
+  local bin
+  bin=$(dirname "$DAEMON")
+  [ -x "$bin/nix" ] && PATH="$bin:$PATH" && export PATH
+  return 0
 }
 
 stop() {
