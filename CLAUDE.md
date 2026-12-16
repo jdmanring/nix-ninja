@@ -71,6 +71,8 @@ emissions, blind to discovery's merge: `emission-price-b.sh` adds
 spots, each with its instrument: shapes none of the seven carries (swig,
 msgfmt, gir, nasm): unit tests plus real-edge runs; a newly forwarded
 variable (drivers run under `env -i`): `local/gates/forwarded-env-price.sh`;
+the implicit-input blanket (every shape runs with it off, and no fixture
+is a CMake configure): `local/gates/bookkeeping-blanket-price.sh BASE_REV`;
 a tool the host resolves outside the store (`which pkg-config` =
 `/usr/bin`) reads FREE though inside a build it re-keys every task; a
 sandbox-gated effect: `local/gates/emission-price-b.sh [BASE_REV]`

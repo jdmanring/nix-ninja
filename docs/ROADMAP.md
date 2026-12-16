@@ -13,18 +13,18 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.159** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.160** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 159 says how much of `0.3`
+counts verified deliverables inside the milestone, so 160 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
 The state of the tree today, class by class, is a table of 244 rows. It remains
-in the private development repository, and the gate inventory beyond the published 93 is still
+in the private development repository, and the gate inventory beyond the published 95 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -543,7 +543,7 @@ provide: what to open, and how to know the change is right.
 ### 1. Publish the wider corpus, cheapest group first
 
 The instrument that verifies every closed class is not in this repository. A
-triage over the whole corpus, measured rather than asserted, splits 109 gate
+triage over the whole corpus, measured rather than asserted, splits 111 gate
 scripts three ways:
 
 1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
@@ -558,7 +558,7 @@ scripts three ways:
    `glslang-sibling-local-repro.sh` is published for its fixture shape rather
    than as a runnable arm, and answers NO ANSWER until given a derivation of
    the reader's own.
-2. **Gates that are self-contained.** 99 scripts. A copy into the repository,
+2. **Gates that are self-contained.** 101 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
 3. **Gates coupled to a private tree on the executable path.** 8 scripts,
@@ -567,13 +567,13 @@ scripts three ways:
    turned into a fixture first. Two read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 109 paths: 2 + 99 + 8 = 109, and no
+The split is exact and exhaustive over the 111 paths: 2 + 101 + 8 = 111, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
 
 **Publishing is a copy; running is the cost.** Measured over the same corpus,
-91 of the 109 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
+93 of the 111 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
 `nix-store --realise`). The other 18 do not, though 2 of those 18 query the
 store without building:
 `round-intercept-sweep.sh` reads `nix derivation show` and `nix log`, and
@@ -584,7 +584,7 @@ read files that only the private development tree carries, so they fail or
 answer NO ANSWER rather than proving their subject. The private reason list
 records that per script in the separate `local/` repository.
 
-6 of the 109 EXECUTE in a clean clone and are counted by the probe that derives
+6 of the 111 EXECUTE in a clean clone and are counted by the probe that derives
 this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
 `cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
 `status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
@@ -605,9 +605,9 @@ call said 13, and a probe that scored any nonzero exit as "ran" said 5 without
 separating tools from corpus arms. The second counted `round-intercept-sweep.sh`,
 which needs a round log and reads a retained store path.
 
-91 of 109 development-corpus paths are symlinked to published tools under
-`gates/`; the private repository holds 18 scripts of its own and those 91
-symlinks. `gates/` carries 93, because `gate-repo-lookup.sh` was written in the
+93 of 111 development-corpus paths are symlinked to published tools under
+`gates/`; the private repository holds 18 scripts of its own and those 93
+symlinks. `gates/` carries 95, because `gate-repo-lookup.sh` was written in the
 public tree and has no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
@@ -1131,7 +1131,7 @@ None is hypothetical: the first three are why upstream is dormant.
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
 - **The verification apparatus is private.** The 244-row class table and the
-  18 of the gate corpus's 109 scripts live outside this repository. `0.5` and
+  18 of the gate corpus's 111 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, every claim here is
   checkable only by its
   author, which is the property that made upstream's work hard to continue.
