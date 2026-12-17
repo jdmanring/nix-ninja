@@ -83,6 +83,19 @@
                 expr = map (d: d.dontFixup or false) [ meson cmake ];
                 expected = [ true true ];
               };
+              # Meson hands `NINJA` to the CMake it runs for a dependency
+              # lookup, so both meson stages export the dispatcher, never the
+              # bare driver: a try-compile under the driver submits the outer
+              # output. Compared as text, as above.
+              testMesonNinjaIsTheDispatcher = {
+                expr = map (p: lib.hasInfix
+                  (builtins.unsafeDiscardStringContext "export NINJA=\"${meson.dispatchNinja}\"")
+                  (builtins.unsafeDiscardStringContext p)) [
+                    meson.preConfigure
+                    (mesonCached.configureDrv.preConfigure or "")
+                  ];
+                expected = [ true true ];
+              };
               testPreferLocalBuild = {
                 expr = map (d: d.preferLocalBuild or false) [ meson cmake ];
                 expected = [ true true ];
