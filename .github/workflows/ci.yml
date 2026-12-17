@@ -138,6 +138,9 @@ jobs:
           - nix-build-dotdot-source-include
           - nix-build-cmake-collect
           - nix-build-cmake-install
+          - nix-build-cmake-named-try-compile
+          - nix-build-cmake-named-try-compile-cached-configure
+          - nix-build-fortran-c-interface
           - nix-build-meson-install
     steps:
       - uses: actions/checkout@v4

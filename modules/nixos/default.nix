@@ -23,6 +23,12 @@
     # The output-derivation route handing back more than one file: a phony
     # target's files collected, and `cmake --install` into one output.
     nixosTests.nix-build-cmake-collect = import ./tests/nix-build-cmake-collect.nix;
+    nixosTests.nix-build-cmake-named-try-compile =
+      import ./tests/nix-build-cmake-named-try-compile.nix;
+    nixosTests.nix-build-cmake-named-try-compile-cached-configure =
+      import ./tests/nix-build-cmake-named-try-compile-cached-configure.nix;
+    nixosTests.nix-build-fortran-c-interface =
+      import ./tests/nix-build-fortran-c-interface.nix;
     nixosTests.nix-build-cmake-install = import ./tests/nix-build-cmake-install.nix;
     nixosTests.nix-build-meson-install = import ./tests/nix-build-meson-install.nix;
   };

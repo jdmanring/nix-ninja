@@ -45,6 +45,8 @@
       example-dynamic-deps = pkgs.example-dynamic-deps.target;
       example-cmake-hello = pkgs.example-cmake-hello.target;
       example-cmake-hello-cached-configure = pkgs.example-cmake-hello-cached-configure.target;
+      example-cmake-named-try-compile = pkgs.example-cmake-named-try-compile.target;
+      example-cmake-named-try-compile-cached-configure = pkgs.example-cmake-named-try-compile-cached-configure.target;
       example-cmake-collect = pkgs.example-cmake-collect.target;
       example-cmake-install = pkgs.example-cmake-install.target;
       example-cmake-order-only-header = pkgs.example-cmake-order-only-header.target;

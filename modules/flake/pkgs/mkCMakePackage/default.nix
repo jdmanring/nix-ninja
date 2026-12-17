@@ -1,7 +1,8 @@
 # mkMesonPackage's CMake sibling (upstream #20). The differences are the
 # configure tool and two flags: `-GNinja` so CMake emits a ninja graph, and
-# `CMAKE_MAKE_PROGRAM` pointed at nix-ninja, which answers the `--version`
-# probe CMake runs at configure time (ninja CLI compatibility). Everything
+# `CMAKE_MAKE_PROGRAM` pointed at the ninja dispatcher (`dispatchNinja`,
+# ninja-dispatch.nix), which hands the `--version` probe and the `-t` tools
+# to nix-ninja and every configure-time build to real ninja. Everything
 # else - the unset-$out hack, the text-CA outer derivation, the
 # `builtins.outputOf` target handle - is the meson builder's, kept in the
 # same shape so a fix in one is findable from the other.
@@ -207,11 +208,10 @@ let
     # derivations to the store, which a remote builder would send back.
     preferLocalBuild = true;
 
-    # CMake's configure-time try-compiles (cmTC_* targets) must run under
-    # real ninja: nix-ninja in NIX_NINJA_DRV mode submits the outer output,
-    # and a second submission from a probe is refused as a duplicate. Same
-    # dispatch policy as a compiler drop-in shim: probe targets to ninja,
-    # everything else to nix-ninja.
+    # CMake's configure-time builds (every try_compile) must run under real
+    # ninja: nix-ninja in NIX_NINJA_DRV mode submits the outer output, and a
+    # second submission from a probe is refused as a duplicate.
+    # `dispatchNinja` (../ninja-dispatch.nix) holds the rule.
     # The caller's flags follow ours rather than being replaced by them; a
     # later -D wins in CMake, and a second -G is CMake's own error.
     cmakeFlags = allCmakeFlags;

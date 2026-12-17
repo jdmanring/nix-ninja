@@ -242,6 +242,26 @@
         useConfigureCache = true;
       };
 
+      # A configure-time try_compile of a project with a target of its own
+      # (not a cmTC_* probe), as FortranCInterface and others run.
+      example-cmake-named-try-compile = self.mkCMakePackage {
+        name = "example-cmake-named-try-compile";
+        src = ./examples/cmake-named-try-compile;
+        target = "hello";
+      };
+
+      # The same, configured in a derivation of its own, where nix-ninja has
+      # no daemon to build a try_compile with. A project try_compile compiles
+      # its sources from the tree, which the stub tree empties, so the tree is
+      # kept whole.
+      example-cmake-named-try-compile-cached-configure = self.mkCMakePackage {
+        name = "example-cmake-named-try-compile-cached-configure";
+        src = ./examples/cmake-named-try-compile;
+        target = "hello";
+        useConfigureCache = true;
+        configureSourceFilter = src: src;
+      };
+
       # `all` is phony, so its files are collected into one output.
       example-cmake-collect = self.mkCMakePackage {
         name = "example-cmake-collect";
@@ -258,26 +278,15 @@
         install = true;
       };
 
-      # Configure-time Fortran/C detection, driven through nix-ninja. It
-      # verifies nothing about a TARGET: FortranCInterface_VERIFY() runs
+      # Configure-time Fortran/C detection. FortranCInterface_VERIFY() runs
       # during configure, so this example fails at configure or not at all.
-      #
-      # IT FAILS TODAY, DELIBERATELY, and it is the reproduction of an open
-      # defect rather than a test that regressed. mkCMakePackage asks for
-      # `builder-rpc-v0`, so the daemon runs as RecursiveSubmitted, and the
-      # dyndep pre-build's BuildPathsWithResults is refused:
-      #
-      #   Caused by: daemon error: BuildPathsWithResults: remote error:
-      #   Operation 46 not allowed inside derivation
-      #
-      # SCOPED TO THAT CONFIGURATION, and the scope was overstated here once.
-      # A consumer granting plain `recursive-nix` instead gets the Recursive
-      # flag, where that build IS permitted - measured in a distribution
-      # round, where this same dyndep step succeeded and a sibling package
-      # built 29 dyndep files. So this is a defect of the builder-rpc-v0
-      # path, NOT of Fortran, and not of the route Saxum builds on.
-      # Registered in legacyPackages and NOT as a NixOS VM test, so it does
-      # not redden `nix flake check` while the defect stands.
+      # Its verify project is a try_compile with a target of its own
+      # (VerifyFortranC) whose Fortran compile needs a dyndep file. Run by
+      # nix-ninja under builder-rpc-v0 that build was refused
+      # (`Operation 46 not allowed inside derivation`, the dyndep pre-build's
+      # BuildPathsWithResults); ninja-dispatch.nix now hands every
+      # configure-time build to real ninja, and the example builds. A VM
+      # test (nix-build-fortran-c-interface) holds it.
       example-fortran-c-interface = self.mkCMakePackage {
         name = "example-fortran-c-interface";
         src = ./examples/fortran-c-interface;
@@ -292,12 +301,13 @@
       # example-fortran-c-interface above and is why it is the one to
       # measure the blast radius with.
       #
-      # IT FAILS TODAY, DELIBERATELY, with the same
-      # `Operation 46 not allowed inside derivation` as its neighbour. Two
+      # IT FAILS TODAY, DELIBERATELY, with
+      # `Operation 46 not allowed inside derivation`: under `builder-rpc-v0`
+      # the driver's dyndep pre-build cannot realise the dyndep file. Two
       # files and one module are enough, which bounds the defect to the
-      # dyndep pre-build itself rather than to anything FortranCInterface
-      # does - and, with its neighbour, to the `builder-rpc-v0`
-      # configuration these examples run under.
+      # dyndep pre-build itself and to the configuration these examples run
+      # under. Its neighbour failed the same way only inside its
+      # configure-time try_compile, which real ninja now runs.
       example-fortran-module = self.mkCMakePackage {
         name = "example-fortran-module";
         src = ./examples/fortran-module;

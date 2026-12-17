@@ -13,12 +13,15 @@
 # cheap file walk and leaves the configure derivation untouched. An
 # input-addressed copy would re-key on every edit and buy nothing.
 #
-# Configuring never COMPILES sources, but it does READ some: a version taken
-# from a file's contents, a configure_file over a source, a script it
-# executes. Read from this tree such a file is empty, and the cached
-# configuration silently carries the empty value. So each builder records a
-# checksum of every file its configure tool lists as read, and the build
-# derivation checks them against the real source.
+# Configuring READS some sources: a version taken from a file's contents, a
+# configure_file over a source, a script it executes. Read from this tree
+# such a file is empty, and the cached configuration silently carries the
+# empty value. So each builder records a checksum of every file its
+# configure tool lists as read, and the build derivation checks them against
+# the real source. It can also COMPILE sources from the tree, in a CMake
+# project try_compile (`try_compile(... PROJECT ... SOURCE_DIR ...)`), which
+# no read list names: a package that does needs `configureSourceFilter` to
+# keep those sources.
 #
 # THE SOURCE ROOT KEEPS ITS NAME. Unpacked as is, this tree would land in a
 # directory named after this derivation, while the build derivation unpacks
