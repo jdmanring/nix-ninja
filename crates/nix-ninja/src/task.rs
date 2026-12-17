@@ -7886,9 +7886,12 @@ fn forwarded_to_tasks(key: &str) -> bool {
 /// carries the wrapper. The Linux stdenv exports `NIX_ENFORCE_NO_NATIVE=1`
 /// and cc-wrapper drops every `-m*=native` flag only when it sees it; a task
 /// never did, so a build asking for `-march=native` compiled for the build
-/// machine's processor inside a task and portably outside one.
+/// machine's processor inside a task and portably outside one. The stdenv
+/// also exports `NIX_ENFORCE_PURITY=1`, unsuffixed, and the ld wrapper then
+/// drops an `-rpath` outside the store and the build tree and refuses to link
+/// a library named by such a path; a task linked with the host `-rpath` kept.
 fn cc_scoped(key: &str) -> bool {
-    key.starts_with("NIX_ENFORCE_NO_NATIVE")
+    key.starts_with("NIX_ENFORCE_NO_NATIVE") || key == "NIX_ENFORCE_PURITY"
 }
 
 /// A variable the wrappers read only when they link, so it reaches only a
@@ -8132,18 +8135,25 @@ mod forwarded_to_tasks_tests {
         assert!(!super::link_scoped("NIX_BUILD_ID_STYLE_EXTRA"));
     }
 
-    /// The stdenv's no-native switch, plain and role-suffixed: collected,
-    /// and scoped to tasks that carry the compiler wrapper.
+    /// The stdenv's no-native switch, plain and role-suffixed, and its
+    /// purity switch, which the wrappers read unsuffixed only: collected, and
+    /// scoped to tasks that carry the compiler wrapper.
     #[test]
-    fn the_no_native_switch_is_collected_for_the_compiler() {
+    fn the_wrapper_enforcement_switches_are_collected_for_the_compiler() {
         for k in [
             "NIX_ENFORCE_NO_NATIVE",
             "NIX_ENFORCE_NO_NATIVE_x86_64_unknown_linux_gnu",
+            "NIX_ENFORCE_PURITY",
         ] {
             assert!(forwarded_to_tasks(k), "{k}");
             assert!(super::cc_scoped(k), "{k}");
         }
-        assert!(!super::cc_scoped("NIX_ENFORCE_PURITY"));
+        assert!(!super::cc_scoped(
+            "NIX_ENFORCE_PURITY_x86_64_unknown_linux_gnu"
+        ));
+        assert!(!forwarded_to_tasks(
+            "NIX_ENFORCE_PURITY_x86_64_unknown_linux_gnu"
+        ));
     }
 
     /// p11-kit's: absent, xsltproc reaches for the network instead of failing.
