@@ -17481,6 +17481,21 @@ pub(crate) fn normalize_build_path_lexical(p: &Path) -> PathBuf {
     lexical_join(Path::new(""), p)
 }
 
+/// The file an absolute spelling reaches, read lexically: as
+/// `normalize_build_path_lexical`, with a `..` at the root dropped as the
+/// kernel drops it, so `/build/../../x` is `/x`, never `/../x`. A key built
+/// from it cannot grow past the root as a climbing cycle turns. A relative
+/// path is returned as normalised: its leading `..` are meaningful.
+pub(crate) fn resolved_lexical(p: &Path) -> PathBuf {
+    let n = normalize_build_path_lexical(p);
+    if !n.is_absolute() {
+        return n;
+    }
+    n.components()
+        .filter(|c| !matches!(c, std::path::Component::ParentDir))
+        .collect()
+}
+
 /// THE COLLISION DETECTOR, split out so the KEYING is testable rather than only
 /// the normalize helper. Two inputs that spell one build path differently must
 /// land in ONE group; a group of unrelated files must not.
@@ -17578,7 +17593,9 @@ fn xinclude_closure(root: &Path, seeds: &[PathBuf], cap: usize) -> Vec<PathBuf> 
     // Marked at push, for the reason `tablegen_include_closure` records.
     let mut found: Vec<PathBuf> = Vec::new();
     let mut queue: Vec<PathBuf> = seeds.iter().map(|p| root.join(p)).collect();
-    let mut seen: HashSet<PathBuf> = queue.iter().cloned().collect();
+    // Keyed by the lexically resolved path: a cycle spelled through a climb
+    // (`../x/a.xml` from `x/b.xml`) is one file.
+    let mut seen: HashSet<PathBuf> = queue.iter().map(|p| resolved_lexical(p)).collect();
     while let Some(path) = queue.pop() {
         if seen.len() > cap {
             break;
@@ -17595,7 +17612,7 @@ fn xinclude_closure(root: &Path, seeds: &[PathBuf], cap: usize) -> Vec<PathBuf> 
             // One entry per file: see the same guard in
             // `tablegen_include_closure` for what a per-occurrence push
             // costs in the task's mount namespace.
-            if seen.insert(cand.clone()) {
+            if seen.insert(resolved_lexical(&cand)) {
                 queue.push(cand.clone());
                 found.push(cand);
             }
@@ -17714,7 +17731,8 @@ fn rst_include_closure(root: &Path, docs: &[PathBuf], cap: usize) -> Vec<PathBuf
         })
         .collect();
     while let Some(doc) = queue.pop() {
-        if out.len() >= cap || !seen.insert(doc.clone()) {
+        // Keyed by the lexically resolved path, as `xinclude_closure`'s.
+        if out.len() >= cap || !seen.insert(resolved_lexical(&doc)) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&doc) else {
@@ -19280,8 +19298,11 @@ fn sassc_resolve_in(root: &Path, name: &str, on_disk: &dyn Fn(&Path) -> bool) ->
 /// DEFER(a package whose build exports SASS_PATH): forward it to sassc tasks
 /// as a command-scoped key and read its roots here.
 /// Spellings are relative to the post-`cd` cwd, which
-/// `referenced_file_rel` rebases once; `seen` is keyed lexically, as
-/// flatc's is, so two spellings linked to one store file are both carried.
+/// `referenced_file_rel` rebases once. `seen` is keyed by `resolved_lexical`
+/// (never canonically): `sassc_resolve_in` joins each import lexically, so a
+/// cycle spelled through a climb comes back as the file's one spelling,
+/// except where it climbs past the root, which only the key's clamp stops.
+/// Two spellings linked to one store file are both carried.
 fn sassc_referenced_paths(
     build_dir: &Path,
     cd_dir: &Path,
@@ -19302,7 +19323,8 @@ fn sassc_referenced_paths(
         .map(PathBuf::from)
         .filter(|p| on_disk(p))
         .collect();
-    let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|p| abs(p)).collect();
+    let mut seen: rustc_hash::FxHashSet<PathBuf> =
+        queue.iter().map(|p| resolved_lexical(&abs(p))).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
         let Ok(text) = std::fs::read_to_string(abs(&doc)) else {
@@ -19316,7 +19338,7 @@ fn sassc_referenced_paths(
                 .find(|f| !f.is_empty())
                 .unwrap_or_default();
             for spelled in found {
-                if seen.insert(abs(&spelled)) {
+                if seen.insert(resolved_lexical(&abs(&spelled))) {
                     out.push(spelled.to_string_lossy().into_owned());
                     queue.push(spelled);
                 }
@@ -20300,7 +20322,9 @@ pub fn rustc_crate_root(args: &[String]) -> Option<String> {
 pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
     const LIMIT: usize = 10_000;
     let mut out: Vec<PathBuf> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::from([root.to_path_buf()]);
+    // Keyed by the resolved spelling: a cycle through a climb
+    // (`include!("../x/a.rs")` from `x/a.rs`) is one file, not one per turn.
+    let mut seen: HashSet<PathBuf> = HashSet::from([resolved_lexical(root)]);
     let mut queue: Vec<(PathBuf, bool)> = vec![(root.to_path_buf(), true)];
     let literal = |s: &str| s.split('"').nth(1).map(str::to_string);
     while let Some((file, owns_dir)) = queue.pop() {
@@ -20371,7 +20395,7 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
             }
             path_attr = None;
             for (c, owns) in found {
-                if out.len() < LIMIT && c.is_file() && seen.insert(c.clone()) {
+                if out.len() < LIMIT && c.is_file() && seen.insert(resolved_lexical(&c)) {
                     out.push(c.clone());
                     queue.push((c, owns));
                 }
@@ -21099,6 +21123,71 @@ mod its_and_swig_reader_tests {
                 "../lix/libutil/logging.capnp",
                 "../lix/libutil/types.capnp",
             ]
+        );
+    }
+
+    /// An import cycle spelled through a climb (`x/b` importing `../x/a`)
+    /// names each file once: the walk keys a file by its resolved path, so
+    /// the second spelling of the seed is seen, not walked again.
+    #[test]
+    fn a_climbing_import_cycle_is_walked_once() {
+        use super::Scratch;
+        use std::path::Path;
+        let d = Scratch::new(format!("nn-include-cycle-{}", std::process::id()));
+        let bd = d.join("build");
+        std::fs::create_dir_all(d.join("x")).unwrap();
+        std::fs::create_dir_all(&bd).unwrap();
+        let w = |p: &str, s: &str| std::fs::write(d.join(p), s).unwrap();
+        w("x/a.capnp", "using B = import \"b.capnp\";\n");
+        w("x/b.capnp", "using A = import \"../x/a.capnp\";\n");
+        let got = super::capnp_referenced_paths(&bd, Path::new(""), &[], &["../x/a.capnp".into()]);
+        assert_eq!(got, vec!["../x/b.capnp".to_string()], "capnp");
+        w("x/c.fbs", "include \"d.fbs\";\n");
+        w("x/d.fbs", "include \"../x/c.fbs\";\n");
+        let got = super::flatc_referenced_paths(&bd, Path::new(""), &[], &["../x/c.fbs".into()]);
+        assert_eq!(got, vec!["../x/d.fbs".to_string()], "flatc");
+    }
+
+    /// A cycle spelled through a climb is walked once by the xinclude, rst
+    /// and sassc walks, never until the cap: the first two key a visited
+    /// file lexically, and sassc's resolver already joins lexically.
+    #[test]
+    fn a_climbing_cycle_is_walked_once_by_every_spelling_keyed_walk() {
+        use super::Scratch;
+        use std::path::{Path, PathBuf};
+        let d = Scratch::new(format!("nn-walk-cycle-{}", std::process::id()));
+        let bd = d.join("build");
+        std::fs::create_dir_all(d.join("x")).unwrap();
+        std::fs::create_dir_all(&bd).unwrap();
+        let w = |p: &str, s: &str| std::fs::write(d.join(p), s).unwrap();
+        w(
+            "x/a.xml",
+            "<x xmlns:xi=\"http://www.w3.org/2001/XInclude\"><xi:include href=\"b.xml\"/></x>\n",
+        );
+        w("x/b.xml", "<x xmlns:xi=\"http://www.w3.org/2001/XInclude\"><xi:include href=\"../x/a.xml\"/></x>\n");
+        let xi = super::xinclude_closure(&d, &[PathBuf::from("x/a.xml")], 100);
+        assert_eq!(xi, vec![d.join("x/b.xml")], "xinclude");
+        w("x/a.rst", ".. include:: b.rst\n");
+        w("x/b.rst", ".. include:: ../x/a.rst\n");
+        let rst = super::rst_include_closure(&d, &[PathBuf::from("x/a.rst")], 100);
+        assert_eq!(rst.len(), 2, "rst: {rst:?}");
+        w("x/a.scss", "@import \"b\";\n");
+        w("x/b.scss", "@import \"../x/a\";\n");
+        let sass = super::sassc_referenced_paths(&bd, Path::new(""), &[], &["../x/a.scss".into()]);
+        assert_eq!(sass, vec!["../x/b.scss".to_string()], "sassc");
+        // Past the root: an absolute seed whose import climbs above `/` and
+        // back down to itself joins to `/../<dir>/c.scss`, a new spelling at
+        // every turn; only the key's clamp makes it the seed again.
+        let up = "../".repeat(d.components().count() + 1);
+        let down = d.join("x/c");
+        let down = down.strip_prefix("/").unwrap().display();
+        w("x/c.scss", &format!("@import \"{up}{down}\";\n"));
+        let seed = d.join("x/c.scss").display().to_string();
+        let past_root = super::sassc_referenced_paths(&bd, Path::new(""), &[], &[seed]);
+        assert!(
+            past_root.is_empty(),
+            "sassc past the root: {} entries",
+            past_root.len()
         );
     }
 
@@ -22705,13 +22794,16 @@ fn flatc_referenced_paths(
     // schemas that point at one content-addressed store file are two files
     // the command reads and two inputs the task needs. Canonicalizing would
     // collapse them and, when the store spelling came first, hide the
-    // in-tree one that `referenced_file_rel` would have kept.
+    // in-tree one that `referenced_file_rel` would have kept. Its `..` IS
+    // resolved, still lexically: an include cycle spelled through a climb
+    // (`x/a.fbs` including `../x/a.fbs`) is one file, and keyed by spelling
+    // it was walked again at every turn until the path outgrew PATH_MAX.
     let key_of = |p: &Path| {
-        if p.is_absolute() {
+        resolved_lexical(&if p.is_absolute() {
             p.to_path_buf()
         } else {
             root.join(p)
-        }
+        })
     };
     let mut queue: Vec<PathBuf> = files
         .iter()
@@ -22838,11 +22930,11 @@ fn capnp_referenced_paths(
 ) -> Vec<String> {
     let root = build_dir.join(cd_dir);
     let key_of = |p: &Path| {
-        if p.is_absolute() {
+        resolved_lexical(&if p.is_absolute() {
             p.to_path_buf()
         } else {
             root.join(p)
-        }
+        })
     };
     let on_disk = |p: &Path| key_of(p).is_file();
     let mut queue: Vec<PathBuf> = files
@@ -34150,6 +34242,29 @@ mod normalize_output_tests {
         // No --input-files at all (the .grd aggregation edges): empty.
         assert!(generate_grd_input_files("python3 x/generate_grd.py --out-grd y").is_empty());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn resolved_lexical_stops_a_climb_at_the_root() {
+        use super::resolved_lexical;
+        use std::path::{Path, PathBuf};
+        assert_eq!(
+            resolved_lexical(Path::new("/build/../../x/a")),
+            PathBuf::from("/x/a")
+        );
+        assert_eq!(
+            resolved_lexical(Path::new("/../../../x")),
+            PathBuf::from("/x")
+        );
+        assert_eq!(
+            resolved_lexical(Path::new("/a/./b/../c")),
+            PathBuf::from("/a/c")
+        );
+        // Relative: the leading climb is kept.
+        assert_eq!(
+            resolved_lexical(Path::new("a/../../x")),
+            PathBuf::from("../x")
+        );
     }
 
     #[test]
@@ -48218,6 +48333,20 @@ mod rust_module_tests {
     use super::{rust_module_files, rustc_crate_root};
     use std::fs;
     use std::path::PathBuf;
+
+    /// An include cycle spelled through a climb is one file, walked once,
+    /// never until the walk's limit.
+    #[test]
+    fn a_climbing_include_cycle_is_walked_once() {
+        let d = std::env::temp_dir().join(format!("nn-rust-cycle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("x")).unwrap();
+        fs::write(d.join("main.rs"), "include!(\"x/a.rs\");\n").unwrap();
+        fs::write(d.join("x/a.rs"), "include!(\"../x/a.rs\");\n").unwrap();
+        let got = rust_module_files(&d.join("main.rs"));
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(got, vec![d.join("x/a.rs")]);
+    }
 
     #[test]
     fn a_crate_root_names_every_module_file_rustc_reads_and_nothing_else() {
