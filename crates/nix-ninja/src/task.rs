@@ -39166,7 +39166,9 @@ fn host_path_not_this_trees_to_carry(build_dir: &Path, include: &Path) -> bool {
 /// its sandbox and fails there, loudly. "Outside the project tree" is
 /// `same_project_tree`, which compares first path components, so on a
 /// platform whose temporary and host paths share one (`/private` on macOS)
-/// a host program under it reads as in-tree.
+/// a host program under it reads as in-tree. A RELATIVE program is never a
+/// host program, even one climbing to a host path; that task keeps its
+/// sandbox and fails there.
 // ponytail: lexical split, no shell parser; parse the command when a real
 // build trips either direction above
 pub fn host_commands<'a>(store_dir: &StoreDir, build_dir: &Path, cmdline: &'a str) -> Vec<&'a str> {
@@ -39174,8 +39176,10 @@ pub fn host_commands<'a>(store_dir: &StoreDir, build_dir: &Path, cmdline: &'a st
         .split([';', '|', '&', '\n'])
         .filter_map(command_program)
         .filter(|p| {
-            let p = Path::new(p);
-            !p.starts_with(store_dir.to_path()) && host_path_not_this_trees_to_carry(build_dir, p)
+            // Where the spelling lands: `/build/../nix/store/...` is a store
+            // program, `/nix/store/../../usr/bin/x` a host one.
+            let p = resolved_lexical(Path::new(p));
+            !p.starts_with(store_dir.to_path()) && host_path_not_this_trees_to_carry(build_dir, &p)
         })
         .collect()
 }
@@ -48723,6 +48727,16 @@ mod host_commands_tests {
         assert!(host_commands(&s, b, "clang++ -c a.cc").is_empty());
         assert!(host_commands(&s, b, "../gen.sh out.h").is_empty());
         assert!(host_commands(&s, b, "/build/source/tools/gen.sh out.h").is_empty());
+        // A climb is judged where it lands, for the store as for the tree.
+        let climbed_store = "/build/../nix/store/0c0dpqbqhn4wpp0a1cyl9iw7wl0m5c5x-clang/bin/clang";
+        assert!(host_commands(&s, b, &format!("{climbed_store} -c a.cc")).is_empty());
+        let past_root = "/build/../../nix/store/0c0dpqbqhn4wpp0a1cyl9iw7wl0m5c5x-clang/bin/clang";
+        assert!(host_commands(&s, b, &format!("{past_root} -c a.cc")).is_empty());
+        let out_of_store = "/nix/store/../../usr/bin/ld";
+        assert_eq!(
+            host_commands(&s, b, &format!("{out_of_store} -o a")),
+            [out_of_store]
+        );
     }
 
     // Every segment of a composed command, past CMake's guards and `cd`.
