@@ -13,12 +13,23 @@
 # output under CMakeFiles/) with a BYPRODUCT the command never writes.
 # doxygen's check_git_repository writes generated_src/git_state only on
 # a run that finds the previous run's product, and real ninja tolerates
-# the absent byproduct because the edge re-runs every build.
+# the absent byproduct because the edge re-runs every build. A compile
+# reads the byproduct the command does write, so this half also shows a
+# READ byproduct passes when it is there. An install-shaped edge names the
+# target's phony, as CMake's install steps name a directory's `all`: that
+# orders it and reads nothing, so git_state stays tolerated.
+#
+# The third half MUST FAIL: hipify's shape, a custom target whose script
+# leaves unwritten a source a compile reads. An empty stand-in would let
+# the compile succeed on nothing, so the task refuses it by name.
 #
 # Configuration A, seconds. Needs a builder-rpc-v0 daemon.
 #   PASS    the bison task fails with "declared output ... was not written"
 #           AND the custom-target edge builds with both outputs placed
-#   FAIL    either half
+#           AND the hipify-shaped compile fails, its custom target naming
+#           the unwritten source a later step reads
+#   FAIL    any half (NN_GATE_SRC at a revision before the required-output
+#           list is the control for the third: its compile builds)
 #   --control <rev>   expects the canonicalize wording (any rev before
 #                     41de370) and does not run the custom-target half
 set -u
@@ -91,14 +102,39 @@ mkdir -p "$D/build/generated_src" "$D/build/libversion/CMakeFiles"
 cat >> "$D/build/build.ninja" <<EOF
 rule CUSTOM_COMMAND
   command = \$COMMAND
+rule CC
+  command = gcc -x c -c \$in -o \$out
 build libversion/CMakeFiles/check_git generated_src/gitversion.cpp generated_src/git_state: CUSTOM_COMMAND
   COMMAND = cd $D/build && echo 'int v;' > generated_src/gitversion.cpp
 build libversion/check_git: phony libversion/CMakeFiles/check_git generated_src/gitversion.cpp generated_src/git_state
+build libversion/gitversion.o: CC generated_src/gitversion.cpp || libversion/check_git
+build libversion/CMakeFiles/install.util: CUSTOM_COMMAND libversion/check_git
+  COMMAND = true
 EOF
 set +e
 nix-ninja libversion/check_git > "$D/build2.log" 2>&1; brc2=$?
 set -e
-if [ $brc2 -eq 0 ] && [ -f generated_src/gitversion.cpp ] && [ -f generated_src/git_state ] && [ ! -s generated_src/git_state ]; then
-  echo "PASS: an unwritten declared output is named as such by the task binary; a custom target's unwritten byproduct is created empty"; exit 0
+if ! { [ $brc2 -eq 0 ] && [ -f generated_src/gitversion.cpp ] && [ -f generated_src/git_state ] && [ ! -s generated_src/git_state ]; }; then
+  echo "FAIL: custom-target half rc=$brc2 gitversion=$([ -f generated_src/gitversion.cpp ] && echo yes || echo no) git_state=$([ -f generated_src/git_state ] && echo yes || echo no)"; grep -E "ABORTED|not written|error" "$D/build2.log" | head -3; exit 1
 fi
-echo "FAIL: custom-target half rc=$brc2 gitversion=$([ -f generated_src/gitversion.cpp ] && echo yes || echo no) git_state=$([ -f generated_src/git_state ] && echo yes || echo no)"; grep -E "ABORTED|not written|error" "$D/build2.log" | head -3; exit 1
+# hipify's shape: the script writes the header and not the source.
+mkdir -p "$D/build/units/CMakeFiles"
+cat >> "$D/build/build.ninja" <<EOF
+build units/CMakeFiles/hipify units/scale.hip units/scale.h: CUSTOM_COMMAND
+  COMMAND = cd $D/build && echo '/* h */' > units/scale.h
+build units/hipify: phony units/CMakeFiles/hipify units/scale.hip units/scale.h
+build units/scale.o: CC units/scale.hip || units/hipify
+EOF
+set +e
+nix-ninja units/scale.o > "$D/build3.log" 2>&1; brc3=$?
+set -e
+msg3=""
+for drv in $(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv' "$D/build3.log" | sort -u); do
+  msg3="$msg3$(nix log "$drv" 2>/dev/null | grep -F 'which a later step reads' || true)"
+done
+case "$brc3:$msg3" in
+  0:*) echo "FAIL: hipify half built (rc=0): the compile read an empty stand-in for units/scale.hip"; exit 1;;
+  *"did not write units/scale.hip, which a later step reads"*) ;;
+  *) echo "FAIL: hipify half rc=$brc3 without the required-output message: ${msg3:-<none found>}"; grep -E "ABORTED|error" "$D/build3.log" | head -3; exit 1;;
+esac
+echo "PASS: an unwritten declared output is named as such by the task binary; a custom target's unwritten byproduct is created empty unless a later step reads it"; exit 0

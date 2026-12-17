@@ -241,6 +241,11 @@ struct Task {
     /// places every input as a copy (`NIX_NINJA_COPY_INPUTS`); set by the
     /// xkb readers that see such a tool.
     copy_inputs: bool,
+    /// This edge's outputs that some command takes as an explicit or
+    /// implicit input (`Runner::command_read`), as placed. Only a custom
+    /// target's non-stamp outputs among them are emitted, as
+    /// `NIX_NINJA_REQUIRED_OUTPUTS`.
+    read_outputs: Vec<PathBuf>,
     /// The producer index this task's discovery consults for misses. `Arc`
     /// so the shared read-only table is handed to the worker threads;
     /// `None` is the byte-identity case, which pays one `None` check.
@@ -374,6 +379,41 @@ impl ProducerIndex {
                 .into_owned(),
         )
     }
+}
+
+/// Every file some command reads: each explicit or implicit input of an
+/// edge that has a command. Order-only inputs are not read, and neither are
+/// the members of a phony a command names: the command receives the phony's
+/// name, never its files, so such an input only orders the step. Expanding
+/// it made every custom-target byproduct "read" in a CMake build, where each
+/// directory's install step names that directory's `all` (doxygen's
+/// `git_state`, which only the next run's script opens). The requested
+/// target does not seed the set either.
+pub fn command_read_files(graph: &graph::Graph) -> HashSet<FileId> {
+    graph
+        .builds
+        .all_ids()
+        .map(|bid| &graph.builds[bid])
+        .filter(|build| build.cmdline.is_some())
+        .flat_map(|build| build.dirtying_ins().iter().copied())
+        .collect()
+}
+
+/// What a custom-target task must not stand in for with an empty file: on an
+/// edge declaring a stamp, each non-stamp output some command reads, spelled
+/// as `NIX_NINJA_OUTPUTS` spells it. Empty for every other edge, so no other
+/// task's derivation changes.
+pub fn required_outputs_of(task_outputs: &[PathBuf], read_outputs: &[PathBuf]) -> Vec<String> {
+    use nix_ninja_task::is_custom_target_stamp;
+    if !task_outputs.iter().any(|o| is_custom_target_stamp(o)) {
+        return Vec::new();
+    }
+    let read: HashSet<&PathBuf> = read_outputs.iter().collect();
+    task_outputs
+        .iter()
+        .filter(|o| !is_custom_target_stamp(o) && read.contains(o))
+        .map(|o| o.display().to_string())
+        .collect()
 }
 
 /// The producer index of a loaded graph: every produced file by name, and
@@ -1781,6 +1821,9 @@ pub struct Runner {
     // output FileId to the phony's input FileIds; dependents expand these
     // (transitively) in new_task instead of demanding a derivation.
     phony_aliases: HashMap<FileId, Vec<FileId>>,
+    // Every file some command reads (`command_read_files`), set once the
+    // graph is final. Empty until then, which marks nothing required.
+    command_read: HashSet<FileId>,
     // Stamp-edge outputs -> that edge's own inputs. See the stamp comment
     // in new_task's expansion loop. Detection is by the one stamp script
     // measured in the wild (perfetto's touch_file.py); widen when a second
@@ -2038,6 +2081,7 @@ impl Runner {
             producer_index: None,
             no_defer: HashSet::new(),
             phony_aliases: HashMap::new(),
+            command_read: HashSet::new(),
             stamp_inputs: HashMap::new(),
             stamp_input_files: HashMap::new(),
             stamp_records_merged: Vec::new(),
@@ -2120,6 +2164,12 @@ impl Runner {
     /// Runner's index as the task threads will read it: `None` when the
     /// graph declares no produced entries at all, which is the
     /// byte-identity case - no task's discovery consults a table.
+    /// Record which files some command reads. Called once the graph is final
+    /// (after dyndep has amended it) and before any wanted edge starts.
+    pub fn note_command_reads(&mut self, graph: &graph::Graph) {
+        self.command_read = command_read_files(graph);
+    }
+
     pub fn build_producer_index(&mut self, graph: &graph::Graph) {
         self.producer_index = Some(Arc::new(producer_index_of(graph)));
         // TS PROJECT REFERENCES, FROM THE GRAPH. A ts_library edge's
@@ -3613,6 +3663,7 @@ impl Runner {
             alias_symlinks: Vec::new(),
             make_dirs: Vec::new(),
             copy_inputs: false,
+            read_outputs: Vec::new(),
             producer_index: None,
             is_gcc_task: false,
             qrc_defer: None,
@@ -3968,6 +4019,7 @@ impl Runner {
 
         let mut outputs: Vec<PathBuf> = Vec::new();
         let mut outer_stage_outputs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut read_outputs: Vec<PathBuf> = Vec::new();
         for fid in build.outs() {
             let file = &files.by_id[*fid];
             let declared = PathBuf::from(&file.name);
@@ -3991,6 +4043,9 @@ impl Runner {
             )?;
             if placed != declared && outer_stage_output_path(&declared).as_ref() == Some(&placed) {
                 outer_stage_outputs.push((declared, placed.clone()));
+            }
+            if self.command_read.contains(fid) {
+                read_outputs.push(placed.clone());
             }
             outputs.push(placed);
         }
@@ -6618,6 +6673,7 @@ impl Runner {
             },
             make_dirs,
             copy_inputs,
+            read_outputs,
             is_gcc_task,
             qrc_defer: qrc_defer_out,
             local_mode: !self.config.is_output_derivation,
@@ -9479,6 +9535,13 @@ fn build_task_derivation(
         b"NIX_NINJA_OUTPUTS"[..].into(),
         outputs.join(ENCODED_LIST_SEP).into_bytes().into(),
     );
+    let required_outputs = required_outputs_of(&task_outputs, &task.read_outputs);
+    if !required_outputs.is_empty() {
+        drv.env.insert(
+            b"NIX_NINJA_REQUIRED_OUTPUTS"[..].into(),
+            required_outputs.join(ENCODED_LIST_SEP).into_bytes().into(),
+        );
+    }
 
     // Name the transcript so the task knows which of its outputs to tee the
     // command into, rather than re-deriving it from the suffix on both sides.
@@ -9527,6 +9590,11 @@ fn build_task_derivation(
     // failure rather than behind it.
     if !task.alias_symlinks.is_empty() {
         pass_as_file.push_str(" NIX_NINJA_ALIASES");
+    }
+    // One entry per consumed byproduct of a custom target, which a codegen
+    // target can have by the hundred.
+    if !required_outputs.is_empty() {
+        pass_as_file.push_str(" NIX_NINJA_REQUIRED_OUTPUTS");
     }
     if let Some((rsp_path, rsp_content)) = &task.rspfile {
         drv.env.insert(
@@ -47905,5 +47973,80 @@ mod upload_ahead_spelling_tests {
             upload_ahead_spelling(&at("real/a.c"), &store, Path::new("/nn-elsewhere/build")),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod required_output_tests {
+    use super::{command_read_files, required_outputs_of};
+    use std::path::PathBuf;
+
+    const RULES: &str = "rule cc\n  command = cc -c $in -o $out\n\
+                         rule custom\n  command = gen.sh\n";
+
+    /// The names of the files some command reads in `edges`.
+    fn read_names(edges: &str) -> Vec<String> {
+        let mut loader = n2::load::Loader::new();
+        let mut bytes = format!("{RULES}{edges}").into_bytes();
+        bytes.push(0);
+        loader.parse(PathBuf::from("build.ninja"), &bytes).unwrap();
+        let mut names: Vec<String> = command_read_files(&loader.graph)
+            .into_iter()
+            .map(|fid| loader.graph.files.by_id[fid].name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_consumed_byproduct_is_read_and_an_ordering_marker_is_not() {
+        // hipify's shape: one custom target writes a source, a header and
+        // its stamp; the compile reads the source and orders after the
+        // target. `all` asks for everything and is no command's input.
+        let read = read_names(
+            "build CMakeFiles/hipify units/scale.hip units/scale.h: custom ../src/scale.cu\n\
+             build hipify: phony CMakeFiles/hipify units/scale.hip units/scale.h\n\
+             build scale.o: cc units/scale.hip || hipify\n\
+             build CMakeFiles/doc out/doc.html: custom\n\
+             build doc: phony CMakeFiles/doc\n\
+             build all: phony scale.o doc\n",
+        );
+        assert_eq!(read, ["../src/scale.cu", "units/scale.hip"]);
+    }
+
+    /// doxygen's shape: a directory's install step names the directory's
+    /// `all`, which aliases a custom target's stamp and byproducts.
+    #[test]
+    fn a_phony_a_command_names_is_not_a_read_of_its_members() {
+        let read = read_names(
+            "build CMakeFiles/check_git gitversion.cpp git_state: custom\n\
+             build check_git: phony CMakeFiles/check_git gitversion.cpp git_state\n\
+             build all: phony check_git\n\
+             build gitversion.o: cc gitversion.cpp || check_git\n\
+             build CMakeFiles/install.util: custom all\n",
+        );
+        assert_eq!(read, ["all", "gitversion.cpp"]);
+    }
+
+    #[test]
+    fn only_a_custom_targets_read_byproducts_are_required() {
+        let p = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let hipify = p(&["CMakeFiles/hipify", "units/scale.hip", "units/scale.h"]);
+        assert_eq!(
+            required_outputs_of(&hipify, &p(&["units/scale.hip"])),
+            ["units/scale.hip"]
+        );
+        assert!(required_outputs_of(&hipify, &[]).is_empty());
+        // The stamp is a marker even where a command names it.
+        assert_eq!(
+            required_outputs_of(
+                &p(&["CMakeFiles/gen", "g.h"]),
+                &p(&["CMakeFiles/gen", "g.h"])
+            ),
+            ["g.h"]
+        );
+        // No stamp, no tolerance to narrow: an add_custom_command output is
+        // already required by the task, and its derivation stays as it was.
+        assert!(required_outputs_of(&p(&["gen/a.c", "gen/a.h"]), &p(&["gen/a.c"])).is_empty());
     }
 }

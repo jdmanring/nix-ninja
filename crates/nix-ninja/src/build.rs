@@ -201,6 +201,10 @@ pub fn build(
     if !bindings.is_empty() {
         scheduler.load_all_dyndep(rpc_client, &store_dir, &bindings)?;
     }
+    // After dyndep, whose implicit inputs are reads too. The dyndep edges
+    // themselves ran with the set empty; they write scan results, never a
+    // custom target's byproduct.
+    scheduler.note_command_reads();
 
     // Multiple targets, adopted from upstream PR 43 onto this fork's phony
     // model rather than taking that PR's mechanism with it. The two are
@@ -738,6 +742,10 @@ impl<'a> Scheduler<'a> {
     /// trusted from the file, so a dyndep file that names an edge which
     /// never asked for it is refused instead of silently amending
     /// something unrelated.
+    fn note_command_reads(&mut self) {
+        self.runner.note_command_reads(self.graph);
+    }
+
     fn load_all_dyndep(
         &mut self,
         rpc_client: &Arc<BuilderRpcClient>,

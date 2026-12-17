@@ -648,9 +648,7 @@ fn main() -> Result<()> {
     // output the loud error it must be: a compile whose .o is absent is a
     // broken build, and rule-of-polarity says only the stamp class may be
     // quietly satisfied.
-    let is_custom_target_stamp = |bp: &Path| {
-        bp.components().any(|c| c.as_os_str() == "CMakeFiles") && bp.extension().is_none()
-    };
+    let is_custom_target_stamp = nix_ninja_task::is_custom_target_stamp;
     // A CUSTOM TARGET'S BYPRODUCT IS ALSO ALLOWED TO BE ABSENT. cmake lists
     // `BYPRODUCTS` as further outputs of the stamp's edge, and a script may
     // decide at run time not to write one: doxygen's git_watcher.cmake
@@ -660,11 +658,29 @@ fn main() -> Result<()> {
     // re-runs every build. The edge is recognised by its stamp; an
     // `add_custom_command` OUTPUT has no stamp and stays the loud error
     // (raptor2's turtle_parser.tab.c is a package defect and must fail).
+    //
+    // UNLESS A LATER STEP READS IT. A byproduct some command takes as an
+    // explicit or implicit input is content, and an empty stand-in lets
+    // that command succeed on nothing: a hipify edge declaring
+    // `units/scale.hip`, a header and a stamp would hand the compile an
+    // empty source when the script failed to write it. The driver lists
+    // such outputs in NIX_NINJA_REQUIRED_OUTPUTS, only on the edges that
+    // have one, and a missing one fails the task here. The stamp itself is
+    // never listed: an input naming it is an ordering marker that real
+    // ninja satisfies while the file is absent.
     let custom_target = outputs
         .iter()
         .any(|o| is_custom_target_stamp(&o.build_path));
+    let required: Vec<PathBuf> = optional_inline_or_pass_as_file("NIX_NINJA_REQUIRED_OUTPUTS")?
+        .map(|raw| split_encoded_list(&raw).map(PathBuf::from).collect())
+        .unwrap_or_default();
+    let mut unwritten_required = Vec::new();
     for output in &outputs {
         let bp = &output.build_path;
+        if !bp.exists() && required.contains(bp) {
+            unwritten_required.push(bp);
+            continue;
+        }
         if !bp.exists() && (is_custom_target_stamp(bp) || custom_target) {
             if let Some(parent) = bp.parent() {
                 let _ = fs::create_dir_all(parent);
@@ -689,6 +705,16 @@ fn main() -> Result<()> {
                 ),
             }
         }
+    }
+    if !unwritten_required.is_empty() {
+        for bp in &unwritten_required {
+            println!(
+                "nix-ninja-task: Error: the command did not write {}, which a later \
+                 step reads; not creating an empty stand-in",
+                bp.display()
+            );
+        }
+        std::process::exit(1);
     }
 
     // Fix ELF RPATH to ensure it's linked against /nix/store paths rather
