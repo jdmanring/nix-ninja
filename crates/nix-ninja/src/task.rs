@@ -8070,8 +8070,7 @@ fn scoped_key_reaches<'a>(
         cmdline.is_some_and(|c| {
             programs.iter().any(|p| {
                 if TOKEN_SCOPED.contains(&key) {
-                    c.split_whitespace()
-                        .any(|t| t.trim_matches(['"', '\'']).rsplit('/').next() == Some(*p))
+                    c.split_whitespace().any(|t| token_program(t) == Some(*p))
                 } else {
                     c.contains(p)
                 }
@@ -8394,6 +8393,12 @@ mod forwarded_to_tasks_tests {
         assert!(super::scoped_key_reaches(
             k,
             Some("perl ../doc/gen.pl > doc/gen.1"),
+            none()
+        ));
+        // So does a quoted one.
+        assert!(super::scoped_key_reaches(
+            k,
+            Some("'/nix/store/kp7s-perl-5.42.3/bin/perl' ../doc/gen.pl > doc/gen.1"),
             none()
         ));
         // `perl` as text inside a path is not a perl run: a compile that
@@ -13686,7 +13691,7 @@ fn external_project_build_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     };
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
-        let names_cmake = i > 0 && toks[i - 1].rsplit('/').next().is_some_and(|b| b == "cmake");
+        let names_cmake = i > 0 && token_program(toks[i - 1]) == Some("cmake");
         if *t != "--build" || !names_cmake {
             continue;
         }
@@ -13762,11 +13767,8 @@ fn input_shipping(store_dir: &StoreDir, inputs: &[StorePath], rel: &str) -> Opti
 /// Build-dir relative, from the script's own `-DOUTPUT=`.
 fn cl2cpp_header_checked(cmdline: &str, build_dir: &Path) -> Result<Option<PathBuf>> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let script = toks
-        .windows(2)
-        .find(|w| w[0] == "-P")
-        .map(|w| w[1].trim_matches('"'));
-    if script.and_then(|s| Path::new(s).file_name()) != Some(std::ffi::OsStr::new("cl2cpp.cmake")) {
+    let script = toks.windows(2).find(|w| w[0] == "-P").map(|w| w[1]);
+    if script.and_then(token_program) != Some("cl2cpp.cmake") {
         return Ok(None);
     }
     // `-DOUTPUT=<x>.cpp`, joined as CMake emits it or separated (`-D OUTPUT=`).
@@ -13823,10 +13825,7 @@ pub fn katehighlightingindexer_trees_checked(
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let Some(at) = (0..toks.len()).find(|&i| {
         (i == 0 || matches!(toks[i - 1], "&&" | ";"))
-            && Path::new(toks[i].trim_matches('"'))
-                .file_name()
-                .and_then(|n| n.to_str())
-                == Some("katehighlightingindexer")
+            && token_program(toks[i]) == Some("katehighlightingindexer")
     }) else {
         return Ok(Vec::new());
     };
@@ -13902,10 +13901,7 @@ pub fn docbookl10nhelper_writes_checked(cmdline: &str, build_dir: &Path) -> Resu
     // In COMMAND position: the link before it names the same file as `-o`.
     let Some(at) = (0..toks.len()).find(|&i| {
         (i == 0 || matches!(toks[i - 1], "&&" | ";"))
-            && Path::new(toks[i].trim_matches('"'))
-                .file_name()
-                .and_then(|n| n.to_str())
-                == Some("docbookl10nhelper")
+            && token_program(toks[i]) == Some("docbookl10nhelper")
     }) else {
         return Ok(Vec::new());
     };
@@ -13947,11 +13943,10 @@ pub fn docbookl10nhelper_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf>
 /// `cd` before the script.
 pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let Some(at) = toks.iter().position(|t| {
-        Path::new(t.trim_matches('"'))
-            .file_name()
-            .is_some_and(|n| n == "libsize.py")
-    }) else {
+    let Some(at) = toks
+        .iter()
+        .position(|t| token_program(t) == Some("libsize.py"))
+    else {
         return Vec::new();
     };
     let Some(save) = toks.get(at + 2).map(|t| t.trim_matches('"')) else {
@@ -13985,12 +13980,9 @@ pub fn ical_glib_generator_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBu
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let runs = (0..toks.len()).any(|i| {
         (i == 0 || matches!(toks[i - 1], "&&" | ";"))
-            && Path::new(toks[i].trim_matches('"'))
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| {
-                    n == "ical-glib-src-generator" || n == "native-ical-glib-src-generator"
-                })
+            && token_program(toks[i]).is_some_and(|n| {
+                n == "ical-glib-src-generator" || n == "native-ical-glib-src-generator"
+            })
     });
     if !runs {
         return Vec::new();
@@ -14018,11 +14010,7 @@ pub fn qrcalias_trees(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
-        if Path::new(t.trim_matches('"'))
-            .file_name()
-            .and_then(|n| n.to_str())
-            != Some("qrcAlias")
-        {
+        if token_program(t) != Some("qrcAlias") {
             continue;
         }
         let mut it = toks[i + 1..].iter();
@@ -14069,12 +14057,10 @@ pub fn qrcalias_trees(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 /// the qrc's co-outputs into the consumer.
 pub fn particleshadergen_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let Some(at) = toks.iter().position(|t| {
-        Path::new(t.trim_matches('"'))
-            .file_name()
-            .and_then(|n| n.to_str())
-            == Some("particleshadergen")
-    }) else {
+    let Some(at) = toks
+        .iter()
+        .position(|t| token_program(t) == Some("particleshadergen"))
+    else {
         return Vec::new();
     };
     let mut it = toks[at + 1..].iter();
@@ -14109,10 +14095,10 @@ pub fn particleshadergen_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf>
 /// (TS6053, qtwebengine 6.11.2, task khfkv2p6).
 pub fn css_js_tsconfig_writes_checked(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let Some(at) = toks
-        .iter()
-        .position(|t| t.trim_matches('"').ends_with("generate_css_js_files.js"))
-    else {
+    let Some(at) = toks.iter().position(|t| {
+        t.trim_matches(['"', '\''])
+            .ends_with("generate_css_js_files.js")
+    }) else {
         return Ok(Vec::new());
     };
     // argv is <ts> <debug> <target> <srcDir> <targetGenDir> <files>; the
@@ -14237,6 +14223,15 @@ pub fn codegen_undeclared_writes(
         .collect()
 }
 
+/// The program a whitespace-split command token names, its quotes
+/// stripped: `"/nix/store/...-bison/bin/bison"` is `bison`, as the shell
+/// would run it.
+fn token_program(t: &str) -> Option<&str> {
+    Path::new(t.trim_matches(['"', '\'']))
+        .file_name()
+        .and_then(|n| n.to_str())
+}
+
 /// Where shiboken sits in a command's shell words, the one test both
 /// shiboken readers use: split as the shell splits, so a quoted program
 /// (`"/nix/store/...-shiboken6/bin/shiboken6"`) is found by both or neither.
@@ -14288,10 +14283,7 @@ pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathB
 // declare nothing until a package carries one.
 pub fn bison_side_headers(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let Some(at) = toks
-        .iter()
-        .position(|t| Path::new(t).file_name().and_then(|n| n.to_str()) == Some("bison"))
-    else {
+    let Some(at) = toks.iter().position(|t| token_program(t) == Some("bison")) else {
         return Vec::new();
     };
     let (mut out, mut header, mut cpp_flag, mut skel_flag, mut grammar) =
@@ -14428,7 +14420,7 @@ pub fn vapigen_vapi(cmdline: &str, build_dir: &Path) -> Option<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let at = toks
         .iter()
-        .position(|t| Path::new(t).file_name().and_then(|n| n.to_str()) == Some("vapigen"))?;
+        .position(|t| token_program(t) == Some("vapigen"))?;
     let (mut lib, mut dir) = (None, ".");
     let mut it = toks[at + 1..].iter();
     while let Some(t) = it.next() {
@@ -14698,12 +14690,9 @@ pub fn cmake_dotted_stamp_outputs(declared: &[PathBuf]) -> Vec<PathBuf> {
 /// included, so an rst or md edge's declared names are never written.
 fn gdbus_docbook_args(cmdline: &str) -> Option<(String, String, &'static str, Vec<String>)> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let is_gdbus = toks.iter().any(|t| {
-        Path::new(t)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("gdbus-codegen"))
-    });
+    let is_gdbus = toks
+        .iter()
+        .any(|t| token_program(t).is_some_and(|n| n.starts_with("gdbus-codegen")));
     const KINDS: [(&str, &str); 3] = [
         ("--generate-docbook", "xml"),
         ("--generate-rst", "rst"),
@@ -14891,12 +14880,9 @@ fn gdbus_docbook_written(
 /// itself declares is its output, not an overwritten input, and is kept.
 pub fn gdbus_c_code_writes(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let is_gdbus = toks.iter().any(|t| {
-        Path::new(t)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("gdbus-codegen"))
-    });
+    let is_gdbus = toks
+        .iter()
+        .any(|t| token_program(t).is_some_and(|n| n.starts_with("gdbus-codegen")));
     if !is_gdbus {
         return Vec::new();
     }
@@ -15020,12 +15006,7 @@ fn tar_source_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Ve
         })
         .filter(|s: &Vec<String>| !s.is_empty())
         .collect();
-    let program = |s: &[String]| {
-        Path::new(&s[0])
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(str::to_string)
-    };
+    let program = |s: &[String]| token_program(&s[0]).map(str::to_string);
     if words.iter().any(|s| program(s).as_deref() == Some("cd")) {
         return Vec::new();
     }
@@ -15369,10 +15350,7 @@ pub fn qt_final_prl_paths(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf
         .collect::<Vec<_>>()
         .windows(2)
         .any(|w| {
-            w[0].trim_matches('"') == "-P"
-                && Path::new(w[1].trim_matches('"'))
-                    .file_name()
-                    .is_some_and(|n| n == "QtFinishPrlFile.cmake")
+            w[0].trim_matches('"') == "-P" && token_program(w[1]) == Some("QtFinishPrlFile.cmake")
         });
     if !runs {
         return Ok(Vec::new());
@@ -21216,6 +21194,11 @@ mod its_and_swig_reader_tests {
             ),
             vec!["capnpc-c++", "capnpc-rust", "capnpc-java"]
         );
+        assert_eq!(
+            super::capnp_plugin_programs("\"/x/bin/capnp\" compile -oc++:gen -I. a.capnp"),
+            vec!["capnpc-c++"],
+            "quoted program"
+        );
         assert!(super::capnp_plugin_programs("gcc -oc++ x.capnp").is_empty());
         assert!(super::capnp_plugin_programs("capnp id -ofoo").is_empty());
     }
@@ -23596,6 +23579,11 @@ mod round_leaf_side_output_tests {
             run(base),
             vec![p("location.hh"), p("position.hh"), p("stack.hh")]
         );
+        // A quoted program is the same program (`token_program`).
+        let mut quoted =
+            bison_side_headers(&cmd(&gram).replace("/bin/bison", "\"/bin/bison\""), &b);
+        quoted.sort();
+        assert_eq!(quoted, run(base), "quoted program");
         std::fs::write(&gram, "%skeleton \"lalr1.cc\"\n%locations\n").unwrap();
         assert!(
             bison_side_headers(&cmd(&gram).replace(" -d ", " "), &b).is_empty(),
@@ -26601,6 +26589,14 @@ find_package(Ninja 1.7.2 REQUIRED)
             external_project_build_dir(&gn, build),
             vec![PathBuf::from("src/gn")]
         );
+        assert_eq!(
+            external_project_build_dir(
+                &format!("cd /build/source/build && \"{cmake}\" --build src/gn"),
+                build
+            ),
+            vec![PathBuf::from("src/gn")],
+            "quoted program"
+        );
         assert!(external_project_build_dir("scons --build deps/build/x", build).is_empty());
         assert!(
             external_project_build_dir(&format!("{cmake} --build --preset release"), build)
@@ -28174,6 +28170,15 @@ mod closure_step_tests {
             super::tool_flag_bare_programs("python3 ../s/make.py gperf -o x"),
             Vec::<String>::new()
         );
+        // A quoted script is named as the shell would run it: the operand
+        // spelling, where the script's name alone decides.
+        for q in ["\"../s/gperf.py\"", "'../s/gperf.py'"] {
+            assert_eq!(
+                super::tool_flag_bare_programs(&format!("python3 {q} gperf -o gen/c.cc")),
+                vec!["gperf".to_string()],
+                "{q}"
+            );
+        }
     }
 
     /// The event_handler_names.h edge's roots, and nothing for a command
@@ -38054,8 +38059,7 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
         let operand = TOOL_FLAGS.iter().map(|f| &f[2..]).find(|tool| {
-            Path::new(t).file_name() == Some(std::ffi::OsStr::new(&format!("{tool}.py")))
-                && toks.get(i + 1) == Some(tool)
+            token_program(t) == Some(format!("{tool}.py").as_str()) && toks.get(i + 1) == Some(tool)
         });
         let v = match t.split_once('=') {
             _ if operand.is_some() => operand.unwrap_or_default(),
@@ -38082,7 +38086,9 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
 /// a `/` is a plugin named by path (`-o/build/.../capnpc_wrapper:outdir`),
 /// and `-` is capnp's own output to stdout; neither is looked up.
 pub fn capnp_plugin_programs(cmdline: &str) -> Vec<String> {
-    let toks: Vec<String> = cmdline.split_whitespace().map(str::to_string).collect();
+    // The shell's words, as the import walk splits them: a quoted program
+    // plans both or neither.
+    let toks: Vec<String> = shell_words::split(cmdline).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     if capnp_invocation(&toks).is_none() {
         return out;
@@ -38122,11 +38128,10 @@ pub fn capnp_plugin_programs(cmdline: &str) -> Vec<String> {
 /// leading `cd`).
 pub fn gresource_preprocess_programs(cmdline: &str) -> Vec<String> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    if !toks.iter().any(|t| {
-        Path::new(t)
-            .file_name()
-            .is_some_and(|n| n == "glib-compile-resources")
-    }) {
+    if !toks
+        .iter()
+        .any(|t| token_program(t) == Some("glib-compile-resources"))
+    {
         return Vec::new();
     }
     let cd = match toks.as_slice() {
@@ -38210,11 +38215,7 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let script = |ext: &str, runner: fn(&str) -> bool| {
         toks.iter().enumerate().find_map(|(i, t)| {
-            let runner_before = i > 0
-                && Path::new(toks[i - 1])
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(runner);
+            let runner_before = i > 0 && token_program(toks[i - 1]).is_some_and(runner);
             (t.ends_with(ext) && (i == 0 || runner_before || toks[i - 1] == "&&")).then_some(*t)
         })
     };
@@ -38263,10 +38264,7 @@ fn bare_program_word(w: &str) -> bool {
 fn shell_c_strings(toks: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for i in 1..toks.len() {
-        let shell = Path::new(toks[i - 1])
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| matches!(n, "sh" | "bash"));
+        let shell = token_program(toks[i - 1]).is_some_and(|n| matches!(n, "sh" | "bash"));
         if !shell || toks[i] != "-c" || i + 1 >= toks.len() {
             continue;
         }
@@ -40393,6 +40391,11 @@ mod external_project_extract_tests {
             "the separated -D spelling names the same header"
         );
         assert!(!ok("cmake -DMODULE_NAME=core -P /s/cmake/cl2cpp.cmake"));
+        let single = cl.replace("-P /s/cmake/cl2cpp.cmake", "-P '/s/cmake/cl2cpp.cmake'");
+        assert!(
+            cl2cpp_header_checked(&single, &bd).unwrap().is_some(),
+            "a single-quoted script"
+        );
 
         // ExternalProject: a generated extract script with and without its
         // destination line, and one that is not there at all.
@@ -44084,6 +44087,14 @@ mod gresource_preprocess_tests {
             gresource_preprocess_programs(&run("gtk.gresource.xml")),
             vec!["gdk-pixbuf-pixdata", "xmllint"]
         );
+        assert_eq!(
+            gresource_preprocess_programs(&run("gtk.gresource.xml").replace(
+                "/nix/store/x-glib-2.90.1-dev/bin/glib-compile-resources",
+                "\"/nix/store/x-glib-2.90.1-dev/bin/glib-compile-resources\""
+            )),
+            vec!["gdk-pixbuf-pixdata", "xmllint"],
+            "quoted program"
+        );
         assert!(gresource_preprocess_programs(&run("plain.gresource.xml")).is_empty());
         assert!(gresource_preprocess_programs(&format!(
             "cat {}",
@@ -44157,6 +44168,32 @@ mod script_bare_programs_tests {
             ["rm", "mkdir", "mv", "chmod", "tar", "ls", "pwd"].map(String::from)
         );
         assert!(script_bare_programs(r#"/nix/store/x-python3/bin/python3 -c "tar""#).is_empty());
+    }
+
+    /// A quoted shell or script runner is the same program (`token_program`),
+    /// in either quote.
+    #[test]
+    fn a_quoted_shell_or_runner_still_names_its_tools() {
+        for sh in [
+            r#""/nix/store/x-bash-5.3/bin/bash""#,
+            "'/nix/store/x-bash-5.3/bin/bash'",
+        ] {
+            let cmd = format!(r#"{sh} -c "tar cf manpages.tar man3""#);
+            assert_eq!(
+                script_bare_programs(&cmd),
+                ["tar"].map(String::from),
+                "{cmd}"
+            );
+        }
+        let dir = std::env::temp_dir().join(format!("nn-quoted-runner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("gen.sh"), "#!/bin/sh\nsassc a.scss a.css\n").unwrap();
+        let got = script_bare_programs(&format!(
+            "\"/nix/store/x-bash-5.3/bin/bash\" {}/gen.sh",
+            dir.display()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(got.iter().any(|w| w == "sassc"), "{got:?}");
     }
 
     /// wayland 1.25.0's `gen-doxygen.py` (its lines around the call), run as
@@ -44243,6 +44280,15 @@ mod vapigen_outputs_tests {
             "bindings/vala/ayatana-appindicator3-0.1.vapi",
         )];
         assert!(vapigen_unwritten_outputs(cmd, bd, &honest).is_empty());
+        let quoted = cmd.replace(
+            "/nix/store/x-vala-0.56.19/bin/vapigen",
+            "'/nix/store/x-vala-0.56.19/bin/vapigen'",
+        );
+        assert_eq!(
+            vapigen_vapi(&quoted, bd),
+            vapigen_vapi(cmd, bd),
+            "quoted program"
+        );
         let not_vapigen = "cd /build/source/build && valac --library=x a.vala";
         assert!(vapigen_vapi(not_vapigen, bd).is_none());
         assert!(vapigen_unwritten_outputs(not_vapigen, bd, &declared).is_empty());
@@ -47930,6 +47976,17 @@ mod tar_source_trees_tests {
         );
         assert!(undeclared_outputs(&declared, Some(ZZIP), build()).contains(&want));
         assert!(riding_trees(&declared, ZZIP, build()).contains(&want));
+        // Make then archive, with the mkdir plain and single-quoted inside
+        // the `-c` string: the mkdir is what names the tree here.
+        let cd = "cd /build/source/build/docs && ";
+        for mk in ["mkdir", "'mkdir'"] {
+            let cmd = format!("{cd}bash -c \"{mk} man3; tar cf manpages.tar man3\"");
+            assert_eq!(
+                tar_source_trees(&declared, &cmd, build()),
+                vec![want.clone()],
+                "{cmd}"
+            );
+        }
     }
 
     #[test]
