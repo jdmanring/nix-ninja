@@ -301,6 +301,49 @@ CP_HERE=$(input_entry "$D/capnp.json" '../lix/libutil/logging.capnp')
 CP_NESTED=$(input_entry "$D/capnp.json" '../lix/libutil/types.capnp')
 CP_DECOY=$(input_entry "$D/capnp.json" '../lix/libstore/build/lix/libutil/logging.capnp')
 
+# ---- ARM 81: the header behind a clang precompiled header ------------------
+# Lix's `lix/nix/nix.p/*.cc.o` tasks died `could not find file
+# '/build/source/lix/pch/precompiled-headers.hh' referenced by AST file`:
+# clang checks an `-include-pch x.pch` compile against the header recorded
+# inside the .pch, and the compile edge declares only the .pch. Meson attaches
+# it as an IMPLICIT input (`element.add_dep(pch_dep)`, ninjabackend.py of
+# meson 1.10.2), as here; the flags are production's, and the .pch edge is
+# meson's `generate_pch_rule_for` shape, a `deps = gcc` compile with `-c`
+# (the drive REALISES the .pch, so an edge that cannot discover the header's
+# own include fails before the subject is read). The compiler is g++
+# because the drive's PATH carries gcc only, and the rule keys on the
+# `-include-pch` token alone. The header's own include must follow (it is a
+# scan seed once declared), and the same edge WITHOUT the flag is the control.
+S81=$D/pch; mkdir -p "$S81/build/lix/nix/nix.p" "$S81/lix/pch" "$S81/lix/nix"
+printf '#include "deep.hh"\n' > "$S81/lix/pch/precompiled-headers.hh"
+printf 'int deep;\n' > "$S81/lix/pch/deep.hh"
+printf 'int main(void){return 0;}\n' > "$S81/lix/nix/main.cc"
+cat > "$S81/build/build.ninja" <<EOF
+rule cpp_PCH
+  command = g++ -x c++-header -std=c++23 -MD -MQ \$out -MF \$out.d -o \$out -c \$in
+  deps = gcc
+  depfile = \$out.d
+rule cpp_COMPILER
+  command = g++ -Ilix/nix/nix.p -Ilix/nix -I../lix/nix -I. -I.. -fpch-instantiate-templates -include-pch lix/nix/nix.p/precompiled-headers.hh.pch -std=c++23 -MD -MQ \$out -MF \$out.d -o \$out -c \$in
+  deps = gcc
+  depfile = \$out.d
+rule cpp_NOPCH
+  command = g++ -Ilix/nix/nix.p -Ilix/nix -I../lix/nix -I. -I.. -std=c++23 -MD -MQ \$out -MF \$out.d -o \$out -c \$in
+  deps = gcc
+  depfile = \$out.d
+build lix/nix/nix.p/precompiled-headers.hh.pch: cpp_PCH ../lix/pch/precompiled-headers.hh
+build lix/nix/nix.p/main.cc.o: cpp_COMPILER ../lix/nix/main.cc | lix/nix/nix.p/precompiled-headers.hh.pch
+build lix/nix/nix.p/plain.cc.o: cpp_NOPCH ../lix/nix/main.cc | lix/nix/nix.p/precompiled-headers.hh.pch
+EOF
+drive "$NN" "$TASK" "$S81/build" lix/nix/nix.p/main.cc.o > "$D/pch.json" || {
+  echo "NO ANSWER: the -include-pch drive did not emit a derivation"; tail -3 "$S81/build/drive.err"; exit 2; }
+drive "$NN" "$TASK" "$S81/build" lix/nix/nix.p/plain.cc.o > "$D/pch.ctl.json" || {
+  echo "NO ANSWER: the plain compile drive did not emit a derivation"; tail -3 "$S81/build/drive.err"; exit 2; }
+PCH_DECL=$(input_entry "$D/pch.json" '../lix/nix/main.cc')
+PCH_HDR=$(input_entry "$D/pch.json" '../lix/pch/precompiled-headers.hh')
+PCH_DEEP=$(input_entry "$D/pch.json" '../lix/pch/deep.hh')
+PCH_CTL=$(input_entry "$D/pch.ctl.json" '../lix/pch/precompiled-headers.hh')
+
 # ---- ARM 36: gtk's sassc `@import`, resolved beside each importer ----------
 # MEASURED on gtk 3.24.52 on configuration B (task `lri4k6m1...-ninja-build.drv`):
 # the theme edge declares only `gtk-contained.scss`, which imports the sibling
@@ -2406,6 +2449,9 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   CP_PIN=$(input_entry "$D/capnp.pin.json" '../lix/libutil/logging.capnp')
   CP_PIN_NESTED=$(input_entry "$D/capnp.pin.json" '../lix/libutil/types.capnp')
   CP_PIN_PATH=$(path_has "$D/capnp.pin.json" "$CAPNP/bin")
+  drive "$PIN_DRV" "$PIN_TASK" "$S81/build" lix/nix/nix.p/main.cc.o > "$D/pch.pin.json" 2>/dev/null || true
+  [ -s "$D/pch.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the -include-pch fixture, so its 0 is not a reading"; exit 2; }
+  PCH_PIN=$(input_entry "$D/pch.pin.json" '../lix/pch/precompiled-headers.hh')
   drive "$PIN_DRV" "$PIN_TASK" "$S36/build" gtk/theme/HighContrast/gtk-contained.css > "$D/sassc.pin.json" 2>/dev/null || true
   [ -s "$D/sassc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the sassc fixture, so its 0 is not a reading"; exit 2; }
   SC_PIN=$(carries_inputs "$D/sassc.pin.json" 'HighContrast/_colors-hc.scss')
@@ -2720,6 +2766,7 @@ echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: 
 echo "vapi  out=$AV_VAPI_OUT touch=$AV_TOUCH vala-out=$AV_VALA_OUT  (floor gir=$AV_GIR; pin: outs=${AV_PIN_OUTS:-?} touch=${AV_PIN_TOUCH:-?})"
 echo "flatc include here=${F_HERE:-?} nested=${F_NESTED:-?} declared=${F_DECL:-?}  (pin include=${F_PIN:-?} nested=${F_PIN_NESTED:-?})"
 echo "capnp import here=${CP_HERE:-?} nested=${CP_NESTED:-?} decoy=${CP_DECOY:-?} (must be 0) declared=${CP_DECL:-?} plugin on PATH=${CP_PATH:-?}  (pin import=${CP_PIN:-?} nested=${CP_PIN_NESTED:-?} plugin=${CP_PIN_PATH:-?})"
+echo "pch   header here=${PCH_HDR:-?} its include=${PCH_DEEP:-?} no-flag control=${PCH_CTL:-?} (must be 0) declared=${PCH_DECL:-?}  (pin header=${PCH_PIN:-?})"
 echo "xkb map-variants symbols file=${MV_FILE:-?} vendor=${MV_VNDR:-?} decoy=${MV_DECOY:-?} copy=${MV_COPY:-?} (both must be 0) declared=${MV_DECL:-?}  (pin file=${MV_PIN:-?})"
 echo "xkb options symbols=${GO_SYM:-?} types=${GO_TYPES:-?} part=${GO_PART:-?} vndr=${GO_VNDR:-?} alias=${GO_ALIAS:-?} copy=${GO_COPY:-?} decoy=${GO_DECOY:-?} (must be 0) declared=${GO_DECL:-?}; generator types=${GG_TYPES:-?} vndr=${GG_VNDR:-?} alias=${GG_ALIAS:-?} copy=${GG_COPY:-?} declared=${GG_DECL:-?}  (pin symbols=${GO_PIN_SYM:-?} copy=${GO_PIN_COPY:-?} generator copy=${GG_PIN_COPY:-?} alias=${GG_PIN_ALIAS:-?})"
 echo "sassc import colors-hc=${SC_HC:-?} drawing=${SC_DRAW:-?} nested=${SC_NESTED:-?} decoy=${SC_DECOY:-?} (must be 0) declared=${SC_DECL:-?}  (pin colors-hc=${SC_PIN:-?} drawing=${SC_PIN_DRAW:-?})"
@@ -2772,6 +2819,23 @@ if [ "${CP_PIN_PATH:-0}" -ge 1 ]; then
 fi
 if [ "${CP_PIN:-0}" -ge 1 ] || [ "${CP_PIN_NESTED:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries a capnp import, so the fixture does not model the class"
+  exit 1
+fi
+# ARM 81: declared floor, the header and its include here, neither on the edge
+# without -include-pch, and the header absent at the pin.
+if [ "${PCH_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the -include-pch fixture does not carry its OWN declared main.cc, so it is broken"; exit 2
+fi
+if [ "${PCH_HDR:-0}" -lt 1 ] || [ "${PCH_DEEP:-0}" -lt 1 ]; then
+  echo "FAIL: the header behind an -include-pch .pch did not reach the compile (header=${PCH_HDR:-?}, its include=${PCH_DEEP:-?})"
+  exit 1
+fi
+if [ "${PCH_CTL:-0}" -ge 1 ]; then
+  echo "FAIL: a compile without -include-pch carried the header behind a .pch it only depends on"
+  exit 1
+fi
+if [ "${PCH_PIN:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries the header behind the .pch, so the fixture does not model the class"
   exit 1
 fi
 # ARM 36: declared floor first, then the three imports here, the decoy nowhere,
@@ -4863,4 +4927,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, and the mojom files a pickled parser run imports ride"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from"

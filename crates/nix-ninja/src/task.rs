@@ -1855,6 +1855,9 @@ pub struct Runner {
     /// a consumer depending on ONE of them gets the co-outputs too, since
     /// tools follow a declared output to files written beside it.
     co_outputs: HashMap<FileId, Vec<FileId>>,
+    /// Each produced `.pch`, with the explicit inputs of the edge producing
+    /// it: the header a `-include-pch` compile is validated against.
+    pch_sources: HashMap<FileId, Vec<FileId>>,
     /// Python extension modules the graph produces, by directory, with
     /// each one's module name; built on the first task carrying a `.py`
     /// (`produced_ext_modules_by_dir`).
@@ -2095,6 +2098,7 @@ impl Runner {
             stamp_records_merged: Vec::new(),
             stamp_files: Default::default(),
             co_outputs: HashMap::new(),
+            pch_sources: HashMap::new(),
             ext_modules_by_dir: None,
             soname_links: HashMap::new(),
             gir_includes: HashMap::new(),
@@ -2228,6 +2232,22 @@ impl Runner {
                             entry.push(fid);
                         }
                     }
+                }
+            }
+        }
+        // A CLANG PRECOMPILED HEADER NAMES ITS HEADER ONLY INSIDE ITSELF. A
+        // `-include-pch x.pch` compile is checked against the header the
+        // `.pch` was built from, at the absolute path recorded in it, and the
+        // compile edge declares the `.pch` and not that header: Lix's
+        // `lix/nix/nix.p/*.cc.o` tasks died `could not find file
+        // '/build/source/lix/pch/precompiled-headers.hh' referenced by AST
+        // file`. The header is the producing edge's explicit input, so it is
+        // read from the graph here and followed in `new_task`.
+        for bid in graph.builds.all_ids() {
+            let build = &graph.builds[bid];
+            for out in build.outs() {
+                if graph.files.by_id[*out].name.ends_with(".pch") {
+                    self.pch_sources.insert(*out, build.explicit_ins().to_vec());
                 }
             }
         }
@@ -3919,6 +3939,10 @@ impl Runner {
         let mut qrc_make_dirs: Vec<String> = Vec::new();
         let mut stamp_covered: rustc_hash::FxHashSet<FileId> = Default::default();
         let mut stamp_merged: Vec<FileId> = Vec::new();
+        let uses_include_pch = build
+            .cmdline
+            .as_deref()
+            .is_some_and(|c| c.split_whitespace().any(|t| t == "-include-pch"));
         while let Some((fid, via_phony)) = worklist.pop() {
             if !seen.insert(fid) {
                 continue;
@@ -3956,6 +3980,17 @@ impl Runner {
             // is not yet a file drops silently rather than erroring.
             if let Some(sibs) = self.co_outputs.get(&fid) {
                 worklist.extend(sibs.iter().filter(|s| **s != fid).map(|s| (*s, true)));
+            }
+            // A `.pch` this compile loads with `-include-pch` brings the
+            // header it was built from (`pch_sources`); as an input it is a
+            // scan seed, so its own includes follow. Not marked phony-reached,
+            // since it is the `.pch` edge's explicit input, though neither
+            // filter that mark enables drops a regular header file. Only on
+            // that flag: gcc's `-include x.h` names the header itself.
+            if uses_include_pch {
+                if let Some(srcs) = self.pch_sources.get(&fid) {
+                    worklist.extend(srcs.iter().map(|s| (*s, false)));
+                }
             }
             // A gir this task reads carries the in-tree girs it includes:
             // `g-ir-compiler GnomeBG-4.0.gir --includedir=<build>/x` opens
