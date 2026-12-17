@@ -1,6 +1,7 @@
 { lib
 , coreutils
 , findutils
+, jq
 , meson
 , nix
 , nix-ninja
@@ -50,10 +51,16 @@ let
   # the `meson setup` it caches - untouched. An input-addressed copy would
   # re-key on every edit and buy nothing.
   #
-  # Known limit: setup never COMPILES sources, but it does READ some - a
-  # version taken from a file's contents, a configure_file over a source,
-  # a script setup executes. Those packages keep the full `src` through
-  # `configureSourceFilter`, which overrides this wholesale.
+  # Setup never COMPILES sources, but it does READ some: a version taken
+  # from a file's contents, a configure_file over a source, a script setup
+  # executes. Read from this tree such a file is empty, and the cached
+  # configuration silently carries the empty value. So the configure
+  # derivation records a checksum of every file meson lists as a build
+  # system file (what it reads and regenerates on), and the ninja
+  # derivation checks them against the real source before building,
+  # failing with the names of any that differ. Such a package keeps the
+  # full `src` through `configureSourceFilter`, which overrides this
+  # wholesale.
   configureSrc =
     if args' ? configureSourceFilter then
       args'.configureSourceFilter src
@@ -137,7 +144,7 @@ let
     # what the cache buys - it survives source edits, not a driver bump -
     # and it is worth saying to the maintainer, because the issue's framing
     # ("cache the configure") reads as though it would survive both.
-    nativeBuildInputs = [ coreutils meson nix-ninja ] ++ nativeBuildInputs;
+    nativeBuildInputs = [ coreutils jq meson nix-ninja ] ++ nativeBuildInputs;
 
     # The caller's preConfigure runs after ours, here as in the ninja
     # derivation: this is where `meson setup` runs on the cached path, so a
@@ -155,10 +162,20 @@ let
     # mesonConfigurePhase leaves the configured tree in $mesonBuildDir and
     # cds into it, so $out is that directory verbatim. Copied rather than
     # moved: meson's own files stay where build.ninja expects them.
+    #
+    # Beside it, `.nn-configure-reads`: a checksum of every source file
+    # meson lists as a build system file, as this tree had it, relative to
+    # the source root. The ninja derivation checks it and removes it before
+    # the driver walks the build directory.
     installPhase = ''
       runHook preInstall
       cd "$NIX_BUILD_TOP/$sourceRoot"
-      cp -r "''${mesonBuildDir:-build}" "$out"
+      bd="''${mesonBuildDir:-build}"
+      cp -r "$bd" "$out"
+      jq -r --arg root "$PWD/" --arg bd "$PWD/$bd/" \
+        '.[] | select(startswith($root) and (startswith($bd) | not)) | ltrimstr($root)' \
+        "$bd/meson-info/intro-buildsystem_files.json" > "$NIX_BUILD_TOP/.nn-reads"
+      xargs -d '\n' -r sha256sum -- < "$NIX_BUILD_TOP/.nn-reads" > "$out/.nn-configure-reads"
       runHook postInstall
     '';
 
@@ -213,10 +230,19 @@ let
     # source root is /build/source in both derivations, so the configured
     # tree resolves identically here. Writable because the build writes
     # into it, and a store path is read-only.
+    #
+    # The cached configuration holds only if every file setup read had the
+    # same contents in the stub tree as in this source (see `configureSrc`).
     configurePhase = ''
       runHook preConfigure
       cp -r "${configureDrv}" "''${mesonBuildDir:-build}"
       chmod -R u+w "''${mesonBuildDir:-build}"
+      if ! sha256sum --check --quiet --strict \
+          < "''${mesonBuildDir:-build}/.nn-configure-reads"; then
+        echo "mkMesonPackage: meson setup read the files above from the configure tree, where their contents differ from the source, so the cached configuration is stale; keep them with configureSourceFilter" >&2
+        exit 1
+      fi
+      rm "''${mesonBuildDir:-build}/.nn-configure-reads"
       cd "''${mesonBuildDir:-build}"
       runHook postConfigure
     '';

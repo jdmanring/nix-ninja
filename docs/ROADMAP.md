@@ -796,7 +796,7 @@ the TU at build time, so the class count above stands.
 ### 3. Narrow the configure derivation's source
 
 LANDED. The configure cache was built and did not pay because `src` was an input, so any source edit rebuilt it.
-The fix introduces a content-addressed `*-configure-src` derivation (`modules/flake/pkgs/mkMesonPackage/default.nix`) that stubs non-build file contents as empty mode-preserving files while preserving build system files (`meson.build`, `meson_options.txt`, `CMakeLists.txt`, `Cargo.toml`, etc.) verbatim, so source edits leave `meson setup` cached.
+The fix introduces a content-addressed `*-configure-src` derivation (`modules/flake/pkgs/mkMesonPackage/default.nix`) that stubs non-build file contents as empty mode-preserving files while preserving build system files (`meson.build`, `meson_options.txt`, `CMakeLists.txt`, `configure.ac`, `Makefile.am`, `*.cmake`, `*.in`) verbatim, so source edits leave `meson setup` cached. A file `meson setup` reads that the stub tree empties (a version read with `fs.read`) would leave the cached configuration stale, so the configure derivation records a checksum of every source file meson lists as a build-system file and the ninja derivation refuses to build when one differs.
 Priced FREE by `emission-price.sh d7357cd`, verified by `run-all.sh`, and recorded in `CHANGELOG.md` (`dc3ec7c`).
 
 ### 4. The cost-of-a-change instruments
