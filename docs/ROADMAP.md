@@ -13,18 +13,18 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.161** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.162** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 161 says how much of `0.3`
+counts verified deliverables inside the milestone, so 162 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
 The state of the tree today, class by class, is a table of 244 rows. It remains
-in the private development repository, and the gate inventory beyond the published 95 is still
+in the private development repository, and the gate inventory beyond the published 102 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -208,19 +208,19 @@ What you can run today, from a clone, with nothing else installed:
     nix flake check
 
 That runs the Rust test suite under `cargo-nextest`, the format, clippy and
-dependency checks, and ten NixOS VM tests that exercise dynamic-derivation
+dependency checks, and thirteen NixOS VM tests that exercise dynamic-derivation
 builds end to end, one per example shape: hello, header, multi-source,
 shared-lib, generated-header, CMake order-only header, the dotdot source
-include, dynamic deps, a run script and the C++20 Fortran-module example.
-`example-nix` has no VM test, because it does not build (below). Some closed
+include, dynamic deps, a run script, the C++20 Fortran-module example, CMake
+collect, CMake install and meson install. `example-nix` has no VM test (below). Some closed
 classes also carry a unit test here, and those are the ones that survive a
 refactor; a class whose only instrument is a corpus gate is listed in `0.3` and
 is what work item 1 is about. This sentence previously claimed every
 unit-testable class had a test here, a universal form the count in `0.3` does
 not support.
 
-The counts, measured on a clean tree rather than stated: 18 checks, of which 10
-are VM tests, and 550 Rust tests across the workspace, all passing. A reader who
+The counts, measured on a clean tree rather than stated: 21 checks, of which 13
+are VM tests, and 1133 Rust tests across the workspace, all passing. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
@@ -232,11 +232,11 @@ Four of the examples the README names were BUILT and their outputs RUN, not
 merely resolved: `example-hello`, `example-header`, `example-cmake-hello` and
 `example-fortran-module-recursive` each produce a program that prints what the
 example is for. Four more run under the VM tests rather than as a local build,
-and `example-nix` does not build at all (below). This section said "what you
+and `example-nix` is built but not run by any check (below). This section said "what you
 can run" for a day before anything in it had been run; the distinction between
 a command that resolves and one that works is the whole point of the section.
 
-Two things to know before running it. The ten VM checks boot a NixOS machine, so
+Two things to know before running it. The thirteen VM checks boot a NixOS machine, so
 they need `/dev/kvm` and take a while; on a host without it they fail for that
 reason and not because the tree is broken. And `nix flake check` needs the
 experimental features the README lists, in the DAEMON's configuration as well as
@@ -445,18 +445,16 @@ Named here because the README sends a reader to this file for the first of
 them, and a roadmap that lists only the work done reads as a claim that
 nothing is outstanding.
 
-- **`example-nix` does not build.** It builds Nix itself per translation unit
-  and it is the largest example; it aborts with `ABORTED: submitting outer
-  output`, caused by a daemon refusal to submit a duplicate output named `out`.
-  The abort is reproducible at revisions before any recent change, so it is not
-  a property of the current tree. What is established: the two claimants are
-  dynamic derivations with no declared inputs and identical names, and their
-  emitted output lists differ, one naming a CMake try-compile scratch edge and
-  the other the real link edge. What is NOT established is the mechanism, and
-  the driver-side fixes for both candidate mechanisms were falsified by
-  measurement before landing, so neither is proposed again. Settling it needs
-  root and a stopped daemon. The README therefore does not offer this example as
-  a command to run.
+- **`example-nix` builds, and no check runs it.** It builds Nix itself per
+  translation unit and is the largest example. At `0.3.162` it builds in
+  configuration C and the `nix` it produces prints its version; three defects
+  stood in the way, each fixed in that release: a bison grammar with its own
+  location type, configure headers reached only through a produced header, and
+  a library placed as a copy giving a linked binary a build-directory RPATH.
+  The earlier abort, `ABORTED: submitting outer output` on a daemon refusal of
+  a duplicate output named `out`, did not recur; its mechanism was never
+  established, so nothing here claims it fixed. No VM test or flake check
+  builds it; only the development verification runs the binary.
 - **One axis of four has been compared to another builder, on one small
   subject.** This is the largest gap on this page and the one a reader is most
   likely to assume away, because the mechanism sounds like it must be faster.
@@ -543,7 +541,7 @@ provide: what to open, and how to know the change is right.
 ### 1. Publish the wider corpus, cheapest group first
 
 The instrument that verifies every closed class is not in this repository. A
-triage over the whole corpus, measured rather than asserted, splits 111 gate
+triage over the whole corpus, measured rather than asserted, splits 118 gate
 scripts three ways:
 
 1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
@@ -558,7 +556,7 @@ scripts three ways:
    `glslang-sibling-local-repro.sh` is published for its fixture shape rather
    than as a runnable arm, and answers NO ANSWER until given a derivation of
    the reader's own.
-2. **Gates that are self-contained.** 101 scripts. A copy into the repository,
+2. **Gates that are self-contained.** 108 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
 3. **Gates coupled to a private tree on the executable path.** 8 scripts,
@@ -567,13 +565,13 @@ scripts three ways:
    turned into a fixture first. Two read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 111 paths: 2 + 101 + 8 = 111, and no
+The split is exact and exhaustive over the 118 paths: 2 + 108 + 8 = 118, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
 
 **Publishing is a copy; running is the cost.** Measured over the same corpus,
-93 of the 111 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
+100 of the 118 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
 `nix-store --realise`). The other 18 do not, though 2 of those 18 query the
 store without building:
 `round-intercept-sweep.sh` reads `nix derivation show` and `nix log`, and
@@ -584,7 +582,7 @@ read files that only the private development tree carries, so they fail or
 answer NO ANSWER rather than proving their subject. The private reason list
 records that per script in the separate `local/` repository.
 
-6 of the 111 EXECUTE in a clean clone and are counted by the probe that derives
+6 of the 118 EXECUTE in a clean clone and are counted by the probe that derives
 this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
 `cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
 `status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
@@ -605,9 +603,9 @@ call said 13, and a probe that scored any nonzero exit as "ran" said 5 without
 separating tools from corpus arms. The second counted `round-intercept-sweep.sh`,
 which needs a round log and reads a retained store path.
 
-93 of 111 development-corpus paths are symlinked to published tools under
-`gates/`; the private repository holds 18 scripts of its own and those 93
-symlinks. `gates/` carries 95, because `gate-repo-lookup.sh` was written in the
+100 of 118 development-corpus paths are symlinked to published tools under
+`gates/`; the private repository holds 18 scripts of its own and those 100
+symlinks. `gates/` carries 102, because `gate-repo-lookup.sh` was written in the
 public tree and has no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
@@ -1133,7 +1131,7 @@ None is hypothetical: the first three are why upstream is dormant.
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
 - **The verification apparatus is private.** The 244-row class table and the
-  18 of the gate corpus's 111 scripts live outside this repository. `0.5` and
+  18 of the gate corpus's 118 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, every claim here is
   checkable only by its
   author, which is the property that made upstream's work hard to continue.
