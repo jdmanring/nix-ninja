@@ -183,7 +183,7 @@ fn main() -> Result<()> {
             anyhow::anyhow!("--source: {} has no parent", cli_build_dir.display())
         })?;
         copy_tree_keeping_links(source, parent)?;
-        println!(
+        eprintln!(
             "nix-ninja-task: copied {} to {}",
             source.display(),
             parent.display()
@@ -741,7 +741,7 @@ fn main() -> Result<()> {
     }
     if !unwritten_required.is_empty() {
         for bp in &unwritten_required {
-            println!(
+            eprintln!(
                 "nix-ninja-task: Error: the command did not write {}, which a later \
                  step reads; not creating an empty stand-in",
                 bp.display()
@@ -819,13 +819,13 @@ fn main() -> Result<()> {
         let root = fs::canonicalize(dir)
             .map_err(|e| anyhow::anyhow!("--materialize {}: {e}", dir.display()))?;
         let n = materialize_store_links(cli.store_dir.to_path(), &root)?;
-        println!(
+        eprintln!(
             "nix-ninja-task: replaced {n} link(s) into the store under {} with copies",
             root.display()
         );
     }
 
-    println!(
+    eprintln!(
         "{}",
         summary_line(
             started.elapsed().as_secs_f64(),
