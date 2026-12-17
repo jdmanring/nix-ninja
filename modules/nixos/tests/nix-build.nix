@@ -13,14 +13,6 @@
 , cmdline
 # Expected stdout from the binary it builds.
 , expectedStdout
-# Store paths to cache in the VM that are NOT reachable through any
-# *BuildInputs list. `inputsFrom` is walked for those four attributes only, so
-# an input that reaches a derivation as a store path inside a string - CMake's
-# dispatch script arrives through `cmakeFlags` - is invisible to it and the VM
-# has to build it offline. These are cached as PATHS rather than added to an
-# input list: a `writeShellScript` output is a FILE, and stdenv SOURCES a
-# non-directory input as a setup hook, which runs it.
-, extraCachedPaths ? [ ]
 # Whether the built binary is an INSTALLED copy whose RPATH must name no step
 # output (`ninja-build-*`): the task rewrites an installation to find its own
 # libraries through $ORIGIN.
@@ -85,9 +77,16 @@ in {
       # Closures that are made available to VM, these cache all inputs & flake
       # inputs so that during the NixOS test it only needs to build the dynamic
       # derivation.
+      # A builder's `dispatchNinja` reaches its derivation as a store path
+      # inside a string (`cmakeFlags`, `NINJA`), which the *BuildInputs walk
+      # above cannot see, so the VM would have to build it offline. Cached as
+      # a PATH rather than added to an input list: a `writeShellScript`
+      # output is a FILE, and stdenv SOURCES a non-directory input as a setup
+      # hook, which runs it.
       additionalPaths = [
         inputsClosure
-      ] ++ extraCachedPaths ++ (builtins.attrValues self.inputs);
+      ] ++ lib.concatMap (p: lib.optional (p ? dispatchNinja) p.dispatchNinja) inputsFrom
+        ++ (builtins.attrValues self.inputs);
 
       # With nothing set the guest gets 1024 MiB and runs with panic_on_oom.
       # A run at that size panicked during the build with the `nix` process

@@ -4,6 +4,7 @@
 , findutils
 , jq
 , meson
+, ninja
 , nix
 , nix-ninja
 , nix-ninja-task
@@ -31,6 +32,9 @@ assert lib.assertMsg ((if install then 1 else 0) + (if target != null then 1 els
 
 let
   configureSrcLib = callPackage ../configure-src.nix { inherit coreutils findutils; };
+
+  # Meson hands its ninja to the CMake it runs for a dependency lookup.
+  dispatchNinja = callPackage ../ninja-dispatch.nix { inherit ninja nix-ninja; };
 
   # The final derivation's output that holds the result.
   outputName =
@@ -125,7 +129,7 @@ let
     # derivation: this is where `meson setup` runs on the cached path, so a
     # step the package needs before configuring has to reach it.
     preConfigure = ''
-      export NINJA="${nix-ninja}/bin/nix-ninja"
+      export NINJA="${dispatchNinja}"
     '' + args'.preConfigure or "";
 
     # Configure, and stop. The build phase is where nix-ninja would run.
@@ -195,7 +199,7 @@ let
       # store path either way.
       export PATH="${lib.getBin nix}/bin:$PATH"
       export NIX_NINJA_DRV="true"
-      export NINJA="${nix-ninja}/bin/nix-ninja"
+      export NINJA="${dispatchNinja}"
       export NIX_CONFIG="extra-experimental-features = nix-command ca-derivations dynamic-derivations"
     '' + args'.preConfigure or "";
 
@@ -254,6 +258,10 @@ let
     # not part of the derivation, so neither key moves a derivation path.
     passthru = (args'.passthru or { }) // {
       target = builtins.outputOf ninjaDrv.outPath outputName;
+      # Reaches the derivation only as a string in `NINJA`, so no
+      # *BuildInputs list names it; exposed for the NixOS test harness, as in
+      # mkCMakePackage.
+      inherit dispatchNinja;
     } // lib.optionalAttrs useConfigureCache {
       inherit configureDrv;
     };

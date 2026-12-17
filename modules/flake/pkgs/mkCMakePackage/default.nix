@@ -11,7 +11,6 @@
 , coreutils
 , findutils
 , ninja
-, writeShellScript
 , nix
 , nix-ninja
 , nix-ninja-task
@@ -43,14 +42,7 @@ let
     if target != null then builtins.replaceStrings ["/"] ["-"] target else "out";
   buildTargets = if install then [ "all" ] else targets;
 
-  dispatchNinja = writeShellScript "nn-cmake-dispatch" ''
-    for a in "$@"; do
-      case "$a" in
-        cmTC_*) exec ${ninja}/bin/ninja "$@" ;;
-      esac
-    done
-    exec ${nix-ninja}/bin/nix-ninja "$@"
-  '';
+  dispatchNinja = callPackage ../ninja-dispatch.nix { inherit ninja nix-ninja; };
 
   configureSrcLib = callPackage ../configure-src.nix { inherit coreutils findutils; };
 
