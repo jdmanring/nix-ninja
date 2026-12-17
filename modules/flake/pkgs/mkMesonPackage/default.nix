@@ -1,4 +1,5 @@
 { lib
+, callPackage
 , coreutils
 , findutils
 , jq
@@ -29,6 +30,8 @@ assert lib.assertMsg ((if install then 1 else 0) + (if target != null then 1 els
   "mkMesonPackage: set exactly one of `target`, `targets` and `install`";
 
 let
+  configureSrcLib = callPackage ../configure-src.nix { inherit coreutils findutils; };
+
   # The final derivation's output that holds the result.
   outputName =
     if target != null then builtins.replaceStrings ["/"] ["-"] target else "out";
@@ -54,67 +57,16 @@ let
   ];
 
   # Narrow `src` to what `meson setup` reads, so a source edit leaves the
-  # cached configure derivation alone.
-  #
-  # Dropping files by NAME is unsound: meson.build enumerates its sources,
-  # and setup fails on the missing file (`ERROR: File main.cpp does not
-  # exist` on the first attempt at this). So the narrowed tree keeps every
-  # NAME and stubs the contents: build-system files verbatim, everything
-  # else an empty file carrying the original's mode. Existence checks,
-  # globs and source lists all pass; a content edit to a stubbed file
-  # changes nothing in this tree.
-  #
-  # The stub tree is its own CONTENT-ADDRESSED derivation, which is what
-  # makes the edit free: the output path hashes outputs, so a stubbed edit
-  # rebuilds this cheap file walk and leaves the configure derivation - and
-  # the `meson setup` it caches - untouched. An input-addressed copy would
-  # re-key on every edit and buy nothing.
-  #
-  # Setup never COMPILES sources, but it does READ some: a version taken
-  # from a file's contents, a configure_file over a source, a script setup
-  # executes. Read from this tree such a file is empty, and the cached
-  # configuration silently carries the empty value. So the configure
-  # derivation records a checksum of every file meson lists as a build
-  # system file (what it reads and regenerates on), and the ninja
-  # derivation checks them against the real source before building,
-  # failing with the names of any that differ. Such a package keeps the
+  # cached configure derivation alone: names kept, contents stubbed except
+  # for build-system files, the source root's name recorded (see
+  # configure-src.nix). A package whose setup reads a stubbed file keeps the
   # full `src` through `configureSourceFilter`, which overrides this
   # wholesale.
   configureSrc =
     if args' ? configureSourceFilter then
       args'.configureSourceFilter src
     else
-      stdenv.mkDerivation {
-        name = "${name}-configure-src";
-        inherit src;
-        __contentAddressed = true;
-        nativeBuildInputs = [ coreutils findutils ];
-        phases = [ "unpackPhase" "patchPhase" "installPhase" ];
-        installPhase = ''
-          runHook preInstall
-          mkdir -p "$out"
-          cd "$NIX_BUILD_TOP/$sourceRoot"
-          find . -mindepth 1 -print0 | while IFS= read -r -d "" entry; do
-            rel="''${entry#./}"
-            if [ -L "$entry" ]; then
-              mkdir -p "$out/$(dirname "$rel")"
-              cp -P "$entry" "$out/$rel"
-            elif [ -d "$entry" ]; then
-              mkdir -p "$out/$rel"
-            else
-              mkdir -p "$out/$(dirname "$rel")"
-              case "$(basename "$entry")" in
-                meson.build|meson_options.txt|CMakeLists.txt|configure.ac|Makefile.am|*.cmake|*.in)
-                  cp "$entry" "$out/$rel" ;;
-                *)
-                  touch -d "@1" "$out/$rel"
-                  chmod --reference="$entry" "$out/$rel" ;;
-              esac
-            fi
-          done
-          runHook postInstall
-        '';
-      };
+      configureSrcLib.stub { inherit name src; };
 
   # An ORDINARY derivation: a real $out, no builder-rpc-v0, no dynamic
   # derivations. That is the entire point - it is cacheable and
@@ -136,6 +88,10 @@ let
 
     # Existence and contents, per the comment on `configureSrc` above.
     src = configureSrc;
+    # Under the name `src` unpacks to in the ninja derivation. A
+    # `configureSourceFilter` tree carries no recorded name and keeps its own.
+    postUnpack = lib.optionalString (!(args' ? configureSourceFilter))
+      configureSrcLib.restoreSourceRoot + args'.postUnpack or "";
 
     # THE PREFIX MUST MATCH THE UNCACHED BUILD OR THE OPTION IS NOT
     # TRANSPARENT. stdenv defaults `prefix` to `$out`, and meson's setup hook

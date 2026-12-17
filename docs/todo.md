@@ -65,6 +65,13 @@ issues that came with the project.
     derivation's source is what would make it pay.
   - [x] Put source into one output path (content-addressed `configureSrc` stub tree)
   - [x] Put build_dir_inputs into one output path
+  - [x] The same option for mkCMakePackage. CMake writes absolute paths, so
+    the stub tree records the name its source unpacks to and the configure
+    derivation unpacks under it; the configure derivation's setup hook is
+    made to compute the flags it would in the ninja derivation (prefix,
+    install directories, doc name). The read check lists what the
+    `RERUN_CMAKE` edge of build.ninja names; a `file(READ)` CMake does not
+    track is not in it. Gate: `gates/cmake-configure-cache-reads.sh`.
 - [ ] Writing derivation caching for local mode
   - Need to adopt something similar to n2's db or ninja's deps cache
   - Scheduler needs to do mtime dirtying to write derivations

@@ -233,6 +233,15 @@
         target = "hello";
       };
 
+      # example-hello-cached-configure's CMake twin: configuring runs in a
+      # derivation of its own on the stub tree.
+      example-cmake-hello-cached-configure = self.mkCMakePackage {
+        name = "example-cmake-hello-cached-configure";
+        src = ./examples/cmake-hello;
+        target = "hello";
+        useConfigureCache = true;
+      };
+
       # `all` is phony, so its files are collected into one output.
       example-cmake-collect = self.mkCMakePackage {
         name = "example-cmake-collect";
