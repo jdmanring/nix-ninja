@@ -57,12 +57,14 @@ fn a_static_executable_is_not_handed_to_patchelf() {
         // An object file is never dynamic, whatever its segments.
         check(&d, "object", elf(ET_REL, PT_DYNAMIC)),
         check(&d, "text", b"not an elf".to_vec()),
+        // Shorter than the four magic bytes: an empty installed file.
+        check(&d, "empty", Vec::new()),
     );
     std::fs::remove_dir_all(&d).unwrap();
     assert_eq!(
         r,
-        (false, true, false, false),
-        "(static, dynamic, object, text)"
+        (false, true, false, false, false),
+        "(static, dynamic, object, text, empty)"
     );
 }
 
