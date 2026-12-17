@@ -261,6 +261,40 @@ F_DECL=$(carries_inputs "$D/flatc.json" 'chromium/x/top.fbs')
 # closure rather than the reader.
 F_NESTED=$(carries_inputs "$D/flatc.json" 'common/nested.fbs')
 
+# ---- ARM 80: Lix's capnp `import`, absolute paths resolved through -I ------
+# Lix's capnp edge declares only `hook-instance.capnp`, which imports
+# `/lix/libutil/logging.capnp`, which imports `/lix/libutil/types.capnp`,
+# both through `-I..`; the run died `Import failed:
+# /lix/libutil/types.capnp` on each edge whose schema imports. The argv is
+# production's (`capnpc_wrapper` in the build dir); the tool is a stub, since
+# the drive only parses argv. A path starting `/` resolves in the roots and never
+# beside the importer, so a copy planted there is a decoy. The root is over
+# DIR_UPLOAD_CAP with a python package, as arm 26's, so the dir-arg route
+# cannot carry it whole and read as the reader.
+S80=$D/capnp; mkdir -p "$S80/build" "$S80/lix/libstore/build/lix/libutil" "$S80/lix/libutil" \
+  "$S80/pkg" "$S80/filler"
+printf '#!/bin/sh\nexit 0\n' > "$S80/build/capnpc_wrapper"; chmod +x "$S80/build/capnpc_wrapper"
+printf '@0xf1;\nusing Log = import "/lix/libutil/logging.capnp";\nusing Cxx = import "/capnp/c++.capnp";\n' \
+  > "$S80/lix/libstore/build/hook-instance.capnp"
+printf '@0xf2;\nusing Types = import "/lix/libutil/types.capnp";\n' > "$S80/lix/libutil/logging.capnp"
+printf '@0xf3;\n' > "$S80/lix/libutil/types.capnp"
+printf '@0xf4;\n' > "$S80/lix/libstore/build/lix/libutil/logging.capnp"
+: > "$S80/pkg/__init__.py"
+( cd "$S80/filler" && seq 1 1100 | xargs touch )
+cat > "$S80/build/build.ninja" <<EOF
+rule capnp
+  command = $S80/build/capnpc_wrapper --language=c++ --src-prefix=../lix/libstore/build --outdir=lix/libstore/build --depfile=lix/libstore/build/hook-instance.capnp.d -I.. ../lix/libstore/build/hook-instance.capnp
+build lix/libstore/build/hook-instance.capnp.h: capnp ../lix/libstore/build/hook-instance.capnp
+EOF
+drive "$NN" "$TASK" "$S80/build" lix/libstore/build/hook-instance.capnp.h > "$D/capnp.json" 2>"$D/capnp.rc.err" || {
+  echo "NO ANSWER: the capnp drive did not emit a derivation"; tail -3 "$S80/build/drive.err"; exit 2; }
+# Exact build paths: a store name carries the basename, so a substring
+# count would read the decoy as the import.
+CP_DECL=$(input_entry "$D/capnp.json" '../lix/libstore/build/hook-instance.capnp')
+CP_HERE=$(input_entry "$D/capnp.json" '../lix/libutil/logging.capnp')
+CP_NESTED=$(input_entry "$D/capnp.json" '../lix/libutil/types.capnp')
+CP_DECOY=$(input_entry "$D/capnp.json" '../lix/libstore/build/lix/libutil/logging.capnp')
+
 # ---- ARM 36: gtk's sassc `@import`, resolved beside each importer ----------
 # MEASURED on gtk 3.24.52 on configuration B (task `lri4k6m1...-ninja-build.drv`):
 # the theme edge declares only `gtk-contained.scss`, which imports the sibling
@@ -2360,6 +2394,10 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   F_PIN=$(carries_inputs "$D/flatc.pin.json" 'common/inc.fbs')
   F_PIN_NESTED=$(carries_inputs "$D/flatc.pin.json" 'common/nested.fbs')
   [ -s "$D/flatc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the flatc fixture, so its 0 is not a reading"; exit 2; }
+  drive "$PIN_DRV" "$PIN_TASK" "$S80/build" lix/libstore/build/hook-instance.capnp.h > "$D/capnp.pin.json" 2>/dev/null || true
+  [ -s "$D/capnp.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the capnp fixture, so its 0 is not a reading"; exit 2; }
+  CP_PIN=$(input_entry "$D/capnp.pin.json" '../lix/libutil/logging.capnp')
+  CP_PIN_NESTED=$(input_entry "$D/capnp.pin.json" '../lix/libutil/types.capnp')
   drive "$PIN_DRV" "$PIN_TASK" "$S36/build" gtk/theme/HighContrast/gtk-contained.css > "$D/sassc.pin.json" 2>/dev/null || true
   [ -s "$D/sassc.pin.json" ] || { echo "NO ANSWER: the pin emitted no derivation for the sassc fixture, so its 0 is not a reading"; exit 2; }
   SC_PIN=$(carries_inputs "$D/sassc.pin.json" 'HighContrast/_colors-hc.scss')
@@ -2673,6 +2711,7 @@ echo "cmkinc script=$C_SCRIPT helper=$C_HELPER module=$C_MODULE vars=$C_VARS  (p
 echo "s2d   script=$S_SCRIPT xslt-src=$S_XSLT_SRC xslt-path=$S_XSLT_PATH  (ctl: script=$S_CTL_SCRIPT xslt-src=$S_CTL_XSLT_SRC xslt-path=$S_CTL_XSLT_PATH; pin: xslt=${S_XSLT_PIN:-?} ctl=${S_CTL_XSLT_PIN:-?})"
 echo "vapi  out=$AV_VAPI_OUT touch=$AV_TOUCH vala-out=$AV_VALA_OUT  (floor gir=$AV_GIR; pin: outs=${AV_PIN_OUTS:-?} touch=${AV_PIN_TOUCH:-?})"
 echo "flatc include here=${F_HERE:-?} nested=${F_NESTED:-?} declared=${F_DECL:-?}  (pin include=${F_PIN:-?} nested=${F_PIN_NESTED:-?})"
+echo "capnp import here=${CP_HERE:-?} nested=${CP_NESTED:-?} decoy=${CP_DECOY:-?} (must be 0) declared=${CP_DECL:-?}  (pin import=${CP_PIN:-?} nested=${CP_PIN_NESTED:-?})"
 echo "xkb map-variants symbols file=${MV_FILE:-?} vendor=${MV_VNDR:-?} decoy=${MV_DECOY:-?} copy=${MV_COPY:-?} (both must be 0) declared=${MV_DECL:-?}  (pin file=${MV_PIN:-?})"
 echo "xkb options symbols=${GO_SYM:-?} types=${GO_TYPES:-?} part=${GO_PART:-?} vndr=${GO_VNDR:-?} alias=${GO_ALIAS:-?} copy=${GO_COPY:-?} decoy=${GO_DECOY:-?} (must be 0) declared=${GO_DECL:-?}; generator types=${GG_TYPES:-?} vndr=${GG_VNDR:-?} alias=${GG_ALIAS:-?} copy=${GG_COPY:-?} declared=${GG_DECL:-?}  (pin symbols=${GO_PIN_SYM:-?} copy=${GO_PIN_COPY:-?} generator copy=${GG_PIN_COPY:-?} alias=${GG_PIN_ALIAS:-?})"
 echo "sassc import colors-hc=${SC_HC:-?} drawing=${SC_DRAW:-?} nested=${SC_NESTED:-?} decoy=${SC_DECOY:-?} (must be 0) declared=${SC_DECL:-?}  (pin colors-hc=${SC_PIN:-?} drawing=${SC_PIN_DRAW:-?})"
@@ -2701,6 +2740,23 @@ fi
 # zero there is a broken fixture rather than a reader finding.
 if [ "${F_DECL:-0}" -lt 1 ]; then
   echo "NO ANSWER: the flatc fixture does not carry its OWN declared top.fbs, so it is broken"; exit 2
+fi
+# ARM 80: declared floor, both import levels here, the decoy nowhere, and
+# neither import at the pin.
+if [ "${CP_DECL:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the capnp fixture does not carry its OWN declared hook-instance.capnp, so it is broken"; exit 2
+fi
+if [ "${CP_HERE:-0}" -lt 1 ] || [ "${CP_NESTED:-0}" -lt 1 ]; then
+  echo "FAIL: a capnp import did not reach the emitted derivation (import=${CP_HERE:-?}, nested=${CP_NESTED:-?})"
+  exit 1
+fi
+if [ "${CP_DECOY:-0}" -ge 1 ]; then
+  echo "FAIL: the capnp reader carried an absolute import resolved beside its importer, which capnp never opens"
+  exit 1
+fi
+if [ "${CP_PIN:-0}" -ge 1 ] || [ "${CP_PIN_NESTED:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries a capnp import, so the fixture does not model the class"
+  exit 1
 fi
 # ARM 36: declared floor first, then the three imports here, the decoy nowhere,
 # and the imports absent at the pin.

@@ -4217,6 +4217,7 @@ impl Runner {
             let msgfmt_dirs = msgfmt_invocation(&args);
             let swig_i = swig_invocation(&args);
             let flatc = flatc_invocation(&args);
+            let capnp = capnp_invocation(&args);
             let sassc = sassc_invocation(&args);
             let licenses = licenses_invocation(&args);
             let licenses_args = args.clone();
@@ -5025,6 +5026,14 @@ impl Runner {
                 for p in flatc_referenced_paths(&self.config.build_dir, &cd_dir, incs, files) {
                     referenced.push(p);
                 }
+            }
+            if let Some((incs, files)) = &capnp {
+                referenced.extend(capnp_referenced_paths(
+                    &self.config.build_dir,
+                    &cd_dir,
+                    incs,
+                    files,
+                ));
             }
             // A SASSC RUN RESOLVES ITS OWN `@import` TARGETS beside the
             // importer and through its load roots: gtk's theme edge declares
@@ -20981,6 +20990,109 @@ mod its_and_swig_reader_tests {
         );
     }
 
+    /// LIX'S CAPNP EDGE, AS PRODUCTION PASSES IT: `capnpc_wrapper ... -I..
+    /// ../lix/libstore/build/hook-instance.capnp`, whose schema imports
+    /// `/lix/libutil/logging.capnp`, which imports `/lix/libutil/types.capnp`.
+    /// Both levels are carried through the root; `/capnp/c++.capnp` is
+    /// capnp's own and found nowhere here, so it is not. A relative import
+    /// resolves beside its importer and never in a root, an absolute one in
+    /// a root and never beside its importer; an `embed` is carried but not
+    /// walked, and a commented import names nothing.
+    #[test]
+    fn a_capnp_import_closure_follows_capnp_resolution() {
+        use super::Scratch;
+        use std::path::Path;
+        let d = Scratch::new(format!("nn-capnp-closure-{}", std::process::id()));
+        let bd = d.join("build");
+        for dir in ["build", "lix/libstore/build", "lix/libutil", "lix/libstore"] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        let w = |p: &str, s: &str| std::fs::write(d.join(p), s).unwrap();
+        w(
+            "lix/libstore/build/hook-instance.capnp",
+            "using Cxx = import \"/capnp/c++.capnp\";\n\
+             using Log = import \"/lix/libutil/logging.capnp\"; # import \"/lix/nope.capnp\"\n\
+             using S = import \"/lix/libstore/types.capnp\";\n\
+             using R = import \"sibling.capnp\";\n\
+             const blob :Data = embed \"blob.bin\";\n\
+             const t :Text = \"import \\\"/lix/nope.capnp\\\"\"; reimport \"/lix/nope.capnp\"\n",
+        );
+        w(
+            "lix/libstore/build/sibling.capnp",
+            "using X = import \"/types.capnp\";\n",
+        );
+        w(
+            "lix/libstore/build/blob.bin",
+            "import \"/lix/nope.capnp\"\n",
+        );
+        w(
+            "lix/libutil/logging.capnp",
+            "using Types = import \"/lix/libutil/types.capnp\";\n",
+        );
+        w(
+            "lix/libutil/types.capnp",
+            "using T = import \"logging.capnp\";\n",
+        );
+        w("lix/libstore/types.capnp", "");
+        w("lix/nope.capnp", "");
+        // Beside the importer for an absolute import, at the root for a
+        // relative one: present so a wrong resolution order finds them.
+        w("lix/libstore/build/types.capnp", "");
+        w("sibling.capnp", "");
+        let args: Vec<String> = [
+            "/build/source/build/capnpc_wrapper",
+            "--language=c++",
+            "--src-prefix=../lix/libstore/build",
+            "--outdir=lix/libstore/build",
+            "--depfile=lix/libstore/build/hook-instance.capnp.d",
+            "-I..",
+            "../lix/libstore/build/hook-instance.capnp",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (incs, files) = super::capnp_invocation(&args).expect("a capnp run");
+        let mut got = super::capnp_referenced_paths(&bd, Path::new(""), &incs, &files);
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                "../lix/libstore/build/blob.bin",
+                "../lix/libstore/build/sibling.capnp",
+                "../lix/libstore/types.capnp",
+                "../lix/libutil/logging.capnp",
+                "../lix/libutil/types.capnp",
+            ]
+        );
+    }
+
+    /// Every root spelling capnp takes; a run naming no schema, or a program
+    /// that is not capnp, is not a capnp run.
+    #[test]
+    fn capnp_invocation_takes_every_root_spelling() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            super::capnp_invocation(&a(&[
+                "capnp",
+                "compile",
+                "-oc++",
+                "-Ia",
+                "-I",
+                "b",
+                "--import-path=c",
+                "--import-path",
+                "d",
+                "x.capnp"
+            ])),
+            Some((a(&["a", "b", "c", "d"]), a(&["x.capnp"])))
+        );
+        assert_eq!(super::capnp_invocation(&a(&["capnp", "id"])), None);
+        assert_eq!(
+            super::capnp_invocation(&a(&["gcc", "-I.", "x.capnp"])),
+            None
+        );
+    }
+
     /// THE DIRECTIVE IS A TOKEN, NOT A WORD FOLLOWED BY A SPACE: flatc lexes
     /// `include"x"` as two tokens, while `includes` and `include_x` are
     /// identifiers. A comment line names nothing.
@@ -22602,6 +22714,160 @@ fn flatc_include_names(text: &str) -> Vec<String> {
             continue;
         };
         out.push(inner[..end].to_string());
+    }
+    out
+}
+
+/// A CAP'N PROTO SCHEMA COMPILER RUN READS ITS OWN `import` AND `embed`
+/// TARGETS. The edge declares the schema it compiles; capnp opens every
+/// schema that one imports, so a sandboxed run fails `Import failed:
+/// /lix/libutil/types.capnp` while real ninja, reading the shared tree,
+/// succeeds (Lix's hook-instance and logging schemas, the two that import).
+/// The program is `capnp compile` or a wrapper named `capnpc*` (Lix's
+/// `capnpc_wrapper`), so the trigger is the basename of any token. Roots are `-I` in both spellings and
+/// `--import-path` in both; a run naming no schema is not one.
+fn capnp_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    if !args.iter().any(|a| {
+        let b = a.rsplit('/').next().unwrap_or("");
+        b == "capnp" || b.starts_with("capnpc")
+    }) {
+        return None;
+    }
+    let (mut files, mut incs) = (Vec::new(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let root = if a == "-I" || a == "--import-path" {
+            it.next().cloned()
+        } else if let Some(v) = a.strip_prefix("--import-path=") {
+            Some(v.to_string())
+        } else if let Some(v) = a.strip_prefix("-I") {
+            Some(v.to_string())
+        } else {
+            if !a.starts_with('-') && a.ends_with(".capnp") {
+                files.push(a.clone());
+            }
+            None
+        };
+        if let Some(v) = root.filter(|v| !v.is_empty()) {
+            incs.push(v);
+        }
+    }
+    if files.is_empty() {
+        return None;
+    }
+    Some((incs, files))
+}
+
+/// The files a capnp run opens beyond its declared schemas, walked as a
+/// CLOSURE over `import`: an imported schema is parsed like the first. An
+/// `embed` target is read and not parsed, so it is carried and not walked.
+///
+/// RESOLUTION IS capnp's (capnproto.org/language.html, Imports): a path
+/// starting with `/` is joined onto each `-I` root in order and never onto
+/// the importer's directory; any other path is relative to the importing
+/// file and never searched in the roots. A target found in neither, such
+/// as `/capnp/c++.capnp` from capnp's own install directory, is capnp's
+/// built-in search path and is not carried.
+///
+/// Spellings and the lexical `seen` key follow `flatc_referenced_paths`.
+fn capnp_referenced_paths(
+    build_dir: &Path,
+    cd_dir: &Path,
+    incs: &[String],
+    files: &[String],
+) -> Vec<String> {
+    let root = build_dir.join(cd_dir);
+    let key_of = |p: &Path| {
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            root.join(p)
+        }
+    };
+    let on_disk = |p: &Path| key_of(p).is_file();
+    let mut queue: Vec<PathBuf> = files
+        .iter()
+        .map(PathBuf::from)
+        .filter(|p| on_disk(p))
+        .collect();
+    let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|p| key_of(p)).collect();
+    let mut out: Vec<String> = Vec::new();
+    while let Some(doc) = queue.pop() {
+        let Ok(text) = std::fs::read_to_string(key_of(&doc)) else {
+            continue;
+        };
+        let doc_dir = doc.parent().unwrap_or(Path::new("")).to_path_buf();
+        for (target, is_schema) in capnp_import_names(&text) {
+            let candidates: Vec<PathBuf> = match target.strip_prefix('/') {
+                Some(rel) => incs.iter().map(|d| Path::new(d).join(rel)).collect(),
+                None => vec![doc_dir.join(&target)],
+            };
+            let Some(spelled) = candidates.into_iter().find(|p| on_disk(p)) else {
+                continue;
+            };
+            if !seen.insert(key_of(&spelled)) {
+                continue;
+            }
+            if is_schema {
+                queue.push(spelled.clone());
+            }
+            out.push(spelled.to_string_lossy().into_owned());
+        }
+    }
+    out
+}
+
+/// The paths a schema's `import "..."` and `embed "..."` expressions name,
+/// with `true` for an import (a schema to walk). Both are expressions, so
+/// they appear anywhere: `using X = import "..."`, a field type, an
+/// annotation `$import "...".namespace(...)`. Lexed as capnp lexes: `#`
+/// outside a string ends the line, a string may hold `\"`, and the keyword
+/// is a whole identifier (`reimport` and `import_x` are not it).
+fn capnp_import_names(text: &str) -> Vec<(String, bool)> {
+    fn string_at(s: &str) -> Option<(String, usize)> {
+        let mut chars = s.char_indices().skip(1);
+        let mut val = String::new();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => return Some((val, i + 1)),
+                '\\' => val.push(chars.next()?.1),
+                _ => val.push(c),
+            }
+        }
+        None
+    }
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
+            if c == '#' {
+                break;
+            }
+            if c == '"' {
+                let Some((_, n)) = string_at(rest) else {
+                    break;
+                };
+                rest = &rest[n..];
+                continue;
+            }
+            if c.is_ascii_alphanumeric() || c == '_' {
+                let word_len = rest
+                    .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                    .unwrap_or(rest.len());
+                let word = &rest[..word_len];
+                let after = rest[word_len..].trim_start();
+                if word == "import" || word == "embed" {
+                    if let Some((path, _)) =
+                        after.starts_with('"').then(|| string_at(after)).flatten()
+                    {
+                        out.push((path, word == "import"));
+                    }
+                }
+                rest = &rest[word_len..];
+                continue;
+            }
+            rest = &rest[c.len_utf8()..];
+        }
     }
     out
 }
