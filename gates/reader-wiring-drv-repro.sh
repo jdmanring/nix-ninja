@@ -606,6 +606,12 @@ for v in d.values():
     onpath='gcc-wrapper' in v.get('env',{}).get('PATH','')
     if ('gcc-wrapper' in allins or 'gcc-16' in allins) and onpath: n+=1
 print(n)")
+# The same task must place its inputs as COPIES. g-ir-scanner records each
+# source by `os.path.realpath`, relative to `--sources-top-dirs`; a source
+# placed as a store link resolves out of the tree, and the `.gir` names its
+# per-file store path (B-built graphene's Graphene-1.0.gir: 1518 store-path
+# references, every `.c` source; the copied headers stay relative).
+G_COPY=$(env_is_one "$D/gircc.json" NIX_NINJA_COPY_INPUTS)
 
 # ---- ARM 8: the headers a scanned gir source INCLUDES -------------------
 # g-ir-scanner preprocesses every header it is handed, so their includes are
@@ -2639,6 +2645,7 @@ for v in d.values():
     onpath='gcc-wrapper' in v.get('env',{}).get('PATH','')
     if ('gcc-wrapper' in allins or 'gcc-16' in allins) and onpath: n+=1
 print(n)")
+  G_COPY_PIN=$(env_is_one "$D/gircc.pin.json" NIX_NINJA_COPY_INPUTS)
   # ARM 4's control: the same fixture against the pin's driver, same PATH and
   # XDG_DATA_DIRS. A pin that carries either arm means the fixture does not
   # model the class (or the control rev is not old enough).
@@ -2935,6 +2942,14 @@ if [ "${G_CC:-0}" -lt 1 ]; then
 fi
 if [ "${G_CC_PIN:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries the compiler for the scanner fixture, so the fixture does not model the class"
+  exit 1
+fi
+if [ "${G_COPY:-0}" -ne 1 ]; then
+  echo "FAIL: a g-ir-scanner task does not place its inputs as copies (got ${G_COPY:-?}) - its .gir names each source by store path"
+  exit 1
+fi
+if [ "${G_COPY_PIN:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already asks for copies on the scanner fixture, so the fixture does not model the class"
   exit 1
 fi
 # ARM 8: the listed header is the fixture's own floor; the included one is the

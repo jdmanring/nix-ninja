@@ -245,7 +245,7 @@ struct Task {
     make_dirs: Vec<String>,
     /// The command reopens a link input by its resolved name, so the task
     /// places every input as a copy (`NIX_NINJA_COPY_INPUTS`); set by the
-    /// xkb readers that see such a tool.
+    /// xkb readers that see such a tool and for every `g-ir-scanner` run.
     copy_inputs: bool,
     /// This edge's outputs that some command takes as an explicit or
     /// implicit input (`Runner::command_read`), as placed. Only a custom
@@ -4237,6 +4237,11 @@ impl Runner {
             // at the end of it.
             let cmake_p_script = cmake_script_arg(&args).map(str::to_string);
             let cmake_p_defs = cmake_definitions(&args);
+            // g-ir-scanner records each source by `os.path.realpath` made
+            // relative to `--sources-top-dirs`; a source placed as a store
+            // link resolves out of the tree and lands in the `.gir` as its
+            // per-file store path, so its task places every input as a copy.
+            copy_inputs |= names_gir_scanner(&args);
             let gtkdoc_dirs = gtkdoc_dirs_to_carry(
                 &self.config.build_dir,
                 &self.config.store_dir,
@@ -16484,10 +16489,7 @@ fn gir_included_girs(cmdline: &str) -> Vec<PathBuf> {
 /// graph PRODUCES, so an installed include adds nothing, and a produced one
 /// becomes an input of every task that reads a gir this edge writes.
 fn gir_named_include_candidates(args: &[String]) -> Vec<PathBuf> {
-    if !args
-        .iter()
-        .any(|a| a.rsplit('/').next() == Some("g-ir-scanner"))
-    {
+    if !names_gir_scanner(args) {
         return Vec::new();
     }
     let (mut names, mut dirs) = (Vec::new(), Vec::new());
@@ -20011,15 +20013,18 @@ pub fn licenses_resolved_paths(root: &Path, declared: &mut Vec<PathBuf>) -> Resu
     Ok(())
 }
 
+/// The command runs `g-ir-scanner`: some shell word names it by file name.
+pub fn names_gir_scanner(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| a.rsplit('/').next() == Some("g-ir-scanner"))
+}
+
 /// A `g-ir-scanner` RUN READS ITS SOURCES FROM A FILE IT NAMES ON THE COMMAND
 /// LINE, and nothing else declares them. The trigger returns the `--filelist`
 /// VALUE (the file the scanner opens), not the sources: a separate function
 /// reads that file, the way `gresource_referenced_files` reads its manifest.
 fn gir_filelist_invocation(args: &[String]) -> Option<Vec<String>> {
-    if !args
-        .iter()
-        .any(|a| a.rsplit('/').next() == Some("g-ir-scanner"))
-    {
+    if !names_gir_scanner(args) {
         return None;
     }
     let mut out = Vec::new();
