@@ -3,6 +3,7 @@ use clang_sys::*;
 use std::collections::HashSet;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_uint, c_void};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
@@ -140,8 +141,9 @@ fn parse_file_includes(
 ) -> Result<HashSet<PathBuf>> {
     let mut includes = HashSet::new();
 
-    let file_str = file_path.to_str().unwrap();
-    let file_cstring = CString::new(file_str)?;
+    // A Unix path is bytes, and libclang takes it as bytes: a name that is
+    // not UTF-8 is still a file to parse, never a panic.
+    let file_cstring = CString::new(file_path.as_os_str().as_bytes())?;
 
     // Convert args to pointers
     let arg_ptrs: Vec<*const c_char> = args.iter().map(|s| s.as_ptr()).collect();
@@ -160,7 +162,10 @@ fn parse_file_includes(
     };
 
     if tu.is_null() {
-        return Err(anyhow!("Failed to parse translation unit for {}", file_str));
+        return Err(anyhow!(
+            "Failed to parse translation unit for {}",
+            file_path.display()
+        ));
     }
 
     // Collect all inclusions using clang_getInclusions
@@ -206,9 +211,12 @@ extern "C" fn inclusion_visitor(
         let file_name = clang_getFileName(file);
         let file_name_ptr = clang_getCString(file_name);
         if !file_name_ptr.is_null() {
-            if let Ok(file_path_str) = CStr::from_ptr(file_name_ptr).to_str() {
-                visitor_data.includes.insert(PathBuf::from(file_path_str));
-            }
+            // As bytes, like the path parsed: a header whose name is not
+            // UTF-8 is still an include.
+            let bytes = CStr::from_ptr(file_name_ptr).to_bytes();
+            visitor_data
+                .includes
+                .insert(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)));
         }
         clang_disposeString(file_name);
     }
@@ -224,6 +232,27 @@ mod tests {
             .into_iter()
             .map(|a| a.to_str().unwrap().to_string())
             .collect()
+    }
+
+    /// A Unix path is bytes: a source and a header whose names are not UTF-8
+    /// are parsed and found. A file libclang cannot read is an error, never
+    /// a file with no includes. Needs a loadable libclang (`LIBCLANG_PATH`);
+    /// the `nix-ninja-clang` flake check provides one.
+    #[test]
+    fn a_name_that_is_not_utf8_is_scanned_and_an_unreadable_file_is_an_error() {
+        use std::ffi::OsStr;
+        let d = std::env::temp_dir().join(format!("nn-clang-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let src = d.join(OsStr::from_bytes(b"a\xff.c"));
+        let hdr = d.join(OsStr::from_bytes(b"b\xff.h"));
+        std::fs::write(&hdr, "int b;\n").unwrap();
+        std::fs::write(&src, b"#include \"b\xff.h\"\nint a;\n").unwrap();
+        let got = std::panic::catch_unwind(|| retrieve_c_includes("cc -c a.c", vec![src.clone()]));
+        let missing = retrieve_c_includes("cc -c a.c", vec![d.join("absent.c")]);
+        std::fs::remove_dir_all(&d).unwrap();
+        let got = got.expect("no panic").expect("parsed");
+        assert!(got.contains(&hdr), "{got:?}");
+        assert!(missing.is_err(), "{missing:?}");
     }
 
     #[test]
