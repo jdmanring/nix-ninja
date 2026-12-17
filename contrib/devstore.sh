@@ -105,8 +105,17 @@ EOF
      && kill -0 "$(cat "$DEVSTORE/pid")" 2>/dev/null; then
     return 0
   fi
-  NIX_CONF_DIR="$DEVSTORE/conf" NIX_DAEMON_SOCKET_PATH="$DEVSTORE/sock/socket" \
-    "$DAEMON" --extra-experimental-features "$FE" > "$DEVSTORE/daemon.log" 2>&1 &
+  # The daemon outlives this script, so it must not keep the caller's other
+  # descriptors open: one holding a lock (a runner's flock on fd 9) kept the
+  # lock held for as long as the daemon ran.
+  (
+    for fd in /proc/self/fd/*; do
+      fd=${fd##*/}
+      [ "$fd" -gt 2 ] && eval "exec $fd>&-"
+    done
+    NIX_CONF_DIR="$DEVSTORE/conf" NIX_DAEMON_SOCKET_PATH="$DEVSTORE/sock/socket" \
+      exec "$DAEMON" --extra-experimental-features "$FE"
+  ) < /dev/null > "$DEVSTORE/daemon.log" 2>&1 &
   echo "$!" > "$DEVSTORE/pid"
   for _ in 1 2 3 4 5 6 7 8; do
     [ -S "$DEVSTORE/sock/socket" ] && return 0
