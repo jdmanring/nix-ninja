@@ -1047,6 +1047,27 @@ X_CFG=$(carries "$D/doxy.json" 'doc/Doxyfile')
 X_HDR=$(carries "$D/doxy.json" 'doc/misc/header\.html')
 X_INC=$(carries "$D/doxy.json" 'include/rj/rj\.h')
 echo "doxygen carries Doxyfile(floor)=$X_CFG header=$X_HDR include-dir-file=$X_INC"
+# The same reader when a WRAPPER runs doxygen elsewhere. MEASURED 2026-12-17
+# on libxkbcommon 1.13.2 (B, nixpkgs 39b5f66b): meson's doc edge runs
+# `scripts/doxygen-wrapper <doxygen> <build>/Doxyfile <srcdir>`, the wrapper
+# does `cd <srcdir>`, and `EXAMPLE_PATH = test` names `<srcdir>/test`; the
+# FAQ's `@snippet "test/modifiers.c"` rendered as an empty fragment.
+S17W=$D/doxywrap; mkdir -p "$S17W/build" "$S17W/scripts" "$S17W/test"
+printf '#!/bin/sh\ncd "$3" && exec "$1" "$2"\n' > "$S17W/scripts/doxygen-wrapper"
+printf '#!/bin/sh\nmkdir -p html\n' > "$S17W/doxygen"
+chmod +x "$S17W/scripts/doxygen-wrapper" "$S17W/doxygen"
+printf 'int x;\n' > "$S17W/test/modifiers.c"
+printf 'INPUT = doc/faq.md\nRECURSIVE = YES\nEXAMPLE_PATH = test\n' > "$S17W/build/Doxyfile"
+cat > "$S17W/build/build.ninja" <<EOF
+rule doxywrap
+  command = $S17W/scripts/doxygen-wrapper $S17W/doxygen $S17W/build/Doxyfile $S17W
+build html: doxywrap Doxyfile
+EOF
+drive "$NN" "$TASK" "$S17W/build" html > "$D/doxywrap.json" \
+  || { echo "NO ANSWER: the wrapped doxygen drive did not emit a derivation"; tail -3 "$S17W/build/drive.err"; exit 2; }
+XW_CFG=$(carries "$D/doxywrap.json" 'Doxyfile')
+XW_EX=$(carries_inputs "$D/doxywrap.json" 'test/modifiers.c')
+echo "wrapped doxygen carries Doxyfile(floor)=$XW_CFG example=$XW_EX"
 
 # ---- ARM 18: the HEADERS and SOURCES an AutogenInfo.json lists ------------
 # MEASURED 2026-10-16 on qtbase 6.11.2 (KDE round, task `cckhnws9`): the
@@ -2494,6 +2515,8 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   G_PIN=$(carries "$D/gidoc.pin.json" 'doc/logo\.svg')
   drive "$PIN_DRV" "$PIN_TASK" "$S17/build" doc/html > "$D/doxy.pin.json" 2>/dev/null || true
   X_PIN=$(carries "$D/doxy.pin.json" 'doc/misc/header\.html')
+  drive "$PIN_DRV" "$PIN_TASK" "$S17W/build" html > "$D/doxywrap.pin.json" 2>/dev/null || true
+  XW_PIN=$(carries_inputs "$D/doxywrap.pin.json" 'test/modifiers.c')
   drive "$PIN_DRV" "$PIN_TASK" "$S18/build" src/tls/certonly/P_autogen/timestamp > "$D/autogen.pin.json" 2>/dev/null || true
   A_PIN=$(carries "$D/autogen.pin.json" 'tls/shared/asn_p\.h')
   drive "$PIN_DRV" "$PIN_TASK" "$S18B/build" src/core/Q_autogen/timestamp > "$D/autogen2.pin.json" 2>/dev/null || true
@@ -3181,6 +3204,17 @@ if [ "${X_HDR:-0}" -lt 1 ] || [ "${X_INC:-0}" -lt 1 ]; then
 fi
 if [ "${X_PIN:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries the Doxyfile's header, so the fixture does not model the class"
+  exit 1
+fi
+if [ "${XW_CFG:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the wrapped doxygen fixture does not carry its DECLARED Doxyfile, so it is broken"; exit 2
+fi
+if [ "${XW_EX:-0}" -lt 1 ]; then
+  echo "FAIL: a Doxyfile path resolved where a wrapper runs doxygen did not reach the emitted derivation (example=$XW_EX)"
+  exit 1
+fi
+if [ "${XW_PIN:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries the wrapped Doxyfile's example file, so the fixture does not model the class"
   exit 1
 fi
 # ARM 18: own.h (directory route) is the floor; the sibling HEADERS file is the

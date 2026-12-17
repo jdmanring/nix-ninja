@@ -4979,8 +4979,10 @@ impl Runner {
             // 2026-09-26). CMake's doxygen edge declares the Doxyfile alone.
             // Files ride `referenced`; directories take the guarded directory
             // upload the autogen plan uses.
-            if let Some(doxyfile) = &doxyfile {
-                for p in doxygen_referenced_paths(&self.config.build_dir, &cmd_cwd, doxyfile) {
+            if let Some((doxyfile, run_dirs)) = &doxyfile {
+                for p in
+                    doxygen_referenced_paths(&self.config.build_dir, &cmd_cwd, doxyfile, run_dirs)
+                {
                     if p.is_dir() {
                         if p.starts_with(&self.config.store_dir)
                             || !same_project_tree(&self.config.build_dir, &p)
@@ -24451,10 +24453,14 @@ fn gi_docgen_extra_names(text: &str) -> Vec<String> {
 }
 
 /// The Doxyfile a `doxygen` run reads: its first positional argument, or
-/// `Doxyfile` in the cwd when none is given. A run carrying a flag (`-g`,
-/// `-u`, `-w`, `-x`, `-s`) writes or inspects a config rather than
-/// generating from one and names no input.
-fn doxygen_invocation(args: &[String]) -> Option<PathBuf> {
+/// `Doxyfile` in the cwd when none is given, with the positional arguments
+/// after it. doxygen itself takes one, so the rest are a wrapper's, and a
+/// wrapper that runs doxygen elsewhere names the directory among them:
+/// libxkbcommon's `scripts/doxygen-wrapper <doxygen> <Doxyfile> <srcdir>`
+/// does `cd <srcdir>`, where its `EXAMPLE_PATH = test` resolves. A run
+/// carrying a flag (`-g`, `-u`, `-w`, `-x`, `-s`) writes or inspects a
+/// config rather than generating from one and names no input.
+fn doxygen_invocation(args: &[String]) -> Option<(PathBuf, Vec<PathBuf>)> {
     let tool = args
         .iter()
         .position(|a| a.rsplit('/').next() == Some("doxygen"))?;
@@ -24466,8 +24472,9 @@ fn doxygen_invocation(args: &[String]) -> Option<PathBuf> {
     if rest.iter().any(|a| a.starts_with('-')) {
         return None;
     }
-    Some(PathBuf::from(
-        rest.first().map_or("Doxyfile", String::as_str),
+    Some((
+        PathBuf::from(rest.first().map_or("Doxyfile", String::as_str)),
+        rest.iter().skip(1).map(PathBuf::from).collect(),
     ))
 }
 
@@ -24501,11 +24508,21 @@ const DOXYFILE_PATH_TAGS: [&str; 15] = [
 /// store and project-tree guards; a name that resolves to nothing is dropped
 /// by the existence checks there.
 ///
+/// A relative name is also resolved against each of `run_dirs` (a wrapper's
+/// arguments after the Doxyfile, relative ones against `cwd`), and every
+/// resolution that exists is returned; one that exists nowhere is returned
+/// against `cwd`, for the caller's existence checks to drop.
+///
 /// ponytail: `=` and `+=` lines with `\` continuations and double-quoted
 /// values; `$(ENV)` expansion and `@INCLUDE` transitivity are not followed
 /// (the included file itself is carried). A Doxyfile that needs either
 /// names the next arm.
-fn doxygen_referenced_paths(build_dir: &Path, cwd: &Path, doxyfile: &Path) -> Vec<PathBuf> {
+fn doxygen_referenced_paths(
+    build_dir: &Path,
+    cwd: &Path,
+    doxyfile: &Path,
+    run_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
     // The Doxyfile comes from the DISCOVERY argv, which `rewrite_cmdline`
     // has respelled build-root relative and stripped of a `cd` above the
     // build dir (`cd /build/source && doxygen /build/source/build/doc/Doxyfile`
@@ -24518,6 +24535,12 @@ fn doxygen_referenced_paths(build_dir: &Path, cwd: &Path, doxyfile: &Path) -> Ve
     let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else {
         return Vec::new();
     };
+    let mut bases = vec![cwd.to_path_buf()];
+    for d in run_dirs.iter().map(|d| lexical_join(cwd, d)) {
+        if d.is_dir() && !bases.contains(&d) {
+            bases.push(d);
+        }
+    }
     let mut out = Vec::new();
     for value in doxyfile_tag_values(&text) {
         let name = value.split_once('=').map_or(value.as_str(), |(f, _)| f);
@@ -24526,11 +24549,19 @@ fn doxygen_referenced_paths(build_dir: &Path, cwd: &Path, doxyfile: &Path) -> Ve
             continue;
         }
         let p = Path::new(name);
-        out.push(if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            cwd.join(p)
-        });
+        if p.is_absolute() {
+            out.push(p.to_path_buf());
+            continue;
+        }
+        let found: Vec<PathBuf> = bases
+            .iter()
+            .map(|b| b.join(p))
+            .filter(|q| q.exists())
+            .collect();
+        if found.is_empty() {
+            out.push(cwd.join(p));
+        }
+        out.extend(found);
     }
     out
 }
@@ -42176,7 +42207,7 @@ TAGFILES               = "../qt.tag=https://doc.qt.io" other.tag
                 "/nix/store/x-doxygen-1.17.0/bin/doxygen",
                 "/build/source/build/doc/Doxyfile",
             ])),
-            Some(PathBuf::from("/build/source/build/doc/Doxyfile"))
+            Some((PathBuf::from("/build/source/build/doc/Doxyfile"), vec![]))
         );
         assert_eq!(
             doxygen_invocation(&v(&[
@@ -42191,11 +42222,14 @@ TAGFILES               = "../qt.tag=https://doc.qt.io" other.tag
                 "/nix/store/x-doxygen-1.17.0/bin/doxygen",
                 "/build/source/build/doc/Doxyfile.doc",
             ])),
-            Some(PathBuf::from("/build/source/build/doc/Doxyfile.doc"))
+            Some((
+                PathBuf::from("/build/source/build/doc/Doxyfile.doc"),
+                vec![]
+            ))
         );
         assert_eq!(
             doxygen_invocation(&v(&["doxygen"])),
-            Some(PathBuf::from("Doxyfile"))
+            Some((PathBuf::from("Doxyfile"), vec![]))
         );
         assert!(doxygen_invocation(&v(&["doxygen", "-g", "Doxyfile"])).is_none());
         assert!(doxygen_invocation(&v(&["cp", "Doxyfile", "x"])).is_none());
@@ -42220,9 +42254,10 @@ TAGFILES               = "../qt.tag=https://doc.qt.io" other.tag
             root.display()
         );
         let args = shell_words::split(&super::rewrite_cmdline(&orig, &build_dir)).expect("split");
-        let doxyfile = doxygen_invocation(&args).expect("a doxygen edge");
+        let (doxyfile, run_dirs) = doxygen_invocation(&args).expect("a doxygen edge");
         assert!(doxyfile.is_relative(), "{doxyfile:?}");
-        let got = doxygen_referenced_paths(&build_dir, &root, &doxyfile);
+        assert!(run_dirs.is_empty(), "{run_dirs:?}");
+        let got = doxygen_referenced_paths(&build_dir, &root, &doxyfile, &run_dirs);
         assert_eq!(got[0], root.join("readme.md"));
         assert!(got.contains(&root.join("./doc/misc/header.html")));
         assert!(got.contains(&root.join("include/")));
@@ -42231,9 +42266,47 @@ TAGFILES               = "../qt.tag=https://doc.qt.io" other.tag
         assert!(doxygen_referenced_paths(
             Path::new("/nonexistent"),
             Path::new("/nonexistent"),
-            Path::new("Doxyfile")
+            Path::new("Doxyfile"),
+            &[]
         )
         .is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// libxkbcommon 1.13.2's doc edge, as meson writes it: a wrapper runs
+    /// doxygen after `cd <srcdir>`, so the Doxyfile's `EXAMPLE_PATH = test`
+    /// names `<srcdir>/test`, where its FAQ's `@snippet "test/modifiers.c"`
+    /// lives. Resolved against the build dir alone it named nothing, and the
+    /// B-built faq.html rendered that snippet as an empty fragment.
+    #[test]
+    fn a_wrapper_names_the_directory_doxygen_runs_in() {
+        let root = std::env::temp_dir().join(format!("nn-doxy-wrap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("source");
+        let build_dir = src.join("build");
+        std::fs::create_dir_all(&build_dir).expect("mkdir");
+        std::fs::create_dir_all(src.join("test")).expect("mkdir");
+        std::fs::write(src.join("test/modifiers.c"), "int x;\n").expect("write");
+        std::fs::write(
+            build_dir.join("Doxyfile"),
+            "INPUT = doc/faq.md\nRECURSIVE = YES\nEXAMPLE_PATH = test\n",
+        )
+        .expect("write");
+        let orig = format!(
+            "{s}/scripts/doxygen-wrapper /nix/store/x-doxygen-1.17.0/bin/doxygen {b}/Doxyfile {s}",
+            s = src.display(),
+            b = build_dir.display()
+        );
+        let args = shell_words::split(&super::rewrite_cmdline(&orig, &build_dir)).expect("split");
+        let (doxyfile, run_dirs) = doxygen_invocation(&args).expect("a doxygen edge");
+        assert_eq!(run_dirs.len(), 1, "{args:?}");
+        let got = doxygen_referenced_paths(&build_dir, &build_dir, &doxyfile, &run_dirs);
+        assert!(got.contains(&src.join("test")), "{got:?}");
+        // Without the wrapper's directory the value resolves under the build
+        // dir, where nothing exists.
+        let alone = doxygen_referenced_paths(&build_dir, &build_dir, &doxyfile, &[]);
+        assert!(!alone.contains(&src.join("test")), "{alone:?}");
+        assert!(alone.contains(&build_dir.join("test")), "{alone:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
