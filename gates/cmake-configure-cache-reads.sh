@@ -23,7 +23,7 @@
 # not a control. The control for step 1 is the check removed, which builds.
 set -u
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
-REPO=$(cd "$(dirname "$(readlink -f "$0")")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
+REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 REV=${NN_GATE_REV:-$(git -C "$REPO" rev-parse HEAD)}
 FLAKE="git+file://$REPO?rev=$REV"
 D=$(mktemp -d -t nn-cmakecfg-XXXXXX)

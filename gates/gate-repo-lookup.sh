@@ -31,9 +31,20 @@
 # path inside a git repository as git+file, and every gate's directory is
 # this repository. Only `getFlake` on a path string takes the path form.
 #
-#   PASS       every gate resolves the repository by walking to Cargo.toml,
-#              and none evaluates it as a path flake
-#   FAIL       a gate climbs a fixed depth, or evaluates the tree as a path
+# A THIRD: RESOLVING `$0` THROUGH ITS LINK. The private corpus reaches the
+# gates it runs through symlinks (not this one, which runs in CI); any
+# `readlink` or `realpath` of `$0`, or a `pwd -P`, follows the link
+# into whichever checkout it points at, and the gate then builds that tree's
+# HEAD instead of the tree it was invoked from. Measured: five gates did, and
+# `cmake-cfg-cache-reads` printed `helper from` another checkout's head while
+# the corpus scored it against the tree under test. `cd "$(dirname "$0")"`
+# keeps the invoked path.
+#
+#   PASS       every gate resolves the repository by walking to Cargo.toml
+#              from the path it was invoked by, and none evaluates it as a
+#              path flake
+#   FAIL       a gate climbs a fixed depth, resolves its own link, or
+#              evaluates the tree as a path
 #   NO ANSWER  there is no gates/ directory to read, or it holds no scripts
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -56,6 +67,13 @@ for f in gates/*.sh; do
     printf '%s\n' "$hits" | sed 's/^/    /' | head -2
     bad=$((bad + 1))
   fi
+  hits=$(command grep -vE '^[[:space:]]*#' "$f" \
+    | command grep -nE '(readlink|realpath)\b[^|;&#]*\$\{?(0|BASH_SOURCE)|pwd[[:space:]]+-P')
+  if [ -n "$hits" ]; then
+    echo "FAIL link-resolved \$0    $(basename "$f")"
+    printf '%s\n' "$hits" | sed 's/^/    /' | head -2
+    bad=$((bad + 1))
+  fi
   hits=$(command grep -vE '^[[:space:]]*#' "$f" | command grep -nE 'getFlake[[:space:]]*\([[:space:]]*toString')
   if [ -n "$hits" ]; then
     echo "FAIL path-flake eval      $(basename "$f")"
@@ -69,7 +87,9 @@ if [ "$bad" -gt 0 ]; then
   echo
   echo "FAIL: $bad finding(s) over $seen published gate(s). A fixed-depth climb"
   echo "  cannot run in a clone: walk up to the directory holding Cargo.toml. A"
-  echo "  path-flake eval builds untracked files: use getFlake \"git+file://\$DIR\"."
+  echo "  link-resolved \$0 measures the tree the corpus link points into: walk"
+  echo "  up from dirname \"\$0\". A path-flake eval builds untracked files: use"
+  echo "  getFlake \"git+file://\$DIR\"."
   exit 1
 fi
 echo
