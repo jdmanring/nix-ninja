@@ -7,11 +7,10 @@
 //! `compile_commands.json` and an exit status of zero - the exact shape the
 //! logging contract in `CLAUDE.md` warns about, where silence reads as data.
 //!
-//! It had already cost a package a workaround.
-//! `modules/flake/examples/nix/default.nix` blanks out upstream nix's
-//! `clean_compdb.py` with the comment "nix-ninja does not generate a
-//! compile-commands.json, which causes clean_compdb.py to fail". That hack is
-//! the acceptance test for this file: it should be removable.
+//! It had already cost a package a workaround: the nix example blanked out
+//! nix's `clean_compdb.py`, a meson postconf script that reads the database
+//! `meson setup` writes through `$NINJA -t compdb`. The workaround is gone;
+//! `gates/meson-compdb-postconf-repro.sh` drives that postconf route.
 //!
 //! No daemon is needed. The graph alone carries every command, so this runs
 //! off `load_file` and never opens an RPC connection.
