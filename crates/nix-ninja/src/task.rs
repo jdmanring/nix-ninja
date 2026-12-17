@@ -22356,6 +22356,39 @@ mod its_and_swig_reader_tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// An absolute candidate is judged by where it lands, as a relative one
+    /// is: a climb spelled under the build dir that resolves into the store
+    /// (or out of the project tree) is dropped, while a climb that stays in
+    /// the project keeps its spelling.
+    #[test]
+    fn an_absolute_climb_is_judged_where_it_lands() {
+        let root = std::env::temp_dir().join(format!("nn-absclimb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("proj/build");
+        let sdir = root.join("store");
+        std::fs::create_dir_all(sdir.join("abc-dep")).unwrap();
+        std::fs::create_dir_all(root.join("proj/protos")).unwrap();
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(sdir.join("abc-dep/b.capnp"), "@0x1;\n").unwrap();
+        std::fs::write(root.join("proj/protos/c.capnp"), "@0x2;\n").unwrap();
+        let store = StoreDir::new(&sdir).unwrap();
+        let none = PathBuf::new();
+        let into_store = format!("{}/../../store/abc-dep/b.capnp", build.display());
+        assert!(Path::new(&into_store).is_file(), "fixture: {into_store}");
+        assert_eq!(
+            referenced_file_rel(&build, &store, &none, &into_store),
+            None,
+            "{into_store} lands in the store"
+        );
+        let in_tree = format!("{}/../protos/c.capnp", build.display());
+        assert_eq!(
+            referenced_file_rel(&build, &store, &none, &in_tree),
+            Some(PathBuf::from("../protos/c.capnp")),
+            "{in_tree} stays in the project"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 /// A SWIG RUN RESOLVES `%include` ITSELF, AND NOTHING ON THE COMMAND LINE
@@ -24739,9 +24772,11 @@ fn cmake_p_references(
 /// A reader's candidate as a build-dir-relative path to a FILE that exists,
 /// or None: a relative candidate is relative to the command's directory, and
 /// either spelling must land inside this project's tree and not in the store.
-/// The relative arm asks that of where its climb LANDS, because a reader that
-/// spells a store hit relative to its cwd (protoc under `-I <store>`, valac
-/// under `--vapidir <store>`) otherwise uploads it as a climb out of the tree.
+/// Both arms ask that of where a climb LANDS, resolved lexically, because a
+/// reader that spells a store hit relative to its cwd (protoc under
+/// `-I <store>`, valac under `--vapidir <store>`) otherwise uploads it as a
+/// climb out of the tree, and an absolute spelling under the build dir can
+/// climb out of it just the same (`<build>/../../etc/passwd`).
 fn referenced_file_rel(
     build_dir: &Path,
     store_dir: &StoreDir,
@@ -24751,7 +24786,7 @@ fn referenced_file_rel(
     let outside = |p: &Path| p.starts_with(store_dir) || !same_project_tree(build_dir, p);
     let rel = if cand.starts_with('/') {
         let p = Path::new(cand);
-        if outside(p) {
+        if outside(&normalize_build_path_lexical(p)) {
             return None;
         }
         relative_from(p, build_dir)?
@@ -38675,7 +38710,8 @@ pub fn needs_no_chroot(allow: bool, store_dir: &StoreDir, build_dir: &Path, cmdl
 /// Whether `target` sits in the same top-level tree as `base` (their
 /// first real path component agrees) - a target sharing only the root
 /// (`/etc/...` against `/build/...`) is outside the project tree and not
-/// ours to upload.
+/// ours to upload. The target is resolved lexically first, so a climb is
+/// judged where it lands: `/build/source/../../etc/passwd` is `/etc`.
 fn same_project_tree(base: &Path, target: &Path) -> bool {
     let first = |p: &Path| {
         p.components().find_map(|c| match c {
@@ -38683,7 +38719,7 @@ fn same_project_tree(base: &Path, target: &Path) -> bool {
             _ => None,
         })
     };
-    match (first(base), first(target)) {
+    match (first(base), first(&normalize_build_path_lexical(target))) {
         (Some(a), Some(b)) => a == b,
         _ => false,
     }
@@ -38819,6 +38855,15 @@ mod target_resolution_tests {
         // Sharing only the root is outside the project tree.
         assert!(!super::same_project_tree(base, Path::new("/etc/passwd")));
         assert!(super::same_project_tree(base, Path::new("/build/source/x")));
+        // Judged where a climb lands, not by its first spelled component.
+        assert!(!super::same_project_tree(
+            base,
+            Path::new("/build/source/../../etc/passwd")
+        ));
+        assert!(super::same_project_tree(
+            base,
+            Path::new("/build/x/../source/y")
+        ));
     }
 
     /// C-ARES' GEOMETRY, AND THE REASON THE CALLER NEEDED ITS OWN PREDICATE.
