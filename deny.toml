@@ -5,5 +5,8 @@ allow = [
   "BSD-2-Clause",
   "BSD-3-Clause",
   "MPL-2.0",
+  # libloading, reached only by deps-infer's opt-in `clang` feature through
+  # clang-sys's runtime loading. Permissive and OSI approved.
+  "ISC",
   "Unicode-3.0",
 ]

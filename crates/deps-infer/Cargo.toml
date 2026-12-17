@@ -22,3 +22,12 @@ tracing-subscriber = { version = "0.3.18", features = [
   "env-filter",
   "regex",
 ] }
+clang-sys = { version = "1.8", optional = true, features = ["runtime"] }
+
+[features]
+clang = ["dep:clang-sys"]
+
+[[example]]
+name = "compare-includes"
+path = "examples/compare_includes.rs"
+required-features = ["clang"]

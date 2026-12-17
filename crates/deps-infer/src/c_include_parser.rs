@@ -1203,7 +1203,7 @@ mod dotdot_prefix_tests {
 
 /// Remove `.` and collapse `a/..` components without touching the
 /// filesystem, so a symlink in the path is NOT followed - that is the point.
-fn lexical_normalize(p: &Path) -> PathBuf {
+pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
