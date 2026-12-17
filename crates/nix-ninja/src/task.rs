@@ -8196,8 +8196,15 @@ pub fn pass_env_inputs(
     Ok(named)
 }
 
+/// `SOURCE_DATE_EPOCH` is the date stdenv derives from the source and every
+/// date-stamping tool reads in its place: gcc's `__DATE__`, libxslt's
+/// `date:date-time()` (docbook man pages), Python's bytecode mode. Without
+/// it a task stamped the day it ran: B-built tinysparql 3.12.0's man pages
+/// said 12/16/2026 where nixpkgs' say 09/13/2026, and a rebuild on another
+/// day writes different bytes.
 fn forwarded_to_every_task(key: &str) -> bool {
-    key.starts_with("NIX_CFLAGS_COMPILE")
+    key == "SOURCE_DATE_EPOCH"
+        || key.starts_with("NIX_CFLAGS_COMPILE")
         || key.starts_with("NIX_LDFLAGS")
         || key.starts_with("NIX_CC_WRAPPER")
         || key.starts_with("NIX_BINTOOLS_WRAPPER")
@@ -8306,6 +8313,13 @@ mod forwarded_to_tasks_tests {
     #[test]
     fn the_xml_catalog_is_forwarded() {
         assert!(forwarded_to_tasks("XML_CATALOG_FILES"));
+    }
+
+    /// tinysparql's man pages: absent, a task stamps the day it runs.
+    #[test]
+    fn the_source_date_is_forwarded() {
+        assert!(forwarded_to_tasks("SOURCE_DATE_EPOCH"));
+        assert!(!forwarded_to_tasks("SOURCE_DATE_EPOCH_FALLBACK"));
     }
 
     /// mesa's: absent, every generator importing a packaged module dies.

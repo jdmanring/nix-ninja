@@ -12,6 +12,8 @@
 # A GENERATOR, NOT A COMPILE: a compile's include discovery names each
 # header's package directly, which carries it with or without the
 # environment object and let a break of the object pass.
+# A second edge writes $SOURCE_DATE_EPOCH: the task must see the value the
+# driver was run with, the date every date-stamping tool reads.
 # Configuration A. A break that uploads the object without its references
 # fails here (mutation recorded beside the commit).
 # Needs a builder-rpc-v0 daemon. Run from a checkout.
@@ -34,7 +36,13 @@ cat > "$D/build/build.ninja" <<EOF
 rule gen
   command = cat $ZD/include/zlib.h $BZ/include/bzlib.h > \$out
 build both.h: gen
+rule epoch
+  command = printf %s "\$\$SOURCE_DATE_EPOCH" > \$out
+build epoch.txt: epoch
 EOF
+# SOURCE_DATE_EPOCH is not a path: it reaches a task by name, and a task
+# that never sees it stamps the day it runs (tinysparql's man pages).
+EPOCH=1757721600
 
 cd "$D/build"
 run() {
@@ -42,11 +50,13 @@ run() {
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $F" \
     NIX_CFLAGS_COMPILE="-isystem $ZD/include -isystem $BZ/include" \
+    SOURCE_DATE_EPOCH="$EPOCH" \
     "$NN/bin/nix-ninja" "$@"
 }
 set +e
 run -t drv both.h > "$D/drv.json" 2> "$D/drv.err"; drc=$?
 run both.h > "$D/log" 2>&1; rc=$?
+run epoch.txt > "$D/epoch.log" 2>&1; erc=$?
 set -e
 echo "-t drv rc=$drc, build rc=$rc"
 
@@ -66,9 +76,14 @@ fi
 if [ "$rc" != 0 ] || ! grep -q ZLIB_VERSION both.h 2>/dev/null || ! grep -q BZ_OK both.h; then
   echo "FAIL: the generator did not read both packages (rc=$rc)"; tail -5 "$D/log"; fail=1
 fi
+got=$(cat epoch.txt 2>/dev/null || true)
+if [ "$erc" != 0 ] || [ "$got" != "$EPOCH" ]; then
+  echo "FAIL: a task did not see the outer SOURCE_DATE_EPOCH (rc=$erc, wrote '$got', want $EPOCH)"
+  tail -5 "$D/epoch.log"; fail=1
+fi
 if [ "$fail" = 0 ]; then
   echo "PASS: the forwarded packages travel as one environment reference and the"
-  echo "  generator read files from both."
+  echo "  generator read files from both; a task saw the outer SOURCE_DATE_EPOCH."
   rm -rf "$D"; exit 0
 fi
 echo "  build dir kept: $D"
