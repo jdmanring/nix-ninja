@@ -3540,7 +3540,7 @@ impl Runner {
                 };
                 match abs_fid {
                     Some(fid) => fid,
-                    None => files.id_from_canonical(path_str),
+                    None => files.id_from_canonical(path_str.clone()),
                 }
             }
         };
@@ -3561,6 +3561,26 @@ impl Runner {
                 site.file(),
                 site.line()
             );
+        }
+        // THE SAME OUTPUT UNDER BOTH SPELLINGS. An edge may declare one file
+        // relative and again absolute under the build dir (CMake lists a
+        // custom command's byproduct both ways), so the graph holds two
+        // nodes for it. Keyed by the relative spelling alone, a consumer
+        // naming the absolute one missed derived_files and fell through to
+        // uploading a file that only ever existed in the producer's
+        // sandbox (`canonicalize sub/x.c: No such file`). The absolute
+        // node, where the graph has one, gets the same entry.
+        if !is_tree_path(&derived_file.build_path)
+            && derived_file.build_path.is_relative()
+            && !path_str.starts_with("../")
+        {
+            let mut abs = format!("{}/{}", self.config.build_dir.to_string_lossy(), path_str);
+            canon::canonicalize_path(&mut abs);
+            if let Some(abs_fid) = files.lookup(&abs).filter(|a| *a != fid) {
+                self.derived_files
+                    .entry(abs_fid)
+                    .or_insert_with(|| derived_file.clone());
+            }
         }
         self.derived_files.entry(fid).or_insert(derived_file);
 
