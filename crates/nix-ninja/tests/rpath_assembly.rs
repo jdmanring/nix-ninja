@@ -158,3 +158,80 @@ fn a_placed_copy_maps_to_its_store_object_and_a_link_does_not() {
     assert_eq!(got.get(&copy), Some(&store.absolute_path(&store_dir)));
     std::fs::remove_dir_all(&d).ok();
 }
+
+/// The same case at the call site: a program linked against a library the
+/// task placed as a COPY must come out of `fix_rpaths` with the copy's
+/// store directory on its RPATH. Without the map the NEEDED entry resolves
+/// to the copy, its directory is already on the RPATH, and nothing is added:
+/// the program then loads from a build directory that does not exist at run
+/// time. Needs `cc` and `patchelf`, as the task itself does.
+#[test]
+fn fix_rpaths_points_a_copied_library_at_its_store_directory() {
+    use harmonia_store_path::StoreDir;
+    use nix_ninja_task::derived_file::DerivedFile;
+    use nix_ninja_task::patchelf::{copied_input_locations, fix_rpaths};
+    use std::process::Command;
+
+    let d = std::env::temp_dir().join(format!("nn-rpath-fix-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    let store_root = d.join("store");
+    let build = d.join("build");
+    std::fs::create_dir_all(build.join("lib")).unwrap();
+    let store_dir = StoreDir::new(&store_root).unwrap();
+    let cc = |args: &[&std::ffi::OsStr]| {
+        let st = Command::new("cc").args(args).status().expect("cc must run");
+        assert!(st.success(), "cc {args:?}");
+    };
+
+    std::fs::write(d.join("foo.c"), "int foo(void) { return 7; }\n").unwrap();
+    std::fs::write(
+        d.join("main.c"),
+        "int foo(void);\nint main(void) { return foo(); }\n",
+    )
+    .unwrap();
+    let sp = format!(
+        "{}/1ccccccccccccccccccccccccccccccc-ninja-build-x",
+        store_root.display()
+    );
+    std::fs::create_dir_all(Path::new(&sp).join("lib")).unwrap();
+    let store_lib = Path::new(&sp).join("lib/libfoo.so");
+    cc(&[
+        "-shared".as_ref(),
+        "-fPIC".as_ref(),
+        "-o".as_ref(),
+        store_lib.as_os_str(),
+        d.join("foo.c").as_os_str(),
+    ]);
+    // Placed as a copy, as an `$ORIGIN`-carrying library is.
+    std::fs::copy(&store_lib, build.join("lib/libfoo.so")).unwrap();
+    let lib = DerivedFile::from_encoded(&store_dir, &format!("{sp}:lib/libfoo.so:lib/libfoo.so"))
+        .unwrap();
+
+    let app = build.join("app");
+    let rpath = format!("-Wl,-rpath,{}", build.join("lib").display());
+    cc(&[
+        "-o".as_ref(),
+        app.as_os_str(),
+        d.join("main.c").as_os_str(),
+        "-L".as_ref(),
+        build.join("lib").as_os_str(),
+        "-lfoo".as_ref(),
+        rpath.as_ref(),
+    ]);
+    let out = DerivedFile::from_encoded(&store_dir, &format!("{sp}:{}:", app.display())).unwrap();
+
+    let copied = copied_input_locations(&build, &[lib], &store_dir);
+    fix_rpaths(&store_root, &[out], &copied).unwrap();
+
+    let printed = Command::new("patchelf")
+        .arg("--print-rpath")
+        .arg(&app)
+        .output()
+        .expect("patchelf must run");
+    let got = String::from_utf8_lossy(&printed.stdout).trim().to_string();
+    std::fs::remove_dir_all(&d).ok();
+    assert!(
+        got.split(':').any(|e| e == format!("{sp}/lib")),
+        "the copy's store directory must be on the RPATH: {got}"
+    );
+}
