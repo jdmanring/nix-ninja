@@ -740,6 +740,112 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Copy a directory recursively, keeping each symlink as the link it is and
+/// making every copied file owner-writable: the copy is a working tree a
+/// command writes into, and a configure-time alias (`libfoo.so ->
+/// libfoo.so.1`) must stay a link, dangling until its target is placed.
+pub fn copy_tree_keeping_links(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(dst)
+        .map_err(|e| anyhow::anyhow!("create_dir_all({}): {e}", dst.display()))?;
+    for entry in
+        fs::read_dir(src).map_err(|e| anyhow::anyhow!("read_dir({}): {e}", src.display()))?
+    {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree_keeping_links(&from, &to)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(&from)?, &to)
+                .map_err(|e| anyhow::anyhow!("symlink({}): {e}", to.display()))?;
+        } else {
+            fs::copy(&from, &to).map_err(|e| {
+                anyhow::anyhow!("copy({} -> {}): {e}", from.display(), to.display())
+            })?;
+            let mut perms = fs::metadata(&to)?.permissions();
+            perms.set_mode(perms.mode() | 0o200);
+            fs::set_permissions(&to, perms)?;
+        }
+    }
+    Ok(())
+}
+
+/// Replace every symlink under `root` that resolves into `store_dir` but
+/// outside `root` with a copy of what it resolves to, and return how many.
+/// An install command copies a placed input as the link it is, so without
+/// this an installed tree is links into per-step outputs. A link resolving
+/// inside `root` (`libfoo.so -> libfoo.so.1`) stays a link; a dangling one
+/// is left as it is.
+///
+/// `root` must be canonical, as `store_dir` is: links are compared against
+/// it by text.
+pub fn materialize_store_links(store_dir: &Path, root: &Path) -> Result<usize> {
+    let mut n = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in
+            fs::read_dir(&dir).map_err(|e| anyhow::anyhow!("read_dir({}): {e}", dir.display()))?
+        {
+            let path = entry?.path();
+            let md = fs::symlink_metadata(&path)?;
+            if md.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if !md.is_symlink() {
+                continue;
+            }
+            // WHERE THE LINK ITSELF POINTS decides an alias, not where its
+            // chain ends: `libgreet.so.0 -> libgreet.so.0.1.0` is an alias
+            // even while its target is still a link into the store, and
+            // reading the whole chain made the outcome depend on which of
+            // the two the walk met first.
+            let text = fs::read_link(&path)?;
+            let named = normalize_lexically(&path.parent().unwrap_or(root).join(&text));
+            if named.starts_with(root) {
+                continue;
+            }
+            let Ok(target) = fs::canonicalize(&path) else {
+                continue;
+            };
+            // A chain that ends back inside the output is an alias too, and
+            // copying a directory into its own descendant would not end.
+            if !target.starts_with(store_dir) || target.starts_with(root) {
+                continue;
+            }
+            fs::remove_file(&path)
+                .map_err(|e| anyhow::anyhow!("remove_file({}): {e}", path.display()))?;
+            if target.is_dir() {
+                copy_tree_keeping_links(&target, &path)?;
+            } else {
+                fs::copy(&target, &path).map_err(|e| {
+                    anyhow::anyhow!("copy({} -> {}): {e}", target.display(), path.display())
+                })?;
+            }
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// `p` with `.` and `..` removed by text alone, a `..` at the root staying
+/// at the root.
+fn normalize_lexically(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Copy a directory recursively, following nothing. Symlinks inside a build
 /// tree point at materialized inputs, so copying the LINK would carry a path
 /// that does not exist on the far side; copying what it resolves to is what

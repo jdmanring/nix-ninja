@@ -20,5 +20,9 @@
       import ./tests/nix-build-fortran-module-recursive.nix;
     nixosTests.nix-build-dotdot-source-include =
       import ./tests/nix-build-dotdot-source-include.nix;
+    # The output-derivation route handing back more than one file: a phony
+    # target's files collected, and `cmake --install` into one output.
+    nixosTests.nix-build-cmake-collect = import ./tests/nix-build-cmake-collect.nix;
+    nixosTests.nix-build-cmake-install = import ./tests/nix-build-cmake-install.nix;
   };
 }

@@ -43,6 +43,8 @@
       example-run-script = pkgs.example-run-script.target;
       example-dynamic-deps = pkgs.example-dynamic-deps.target;
       example-cmake-hello = pkgs.example-cmake-hello.target;
+      example-cmake-collect = pkgs.example-cmake-collect.target;
+      example-cmake-install = pkgs.example-cmake-install.target;
       example-cmake-order-only-header = pkgs.example-cmake-order-only-header.target;
       example-fortran-c-interface = pkgs.example-fortran-c-interface.target;
       example-fortran-module = pkgs.example-fortran-module.target;

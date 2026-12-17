@@ -74,7 +74,7 @@ fn host_nix_system() -> String {
 }
 
 /// The `--system` flag when given and non-empty, otherwise `host_nix_system`.
-fn selected_system(flag: Option<&str>) -> String {
+pub(crate) fn selected_system(flag: Option<&str>) -> String {
     match flag.filter(|s| !s.is_empty()) {
         Some(s) => s.to_string(),
         None => host_nix_system(),

@@ -159,6 +159,18 @@ pub struct Cli {
     #[arg(long, default_value = "false", env = "NIX_NINJA_DRV", hide = true)]
     pub is_output_derivation: bool,
 
+    /// On the output-derivation route, hand back one directory holding the
+    /// files of every requested target at their build paths, so a target
+    /// may be phony (`all`).
+    #[arg(long, default_value = "false", env = "NIX_NINJA_COLLECT", hide = true)]
+    pub collect: bool,
+
+    /// On the output-derivation route, run COMMAND in the build tree as
+    /// configuring left it, with every built file placed, and hand back the
+    /// `$out` it fills, e.g. `cmake --install . --prefix "$out"`.
+    #[arg(long, value_name = "COMMAND", env = "NIX_NINJA_INSTALL", hide = true)]
+    pub install: Option<String>,
+
     /// Target to build (only used with certain subtools)
     #[arg(trailing_var_arg = true)]
     pub targets: Vec<String>,
@@ -568,6 +580,18 @@ pub fn run() -> Result<()> {
     // $out is the NAMED target's: with none named, `build` would take the
     // `default` statements, resolve every edge they reach, and then refuse
     // the count, or submit a lone default the caller never asked for.
+    if !cli.is_output_derivation && (cli.collect || cli.install.is_some()) {
+        return Err(anyhow!(
+            "--collect and --install hand back the outer derivation's output, so they \
+             apply only with NIX_NINJA_DRV; outside one the targets are placed in the \
+             build directory already"
+        ));
+    }
+    if cli.collect && cli.install.is_some() {
+        return Err(anyhow!(
+            "--collect and --install each write the one $out; choose one"
+        ));
+    }
     if cli.is_output_derivation && cli.targets.is_empty() {
         return Err(anyhow!(
             "--is-output-derivation writes a single $out, but no target was \
@@ -633,17 +657,47 @@ pub fn run() -> Result<()> {
     let start = crate::ninja_state::mark_start(&build_dir);
     let (derived_files, all_outputs, depths) = build(&cli, &build_dir, &rpc_client)?;
     if cli.is_output_derivation {
-        // One output derivation, by construction: $out is a single path, so
-        // several targets have nowhere to go. Refuse rather than silently
-        // submitting the first, which is what indexing would have done.
-        let [derived_file] = &derived_files[..] else {
-            return Err(anyhow!(
-                "--is-output-derivation writes a single $out, but {} targets were \
-                 requested; name one target",
-                derived_files.len()
-            ));
+        let system = build::selected_system(cli.system.as_deref());
+        let final_drv = if let Some(command) = &cli.install {
+            // Every file a task produced: an install script copies whatever
+            // the build left, by absolute path.
+            let mut built: Vec<DerivedFile> = all_outputs
+                .into_values()
+                .filter(|df| matches!(df.derived_path, SingleDerivedPath::Built { .. }))
+                .collect();
+            built.sort();
+            crate::collect::collect_derivation(
+                &rpc_client,
+                &cli.store_dir,
+                &build_dir,
+                &system,
+                &built,
+                crate::collect::Collect::Install { command },
+            )?
+        } else if cli.collect {
+            crate::collect::collect_derivation(
+                &rpc_client,
+                &cli.store_dir,
+                &build_dir,
+                &system,
+                &derived_files,
+                crate::collect::Collect::Copy,
+            )?
+        } else {
+            // One output derivation, by construction: $out is a single path,
+            // so several targets have nowhere to go. Refuse rather than
+            // silently submitting the first, which is what indexing would
+            // have done; --collect is the route for several.
+            let [derived_file] = &derived_files[..] else {
+                return Err(anyhow!(
+                    "--is-output-derivation writes a single $out, but {} targets were \
+                     requested; name one target, or pass --collect",
+                    derived_files.len()
+                ));
+            };
+            derived_file.derived_path.root_path().clone()
         };
-        submit_outer_output(&cli.store_dir, derived_file, &rpc_client)?;
+        submit_outer_output(&cli.store_dir, &final_drv, &rpc_client)?;
     } else {
         local::realise_in_waves(&rpc_client, &cli.store_dir, &derived_files, &depths);
         let placed = local::symlink_derived_files(
@@ -842,10 +896,9 @@ fn record_placement(
 /// `outputPathName`; legacy mode copies the drv into `$out`.
 fn submit_outer_output(
     store_dir: &StoreDir,
-    derived_file: &DerivedFile,
+    final_drv: &harmonia_store_path::StorePath,
     rpc_client: &Arc<BuilderRpcClient>,
 ) -> Result<()> {
-    let final_drv = derived_file.derived_path.root_path();
     let final_drv_path = final_drv.to_absolute_path(store_dir);
 
     let outer_name = env::var("name")

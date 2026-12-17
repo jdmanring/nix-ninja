@@ -19,13 +19,27 @@
 
 { name ? "${args'.pname}-${args'.version}"
 , src
-, target
+  # One ninja target that produces one file; `passthru.target` is the
+  # directory holding that file at its build path.
+, target ? null
+  # Several targets, phony ones included (`all`): their files are collected
+  # into `passthru.target`, each at its build path.
+, targets ? null
+  # Build `all` and run `cmake --install` into `passthru.target`.
+, install ? false
 , nativeBuildInputs ? [ ]
 , ...
 }@args':
 
+assert lib.assertMsg ((if install then 1 else 0) + (if target != null then 1 else 0)
+  + (if targets != null then 1 else 0) == 1)
+  "mkCMakePackage: set exactly one of `target`, `targets` and `install`";
+
 let
-  normalizedTarget = builtins.replaceStrings ["/"] ["-"] target;
+  # The final derivation's output that holds the result.
+  outputName =
+    if target != null then builtins.replaceStrings ["/"] ["-"] target else "out";
+  buildTargets = if install then [ "all" ] else targets;
 
   dispatchNinja = writeShellScript "nn-cmake-dispatch" ''
     for a in "$@"; do
@@ -36,7 +50,10 @@ let
     exec ${nix-ninja}/bin/nix-ninja "$@"
   '';
 
-  ninjaDrv = stdenv.mkDerivation (args' // {
+  # `targets` and `install` stay out of the derivation's environment; `target`
+  # stays in, where it has always been, so a single-target package's
+  # derivation is unchanged.
+  ninjaDrv = stdenv.mkDerivation (builtins.removeAttrs args' [ "targets" "install" ] // {
     name = "${name}.drv";
 
     # See mkMesonPackage: stdenv's genericBuild assumes `out` is set, and
@@ -68,6 +85,25 @@ let
     cmakeFlags = [
       "-GNinja"
       "-DCMAKE_MAKE_PROGRAM=${dispatchNinja}"
+    ] ++ lib.optionals install [
+      # The setup hook passes install directories below the outer `$out`,
+      # which is not where `cmake --install --prefix` writes; relative ones
+      # follow the prefix.
+      "-DCMAKE_INSTALL_BINDIR=bin"
+      "-DCMAKE_INSTALL_SBINDIR=sbin"
+      "-DCMAKE_INSTALL_INCLUDEDIR=include"
+      "-DCMAKE_INSTALL_LIBDIR=lib"
+      "-DCMAKE_INSTALL_LIBEXECDIR=libexec"
+      "-DCMAKE_INSTALL_DATAROOTDIR=share"
+      "-DCMAKE_INSTALL_MANDIR=share/man"
+      "-DCMAKE_INSTALL_INFODIR=share/info"
+      "-DCMAKE_INSTALL_DOCDIR=share/doc/${name}"
+      "-DCMAKE_INSTALL_LOCALEDIR=share/locale"
+      # A task rewrites each built file's RPATH to the store paths of the
+      # libraries it links, so the build-tree RPATH `cmake --install` would
+      # replace is gone; link with the install RPATH from the start.
+      "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON"
+      "-DCMAKE_INSTALL_RPATH=\$ORIGIN/../lib"
     ] ++ args'.cmakeFlags or [ ];
 
     # Real ninja is present only for the try-compile dispatch; keep its
@@ -91,7 +127,7 @@ let
 
     buildPhase = ''
       runHook preBuild
-      nix-ninja ${target}
+      nix-ninja ${if target != null then target else lib.escapeShellArgs buildTargets}
       runHook postBuild
     '';
 
@@ -109,7 +145,7 @@ let
     outputHashAlgo = "sha256";
 
     passthru = (args'.passthru or { }) // {
-      target = builtins.outputOf ninjaDrv.outPath normalizedTarget;
+      target = builtins.outputOf ninjaDrv.outPath outputName;
       # THE DISPATCH SCRIPT IS AN INPUT NOTHING ENUMERATES. It reaches the
       # derivation as a store path inside `cmakeFlags`, so it is a real input
       # but appears in none of the *BuildInputs lists - and the NixOS test
@@ -120,6 +156,12 @@ let
       # moving it would re-key every package.
       inherit dispatchNinja;
     };
+  } // lib.optionalAttrs install {
+    # Read by the driver, which runs it in the derivation that collects the
+    # build, where `$out` is that derivation's output.
+    NIX_NINJA_INSTALL = ''${cmake}/bin/cmake --install . --prefix "$out"'';
+  } // lib.optionalAttrs (targets != null) {
+    NIX_NINJA_COLLECT = "true";
   });
 
 in ninjaDrv

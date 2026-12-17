@@ -225,6 +225,22 @@
         target = "hello";
       };
 
+      # `all` is phony, so its files are collected into one output.
+      example-cmake-collect = self.mkCMakePackage {
+        name = "example-cmake-collect";
+        src = ./examples/cmake-hello;
+        targets = [ "all" ];
+      };
+
+      # A versioned shared library with its aliases, an executable linked
+      # against it, a header and a data file from the source tree, installed
+      # by `cmake --install`.
+      example-cmake-install = self.mkCMakePackage {
+        name = "example-cmake-install";
+        src = ./examples/cmake-install;
+        install = true;
+      };
+
       # Configure-time Fortran/C detection, driven through nix-ninja. It
       # verifies nothing about a TARGET: FortranCInterface_VERIFY() runs
       # during configure, so this example fails at configure or not at all.

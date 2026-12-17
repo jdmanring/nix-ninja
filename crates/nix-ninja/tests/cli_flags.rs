@@ -71,3 +71,41 @@ fn dry_run_is_still_unimplemented() {
         "if -n now parses, implement the dry run and delete this test"
     );
 }
+
+/// `--collect` and `--install` hand back the outer derivation's output, so
+/// outside one, or both at once, they are refused before anything is built.
+#[test]
+fn collect_and_install_are_refused_where_they_cannot_apply() {
+    let dir = std::env::temp_dir().join(format!("nn-collect-flags-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("build.ninja"),
+        "rule r\n  command = true\nbuild t: r\n",
+    )
+    .unwrap();
+    let run = |args: &[&str], drv: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_nix-ninja"));
+        cmd.current_dir(&dir).env_clear().args(args);
+        if drv {
+            cmd.env("NIX_NINJA_DRV", "true");
+        }
+        let out = cmd.output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, err) = run(&["--collect", "t"], false);
+    assert!(
+        !ok && err.contains("apply only with NIX_NINJA_DRV"),
+        "{err}"
+    );
+    let (ok, err) = run(&["--install", "true", "t"], false);
+    assert!(
+        !ok && err.contains("apply only with NIX_NINJA_DRV"),
+        "{err}"
+    );
+    let (ok, err) = run(&["--collect", "--install", "true", "t"], true);
+    assert!(!ok && err.contains("choose one"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -408,6 +408,42 @@ Where the driver runs inside the outer derivation, the refusal stands: the
 output is submitted as a derivation output rather than held on disk, so a
 staged write has nowhere to be copied back to.
 
+### More than one file from the outer derivation
+
+Inside a derivation (`NIX_NINJA_DRV`) the driver hands back one derivation
+as the outer derivation's output, and that output is normally the task that
+builds the one requested file. Two modes hand back a directory instead, by
+writing one more derivation, run by `nix-ninja-task` and keyed on the
+builder exactly as a task is (`task_binary_derivation`), whose `out` becomes
+the outer output (`crates/nix-ninja/src/collect.rs`):
+
+- `--collect` (`NIX_NINJA_COLLECT`) copies the files of every requested
+  target into `$out` at their build paths, so a target may be phony, such as
+  `all`. A file outside the build directory is refused, because it has no
+  build path below `$out`.
+- `--install COMMAND` (`NIX_NINJA_INSTALL`) runs COMMAND, such as
+  `cmake --install . --prefix "$out"`, in the build tree. A generated install
+  script names files by absolute path, so the source tree as configuring left
+  it is uploaded and `nix-ninja-task --source` copies it back to its original
+  location, links kept, before every file a task produced is placed over it.
+  Afterwards `--materialize` replaces each link in `$out` that names a store
+  path outside it with a copy; a link naming a file inside `$out`, such as a
+  library's soname alias, stays a link.
+
+`mkCMakePackage` exposes these as `targets = [ ... ]` and `install = true`.
+With `install` it passes install directories relative to the prefix and links
+with the install RPATH (`$ORIGIN/../lib`), because a task has already
+rewritten each built file's RPATH and `cmake --install` would find no
+build-tree RPATH to replace. The installed tree of `example-cmake-install`
+then refers to no per-step output. A package passing only `target` gets the
+derivation it got before.
+
+Known limits: `mkMesonPackage` has no `install` yet, because `meson install`
+writes under the configure-time prefix, which on this route is
+`/nonexistent`. A directory a task produced is placed over the configured
+tree file by file, and a configure-time file already at one of its paths is
+kept rather than replaced.
+
 ### Implicit /nix/store references
 
 Some references are to binaries like `g++` but meson generates them without

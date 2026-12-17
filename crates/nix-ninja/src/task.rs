@@ -11066,7 +11066,7 @@ fn store_paths_named_below(
 /// Returns a regex that matches store paths in `store_dir`.
 ///
 /// The hash part only matches characters of Nix's base-32 alphabet.
-fn store_path_regex(store_dir: &StoreDir) -> Result<Regex> {
+pub(crate) fn store_path_regex(store_dir: &StoreDir) -> Result<Regex> {
     let pattern = format!(
         r"{}\/[0-9a-df-np-sv-z]{{32}}-[0-9a-zA-Z\+\-\._\?=]+",
         regex::escape(store_dir.as_ref())
@@ -11074,7 +11074,7 @@ fn store_path_regex(store_dir: &StoreDir) -> Result<Regex> {
     Ok(Regex::new(&pattern)?)
 }
 
-fn extract_store_paths(
+pub(crate) fn extract_store_paths(
     store_dir: &StoreDir,
     store_regex: &Regex,
     s: &str,
@@ -15696,6 +15696,49 @@ fn report_keying_once() {
             task_abi().as_deref().unwrap_or("<unset>"),
         );
     });
+}
+
+/// A derivation the task binary runs that is no edge's task (the collect and
+/// install step, `collect.rs`), keyed on the builder exactly as a task is:
+/// the task binary is the builder and an input unless a stable builder
+/// replaces it, and then the ABI generation is in the key. Bash and
+/// coreutils are inputs and on `PATH`, as for every task.
+pub(crate) fn task_binary_derivation(
+    name: &str,
+    system: &str,
+    store_dir: &StoreDir,
+    tools: &Tools,
+) -> Result<Derivation> {
+    let mut drv = Derivation::new(
+        name.parse()?,
+        system.as_bytes().to_vec().into(),
+        task_builder_path(&keyed_store_path(store_dir, &tools.nix_ninja_task))?
+            .into_bytes()
+            .into(),
+    );
+    if stable_task_builder().is_none() {
+        drv.inputs.insert(SingleDerivedPath::Opaque(
+            keyed(&tools.nix_ninja_task)?.clone(),
+        ));
+    }
+    if let Some(abi) = emitted_abi() {
+        drv.env
+            .insert(b"NIX_NINJA_TASK_ABI"[..].into(), abi.into_bytes().into());
+    }
+    for tool in [&tools.bash, &tools.coreutils] {
+        drv.inputs.insert(SingleDerivedPath::Opaque(tool.clone()));
+    }
+    drv.env.insert(
+        b"PATH"[..].into(),
+        format!(
+            "{}/bin:{}/bin",
+            store_dir.display(&tools.coreutils),
+            store_dir.display(&tools.bash)
+        )
+        .into_bytes()
+        .into(),
+    );
+    Ok(drv)
 }
 
 fn task_builder_path(store_task: &str) -> Result<String> {

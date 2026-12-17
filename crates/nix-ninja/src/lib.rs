@@ -1,5 +1,6 @@
 mod build;
 pub mod cli;
+mod collect;
 mod configure_state;
 mod discovery_cache;
 mod dyndep;

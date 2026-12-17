@@ -2,7 +2,8 @@ use anyhow::Result;
 use clap::Parser;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{
-    copy_tree, create_symlinks_with, split_encoded_list, store_output, DerivedFile,
+    copy_tree, copy_tree_keeping_links, create_symlinks_with, materialize_store_links,
+    split_encoded_list, store_output, DerivedFile,
 };
 use nix_ninja_task::patchelf;
 use nix_ninja_task::prelude;
@@ -40,6 +41,19 @@ pub struct Cli {
     // Same passAsFile fallback as inputs.
     #[arg(long, env = "NIX_NINJA_OUTPUTS")]
     pub outputs: Option<String>,
+
+    /// A tree to copy, links kept and files writable, to the build
+    /// directory's parent before the inputs are placed over it: the source
+    /// tree as configuring left it, which an install command reads by
+    /// absolute path. Inputs then replace what the copy holds.
+    #[arg(long)]
+    pub source: Option<PathBuf>,
+
+    /// After the command, replace each link under this directory that names
+    /// a store path outside it with a copy of what it names. An install
+    /// command copies a placed input as the link it is.
+    #[arg(long)]
+    pub materialize: Option<PathBuf>,
 
     // Command to run.
     pub cmdline: String,
@@ -164,6 +178,18 @@ fn main() -> Result<()> {
         b
     };
 
+    if let Some(source) = &cli.source {
+        let parent = cli_build_dir.parent().ok_or_else(|| {
+            anyhow::anyhow!("--source: {} has no parent", cli_build_dir.display())
+        })?;
+        copy_tree_keeping_links(source, parent)?;
+        println!(
+            "nix-ninja-task: copied {} to {}",
+            source.display(),
+            parent.display()
+        );
+    }
+
     fs::create_dir_all(&build_dir)
         .map_err(|e| anyhow::anyhow!("create_dir_all({}): {e}", build_dir.display()))?;
     std::env::set_current_dir(&build_dir)
@@ -249,7 +275,14 @@ fn main() -> Result<()> {
     if env::var_os("NIX_NINJA_COPY_INPUTS").is_some() {
         archive_copy.extend(inputs.iter().map(|i| i.build_path.clone()));
     }
-    create_symlinks_with(&build_dir, &cli.store_dir, inputs, false, &archive_copy)?;
+    // Over a copied source tree an input replaces the configure-time file.
+    create_symlinks_with(
+        &build_dir,
+        &cli.store_dir,
+        inputs,
+        cli.source.is_some(),
+        &archive_copy,
+    )?;
     for tree in &edit_in_place {
         let dst = build_dir.join(&tree.build_path);
         let src = tree.absolute_path(&cli.store_dir);
@@ -782,6 +815,15 @@ fn main() -> Result<()> {
     }
     copy_outputs_to_placeholders(&cli.store_dir, &outputs)?;
     producer_alias_symlinks(&cli.store_dir, &outputs, aliases.as_deref());
+    if let Some(dir) = &cli.materialize {
+        let root = fs::canonicalize(dir)
+            .map_err(|e| anyhow::anyhow!("--materialize {}: {e}", dir.display()))?;
+        let n = materialize_store_links(cli.store_dir.to_path(), &root)?;
+        println!(
+            "nix-ninja-task: replaced {n} link(s) into the store under {} with copies",
+            root.display()
+        );
+    }
 
     println!(
         "{}",
