@@ -2271,10 +2271,52 @@ impl BuilderRpcClient {
     /// Derivations have different reference scanning logic, implemented in the
     /// `add_drv_to_store` function
     pub fn add_to_store_text(&self, name: &str, bytes: &[u8]) -> Result<StorePath> {
+        self.add_bytes(name, bytes, ContentAddressMethodAlgorithm::Text, "text")
+    }
+
+    /// Add bytes as a flat-CA (SHA-256) store object, the method `nix store
+    /// add --mode flat` and `nix store add-file` use, so the store path is
+    /// the one that command prints for the same name and bytes. References
+    /// are scanned as `add_to_store_text` scans them.
+    pub fn add_to_store_flat(&self, name: &str, bytes: &[u8]) -> Result<StorePath> {
+        self.add_bytes(
+            name,
+            bytes,
+            ContentAddressMethodAlgorithm::Flat(harmonia_utils_hash::Algorithm::SHA256),
+            "flat",
+        )
+    }
+
+    /// Whether `path` is a valid store path, asked of the daemon rather
+    /// than the filesystem: inside a `builder-rpc-v0` sandbox a path
+    /// registered during the build need not be visible to `stat`.
+    pub fn is_valid_path(&self, path: &StorePath) -> Result<bool> {
+        self.runtime.block_on(async {
+            let what = format!("is_valid_path {path}");
+            let mut guard = self
+                .pool
+                .acquire_retrying(&what, upload_allowance())
+                .await?;
+            bounded(
+                &what,
+                upload_allowance(),
+                guard.execute(|client| client.is_valid_path(path)),
+            )
+            .await
+        })
+    }
+
+    fn add_bytes(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        method: ContentAddressMethodAlgorithm,
+        kind: &str,
+    ) -> Result<StorePath> {
         let info = self
             .runtime
             .block_on(async {
-                let what = format!("add_to_store_text {name}");
+                let what = format!("add_to_store_{kind} {name}");
                 let mut guard = self
                     .pool
                     .acquire_retrying(&what, upload_allowance())
@@ -2284,13 +2326,7 @@ impl BuilderRpcClient {
                     bounded(
                         &what,
                         upload_allowance(),
-                        guard.execute(|client| {
-                            client.add_to_store_scanning(
-                                name,
-                                ContentAddressMethodAlgorithm::Text,
-                                source,
-                            )
-                        }),
+                        guard.execute(|client| client.add_to_store_scanning(name, method, source)),
                     )
                     .await
                 } else {
@@ -2305,13 +2341,7 @@ impl BuilderRpcClient {
                         &what,
                         upload_allowance(),
                         guard.execute(|client| {
-                            client.add_ca_to_store(
-                                name,
-                                ContentAddressMethodAlgorithm::Text,
-                                &refs,
-                                false,
-                                source,
-                            )
+                            client.add_ca_to_store(name, method, &refs, false, source)
                         }),
                     )
                     .await
@@ -2319,7 +2349,7 @@ impl BuilderRpcClient {
             })
             .map_err(|e| Error::AddToStore {
                 name: name.to_string(),
-                detail: format!("text, {} bytes", bytes.len()),
+                detail: format!("{kind}, {} bytes", bytes.len()),
                 source: Box::new(e),
             })?;
         Ok(info.path)
@@ -4479,5 +4509,69 @@ mod fan_out_tests {
         })
         .unwrap();
         assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+}
+
+/// Against a live daemon, so ignored by default:
+/// `NN_DAEMON_SOCKET=/nix/var/nix/daemon-socket/socket cargo test -p
+/// nix-builder-rpc-client -- --ignored flat_add`. Writes one small
+/// content-addressed file to that daemon's store.
+#[cfg(test)]
+mod live_daemon_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a nix daemon socket in NN_DAEMON_SOCKET"]
+    fn flat_add_matches_the_cli_and_the_daemon_reports_it_valid() {
+        let socket = std::env::var("NN_DAEMON_SOCKET").expect("NN_DAEMON_SOCKET");
+        let client = BuilderRpcClient::connect_unix(Path::new(&socket), false).unwrap();
+        let store_dir = StoreDir::default();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let bytes = format!("flat add check {nonce}");
+
+        let flat = client
+            .add_to_store_flat("nn-flat-check", bytes.as_bytes())
+            .unwrap();
+        let text = client
+            .add_to_store_text("nn-flat-check", bytes.as_bytes())
+            .unwrap();
+        assert_ne!(
+            flat, text,
+            "flat and text CA must address the same bytes differently"
+        );
+
+        let dir = std::env::temp_dir().join(format!("nn-flat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("nn-flat-check");
+        std::fs::write(&file, &bytes).unwrap();
+        let out = std::process::Command::new("nix")
+            .args([
+                "--extra-experimental-features",
+                "nix-command",
+                "store",
+                "add",
+                "--mode",
+                "flat",
+            ])
+            .arg(&file)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let cli = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(store_dir.display(&flat).to_string(), cli.trim());
+
+        assert!(client.is_valid_path(&flat).unwrap());
+        let absent: StorePath = "00000000000000000000000000000000-nn-flat-absent"
+            .parse()
+            .unwrap();
+        assert!(!client.is_valid_path(&absent).unwrap());
     }
 }
