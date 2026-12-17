@@ -2,7 +2,7 @@
   description = "Ninja compatible incremental C/C++ build system with Nix";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     # Nix 2.37 builds boost 1.93's b2 through `boost-build`, and the stable
     # nixpkgs applies `fix-clang-target.patch` to it with no upper version
     # bound, so the patch fails and nix never builds. This revision carries
