@@ -442,9 +442,14 @@ derivation it got before.
 `meson install` writes under the configure-time prefix, which on this route
 is `/nonexistent`, so `mkMesonPackage` installs into a destination directory
 and moves that prefix to `$out`. Meson has no project-wide install RPATH, so
-an installed meson binary keeps the RPATH a task gave it, naming the per-step
-outputs of the libraries it links: `example-meson-install` runs, and its
-closure holds those outputs. A path compiled in from the prefix
+an installed meson binary comes out of the install with the RPATH a task gave
+it, naming the per-step outputs of the libraries it links. The install task
+then rewrites every dynamic ELF in the installation whose RPATH names a step
+output (`fix_installed_rpaths`): a needed library the installation contains is
+found through `$ORIGIN`, and a step output's entry is dropped unless a needed
+library is found nowhere else. `example-meson-install`'s `bin/main` finds both
+of its libraries through `$ORIGIN/../lib`, and its closure holds no step
+output. A path compiled in from the prefix
 (`get_option('prefix')`) names `/nonexistent` in either builder's output.
 
 A directory a task produced is placed over the configured tree file by file,

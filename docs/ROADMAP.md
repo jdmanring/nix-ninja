@@ -19,7 +19,7 @@ numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 162 says how much of `0.3`
+counts verified deliverables inside the milestone, so 163 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
@@ -220,7 +220,7 @@ unit-testable class had a test here, a universal form the count in `0.3` does
 not support.
 
 The counts, measured on a clean tree rather than stated: 21 checks, of which 13
-are VM tests, and 1133 Rust tests across the workspace, all passing. A reader who
+are VM tests, and 1142 Rust tests across the workspace, all passing. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
@@ -451,9 +451,12 @@ nothing is outstanding.
   stood in the way, each fixed in that release: a bison grammar with its own
   location type, configure headers reached only through a produced header, and
   a library placed as a copy giving a linked binary a build-directory RPATH.
-  The earlier abort, `ABORTED: submitting outer output` on a daemon refusal of
-  a duplicate output named `out`, did not recur; its mechanism was never
-  established, so nothing here claims it fixed. No VM test or flake check
+  The abort `ABORTED: submitting outer output`, a daemon refusal of a
+  duplicate output named `out`, recurred in 0.3.163 under nixos-26.11: meson
+  1.12 hands its ninja to the CMake it runs for a dependency lookup, and
+  CMake's `cmTC_*` try-compile submitted the outer output first. That cause is
+  established and fixed in 0.3.163; whether the earlier occurrence had the
+  same cause is not. No VM test or flake check
   builds it; only the development verification runs the binary.
 - **One axis of four has been compared to another builder, on one small
   subject.** This is the largest gap on this page and the one a reader is most
