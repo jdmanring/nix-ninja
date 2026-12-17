@@ -319,10 +319,11 @@ on B without a pin bump.
   `crates/nix-builder-rpc-client`: `builder-rpc-v0`.
 - `modules/flake/pkgs/mkMesonPackage`, `mkCMakePackage` set
   `NINJA=nix-ninja`, `NIX_NINJA_DRV=true`, `builder-rpc-v0`; Saxum uses
-  them, so editing them is emission-side. `packages` holds four examples,
-  all `mkRecursivePackage` (B); `legacyPackages` thirteen (C); spell them
-  in full (`.#legacyPackages.x86_64-linux.example-dynamic-deps`) and read
-  the `attrNames` of both sets, never the directory listing.
+  them, so editing them is emission-side. `packages` holds the
+  `mkRecursivePackage` examples (B), `legacyPackages` the DRV-mode ones (C);
+  spell them in full (`.#legacyPackages.x86_64-linux.example-dynamic-deps`)
+  and count them from the `attrNames` of both sets, never from this file or
+  the directory listing.
 
 Mechanisms, cited by symbol because line numbers rot. Each bullet is the
 binding rule; the long form is the detail file's mechanism notes.
@@ -565,7 +566,9 @@ demands `--run`. Indexed only here: `stdout-contract-sweep.sh`,
 `relative-include-base-repro.sh` (scipy `_zeros.pyx`). Controls are in the
 detail file. After editing this file run `local/gates/claude-md-citations.sh`
 (cite symbols, not lines); after editing `docs/ROADMAP.md`, `CHANGELOG.md`
-or the status table run `local/gates/roadmap-numbers.sh`.
+or the status table run `local/gates/roadmap-numbers.sh`. Nothing lands on
+`main` unless `local/gates/land-ready.sh VERIFY_DIR AUDIT_REPORT`, run from
+the tree that lands, PASSes.
 
 ## Commands
 
@@ -576,7 +579,7 @@ or the status table run `local/gates/roadmap-numbers.sh`.
     cargo clippy --all-targets -- --deny warnings       what the gate applies
     nix develop --command cargo fmt --all               the PINNED rustfmt
     nix flake check                                     clippy, fmt, taplo,
-                                                        audit, deny, 10 VM tests
+                                                        audit, deny, VM tests
     nix build .#checks.x86_64-linux.nix-ninja-fmt
     local/mutate.sh FILE 'from' 'to' [cargo args]       one mutation, run,
                                                         revert; refuses a

@@ -572,7 +572,8 @@ runner assumption, and group 3, which is the real cost.
 
 **Publishing is a copy; running is the cost.** Measured over the same corpus,
 100 of the 119 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
-`nix-store --realise`). The other 19 do not, though 2 of those 19 query the
+`nix-store --realise`). The other 19 do not invoke it themselves (`land-ready.sh`
+reaches `nix eval` through `roadmap-numbers.sh`), though 2 of those 19 query the
 store without building:
 `round-intercept-sweep.sh` reads `nix derivation show` and `nix log`, and
 `qt-cmake-script-census.sh` reads `nix path-info` and `nix derivation show`, so

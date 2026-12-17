@@ -83,8 +83,8 @@ preconditions, round logs and consumer details.
 
 - The flake declares `x86_64-linux`; macOS and multi-architecture support are
   outside the current scope.
-- `example-nix` does not build on the current route. The roadmap records the
-  reproducible boundary.
+- `example-nix` builds in DRV mode, but no flake check or VM test builds it, so
+  only a release's own verification covers it.
 - Real-package and distribution-scale measurements remain limited. The roadmap
   distinguishes measured results from projections.
 - The private corpus and status table are development evidence, not public

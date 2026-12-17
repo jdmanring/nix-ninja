@@ -109,9 +109,8 @@ Each of the three was built and its binary run on a clean checkout, so a reader
 has a result to compare against rather than a command alone.
 
 `example-nix`, which builds Nix itself per translation unit, is the largest
-example and is currently KNOWN NOT TO BUILD: it aborts on a daemon refusal to
-submit a duplicate output. That is reproducible at revisions before any recent
-change and is not a property of the current tree. See
+example. It builds in DRV mode and its `nix --version` runs; no flake check or
+VM test builds it, so it is verified by hand at each release. See
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
 If a build fails with `does not provide attribute ... example-hello`, the

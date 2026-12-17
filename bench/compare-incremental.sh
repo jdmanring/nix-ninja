@@ -19,7 +19,8 @@
 # and the driver inside it re-derives every task; tasks whose derivation did
 # not change are already valid and are not built. Work done is counted from
 # the nix log's `building '...'` lines, the instrument bench/e2e.sh uses,
-# split into task builds (derivations named ninja-build) and the rest.
+# split into task builds (derivations named ninja-build or ninja-build-<file>)
+# and the rest.
 # Configure's try_compile probes are task builds too on this route, and CMake
 # names each probe directory at random, so every configure (every edit)
 # builds them afresh: on zlib 17 of the edit's 20 task builds were `cmTC_*`
