@@ -6,3 +6,11 @@ version_h = custom_target('version_h',
   input : 'genhdr.sh',
   command : [find_program('bash'), '@INPUT@', '@OUTPUT@'],
 )
+
+# The generated header includes this configure-time header, which meson
+# writes beside it before ninja runs. No scan of main.cpp can reach it: the
+# include that names it is inside a file nothing has written yet. nix's
+# generated `.gen.hh` files and its `config-*.hh` have this shape.
+conf = configuration_data()
+conf.set_quoted('CONFIG_GREETING', 'generated header example')
+configure_file(output : 'config.h', configuration : conf)

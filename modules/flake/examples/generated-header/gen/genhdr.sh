@@ -4,5 +4,6 @@
 set -eu
 cat > "$1" <<'HDR'
 #pragma once
-#define GENERATED_GREETING "generated header example"
+#include "config.h"
+#define GENERATED_GREETING CONFIG_GREETING
 HDR
