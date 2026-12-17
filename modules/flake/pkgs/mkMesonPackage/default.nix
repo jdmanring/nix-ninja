@@ -231,6 +231,11 @@ let
 
     dontUseMesonInstall = true;
     dontUseMesonCheck = true;
+    # A caller passing nixpkgs' ninja (most meson packages list it) would
+    # otherwise get its install phase, a real `ninja install` into `/nonexistent`.
+    dontUseNinjaBuild = true;
+    dontUseNinjaInstall = true;
+    dontUseNinjaCheck = true;
 
     # stdenv adds a -rpath with a self reference but self references are not
     # allowed by text output.
