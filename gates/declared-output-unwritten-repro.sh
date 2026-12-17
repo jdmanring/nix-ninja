@@ -86,7 +86,7 @@ set -e
 [ $brc -ne 0 ] || { echo "FAIL: the edge built (rc=0); the package shape is not what this gate expects"; exit 1; }
 # The message is in the TASK's log, not the driver's.
 msg=""
-for drv in $(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv' "$D/build.log" | sort -u); do
+for drv in $(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv' "$D/build.log" | sort -u); do
   msg="$msg$(nix log "$drv" 2>/dev/null | grep -E 'declared output|canonicalize' || true)"
 done
 if [ -n "$CONTROL_REV" ]; then
@@ -129,7 +129,7 @@ set +e
 nix-ninja units/scale.o > "$D/build3.log" 2>&1; brc3=$?
 set -e
 msg3=""
-for drv in $(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv' "$D/build3.log" | sort -u); do
+for drv in $(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv' "$D/build3.log" | sort -u); do
   msg3="$msg3$(nix log "$drv" 2>/dev/null | grep -F 'which a later step reads' || true)"
 done
 case "$brc3:$msg3" in

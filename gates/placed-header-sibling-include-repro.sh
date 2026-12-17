@@ -128,7 +128,7 @@ run_arm() {
   ARM_MSG=""
   if [ $ARM_RC -ne 0 ]; then
     local drv
-    drv=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv' "$dir/build.log" | tail -1)
+    drv=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv' "$dir/build.log" | tail -1)
     if [ -n "$drv" ]; then
       ARM_MSG=$(nix log --extra-experimental-features "$F" "$drv" 2>/dev/null \
                 | grep -aoE "PoolAlloc\.h: No such file or directory" | head -1)

@@ -39,7 +39,7 @@ export NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0
 drv() {
   set +e; nix-ninja -t drv out.txt > "$D/drv$1.json" 2> "$D/drv$1.err"; rc=$?; set -e
   [ $rc -eq 0 ] || { echo "FAIL: run $1 -t drv rc=$rc"; tail -3 "$D/drv$1.err"; exit 1; }
-  grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv' "$D/drv$1.json" | sort -u | head -1
+  grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv' "$D/drv$1.json" | sort -u | head -1
 }
 ninja ""; h1=$(drv 1)
 [ -f .nix-ninja-resolve-cache.v1 ] || echo "note: no resolve cache file after run one"

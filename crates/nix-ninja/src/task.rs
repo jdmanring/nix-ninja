@@ -8644,8 +8644,9 @@ fn build_task_derivation(
         return Err(anyhow::Error::new(Deferred(d.clone())));
     }
 
+    // Renamed after the outputs are declared (`task_derivation_name`).
     let mut drv = Derivation::new(
-        "ninja-build".parse()?,
+        TASK_DRV_NAME.parse()?,
         task.system.clone().into_bytes().into(),
         task_builder_path(&keyed_store_path(&task.store_dir, &tools.nix_ninja_task))?
             .into_bytes()
@@ -9569,9 +9570,11 @@ fn build_task_derivation(
 
     // Add all ninja build outputs.
     let mut outputs: Vec<String> = Vec::new();
+    let mut longest_output_name = 0;
     for output_path in &task_outputs {
         // Declare a content addressed output.
         let normalized_name = normalize_output(&output_path.to_string_lossy());
+        longest_output_name = longest_output_name.max(normalized_name.len());
         // REFUSED RATHER THAN OVERWRITTEN. The map from an output path to a
         // store name is many-to-one, so two outputs of one edge can arrive at
         // the same name. `insert` would silently replace the first, while the
@@ -9614,6 +9617,12 @@ fn build_task_derivation(
         );
         outputs.push(encoded);
     }
+    drv.name = task_derivation_name(
+        task_outputs.first().map(PathBuf::as_path),
+        longest_output_name,
+    )
+    .parse()
+    .context("While naming the task derivation")?;
     drv.env.insert(
         b"NIX_NINJA_OUTPUTS"[..].into(),
         outputs.join(ENCODED_LIST_SEP).into_bytes().into(),
@@ -31018,8 +31027,10 @@ const MAX_STORE_NAME_LEN: usize = 211;
 
 /// The longest derivation name a task output hangs off.
 ///
-/// Task derivations are `ninja-build` and dynamic ones are `ninja-build.drv`
-/// (`Derivation::new` at the three sites). `OutputPathName` renders a
+/// A task derivation is named `ninja-build-<file>` and its dynamic one
+/// `<that>.drv`, but the file part takes only the room left over
+/// (`task_derivation_name`), so the floor, `ninja-build` and
+/// `ninja-build.drv`, is what an output name is budgeted against. `OutputPathName` renders a
 /// non-default output as `<drv name>-<output name>` and parses THAT as a
 /// store path name, so the budget for the output name is the cap less the
 /// longer of the two derivation names and its separator. Taking the longer
@@ -31032,14 +31043,46 @@ const MAX_OUTPUT_NAME_LEN: usize = MAX_STORE_NAME_LEN - LONGEST_TASK_DRV_NAME.le
 /// Hex characters of path digest appended to a folded name.
 const FOLD_DIGEST_HEX: usize = 16;
 
+/// A character of a store path name as given, or `-` where the store refuses it.
+fn store_name_char(c: char) -> char {
+    match c {
+        'A'..='Z' | 'a'..='z' | '0'..='9' | '+' | '.' | '_' | '?' | '=' => c,
+        _ => '-',
+    }
+}
+
+/// The marker every task derivation's name starts with. Readers tell a task
+/// derivation from a package's by it: gates here, the consumer's stall
+/// detector and its campaign roots.
+const TASK_DRV_NAME: &str = "ninja-build";
+
+/// Names a task derivation after the file name of its first output,
+/// `ninja-build-index.cpp.o`, so a store path or a log line says which step
+/// it is. Every store name built from it must fit `MAX_STORE_NAME_LEN`: the
+/// dynamic derivation's outputs (`<name>.drv-<output>`) bind first, then
+/// `drv-<name>.json`. The file part takes only the room the longest output
+/// name leaves and is cut from the front, keeping the extension; with no room
+/// the name is the bare marker, for which `MAX_OUTPUT_NAME_LEN` is sized, so
+/// no output name is shortened to make room for it.
+fn task_derivation_name(first_output: Option<&Path>, longest_output_name: usize) -> String {
+    let budget = (MAX_STORE_NAME_LEN - ".drv-".len())
+        .saturating_sub(longest_output_name)
+        .min(MAX_STORE_NAME_LEN - "drv-.json".len());
+    let room = budget.saturating_sub(TASK_DRV_NAME.len() + 1);
+    let file: String = first_output
+        .and_then(Path::file_name)
+        .map(|f| f.to_string_lossy().chars().map(store_name_char).collect())
+        .unwrap_or_default();
+    if room == 0 || file.is_empty() {
+        return TASK_DRV_NAME.to_string();
+    }
+    // Only ASCII is left, so any byte index is a character boundary.
+    let tail = &file[file.len().saturating_sub(room)..];
+    format!("{TASK_DRV_NAME}-{tail}")
+}
+
 fn normalize_output(output: &str) -> String {
-    let mapped: String = output
-        .chars()
-        .map(|c| match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '+' | '.' | '_' | '?' | '=' => c,
-            _ => '-',
-        })
-        .collect();
+    let mapped: String = output.chars().map(store_name_char).collect();
     let named = if mapped.is_empty() {
         "source".to_string()
     } else if mapped.starts_with('.') {
@@ -33531,7 +33574,7 @@ mod new_built_file_tests {
 
 #[cfg(test)]
 mod normalize_output_tests {
-    use super::{normalize_output, MAX_OUTPUT_NAME_LEN};
+    use super::{normalize_output, task_derivation_name, MAX_OUTPUT_NAME_LEN};
 
     #[test]
     fn slash_still_maps_to_dash() {
@@ -33864,6 +33907,73 @@ mod normalize_output_tests {
         }
         // And the output name itself, which is what OutputName::from_str took.
         assert!(name.parse::<StorePathName>().is_ok());
+    }
+
+    #[test]
+    fn a_task_derivation_is_named_after_its_first_output() {
+        use std::path::Path;
+        let o = Path::new("src/CMakeFiles/t.dir/index.cpp.o");
+        let longest = normalize_output("src/CMakeFiles/t.dir/index.cpp.o").len();
+        assert_eq!(
+            task_derivation_name(Some(o), longest),
+            "ninja-build-index.cpp.o"
+        );
+        // The store's charset, mapped as output names are.
+        let odd = Path::new("gen/a file#1.h");
+        assert_eq!(
+            task_derivation_name(Some(odd), 14),
+            "ninja-build-a-file-1.h"
+        );
+        // A leading dot is inside the name, which starts with the marker.
+        assert_eq!(
+            task_derivation_name(Some(Path::new(".stamp")), 6),
+            "ninja-build-.stamp"
+        );
+        assert_eq!(task_derivation_name(None, 0), "ninja-build");
+        assert_eq!(task_derivation_name(Some(Path::new("/")), 0), "ninja-build");
+    }
+
+    #[test]
+    fn every_name_hung_off_a_task_derivation_name_fits_the_store() {
+        use std::path::Path;
+        // THE WIRING TEST for the name, as the one above is for output names:
+        // each name composed from it, the way the store composes it, through
+        // the real validator, for every output-name length the fold allows.
+        use harmonia_store_path::StorePathName;
+        let long = format!("{}.cpp.o", "x".repeat(300));
+        for len in 0..=MAX_OUTPUT_NAME_LEN {
+            let out = "o".repeat(len.max(1));
+            let name = task_derivation_name(Some(Path::new(&long)), len);
+            assert!(name.starts_with("ninja-build"), "{name}");
+            for composed in [
+                format!("{name}.drv"),
+                format!("{name}-{out}"),
+                format!("{name}.drv.drv"),
+                format!("{name}.drv-{out}"),
+                format!("drv-{name}.json"),
+            ] {
+                assert!(
+                    composed.parse::<StorePathName>().is_ok(),
+                    "output length {len}: {} chars refused",
+                    composed.len()
+                );
+            }
+            if let Some(tail) = name.strip_prefix("ninja-build-") {
+                assert!(long.ends_with(tail), "cut from the wrong end: {name}");
+            }
+        }
+        // The longest output leaves no room: the bare marker, as budgeted.
+        assert_eq!(
+            task_derivation_name(Some(Path::new(&long)), MAX_OUTPUT_NAME_LEN),
+            "ninja-build"
+        );
+        // An output of the usual length keeps the extension.
+        assert!(task_derivation_name(Some(Path::new(&long)), 60).ends_with(".cpp.o"));
+        // A short output leaves room for the whole file name.
+        assert_eq!(
+            task_derivation_name(Some(Path::new("a/b.o")), 5),
+            "ninja-build-b.o"
+        );
     }
 
     #[test]

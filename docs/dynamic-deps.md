@@ -134,8 +134,11 @@ build main: LINK main.c main.p/generated.c.o
 
 **Step 1:** nix-ninja generates task derivations
 
-The names below are illustrative. Every plain task derivation is named
-`ninja-build`, and its dynamic wrapper `ninja-build.drv`.
+The names below are illustrative. A plain task derivation is named
+`ninja-build-` followed by the file name of its first output
+(`ninja-build-generated.c`), and its dynamic wrapper adds `.drv`. Where the
+longest output name leaves no room under the store's 211-character limit,
+the name is `ninja-build` alone.
 
 ```
 generated.c.drv:

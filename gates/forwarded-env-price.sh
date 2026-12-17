@@ -59,7 +59,7 @@ emit() {
       NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 "$@" \
       "$DRV/bin/nix-ninja" -t drv "$TARGET" 2>>"$D/err" )
 }
-paths() { printf '%s' "$1" | command grep -o '/nix/store/[a-z0-9]\{32\}-[^"/ ]*' | command grep -v 'ninja-build\.drv' | sort -u; }
+paths() { printf '%s' "$1" | command grep -o '/nix/store/[a-z0-9]\{32\}-[^"/ ]*' | command grep -vE -- '-ninja-build(-[^"/ ]*)?\.drv' | sort -u; }
 A=$(emit)
 [ -n "$A" ] || { echo "NO ANSWER: the baseline emission is empty"; tail -3 "$D/err"; exit 2; }
 VA=${NN_VALUE_A:-$PE/share}

@@ -202,7 +202,7 @@ if [ "${a2skip:-0}" != 1 ]; then
     # resolved derivation it could not build; the linker's own words are in
     # that derivation's log, one level down. Reading only the abort is how a
     # live class and a broken fixture become indistinguishable.
-    leaf=$(grep -oE "/nix/store/[a-z0-9]{32}-ninja-build\\.drv" "$D2/link.log" | tail -1)
+    leaf=$(grep -oE "/nix/store/[a-z0-9]{32}-ninja-build(-[^\"/ ]*)?\\.drv" "$D2/link.log" | tail -1)
     if [ -n "$leaf" ]; then
       nix log "$leaf" 2>/dev/null | grep -oE "cannot open linker script file [^:]*" | head -1
     else

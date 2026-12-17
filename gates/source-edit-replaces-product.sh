@@ -69,8 +69,8 @@ got1=$(cat v.out)
 printf 'value=2\n' > "$S/v.txt"
 pass 2
 got2=$(cat v.out)
-d1=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv' "$D/drv1.json" | sort -u | head -1)
-d2=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv' "$D/drv2.json" | sort -u | head -1)
+d1=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv' "$D/drv1.json" | sort -u | head -1)
+d2=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv' "$D/drv2.json" | sort -u | head -1)
 
 if [ -n "$CONTROL_REV" ]; then echo "control at $CONTROL_REV: drv1=$d1 drv2=$d2 out1='$got1' out2='$got2'"; fi
 if [ "$got1" = "value=1" ] && [ "$got2" = "value=2" ] && [ -n "$d1" ] && [ "$d1" != "$d2" ]; then

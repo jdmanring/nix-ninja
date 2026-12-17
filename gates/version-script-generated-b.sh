@@ -81,7 +81,7 @@ grep -E 'ABORTED' "$OUT/link.log" | head -1
 # THE ABORT NAMES A RESOLVED DERIVATION AND NOT THE ERROR, so a FAIL here
 # printed no linker words at all and a broken fixture read the same as a live
 # class. The compiler's own sentence is one level down, in the leaf's log.
-leaf=$(grep -oE "/nix/store/[a-z0-9]{32}-ninja-build\.drv" "$OUT/link.log" | tail -1)
+leaf=$(grep -oE "/nix/store/[a-z0-9]{32}-ninja-build(-[^\"/ ]*)?\.drv" "$OUT/link.log" | tail -1)
 if [ -n "$leaf" ]; then
   nix log "$leaf" 2>/dev/null | grep -oE "cannot open linker script file [^:]*" | head -1
 else

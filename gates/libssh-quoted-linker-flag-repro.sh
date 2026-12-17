@@ -86,7 +86,7 @@ task_log() {
   # prints a truncated path that `nix log` cannot resolve - reporting CONTROL
   # FAILED about a control that reproduced. The fixture's edge is plain
   # today, so this is a latent trap rather than a live one.
-  drv=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv(\.drv)?' "$D/log" | tail -1)
+  drv=$(grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv(\.drv)?' "$D/log" | tail -1)
   [ -n "$drv" ] && nix log "$drv" 2>/dev/null
 }
 

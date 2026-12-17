@@ -136,7 +136,7 @@ echo "driver rc=$rc"
 # DEPENDENCY's log. Re-asking nix to build the named derivation with -L
 # prints every dependency's log, which `nix log <named>` never does.
 task_log() {
-  grep -oE '/nix/store/[a-z0-9]{32}-ninja-build\.drv(\.drv)?' "$D/log" | sort -u |
+  grep -oE '/nix/store/[a-z0-9]{32}-ninja-build(-[^"/ ]*)?\.drv(\.drv)?' "$D/log" | sort -u |
     while IFS= read -r drv; do
       nix build --extra-experimental-features "$F" -L --no-link "$drv^*" 2>&1 || true
     done
