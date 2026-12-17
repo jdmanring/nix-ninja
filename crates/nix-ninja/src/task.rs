@@ -9896,6 +9896,7 @@ fn build_task_derivation(
             .chain(tool_flag_bare_programs(cmdline))
             .chain(compiler_assignment_bare_programs(cmdline))
             .chain(gresource_preprocess_programs(cmdline))
+            .chain(capnp_plugin_programs(cmdline))
         {
             if let Ok(Some(sp)) = which_store_path_opt(&task.store_dir, &name) {
                 let entry = format!("{}/bin", task.store_dir.display(&sp));
@@ -21064,6 +21065,30 @@ mod its_and_swig_reader_tests {
                 "../lix/libutil/types.capnp",
             ]
         );
+    }
+
+    /// The plugin a capnp run execs from PATH: from Lix's wrapper argv as
+    /// production passes it, and from capnp's own `-o` in every spelling. A
+    /// plugin named by path, capnp's `-` output and a run that is not capnp
+    /// name none.
+    #[test]
+    fn a_capnp_run_names_its_language_plugin() {
+        assert_eq!(
+            super::capnp_plugin_programs(
+                "/build/source/build/capnpc_wrapper --language=c++ --src-prefix=../lix/libutil \
+                 --outdir=lix/libutil --depfile=lix/libutil/types.capnp.d -I.. ../lix/libutil/types.capnp"
+            ),
+            vec!["capnpc-c++"]
+        );
+        assert_eq!(
+            super::capnp_plugin_programs(
+                "capnp compile -oc++:gen --output=rust -o java -I. -o- \
+                 -o/x/capnpc_wrapper:out --output /y/plugin a.capnp"
+            ),
+            vec!["capnpc-c++", "capnpc-rust", "capnpc-java"]
+        );
+        assert!(super::capnp_plugin_programs("gcc -oc++ x.capnp").is_empty());
+        assert!(super::capnp_plugin_programs("capnp id -ofoo").is_empty());
     }
 
     /// Every root spelling capnp takes; a run naming no schema, or a program
@@ -37889,6 +37914,44 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
         let v = v.trim_matches(|c| c == '"' || c == '\'');
         if !v.is_empty() && !v.contains('/') && !out.iter().any(|o| o == v) {
             out.push(v.to_string());
+        }
+    }
+    out
+}
+
+/// The code generator plugin a capnp run execs by BARE NAME: `capnp compile
+/// -o<lang>` runs `capnpc-<lang>` from PATH, and Lix's `capnpc_wrapper`
+/// composes the same name from `--language=<lang>` at run time
+/// (`f"capnpc-{args.language}"`), so no scan of the script's text finds it.
+/// The task died `No such file or directory: 'capnpc-c++'`. A value holding
+/// a `/` is a plugin named by path (`-o/build/.../capnpc_wrapper:outdir`),
+/// and `-` is capnp's own output to stdout; neither is looked up.
+pub fn capnp_plugin_programs(cmdline: &str) -> Vec<String> {
+    let toks: Vec<String> = cmdline.split_whitespace().map(str::to_string).collect();
+    let mut out: Vec<String> = Vec::new();
+    if capnp_invocation(&toks).is_none() {
+        return out;
+    }
+    let mut it = toks.iter();
+    while let Some(t) = it.next() {
+        let v = if t == "-o" || t == "--output" || t == "--language" {
+            it.next().map(String::as_str)
+        } else {
+            t.strip_prefix("--output=")
+                .or_else(|| t.strip_prefix("--language="))
+                .or_else(|| t.strip_prefix("-o").filter(|_| !t.starts_with("--")))
+        };
+        let Some(v) = v else {
+            continue;
+        };
+        let lang = v
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim_matches(|c| c == '"' || c == '\'');
+        let name = format!("capnpc-{lang}");
+        if !lang.is_empty() && lang != "-" && !lang.contains('/') && !out.contains(&name) {
+            out.push(name);
         }
     }
     out
