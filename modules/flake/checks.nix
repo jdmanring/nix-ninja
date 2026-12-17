@@ -139,6 +139,19 @@
           partitionType = "count";
           cargoNextestPartitionsExtraArgs = "--no-tests=pass";
         });
+
+        # deps-infer's libclang scanner sits behind the `clang` feature, which
+        # no other check enables. clang-sys loads libclang at run time, so the
+        # tests that parse a file need it named.
+        nix-ninja-clang = craneLib.cargoNextest (commonArgs // {
+          inherit cargoArtifacts;
+          pname = "nix-ninja-clang";
+          cargoExtraArgs = "-p deps-infer --features clang";
+          LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+          partitions = 1;
+          partitionType = "count";
+          cargoNextestPartitionsExtraArgs = "--no-tests=pass";
+        });
       };
     };
 }
