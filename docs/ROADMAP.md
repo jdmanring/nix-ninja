@@ -576,7 +576,7 @@ runner assumption, and group 3, which is the real cost.
 store without building:
 `round-intercept-sweep.sh` reads `nix derivation show` and `nix log`, and
 `qt-cmake-script-census.sh` reads `nix path-info` and `nix derivation show`, so
-each needs a nix client and resident derivations. Some of the 18 still cannot
+each needs a nix client and resident derivations. Some of the 19 still cannot
 run in a public clone: several
 read files that only the private development tree carries, so they fail or
 answer NO ANSWER rather than proving their subject. The private reason list
