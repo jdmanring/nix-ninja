@@ -14196,7 +14196,9 @@ pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathB
 /// `stack.hh` unless `%require` is 3.2 or later; with `%locations` it writes
 /// `location.hh` unless `api.location.file` is `none` (a custom name is not
 /// declared here), and `position.hh` unless that is `none` or `%require` is
-/// 3.2 or later. Without a header request it writes the `.cpp` alone.
+/// 3.2 or later. A grammar naming its own `api.location.type` (nix's
+/// `{ ::nix::ParserLocation }`) gets neither file. Without a header request
+/// it writes the `.cpp` alone.
 // ponytail: lalr1.cc only (the measured skeleton); glr.cc and glr2.cc
 // declare nothing until a package carries one.
 pub fn bison_side_headers(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
@@ -14290,7 +14292,13 @@ pub fn bison_side_headers(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
                 .to_string(),
         )
     });
-    let locations = directive("%locations").is_some();
+    // A grammar supplying its own location type gets no location files.
+    let own_location_type = text.lines().any(|l| {
+        l.trim_start()
+            .strip_prefix("%define")
+            .is_some_and(|r| r.trim_start().starts_with("api.location.type"))
+    });
+    let locations = directive("%locations").is_some() && !own_location_type;
     let mut names = Vec::new();
     if !modern {
         names.push("stack.hh");
@@ -23079,6 +23087,12 @@ mod round_leaf_side_output_tests {
         );
         assert_eq!(
             run("%defines\n%skeleton \"lalr1.cc\"\n%locations\n%define api.location.file none\n"),
+            vec![p("stack.hh")]
+        );
+        // nix 2.36.0's libexpr/parser.y: its own location type, so bison 3.8.2
+        // writes stack.hh and no location.hh or position.hh (measured).
+        assert_eq!(
+            run("%define api.location.type { ::nix::ParserLocation }\n%locations\n%defines\n%skeleton \"lalr1.cc\"\n"),
             vec![p("stack.hh")]
         );
         assert_eq!(
