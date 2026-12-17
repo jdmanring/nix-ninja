@@ -19,7 +19,7 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     env, fs,
     ops::Deref,
     path::{Path, PathBuf},
@@ -175,7 +175,13 @@ struct Task {
     wrapper_vars: HashMap<String, String>,
     /// Pre-rewrite `wrapper_vars`, for the raw arm's `-D`/`-U` check.
     wrapper_vars_raw: HashMap<String, String>,
+    /// Every store path the sandbox must hold for the command: the forwarded
+    /// variables' paths, the command line's and the readers'. Lookups that
+    /// ask an input what it ships read this list.
     input_srcs: Vec<StorePath>,
+    /// One store path referring to the forwarded variables' paths, and that
+    /// set. Emission names it in place of the members (`environment_path`).
+    environment: Option<(StorePath, Arc<BTreeSet<StorePath>>)>,
 
     build_dir: PathBuf,
     build_deps: BuildDependencies,
@@ -1961,6 +1967,8 @@ pub struct Runner {
     /// command-scoped variable's inputs travel only with the tasks that
     /// receive it (`command_scoped`).
     wrapper_store_paths: HashMap<String, Vec<StorePath>>,
+    /// `environment_path`'s uploads, one per distinct forwarded set.
+    environments: HashMap<BTreeSet<StorePath>, (StorePath, Arc<BTreeSet<StorePath>>)>,
     store_regex: Regex,
     permits: JobPermits,
     /// Inputs per unit of admission weight (`inputs_per_weight`).
@@ -2113,6 +2121,7 @@ impl Runner {
             wrapper_vars,
             wrapper_vars_raw,
             wrapper_store_paths,
+            environments: HashMap::new(),
             store_regex,
         })
     }
@@ -3656,6 +3665,7 @@ impl Runner {
             wrapper_vars: HashMap::new(),
             wrapper_vars_raw: HashMap::new(),
             input_srcs: Vec::new(),
+            environment: None,
             build_dir: self.config.build_dir.clone(),
             build_deps: build.dependencies.clone(),
             store_dir: self.config.store_dir.clone(),
@@ -3690,6 +3700,39 @@ impl Runner {
             local_mode: !self.config.is_output_derivation,
             unresolved: Some(format!("{why:#}")),
         })
+    }
+
+    /// ONE REFERENCE FOR THE FORWARDED ENVIRONMENT. A compile names every
+    /// package the wrapper variables carry (56 of a doxygen compile's 182
+    /// input sources), and the daemon's cost of writing and parsing a
+    /// derivation grows with its references. A text object listing the set
+    /// and referring to every member stands in for it: the task's sandbox
+    /// holds the same closure, and every task with the same forwarded set
+    /// shares the object, so no caching granularity is lost. Uploaded once
+    /// per distinct set; a set of one gains nothing and is named directly.
+    /// Idea from Tobias Mayer's fork (tobim/nix-ninja f40daa9).
+    fn environment_path(
+        &mut self,
+        set: BTreeSet<StorePath>,
+    ) -> Result<Option<(StorePath, Arc<BTreeSet<StorePath>>)>> {
+        if set.len() < 2 {
+            return Ok(None);
+        }
+        if let Some(found) = self.environments.get(&set) {
+            return Ok(Some(found.clone()));
+        }
+        let listing: String = set
+            .iter()
+            .map(|p| format!("{}\n", self.config.store_dir.display(p)))
+            .collect();
+        let env = self.rpc_client.add_to_store_text_referring(
+            "nix-ninja-environment",
+            listing.as_bytes(),
+            &set,
+        )?;
+        let entry = (env, Arc::new(set.clone()));
+        self.environments.insert(set, entry.clone());
+        Ok(Some(entry))
     }
 
     fn new_task(&mut self, files: &mut graph::GraphFiles, build: &Build) -> Result<Task> {
@@ -6624,12 +6667,14 @@ impl Runner {
             .filter(|(k, _)| forwarded(k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let mut input_srcs: Vec<StorePath> = self
+        let environment_set: BTreeSet<StorePath> = self
             .wrapper_store_paths
             .iter()
             .filter(|(k, _)| forwarded(k))
             .flat_map(|(_, v)| v.iter().cloned())
             .collect();
+        let environment = self.environment_path(environment_set.clone())?;
+        let mut input_srcs: Vec<StorePath> = environment_set.into_iter().collect();
         if let Some(cmdline) = &cmdline {
             let found_store_paths =
                 extract_store_paths(&self.config.store_dir, &self.store_regex, cmdline)?;
@@ -6647,6 +6692,7 @@ impl Runner {
             wrapper_vars,
             wrapper_vars_raw,
             input_srcs,
+            environment,
             build_dir: self.config.build_dir.clone(),
             build_deps: build.dependencies.clone(),
             store_dir: self.config.store_dir.clone(),
@@ -8772,10 +8818,17 @@ fn build_task_derivation(
         }
     }
 
-    // Add pre-extracted store paths from cmdline and wrapper vars
+    // Add pre-extracted store paths from cmdline and wrapper vars; the
+    // forwarded variables' paths through their one environment path.
+    let covered = task.environment.as_ref().map(|(env, set)| {
+        drv.inputs.insert(SingleDerivedPath::Opaque(env.clone()));
+        set
+    });
     for store_path in &task.input_srcs {
-        drv.inputs
-            .insert(SingleDerivedPath::Opaque(store_path.clone()));
+        if !covered.is_some_and(|set| set.contains(store_path)) {
+            drv.inputs
+                .insert(SingleDerivedPath::Opaque(store_path.clone()));
+        }
     }
 
     // Needed by all tasks.

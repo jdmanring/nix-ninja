@@ -2271,7 +2271,34 @@ impl BuilderRpcClient {
     /// Derivations have different reference scanning logic, implemented in the
     /// `add_drv_to_store` function
     pub fn add_to_store_text(&self, name: &str, bytes: &[u8]) -> Result<StorePath> {
-        self.add_bytes(name, bytes, ContentAddressMethodAlgorithm::Text, "text")
+        self.add_bytes(
+            name,
+            bytes,
+            ContentAddressMethodAlgorithm::Text,
+            &StorePathSet::new(),
+            "text",
+        )
+    }
+
+    /// Add bytes as a text-CA store object that refers to `refs`, so a
+    /// derivation naming it gets their closure through one reference.
+    /// Outside a derivation the references are declared; inside one the
+    /// daemon scans for them, so `bytes` must spell every member as a full
+    /// store path, and a scan that misses one is an error rather than an
+    /// object whose closure silently lacks it.
+    pub fn add_to_store_text_referring(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        refs: &StorePathSet,
+    ) -> Result<StorePath> {
+        self.add_bytes(
+            name,
+            bytes,
+            ContentAddressMethodAlgorithm::Text,
+            refs,
+            "text",
+        )
     }
 
     /// Add bytes as a flat-CA (SHA-256) store object, the method `nix store
@@ -2283,6 +2310,7 @@ impl BuilderRpcClient {
             name,
             bytes,
             ContentAddressMethodAlgorithm::Flat(harmonia_utils_hash::Algorithm::SHA256),
+            &StorePathSet::new(),
             "flat",
         )
     }
@@ -2311,6 +2339,7 @@ impl BuilderRpcClient {
         name: &str,
         bytes: &[u8],
         method: ContentAddressMethodAlgorithm,
+        refs: &StorePathSet,
         kind: &str,
     ) -> Result<StorePath> {
         let info = self
@@ -2336,12 +2365,12 @@ impl BuilderRpcClient {
                     // from documentation and fail on important projects, e.g. nix.
                     // An empty reference set is identical to the fallback `nix store add` case
                     // and preferable to no running outside a derivation at all.
-                    let refs = Default::default();
+                    // References the caller names are declared as given.
                     bounded(
                         &what,
                         upload_allowance(),
                         guard.execute(|client| {
-                            client.add_ca_to_store(name, method, &refs, false, source)
+                            client.add_ca_to_store(name, method, refs, false, source)
                         }),
                     )
                     .await
@@ -2352,6 +2381,14 @@ impl BuilderRpcClient {
                 detail: format!("{kind}, {} bytes", bytes.len()),
                 source: Box::new(e),
             })?;
+        if let Some(missed) = refs.difference(&info.info.references).next() {
+            return Err(Error::Io(std::io::Error::other(format!(
+                "{name}: the daemon's scan did not find {missed}, so the object would not carry \
+                 it into a closure ({} of {} references found)",
+                refs.intersection(&info.info.references).count(),
+                refs.len()
+            ))));
+        }
         Ok(info.path)
     }
 
