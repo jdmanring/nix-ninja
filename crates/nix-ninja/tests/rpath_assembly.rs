@@ -235,3 +235,111 @@ fn fix_rpaths_points_a_copied_library_at_its_store_directory() {
         "the copy's store directory must be on the RPATH: {got}"
     );
 }
+
+/// An install step copies step outputs into the installation, and each copy
+/// still names the step outputs on its RPATH, so the installed program loads
+/// its libraries from the steps and keeps them in its closure:
+/// example-meson-install's `bin/main` named both library step outputs, 2 of
+/// the 9 paths in its closure.
+/// A library the installation contains must be found through `$ORIGIN` and
+/// the step output's entry dropped; one it does not contain keeps its entry.
+#[test]
+fn an_installed_copy_finds_its_libraries_in_the_installation() {
+    use nix_ninja_task::derived_file::materialize_store_links;
+    use nix_ninja_task::patchelf::fix_installed_rpaths;
+    use std::collections::HashSet;
+    use std::process::Command;
+
+    let d = std::env::temp_dir().join(format!("nn-rpath-install-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    let store = d.join("store");
+    let cc = |args: &[&std::ffi::OsStr]| {
+        let st = Command::new("cc").args(args).status().expect("cc must run");
+        assert!(st.success(), "cc {args:?}");
+    };
+    // Two step outputs: libfoo, which the installation will contain, and
+    // libbar, which it will not.
+    let foo = store.join("1ddddddddddddddddddddddddddddddd-ninja-build-libfoo.so");
+    let bar = store.join("1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ninja-build-libbar.so");
+    let app = store.join("1fffffffffffffffffffffffffffffff-ninja-build-app");
+    for p in [&foo, &bar, &app] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    std::fs::write(d.join("foo.c"), "int foo(void) { return 3; }\n").unwrap();
+    std::fs::write(d.join("bar.c"), "int bar(void) { return 4; }\n").unwrap();
+    std::fs::write(
+        d.join("main.c"),
+        "int foo(void); int bar(void);\nint main(void) { return foo() + bar(); }\n",
+    )
+    .unwrap();
+    for (dir, src, name) in [(&foo, "foo.c", "libfoo.so"), (&bar, "bar.c", "libbar.so")] {
+        cc(&[
+            "-shared".as_ref(),
+            "-fPIC".as_ref(),
+            "-o".as_ref(),
+            dir.join(name).as_os_str(),
+            d.join(src).as_os_str(),
+        ]);
+    }
+    let rpath = format!("-Wl,-rpath,{}:{}", foo.display(), bar.display());
+    cc(&[
+        "-o".as_ref(),
+        app.join("app").as_os_str(),
+        d.join("main.c").as_os_str(),
+        "-L".as_ref(),
+        foo.as_os_str(),
+        "-L".as_ref(),
+        bar.as_os_str(),
+        "-lfoo".as_ref(),
+        "-lbar".as_ref(),
+        rpath.as_ref(),
+    ]);
+
+    // The installation as an install command leaves it: links into the
+    // step outputs, libfoo under lib/ and the program under bin/.
+    let out = d.join("out");
+    std::fs::create_dir_all(out.join("bin")).unwrap();
+    std::fs::create_dir_all(out.join("lib")).unwrap();
+    std::os::unix::fs::symlink(app.join("app"), out.join("bin/app")).unwrap();
+    std::os::unix::fs::symlink(foo.join("libfoo.so"), out.join("lib/libfoo.so")).unwrap();
+    let store = std::fs::canonicalize(&store).unwrap();
+    let out = std::fs::canonicalize(&out).unwrap();
+
+    materialize_store_links(&store, &out).unwrap();
+    // meson install leaves a regular-file copy, not a link: the same rule
+    // must reach it.
+    std::fs::copy(app.join("app"), out.join("bin/app-meson")).unwrap();
+    let steps: HashSet<_> = [&foo, &bar, &app]
+        .iter()
+        .map(|p| p.file_name().unwrap().to_os_string())
+        .collect();
+    fix_installed_rpaths(&store, &out, &steps).unwrap();
+
+    let rpath = |name: &str| {
+        let printed = Command::new("patchelf")
+            .arg("--print-rpath")
+            .arg(out.join(name))
+            .output()
+            .expect("patchelf must run");
+        String::from_utf8_lossy(&printed.stdout).trim().to_string()
+    };
+    let (got, meson) = (rpath("bin/app"), rpath("bin/app-meson"));
+    let entries: Vec<&str> = got.split(':').collect();
+    std::fs::remove_dir_all(&d).ok();
+    assert_eq!(
+        got, meson,
+        "a link copy and an installer's copy get one rule"
+    );
+    assert!(
+        entries.contains(&"$ORIGIN/../lib"),
+        "libfoo through the installation: {got}"
+    );
+    assert!(
+        !entries.iter().any(|e| e.contains("ninja-build-libfoo")),
+        "the step output libfoo came from must be dropped: {got}"
+    );
+    assert!(
+        entries.iter().any(|e| e.contains("ninja-build-libbar")),
+        "libbar is in no other place, so its entry stays: {got}"
+    );
+}

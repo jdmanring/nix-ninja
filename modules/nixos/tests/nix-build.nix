@@ -21,6 +21,10 @@
 # input list: a `writeShellScript` output is a FILE, and stdenv SOURCES a
 # non-directory input as a setup hook, which runs it.
 , extraCachedPaths ? [ ]
+# Whether the built binary is an INSTALLED copy whose RPATH must name no step
+# output (`ninja-build-*`): the task rewrites an installation to find its own
+# libraries through $ORIGIN.
+, noStepOutputRpath ? false
 }:
 
 { self, pkgs, lib, ... }:
@@ -159,5 +163,9 @@ in {
                 assert e.startswith("/nix/store") or e.startswith(
                     "$ORIGIN"
                 ), f"RPATH entry neither in the store nor $ORIGIN-relative: {e!r} in {raw!r}"
+  '' + lib.optionalString noStepOutputRpath ''
+
+    rpath = machine.succeed(f"patchelf --print-rpath {binary}").strip()
+    assert "-ninja-build-" not in rpath, f"installed binary loads from a step output: {rpath!r}"
   '';
 }

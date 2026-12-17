@@ -3,7 +3,8 @@ use anyhow::{anyhow, Context as _, Result};
 use elf::endian::AnyEndian;
 use elf::ElfBytes;
 use harmonia_store_path::StoreDir;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,6 +89,120 @@ pub fn fix_rpaths(
     Ok(())
 }
 
+/// Fix the RPATH of installed files that still load from step outputs.
+///
+/// An install step copies what its build steps produced into the
+/// installation, by its own installer (meson install, cmake --install) or
+/// by `materialize_store_links`, and each copy still names the step
+/// outputs' store paths on its RPATH, so the installed program loads its
+/// libraries from the steps and keeps every one of them in its closure.
+/// For each dynamic ELF under `root` whose RPATH names a step output
+/// (`step_outputs`, store path names), a needed library the installation
+/// itself contains is found through `$ORIGIN`, and a step output's entry is
+/// dropped unless a needed library is found nowhere else. Other entries keep
+/// their order after the `$ORIGIN` ones, and a repeated entry is dropped. A
+/// file taken from elsewhere in the store names no step output and is not
+/// touched. This runs after the install, on the delivered files, so the
+/// build-tree rule of `assemble_rpath` (keep every entry, because CMake's
+/// install looks for them) does not apply here.
+pub fn fix_installed_rpaths(
+    store_dir: &Path,
+    root: &Path,
+    step_outputs: &HashSet<OsString>,
+) -> Result<usize> {
+    let mut libraries: HashMap<OsString, PathBuf> = HashMap::new();
+    let mut files = Vec::new();
+    let mut walk = vec![root.to_path_buf()];
+    while let Some(dir) = walk.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            let md = fs::symlink_metadata(&path)?;
+            if md.is_dir() {
+                walk.push(path);
+                continue;
+            }
+            if md.is_file() {
+                files.push(path.clone());
+            }
+            if let Some(name) = path.file_name() {
+                libraries.entry(name.to_os_string()).or_insert(path);
+            }
+        }
+    }
+    let is_step = |entry: &str| {
+        Path::new(entry)
+            .strip_prefix(store_dir)
+            .ok()
+            .and_then(|rest| rest.components().next())
+            .is_some_and(|c| step_outputs.contains(c.as_os_str()))
+    };
+    let mut fixed = 0;
+    for path in &files {
+        if !is_elf_dynamic(path)? {
+            continue;
+        }
+        let current = parse_rpath(&get_raw_rpath(path)?);
+        if !current.iter().any(|e| is_step(e)) {
+            continue;
+        }
+        let dir = path.parent().context("an installed file has a parent")?;
+        let mut entries: Vec<String> = Vec::new();
+        let mut unresolved = Vec::new();
+        for needed in get_needed_libs(path)? {
+            match libraries.get(OsString::from(&needed).as_os_str()) {
+                Some(library) => {
+                    let lib_dir = library.parent().unwrap_or(root);
+                    let entry = format!("$ORIGIN/{}", relative_dir(dir, lib_dir).display());
+                    let entry = entry.trim_end_matches('/').to_string();
+                    if !entries.contains(&entry) {
+                        entries.push(entry);
+                    }
+                }
+                None => unresolved.push(needed),
+            }
+        }
+        for entry in &current {
+            let step = is_step(entry);
+            let still_needed = unresolved
+                .iter()
+                .any(|needed| Path::new(entry).join(needed).exists());
+            if (step && !still_needed) || entries.contains(entry) {
+                continue;
+            }
+            entries.push(entry.clone());
+        }
+        if entries == current {
+            continue;
+        }
+        let mut perms = fs::metadata(path)?.permissions();
+        let mode = std::os::unix::fs::PermissionsExt::mode(&perms);
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, mode | 0o200);
+        fs::set_permissions(path, perms)?;
+        apply_rpath(path, &entries)?;
+        fixed += 1;
+    }
+    Ok(fixed)
+}
+
+/// `to` relative to `from`, both directories under one root, as `..`
+/// components followed by the rest of `to` (`.` when equal).
+fn relative_dir(from: &Path, to: &Path) -> PathBuf {
+    let from: Vec<_> = from.components().collect();
+    let to: Vec<_> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut rel = PathBuf::new();
+    for _ in common..from.len() {
+        rel.push("..");
+    }
+    for c in &to[common..] {
+        rel.push(c);
+    }
+    if rel.as_os_str().is_empty() {
+        rel.push(".");
+    }
+    rel
+}
+
 /// Whether `path` is a dynamically linked executable or shared library, the
 /// only kind of file with an RPATH to fix. Object files, statically linked
 /// executables and files that are not ELF have none, and `patchelf` fails on a
@@ -105,7 +220,18 @@ pub fn is_elf_dynamic(path: &Path) -> Result<bool> {
     if path.is_dir() {
         return Ok(false);
     }
-    let data = fs::read(path).map_err(|e| anyhow::anyhow!("read({}): {e}", path.display()))?;
+    // The magic first: an installation is mostly not ELF, and the install
+    // rewrite asks this of every regular file in it.
+    let read_err = |e: std::io::Error| anyhow!("read({}): {e}", path.display());
+    let mut file = fs::File::open(path).map_err(read_err)?;
+    let mut data = vec![0u8; 4];
+    match std::io::Read::read_exact(&mut file, &mut data) {
+        Ok(()) if data == b"\x7fELF" => {}
+        Ok(()) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+        Err(e) => return Err(read_err(e)),
+    }
+    std::io::Read::read_to_end(&mut file, &mut data).map_err(read_err)?;
 
     let elf = match ElfBytes::<AnyEndian>::minimal_parse(&data) {
         Ok(elf) => elf,

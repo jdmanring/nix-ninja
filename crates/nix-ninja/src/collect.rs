@@ -101,6 +101,18 @@ pub(crate) fn collect_derivation(
             );
             drv.args
                 .push(format!("--materialize={out}").into_bytes().into());
+            // The task rewrites the installed files' RPATH after the install
+            // (`fix_installed_rpaths`), which runs patchelf.
+            drv.inputs
+                .insert(SingleDerivedPath::Opaque(tools.patchelf.clone()));
+            if let Some(path) = drv.env.get_mut(&b"PATH"[..]) {
+                let with = format!(
+                    "{}:{}/bin",
+                    String::from_utf8_lossy(path),
+                    store_dir.display(&tools.patchelf)
+                );
+                *path = with.into_bytes().into();
+            }
             command.to_string()
         }
     };

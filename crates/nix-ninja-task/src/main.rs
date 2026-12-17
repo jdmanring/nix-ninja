@@ -824,6 +824,20 @@ fn main() -> Result<()> {
             "nix-ninja-task: replaced {n} link(s) into the store under {} with copies",
             root.display()
         );
+        // The step outputs this install read, by store path name: an
+        // installed copy must not keep loading libraries from them.
+        let step_outputs = inputs
+            .iter()
+            .filter_map(|input| {
+                let path = input.absolute_path(&cli.store_dir);
+                let rest = path.strip_prefix(cli.store_dir.to_path()).ok()?;
+                Some(rest.components().next()?.as_os_str().to_os_string())
+            })
+            .collect();
+        let fixed = patchelf::fix_installed_rpaths(cli.store_dir.to_path(), &root, &step_outputs)?;
+        if fixed > 0 {
+            eprintln!("nix-ninja-task: fixed RPATH on {fixed} installed file(s)");
+        }
     }
 
     eprintln!(

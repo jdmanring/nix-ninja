@@ -420,7 +420,10 @@ binding rule; the long form is the detail file's mechanism notes.
   (`copy_outputs_to_placeholders`, `create_symlinks`); a dangling link in a
   store output is DESIGNED (`alias_link_target`). `soname_links` ride only
   a library reached TRANSITIVELY.
-- **RPATH**: preserve every entry, empty and `$ORIGIN` included.
+- **RPATH**: the build-tree rewrite (`assemble_rpath`) preserves every
+  entry, empty and `$ORIGIN` included, because CMake's install looks for
+  them; the post-install rewrite of delivered files
+  (`fix_installed_rpaths`) puts the installation's `$ORIGIN` entries first.
 - **Uploads** name from the path asked about, never the canonical store
   path (`new_opaque_file`, `new_opaque_file_raw`); rewritten uploads are
   temp copies (`upload_temp_done`). Caps (`DIR_UPLOAD_CAP`, `DATA_DIR_CAP`,

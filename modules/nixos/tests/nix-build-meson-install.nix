@@ -5,4 +5,5 @@ import ./nix-build.nix {
   inputsFrom = [ pkgs.example-meson-install ];
   cmdline = "bin/main";
   expectedStdout = "Hello shared-lib example!";
+  noStepOutputRpath = true;
 } args
