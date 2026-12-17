@@ -14237,13 +14237,23 @@ pub fn codegen_undeclared_writes(
         .collect()
 }
 
-pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
-    let is_shiboken = cmdline.split_whitespace().any(|t| {
+/// Where shiboken sits in a command's shell words, the one test both
+/// shiboken readers use: split as the shell splits, so a quoted program
+/// (`"/nix/store/...-shiboken6/bin/shiboken6"`) is found by both or neither.
+fn shiboken_program_at(args: &[String]) -> Option<usize> {
+    args.iter().position(|a| {
         matches!(
-            Path::new(t).file_name().and_then(|n| n.to_str()),
+            Path::new(a).file_name().and_then(|n| n.to_str()),
             Some("shiboken6" | "shiboken2")
         )
-    });
+    })
+}
+
+pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
+    let is_shiboken = shell_words::split(cmdline)
+        .ok()
+        .and_then(|args| shiboken_program_at(&args))
+        .is_some();
     if !is_shiboken {
         return Vec::new();
     }
@@ -15960,12 +15970,7 @@ pub fn moc_rsp_scan(
 /// (configuration B, nixpkgs defaults with Python bindings on).
 pub fn shiboken_scan(root_view: &str) -> Option<(String, Vec<PathBuf>)> {
     let args = shell_words::split(root_view).ok()?;
-    let at = args.iter().position(|a| {
-        Path::new(a)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n == "shiboken6" || n == "shiboken2")
-    })?;
+    let at = shiboken_program_at(&args)?;
     let mut scan = String::from("shiboken");
     let mut seeds: Vec<PathBuf> = Vec::new();
     for a in &args[at + 1..] {
@@ -48195,6 +48200,42 @@ mod shiboken_written_headers_tests {
         );
         // A different program writing a file of that name declares nothing.
         assert!(shiboken_written_headers("cp a b", &outs).is_empty());
+    }
+
+    /// Both readers split the command as the shell does: a quoted program
+    /// token plans the include walk AND declares the headers, never one
+    /// without the other.
+    #[test]
+    fn a_quoted_program_is_shiboken_to_both_readers() {
+        let outs = vec![PathBuf::from("python/M/m_module_wrapper.cpp")];
+        let cmd = "cd /b/python && \"/nix/store/x-shiboken6/bin/shiboken6\" \
+                   --include-paths=a:b bindings.h t.xml";
+        assert_eq!(
+            shiboken_written_headers(cmd, &outs),
+            vec![PathBuf::from("python/M/m_python.h")]
+        );
+        let (_, seeds) = super::shiboken_scan(cmd).expect("the walk is planned");
+        assert_eq!(seeds, vec![PathBuf::from("bindings.h")]);
+    }
+
+    /// Each predicted header is a function of one declared wrapper source in
+    /// its own directory, so distinct declared sources (ninja lets no two
+    /// edges declare one) never predict one header.
+    #[test]
+    fn distinct_wrapper_sources_predict_distinct_headers() {
+        let outs: Vec<PathBuf> = [
+            "p/a_module_wrapper.cpp",
+            "p/a_wrapper.cpp",
+            "p/a_python_wrapper.cpp",
+            "p/b_module_wrapper.cpp",
+            "q/a_module_wrapper.cpp",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let got = shiboken_written_headers("shiboken6 x.h t.xml", &outs);
+        let unique: std::collections::HashSet<_> = got.iter().collect();
+        assert_eq!((got.len(), unique.len()), (5, 5), "{got:?}");
     }
 
     /// THE WIRING: the header must be a derivation OUTPUT
