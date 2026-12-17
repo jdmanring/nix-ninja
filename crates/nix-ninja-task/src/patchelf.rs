@@ -52,9 +52,12 @@ pub fn fix_rpaths(store_dir: &Path, outputs: &[DerivedFile]) -> Result<()> {
     Ok(())
 }
 
-// Check if this is an executable or shared library that can have RPATH.
-// Skip object files (.o) or non-ELF files.
-fn is_elf_dynamic(path: &Path) -> Result<bool> {
+/// Whether `path` is a dynamically linked executable or shared library, the
+/// only kind of file with an RPATH to fix. Object files, statically linked
+/// executables and files that are not ELF have none, and `patchelf` fails on a
+/// file with no dynamic section, so a static tool among a task's outputs
+/// failed the task.
+pub fn is_elf_dynamic(path: &Path) -> Result<bool> {
     // A DIRECTORY OUTPUT IS NOT AN ELF AND READING ONE IS AN ERROR, not a
     // false. Since the driver can declare a whole tree as an output - the
     // syncqt include directory, whose contents ninja never names - this is
@@ -73,12 +76,16 @@ fn is_elf_dynamic(path: &Path) -> Result<bool> {
         Err(_) => return Ok(false), // Not a valid ELF file
     };
 
-    // Only process executables (ET_EXEC) and shared libraries (ET_DYN)
-    // Skip object files (ET_REL) as they don't have RPATH
-    match elf.ehdr.e_type {
-        elf::abi::ET_EXEC | elf::abi::ET_DYN => Ok(true),
-        _ => Ok(false),
+    // Executables (ET_EXEC) and shared objects (ET_DYN) only, and of those
+    // only the ones with a dynamic segment.
+    if !matches!(elf.ehdr.e_type, elf::abi::ET_EXEC | elf::abi::ET_DYN) {
+        return Ok(false);
     }
+    Ok(elf.segments().is_some_and(|segments| {
+        segments
+            .iter()
+            .any(|segment| segment.p_type == elf::abi::PT_DYNAMIC)
+    }))
 }
 
 fn fix_rpath(store_dir: &Path, elf_path: &Path) -> Result<()> {
