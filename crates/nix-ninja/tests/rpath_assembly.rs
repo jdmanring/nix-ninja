@@ -6,6 +6,7 @@
 //! the same `pub` function from here costs nothing.
 
 use nix_ninja_task::patchelf::assemble_rpath;
+use std::path::Path;
 
 /// THE CASE TWO PACKAGES DIED ON, and the reason this file's central
 /// assertion is the reverse of what it was.
@@ -106,4 +107,54 @@ fn nothing_new_means_leave_the_binary_alone() {
     let current = vec!["/nix/store/aaaa-glibc/lib".to_string()];
     let needed = vec!["/nix/store/aaaa-glibc/lib".to_string()];
     assert!(assemble_rpath(&current, &needed).is_none());
+}
+
+/// nix 2.36.0's `nix` binary: libnixstore carries an `$ORIGIN`-relative
+/// RUNPATH, so the task places it as a COPY, and a NEEDED entry resolving
+/// to the copy canonicalizes into the build dir. The copy must map back to
+/// its store object; a symlinked input (libnixutil) needs no entry.
+#[test]
+fn a_placed_copy_maps_to_its_store_object_and_a_link_does_not() {
+    use harmonia_store_path::StoreDir;
+    use nix_ninja_task::derived_file::DerivedFile;
+    use nix_ninja_task::patchelf::copied_input_locations;
+
+    let d = std::env::temp_dir().join(format!("nn-rpath-copy-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    let store_root = d.join("store");
+    let build = d.join("build");
+    std::fs::create_dir_all(build.join("src/libstore")).unwrap();
+    std::fs::create_dir_all(build.join("src/libutil")).unwrap();
+    let store_dir = StoreDir::new(&store_root).unwrap();
+    let enc = |h: &str, rel: &str| {
+        let sp = format!("{}/{h}-ninja-build-x", store_root.display());
+        std::fs::create_dir_all(Path::new(&sp).join(rel).parent().unwrap()).unwrap();
+        std::fs::write(Path::new(&sp).join(rel), b"ELF").unwrap();
+        DerivedFile::from_encoded(&store_dir, &format!("{sp}:{rel}:{rel}")).unwrap()
+    };
+    let store = enc(
+        "1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "src/libstore/libnixstore.so.2.36.0",
+    );
+    let util = enc(
+        "1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "src/libutil/libnixutil.so.2.36.0",
+    );
+    // Placed as the task places them: the first copied, the second linked.
+    std::fs::copy(
+        store.absolute_path(&store_dir),
+        build.join("src/libstore/libnixstore.so.2.36.0"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        util.absolute_path(&store_dir),
+        build.join("src/libutil/libnixutil.so.2.36.0"),
+    )
+    .unwrap();
+
+    let got = copied_input_locations(&build, &[store.clone(), util], &store_dir);
+    let copy = std::fs::canonicalize(build.join("src/libstore/libnixstore.so.2.36.0")).unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got.get(&copy), Some(&store.absolute_path(&store_dir)));
+    std::fs::remove_dir_all(&d).ok();
 }

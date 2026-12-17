@@ -2,11 +2,47 @@ use crate::derived_file::DerivedFile;
 use anyhow::{anyhow, Context as _, Result};
 use elf::endian::AnyEndian;
 use elf::ElfBytes;
+use harmonia_store_path::StoreDir;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub fn fix_rpaths(store_dir: &Path, outputs: &[DerivedFile]) -> Result<()> {
+/// Where each input placed as a COPY lives in the store, keyed by the
+/// canonical path of the copy in the build dir.
+///
+/// A library with an `$ORIGIN`-relative loader path is placed as a copy
+/// (`origin_relative_executable`), so a NEEDED entry that resolves to it
+/// canonicalizes to the build dir and not the store: nix 2.36.0's `nix`
+/// binary was given `/build/source/build/src/libstore` for libnixstore and
+/// could not load it. A symlinked input needs no entry here; canonicalizing
+/// it already reaches the store.
+pub fn copied_input_locations(
+    build_dir: &Path,
+    inputs: &[DerivedFile],
+    store_dir: &StoreDir,
+) -> HashMap<PathBuf, PathBuf> {
+    inputs
+        .iter()
+        .filter_map(|input| {
+            let placed = build_dir.join(&input.build_path);
+            let md = fs::symlink_metadata(&placed).ok()?;
+            if !md.file_type().is_file() {
+                return None;
+            }
+            Some((
+                fs::canonicalize(&placed).ok()?,
+                input.absolute_path(store_dir),
+            ))
+        })
+        .collect()
+}
+
+pub fn fix_rpaths(
+    store_dir: &Path,
+    outputs: &[DerivedFile],
+    copied: &HashMap<PathBuf, PathBuf>,
+) -> Result<()> {
     // ONE LINE PER TASK, not per output. This printed a line for every ELF
     // it touched, and a task whose output is a tree (Qt's syncqt, cmake
     // custom targets) has hundreds - so the log of a link-heavy target was
@@ -38,7 +74,7 @@ pub fn fix_rpaths(store_dir: &Path, outputs: &[DerivedFile]) -> Result<()> {
             }
         })?;
         if is_elf_dynamic(&canonical_path)? {
-            fix_rpath(store_dir, &canonical_path)?;
+            fix_rpath(store_dir, &canonical_path, copied)?;
             fixed += 1;
         }
     }
@@ -88,14 +124,14 @@ pub fn is_elf_dynamic(path: &Path) -> Result<bool> {
     }))
 }
 
-fn fix_rpath(store_dir: &Path, elf_path: &Path) -> Result<()> {
+fn fix_rpath(store_dir: &Path, elf_path: &Path, copied: &HashMap<PathBuf, PathBuf>) -> Result<()> {
     // One `patchelf --print-rpath` per file. This used to be two: fix_rpath
     // read the raw string to spot a trailing colon and compute_new_rpath read
     // it again through a near-identical helper. This function runs over every
     // output of every task derivation, so the second one was a subprocess per
     // output across a whole distribution.
     let current_rpath = parse_rpath(&get_raw_rpath(elf_path)?);
-    if let Some(new_rpath) = compute_new_rpath(store_dir, elf_path, &current_rpath)? {
+    if let Some(new_rpath) = compute_new_rpath(store_dir, elf_path, &current_rpath, copied)? {
         apply_rpath(elf_path, &new_rpath)?;
     }
     Ok(())
@@ -197,6 +233,7 @@ fn compute_new_rpath(
     store_dir: &Path,
     elf_path: &Path,
     current_rpath: &[String],
+    copied: &HashMap<PathBuf, PathBuf>,
 ) -> Result<Option<Vec<String>>> {
     // Resolve RPATH entries with $ORIGIN expansion
     let resolved_rpath = resolve_rpath(current_rpath, elf_path)?;
@@ -208,6 +245,8 @@ fn compute_new_rpath(
         let Some(lib_path) = resolve_needed(lib_name, &resolved_rpath, store_dir)? else {
             continue;
         };
+        // A placed copy answers for its store object.
+        let lib_path = copied.get(&lib_path).cloned().unwrap_or(lib_path);
 
         let Some(lib_dir) = lib_path.parent() else {
             continue;

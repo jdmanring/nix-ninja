@@ -279,7 +279,7 @@ fn main() -> Result<()> {
     create_symlinks_with(
         &build_dir,
         &cli.store_dir,
-        inputs,
+        inputs.clone(),
         cli.source.is_some(),
         &archive_copy,
     )?;
@@ -752,7 +752,8 @@ fn main() -> Result<()> {
 
     // Fix ELF RPATH to ensure it's linked against /nix/store paths rather
     // than relative path binaries in the build dir.
-    patchelf::fix_rpaths(cli.store_dir.to_path(), &outputs)?;
+    let copied = patchelf::copied_input_locations(&build_dir, &inputs, &cli.store_dir);
+    patchelf::fix_rpaths(cli.store_dir.to_path(), &outputs, &copied)?;
 
     // Outputs must be created in build directory and then copied out because
     // ninja build rules can have implicit outputs that we have no way of
