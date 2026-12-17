@@ -5709,6 +5709,36 @@ impl Runner {
         ) {
             input_set.insert(input.build_path.clone(), input.clone());
         }
+        // A CONFIGURE HEADER BEHIND A PRODUCED ONE, configuration C only. The
+        // scan above stops at a header an edge has not built yet, and the
+        // dynamic task that continues past it sees only its own inputs and the
+        // source tree, never this build dir; a configure-time header reached
+        // only through the produced one is then missing from the compile
+        // (nix 2.36.0's parser.cc: parser-tab.hh -> nixexpr.hh -> ... ->
+        // nix/expr/config.hh). So a compile waiting on a produced header
+        // carries the configure-time headers under its own build-tree include
+        // directories. Local mode (A, B) discovers in the real build dir and
+        // needs none of this.
+        if is_gcc_task && self.config.is_output_derivation {
+            if let Some(cmd) = cmdline.as_deref() {
+                let waits_on_produced_header = input_set.values().any(|i| {
+                    matches!(i.derived_path, SingleDerivedPath::Built { .. })
+                        && nix_ninja_task::derived_file::header_like(&i.build_path)
+                });
+                if waits_on_produced_header {
+                    for input in configure_headers_under_include_dirs(
+                        self.build_dir_inputs.values(),
+                        |input| &input.build_path,
+                        cmd,
+                        &self.config.build_dir,
+                    ) {
+                        input_set
+                            .entry(input.build_path.clone())
+                            .or_insert_with(|| input.clone());
+                    }
+                }
+            }
+        }
 
         // ONE CHOKE POINT for the rule above, rather than a guard in each of
         // the half-dozen branches that can turn a cmdline token into an
@@ -16974,6 +17004,44 @@ pub fn blanket_inputs<'a, T: 'a>(
     }
     inputs
         .filter(|input| !is_build_system_bookkeeping(build_path(input)))
+        .collect()
+}
+
+/// The configure-time headers (`inputs`: build-tree files no edge produces)
+/// that lie under one of `cmdline`'s include directories inside the build
+/// tree. An include directory is taken as the compiler takes it, relative to
+/// the build dir (where a compile runs) or absolute; one outside the build
+/// tree names nothing configure wrote here and is skipped.
+pub fn configure_headers_under_include_dirs<'a, T: 'a>(
+    inputs: impl Iterator<Item = &'a T>,
+    build_path: impl Fn(&T) -> &Path,
+    cmdline: &str,
+    build_dir: &Path,
+) -> Vec<&'a T> {
+    let dirs: Vec<PathBuf> = include_dirs_as_given(cmdline)
+        .into_iter()
+        .filter_map(|d| {
+            let p = Path::new(&d);
+            let rel = if p.is_absolute() {
+                p.strip_prefix(build_dir).ok()?.to_path_buf()
+            } else {
+                normalize_build_path_lexical(p)
+            };
+            (!rel.starts_with("..")).then_some(rel)
+        })
+        .collect();
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+    inputs
+        .filter(|input| {
+            let p = build_path(input);
+            nix_ninja_task::derived_file::header_like(p)
+                && !is_build_system_bookkeeping(p)
+                && dirs
+                    .iter()
+                    .any(|d| d.as_os_str().is_empty() || d == Path::new(".") || p.starts_with(d))
+        })
         .collect()
 }
 
@@ -47920,7 +47988,9 @@ mod task_desc_tests {
 
 #[cfg(test)]
 mod build_system_bookkeeping_tests {
-    use super::{blanket_inputs, is_build_system_bookkeeping};
+    use super::{
+        blanket_inputs, configure_headers_under_include_dirs, is_build_system_bookkeeping,
+    };
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -47963,6 +48033,60 @@ mod build_system_bookkeeping_tests {
             .collect();
         out.sort();
         out
+    }
+
+    // nix 2.36.0's parser.cc compile, its build-tree include directories as
+    // meson spells them: the configure headers under them are carried, a
+    // header elsewhere in the tree, a non-header and anything under a
+    // source-side (`../`) directory are not.
+    #[test]
+    fn configure_headers_under_the_compiles_build_tree_include_dirs() {
+        let walk = paths(&[
+            "src/libexpr/include/nix/expr/config.hh",
+            "src/libutil/include/nix/util/config.hh",
+            "src/libstore/include/nix/store/config.hh",
+            "src/libexpr/include/nix/expr/meson.build.stamp",
+            "config-private.hh",
+        ]);
+        let cmd = "g++ -Isrc/libexpr/libnixexpr-parser.a.p -Isrc/libexpr -I../src/libexpr \
+                   -Isrc/libexpr/include -I../src/libexpr/include -Isrc/libutil/include \
+                   -c ../src/libexpr/parser.cc -o parser.cc.o";
+        let mut got: Vec<String> = configure_headers_under_include_dirs(
+            walk.iter(),
+            |p| p.as_path(),
+            cmd,
+            Path::new("/build/source/build"),
+        )
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                "src/libexpr/include/nix/expr/config.hh",
+                "src/libutil/include/nix/util/config.hh"
+            ]
+        );
+        // The same directory spelled absolute, and one outside the tree.
+        let abs = "g++ -I/build/source/build/src/libexpr/include -I/nix/store/x/include -c a.cc";
+        assert_eq!(
+            configure_headers_under_include_dirs(
+                walk.iter(),
+                |p| p.as_path(),
+                abs,
+                Path::new("/build/source/build")
+            )
+            .len(),
+            1
+        );
+        assert!(configure_headers_under_include_dirs(
+            walk.iter(),
+            |p| p.as_path(),
+            "g++ -c a.cc",
+            Path::new("/build/source/build")
+        )
+        .is_empty());
     }
 
     // The blanket a link or custom command receives: configure-generated
