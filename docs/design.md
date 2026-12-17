@@ -430,19 +430,26 @@ the outer output (`crates/nix-ninja/src/collect.rs`):
   path outside it with a copy; a link naming a file inside `$out`, such as a
   library's soname alias, stays a link.
 
-`mkCMakePackage` exposes these as `targets = [ ... ]` and `install = true`.
-With `install` it passes install directories relative to the prefix and links
+`mkCMakePackage` and `mkMesonPackage` expose these as `targets = [ ... ]`
+and `install = true`.
+With `install`, `mkCMakePackage` passes install directories relative to the prefix and links
 with the install RPATH (`$ORIGIN/../lib`), because a task has already
 rewritten each built file's RPATH and `cmake --install` would find no
 build-tree RPATH to replace. The installed tree of `example-cmake-install`
 then refers to no per-step output. A package passing only `target` gets the
 derivation it got before.
 
-Known limits: `mkMesonPackage` has no `install` yet, because `meson install`
-writes under the configure-time prefix, which on this route is
-`/nonexistent`. A directory a task produced is placed over the configured
-tree file by file, and a configure-time file already at one of its paths is
-kept rather than replaced.
+`meson install` writes under the configure-time prefix, which on this route
+is `/nonexistent`, so `mkMesonPackage` installs into a destination directory
+and moves that prefix to `$out`. Meson has no project-wide install RPATH, so
+an installed meson binary keeps the RPATH a task gave it, naming the per-step
+outputs of the libraries it links: `example-meson-install` runs, and its
+closure holds those outputs. A path compiled in from the prefix
+(`get_option('prefix')`) names `/nonexistent` in either builder's output.
+
+A directory a task produced is placed over the configured tree file by file,
+and a configure-time file already at one of its paths is kept rather than
+replaced.
 
 ### Implicit /nix/store references
 

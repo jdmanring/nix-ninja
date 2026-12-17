@@ -40,6 +40,7 @@
       example-header = pkgs.example-header.target;
       example-multi-source = pkgs.example-multi-source.target;
       example-shared-lib = pkgs.example-shared-lib.target;
+      example-meson-install = pkgs.example-meson-install.target;
       example-run-script = pkgs.example-run-script.target;
       example-dynamic-deps = pkgs.example-dynamic-deps.target;
       example-cmake-hello = pkgs.example-cmake-hello.target;

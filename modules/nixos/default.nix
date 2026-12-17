@@ -24,5 +24,6 @@
     # target's files collected, and `cmake --install` into one output.
     nixosTests.nix-build-cmake-collect = import ./tests/nix-build-cmake-collect.nix;
     nixosTests.nix-build-cmake-install = import ./tests/nix-build-cmake-install.nix;
+    nixosTests.nix-build-meson-install = import ./tests/nix-build-meson-install.nix;
   };
 }

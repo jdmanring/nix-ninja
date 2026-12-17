@@ -188,6 +188,14 @@
         target = "main";
       };
 
+      # The same project installed by `meson install`: two shared libraries
+      # and the executable linked against them.
+      example-meson-install = self.mkMesonPackage {
+        name = "example-meson-install";
+        src = ./examples/shared-lib;
+        install = true;
+      };
+
       example-run-script = self.mkMesonPackage {
         name = "example-run-script";
         src = ./examples/run-script;

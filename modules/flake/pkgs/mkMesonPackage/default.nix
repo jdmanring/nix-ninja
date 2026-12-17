@@ -12,13 +12,27 @@
 
 { name ? "${args'.pname}-${args'.version}"
 , src
-, target
+  # One ninja target that produces one file; `passthru.target` is the
+  # directory holding that file at its build path.
+, target ? null
+  # Several targets, phony ones included (`all`): their files are collected
+  # into `passthru.target`, each at its build path.
+, targets ? null
+  # Build `all` and run `meson install` into `passthru.target`.
+, install ? false
 , nativeBuildInputs ? [ ]
 , ...
 }@args':
 
+assert lib.assertMsg ((if install then 1 else 0) + (if target != null then 1 else 0)
+  + (if targets != null then 1 else 0) == 1)
+  "mkMesonPackage: set exactly one of `target`, `targets` and `install`";
+
 let
-  normalizedTarget = builtins.replaceStrings ["/"] ["-"] target;
+  # The final derivation's output that holds the result.
+  outputName =
+    if target != null then builtins.replaceStrings ["/"] ["-"] target else "out";
+  buildTargets = if install then [ "all" ] else targets;
 
   # UPSTREAM #16: configure in its own derivation, so `meson setup` is
   # cached across builds instead of re-run inside every ninja derivation.
@@ -32,7 +46,12 @@ let
   # Passing nothing leaves `args'` without the attribute and the emitted
   # derivation byte-identical, which is what makes landing it free.
   useConfigureCache = args'.useConfigureCache or false;
-  baseArgs = builtins.removeAttrs args' [ "useConfigureCache" "configureSourceFilter" ];
+  # `targets` and `install` stay out of the derivation's environment; `target`
+  # stays in, where it has always been, so a single-target package's
+  # derivation is unchanged.
+  baseArgs = builtins.removeAttrs args' [
+    "useConfigureCache" "configureSourceFilter" "targets" "install"
+  ];
 
   # Narrow `src` to what `meson setup` reads, so a source edit leaves the
   # cached configure derivation alone.
@@ -250,7 +269,7 @@ let
 
     buildPhase = ''
       runHook preBuild
-      nix-ninja ${target}
+      nix-ninja ${if target != null then target else lib.escapeShellArgs buildTargets}
       runHook postBuild
     '';
 
@@ -273,10 +292,18 @@ let
     # Merged over the caller's passthru rather than replacing it. passthru is
     # not part of the derivation, so neither key moves a derivation path.
     passthru = (args'.passthru or { }) // {
-      target = builtins.outputOf ninjaDrv.outPath normalizedTarget;
+      target = builtins.outputOf ninjaDrv.outPath outputName;
     } // lib.optionalAttrs useConfigureCache {
       inherit configureDrv;
     };
+  } // lib.optionalAttrs install {
+    # Read by the driver, which runs it in the derivation that collects the
+    # build. `meson install` writes under the configure-time prefix, which on
+    # this route is `/nonexistent` (the `out` above), so it installs into a
+    # destination directory and that prefix becomes the output.
+    NIX_NINJA_INSTALL = ''${meson}/bin/meson install --no-rebuild --destdir "$NIX_BUILD_TOP/nn-destdir" && mv "$NIX_BUILD_TOP/nn-destdir/nonexistent" "$out"'';
+  } // lib.optionalAttrs (targets != null) {
+    NIX_NINJA_COLLECT = "true";
   });
 
 in ninjaDrv
