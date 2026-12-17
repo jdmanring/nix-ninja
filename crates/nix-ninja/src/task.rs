@@ -16918,25 +16918,35 @@ pub fn is_driver_state(path: &Path) -> bool {
 
 /// A file the generator writes at the top of the build directory to drive the
 /// build itself: CMake's `build.ninja`, `cmake_install.cmake`,
-/// `CMakeCache.txt` and `CMakeFiles/`, and the `compile_commands.json` both
-/// CMake and Meson write. It records what configuration saw, the build path
+/// `CMakeCache.txt`, `CMakeFiles/`, `.cmake/` (file-API queries and replies)
+/// and the CPack configurations, and the `compile_commands.json` both CMake
+/// and Meson write. It records what configuration saw, the build path
 /// and the outer output path included (`cmake_install.cmake`), so swept into
 /// a task it re-keys that task whenever any of it changes or the build moves.
 /// A command that names one still gets it through the command-line route;
 /// only the blanket skips it. A nested project's copies (`sub/build.ninja`)
-/// are kept. Ninja's own state files never reach here: the walk skips them
-/// (`is_driver_state`).
+/// are kept. `CTestTestfile.cmake` is kept too: `ctest` reads it from its
+/// working directory without naming it, where `cpack --config
+/// ./CPackConfig.cmake` names its file. Ninja's own state files never reach
+/// here: the walk skips them (`is_driver_state`).
 pub fn is_build_system_bookkeeping(path: &Path) -> bool {
     if path
         .components()
         .next()
-        .is_some_and(|c| c.as_os_str() == "CMakeFiles")
+        .is_some_and(|c| c.as_os_str() == "CMakeFiles" || c.as_os_str() == ".cmake")
     {
         return true;
     }
     matches!(
         path.to_str(),
-        Some("build.ninja" | "cmake_install.cmake" | "CMakeCache.txt" | "compile_commands.json")
+        Some(
+            "build.ninja"
+                | "cmake_install.cmake"
+                | "CMakeCache.txt"
+                | "compile_commands.json"
+                | "CPackConfig.cmake"
+                | "CPackSourceConfig.cmake"
+        )
     )
 }
 
@@ -47908,6 +47918,9 @@ mod build_system_bookkeeping_tests {
             "compile_commands.json",
             "CMakeFiles/CMakeConfigureLog.yaml",
             "CMakeFiles/_relu_cpu.dir/cmake_clean.cmake",
+            "CPackConfig.cmake",
+            "CPackSourceConfig.cmake",
+            ".cmake/api/v1/reply/index-2026-12-16.json",
         ] {
             assert!(is_build_system_bookkeeping(Path::new(path)), "{path}");
         }
@@ -47917,6 +47930,9 @@ mod build_system_bookkeeping_tests {
             "relu_hip/relu.hip",
             "sub/build.ninja",
             "sub/CMakeFiles/x.dir/link.txt",
+            // ctest reads it unnamed from its working directory.
+            "CTestTestfile.cmake",
+            "sub/CPackConfig.cmake",
         ] {
             assert!(!is_build_system_bookkeeping(Path::new(path)), "{path}");
         }
