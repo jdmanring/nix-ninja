@@ -102,6 +102,25 @@ impl DerivedFile {
                 .ok_or_else(|| anyhow!("Missing build path in encoded derived file: {encoded}"))?,
         );
         let rel_path = parts.next().filter(|s| !s.is_empty()).map(PathBuf::from);
+        // A LOCATION INSIDE ITS STORE PATH, so it may neither be absolute nor
+        // climb: `absolute_path` joins it, and `Path::join` replaces the base
+        // on an absolute path and walks up on `..`, so an output encoded
+        // that way was written outside the output. The driver maps `..` to
+        // `.nn-up` (`store_rel_path`); this refuses whatever reaches the
+        // task without that.
+        if let Some(rel) = &rel_path {
+            if rel.components().any(|c| {
+                !matches!(
+                    c,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            }) {
+                return Err(anyhow!(
+                    "{} in encoded derived file {encoded} is not a path inside its store path",
+                    rel.display()
+                ));
+            }
+        }
 
         Ok(DerivedFile {
             derived_path,
