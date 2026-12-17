@@ -318,7 +318,10 @@ on B without a pin bump.
   (`extract_includes`), store spellings excepted.
   `crates/nix-builder-rpc-client`: `builder-rpc-v0`.
 - `modules/flake/pkgs/mkMesonPackage`, `mkCMakePackage` set
-  `NINJA=nix-ninja`, `NIX_NINJA_DRV=true`, `builder-rpc-v0`; Saxum uses
+  `NIX_NINJA_DRV=true` and `builder-rpc-v0`, and hand CMake
+  `ninja-dispatch.nix` (`cmTC_*` try-compiles to real ninja, all else to
+  nix-ninja; meson through `NINJA`), since a nested nix-ninja under
+  `NIX_NINJA_DRV` submits the outer output; Saxum uses
   them, so editing them is emission-side. `packages` holds the
   `mkRecursivePackage` examples (B), `legacyPackages` the DRV-mode ones (C);
   spell them in full (`.#legacyPackages.x86_64-linux.example-dynamic-deps`)
