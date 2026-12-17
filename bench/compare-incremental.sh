@@ -114,7 +114,7 @@ D=$W/driver; unpack "$D/src"
 # gone before it is read is no answer (status 2), never a zero.
 probe_count() {
   local n=0 d
-  for d in $(command grep -o "^building '[^']*-ninja-build\.drv'" "$1" | cut -d"'" -f2); do
+  for d in $(command grep -oE "^building '[^']*-ninja-build(-[^'/]*)?\.drv'" "$1" | command grep -v "\.drv\.drv'$" | cut -d"'" -f2); do
     [ -f "$d" ] || { echo "NO ANSWER: $d gone before it was read" >&2; return 2; }
     if command grep -q 'cmTC_' "$d"; then n=$((n + 1)); fi
   done
@@ -135,7 +135,8 @@ for step in cold noop edit; do
   t1=$(now)
   DW[$step]=$(secs "$t0" "$t1")
   # grep -c prints 0 and exits 1 on no match: keep the count, drop the status.
-  DT[$step]=$(command grep -c "^building '.*-ninja-build\.drv'" "$W/driver-$step.log") || true
+  # A task derivation is ninja-build or ninja-build-<file>; its dynamic twin adds .drv.
+  DT[$step]=$(command grep -E "^building '[^']*-ninja-build(-[^'/]*)?\.drv'" "$W/driver-$step.log" | command grep -vc "\.drv\.drv'") || true
   DA[$step]=$(command grep -c "^building '" "$W/driver-$step.log") || true
   DP[$step]=$(probe_count "$W/driver-$step.log") || exit 2
 done
