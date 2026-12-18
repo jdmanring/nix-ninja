@@ -8,22 +8,28 @@
 # a linker can open stay. A unit test pins the function and none pins the
 # call; this gate reads the emission.
 #
-# Three edges share one order-only phony world (gen.h, gen.cc, gen.o,
-# gen.map):
+# Five edges share one order-only phony world (gen.h, gen.cc, gen.o,
+# gen.map, gen.inc):
 #   app      a link            drops gen.h and gen.cc, keeps gen.o, gen.map
+#                              and gen.inc (an ld script's INCLUDE)
+#   app16    the same link through a version-suffixed, target-prefixed
+#            spelling (`x86_64-unknown-linux-gnu-gcc-16`) drops the same
 #   libm.a   GN's archive form drops gen.h and gen.cc, keeps gen.o, gen.map
 #            (`ar -T -r -c -s -D`: the `-c` is not a compile)
-#   tool     cc tool.c -o tool keeps all four: it compiles, so it may read
-#                              a header (the predicate's negative arm)
+#   stdinc   a link line with `-x c` and a bare `-` (stdin) may include
+#            a header: keeps all (the `-x` negative arm)
+#   tool     cc tool.c -o tool keeps all: it compiles, so it may read a
+#                              header (the predicate's negative arm)
 #
 # SECONDS AND NO SANDBOX: `-t drv` resolves rather than builds. Configuration
 # A. Blanket off (NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0), so only the phony
 # expansion can carry the files.
 #
 # THE CONTROL is the parent of the commit that added `fn link_filter_drops`
-# (`NN_LINK_CONTROL_REV` overrides): it must carry all four on every edge, or
+# (`NN_LINK_CONTROL_REV` overrides): it must carry all five on every edge, or
 # the fixture does not model the class.
-#   PASS       head: app and libm.a H0C0O1M1, tool H1C1O1M1; control all H1C1O1M1
+#   PASS       head: app, app16 and libm.a H0C0O1M1I1, stdinc and tool
+#              H1C1O1M1I1; control all H1C1O1M1I1
 #   FAIL       any other reading
 #   NO ANSWER  (exit 2) a drive failed or emitted no single derivation
 set -u
@@ -64,7 +70,11 @@ done
 
 D=$(mktemp -d -t nn-linkfilter-XXXXXX)
 [ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D"' EXIT
-mkdir -p "$D/src" "$D/build"
+mkdir -p "$D/src" "$D/build" "$D/bin"
+# The version-suffixed, target-prefixed spelling a compiler wrapper ships:
+# a link naming it must be seen as a link. It is the same gcc, under a name
+# the driver's exact list did not hold before link_tool_word.
+ln -s "$CC/bin/gcc" "$D/bin/x86_64-unknown-linux-gnu-gcc-16"
 printf 'int main(void){return 0;}\n' > "$D/src/main.c"
 printf 'int main(void){return 0;}\n' > "$D/src/tool.c"
 printf 'seed\n' > "$D/src/seed"
@@ -81,21 +91,28 @@ rule alink
   command = rm -f $out && ar -T -r -c -s -D $out $in
 rule cclink
   command = gcc -o $out $in
+rule link16
+  command = x86_64-unknown-linux-gnu-gcc-16 -o $out $in -Wl,--version-script=gen.map
+rule stdinc
+  command = gcc -x c - -o $out $in
 build gen.h: gen ../src/seed
 build gen.cc: gen ../src/seed
 build gen.o: gen ../src/seed
 build gen.map: gen ../src/seed
-build world: phony gen.h gen.cc gen.o gen.map
+build gen.inc: gen ../src/seed
+build world: phony gen.h gen.cc gen.o gen.map gen.inc
 build main.o: cc ../src/main.c
 build app: link main.o || world
+build app16: link16 main.o || world
 build libm.a: alink main.o || world
+build stdinc: stdinc main.o || world
 build tool: cclink ../src/tool.c || world
 NINJA
 
 # drive <driver> <taskbin> <target> <json out>; status is the driver's
 drive() {
   ( cd "$D/build"
-    PATH="$1/bin:$2/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin" \
+    PATH="$1/bin:$2/bin:$D/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin" \
     NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $FEAT" \
     NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
@@ -103,8 +120,8 @@ drive() {
   )
 }
 
-# read_drv <json>: "H<gen.h>C<gen.cc>O<gen.o>M<gen.map>" from the input
-# tokens' build paths (`<path>:<build path>:<rel>`); nothing if unparseable
+# read_drv <json>: "H<gen.h>C<gen.cc>O<gen.o>M<gen.map>I<gen.inc>" from the
+# input tokens' build paths (`<path>:<build path>:<rel>`); nothing if unparseable
 read_drv() {
   python3 - "$1" <<'PY'
 import json, sys
@@ -116,20 +133,24 @@ except Exception:
     sys.exit(0)
 built = {t.split(":")[1] for t in toks if t.count(":") >= 2}
 print("".join(f"{k}{int(n in built)}" for k, n in
-              (("H", "gen.h"), ("C", "gen.cc"), ("O", "gen.o"), ("M", "gen.map"))))
+              (("H", "gen.h"), ("C", "gen.cc"), ("O", "gen.o"), ("M", "gen.map"),
+               ("I", "gen.inc"))))
 PY
 }
 
 fails=0
 for arm in head ctl; do
   if [ $arm = head ]; then dn=$NN; dt=$TASK; else dn=$CTL_NN; dt=$CTL_TASK; fi
-  for tgt in app libm.a tool; do
+  for tgt in app app16 libm.a stdinc tool; do
     out="$D/$arm-${tgt%.a}.json"
     drive "$dn" "$dt" "$tgt" "$out" || {
       echo "NO ANSWER: the $arm drive of $tgt exited non-zero"; tail -3 "$out.err"; exit 2; }
     r=$(read_drv "$out")
     [ -n "$r" ] || { echo "NO ANSWER: the $arm drive of $tgt emitted no single derivation"; exit 2; }
-    if [ $arm = head ] && [ "$tgt" != tool ]; then want=H0C0O1M1; else want=H1C1O1M1; fi
+    case "$arm:$tgt" in
+      head:app|head:app16|head:libm.a) want=H0C0O1M1I1 ;;
+      *) want=H1C1O1M1I1 ;;
+    esac
     printf '%-5s %-7s %s (want %s)\n' "$arm" "$tgt" "$r" "$want"
     [ "$r" = "$want" ] || fails=1
   done
