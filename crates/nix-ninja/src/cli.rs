@@ -120,7 +120,7 @@ pub struct Cli {
     /// A build tool that accepts this has promised a generator something.
     /// CMake's compiler ABI detection compiles a probe with `-v -Wl,-v` and
     /// PARSES THE BUILD OUTPUT for the link line, which is the only source of
-    /// CMAKE_<LANG>_IMPLICIT_LINK_LIBRARIES. Accepted and unread, it recorded
+    /// `CMAKE_<LANG>_IMPLICIT_LINK_LIBRARIES`. Accepted and unread, it recorded
     /// an empty list and reported success, and every Fortran link then failed
     /// for want of -lgfortran.
     ///
@@ -518,6 +518,12 @@ pub fn test_suite_real_ninja(
     Ok(Some(PathBuf::from(real)))
 }
 
+/// The driver's entry point: parses the command line, answers `--version`
+/// with the ninja version it promises generators (1.10.0, not this crate's
+/// version), and dispatches to a `-t` subtool or to a build. After a build,
+/// DRV mode submits the result as the outer derivation's output
+/// (`--install` and `--collect` choose what it holds); local mode realises
+/// the requested outputs and places them in the build directory.
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     warn_ignored_flags(&cli);

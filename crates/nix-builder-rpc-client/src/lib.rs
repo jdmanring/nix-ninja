@@ -196,6 +196,7 @@ mod co_failure_summary_tests {
     }
 }
 
+/// What every fallible call of this client returns: its [`Error`] on failure.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// How long a caller keeps retrying a stalled realise, which is a property of
@@ -2787,6 +2788,13 @@ impl BuilderRpcClient {
         Ok(merge_hits_and_misses(out, miss_slots, built))
     }
 
+    /// One daemon realise of `paths`, bypassing the `realised` memo
+    /// (`build_paths` consults it and calls this for the misses). Requests
+    /// are merged per derivation. A stalled exchange is dropped; on the host
+    /// route it is retried on a fresh connection under an escalating
+    /// allowance, as far as `patience` allows, and inside a build it is
+    /// returned as `DaemonStalled`. Returns one store path per requested
+    /// path, in order, or the first path's build failure.
     fn build_paths_uncached(
         &self,
         store_dir: &StoreDir,

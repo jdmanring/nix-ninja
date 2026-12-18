@@ -1639,6 +1639,7 @@ pub fn save(build_dir: &Path, s: &ConfigureState) -> std::io::Result<()> {
     save_in(&state_dir(build_dir), build_dir, s)
 }
 
+/// `save` with the record's directory given rather than derived.
 fn save_in(state: &Path, build_dir: &Path, s: &ConfigureState) -> std::io::Result<()> {
     // A name holding a newline cannot be one line; it is left out, so a
     // later pass treats it as something configure did not leave.
@@ -1742,6 +1743,7 @@ fn lock_blocking(state: &Path) -> Option<std::fs::File> {
     Some(f)
 }
 
+/// `journal_placed` with the record's directory given rather than derived.
 fn journal_in<'a>(
     state: &Path,
     build_dir: &Path,

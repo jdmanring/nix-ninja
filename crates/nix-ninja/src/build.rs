@@ -123,6 +123,11 @@ pub type Built = (
     HashMap<PathBuf, u32>,
 );
 
+/// Runs one invocation's build: parses `build_filename`, resolves the
+/// requested targets, builds every dyndep file first and applies it (a
+/// module's consumer is ordered after its producer only through them), then
+/// schedules the wanted closure (`Scheduler::run`), each edge handed to
+/// [`task::Runner::start`]. Returns what placement needs ([`Built`]).
 pub fn build(
     build_filename: &str,
     targets: Vec<String>,

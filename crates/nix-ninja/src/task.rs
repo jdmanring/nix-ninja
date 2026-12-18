@@ -2512,6 +2512,16 @@ impl Runner {
         Ok(())
     }
 
+    /// Schedules one ninja edge. A phony edge records its alias and
+    /// completes at once. Any other edge is resolved into a [`Task`] by
+    /// `new_task` on the calling thread (resolution is serial); when that
+    /// fails, a later pass falls back to the derivation it recorded for the
+    /// edge (`reused_task`). A worker thread holding a job permit then emits
+    /// the task derivation (`build_task_derivation`,
+    /// `handle_derivation_result`), realises its outputs under that permit
+    /// when `realise_at_task_enabled` holds, and sends the [`BuildResult`]
+    /// on the runner's channel. A resolution error is returned; a failure
+    /// after the spawn travels in the result.
     pub fn start(
         &mut self,
         files: &mut graph::GraphFiles,
@@ -3755,6 +3765,15 @@ impl Runner {
         Ok(Some(entry))
     }
 
+    /// Resolves one edge into the [`Task`] its derivation is emitted from:
+    /// the inputs (phony aliases expanded, produced files named by their
+    /// producing derivations, source files uploaded), the undeclared reads
+    /// the readers find on its command, the outputs (normalised, staged under
+    /// `.nn-outer` where they sit inside the outer output), the forwarded
+    /// environment, and the flags the task binary acts on (`copy_inputs`,
+    /// `make_dirs`, `alias_symlinks`). Everything this decides is part of
+    /// what the task derivation keys on: a change to what it puts in a
+    /// `Task` re-keys every derivation that change reaches.
     fn new_task(&mut self, files: &mut graph::GraphFiles, build: &Build) -> Result<Task> {
         // An early return must not leave the previous task's list behind.
         self.stamp_records_merged.clear();
@@ -10646,6 +10665,16 @@ fn add_produced_qrc_members(
     Ok(())
 }
 
+/// Adds a task's emitted derivation to the store and returns the path its
+/// outputs are reached by. In local mode it first adds the members of any
+/// produced qrc the command reads (`add_produced_qrc_members`). A compile
+/// that discovers its headers (`wants_dependency_discovery`) takes one of
+/// two routes: in DRV mode it is wrapped in a dynamic derivation whose
+/// builder is `nix-ninja -t dynamic-task`, and that derivation's output is
+/// returned; in local mode its inputs are realised, discovery runs here, and
+/// the plain derivation is rewritten with what it found
+/// (`update_derivation_with_discoveries`) before it is added. Any other
+/// derivation is added as emitted.
 fn handle_derivation_result(
     tools: Tools,
     rpc_client: &Arc<BuilderRpcClient>,
@@ -12705,7 +12734,7 @@ fn task_is_lto(cmdline: &str, wrapper_vars: &HashMap<String, String>) -> bool {
 
 /// Where `path` is an executable regular file opening with
 /// `#!/usr/bin/env <prog>` (single word, no env options), write a copy
-/// whose shebang is the PATH-resolved absolute location of <prog> and
+/// whose shebang is the PATH-resolved absolute location of `<prog>` and
 /// return it; None leaves the upload untouched. Resolution failure and
 /// exotic shebangs (`env -S`, arguments) fail toward the original file,
 /// whose failure names itself in the task log; a wrong rewrite would
@@ -12790,7 +12819,7 @@ fn upload_temp_done(upload_src: Option<PathBuf>) {
 /// arguments like gen_icui18n_shim's `--headers-root` as absolute host
 /// paths; neither exists inside the task sandbox, where the source tree is
 /// materialized at build-dir-relative locations. Each occurrence of
-/// "<ancestor>/" becomes the "../" chain reaching it from the build dir.
+/// `<ancestor>/` becomes the "../" chain reaching it from the build dir.
 /// Deepest first, because a deeper prefix contains every shallower one;
 /// stops above 3 path components so "/home/", "/nix/" and "/" are never
 /// rewritten. The cmd_climb scan below the discovery loop keeps the sandbox
@@ -15422,6 +15451,14 @@ pub fn undeclared_output_refusal(cmdline: &str, build_dir: &Path) -> Result<()> 
     Ok(())
 }
 
+/// Paths this task writes that its edge does not declare: the directories
+/// known to be written beside its declared outputs (`undeclared_trees`:
+/// syncqt's include directory, CMake's autogen directories) and the writes
+/// each output reader recognises on the command (Qt's final prl files,
+/// cl2cpp's header, vapigen's vapi, bison's side headers and the rest).
+/// `build_task_derivation` declares them as task outputs and `start`
+/// records them with the result, so a later edge can read them. The
+/// refusing forms of the same readers are `undeclared_output_refusal`.
 fn undeclared_outputs(
     declared: &[PathBuf],
     cmdline: Option<&str>,
@@ -30942,7 +30979,7 @@ fn upload_referenced_dir_uncached(
 /// per-scale context directory INSERTED between the manifest dir and the
 /// value (grit's ChromeScaledImage._FindInputFile), so a bare join misses
 /// every image asset. The context names come from the top-level grd's
-/// <output context="..."> nodes, which this per-file scan cannot see from
+/// `<output context="...">` nodes, which this per-file scan cannot see from
 /// a .grdp, so the conventional chromium scale dirs are tried as well;
 /// existence keeps the false candidates out, same as the base case.
 fn grd_references(grd: &Path) -> Result<Vec<PathBuf>> {
@@ -31148,7 +31185,7 @@ fn walk_dir_capped_uncached(
 /// graph): such a carry is timing-dependent with or without this; branch
 /// include-operand-gate removes the cmake case and waits on a re-key batch.
 /// `found_by` names what listed the files ("the build-directory walk of
-/// <dir>"): the message is the only attribution a vanish gets.
+/// `<dir>`"): the message is the only attribution a vanish gets.
 fn upload_dropping_vanished<T>(
     found_by: &str,
     paths: Vec<PathBuf>,
@@ -36792,6 +36829,15 @@ pub struct EdgeView<'a> {
     pub task_view: &'a dyn Fn() -> Option<PathBuf>,
 }
 
+/// The headers a C or C++ compile reads, as inputs its derivation must
+/// carry. A fresh depfile from an earlier run answers outright; otherwise
+/// the include scanner walks `files` through the command's own include
+/// directories, with `virtual_paths` standing in for generated files not yet
+/// written. Returns what was found and, when a header some edge produces is
+/// not available yet, the producer's file nodes to add as inputs before the
+/// edge is resolved again (`DeferMiss`). Called from
+/// `build_task_derivation` (static discovery), `moc_walk`, and the
+/// dynamic-task builder (`subtool/dynamic_task.rs`).
 #[allow(clippy::too_many_arguments)]
 pub fn discover_c_includes(
     rpc_client: &Arc<BuilderRpcClient>,
