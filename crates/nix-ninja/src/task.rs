@@ -3857,6 +3857,17 @@ impl Runner {
                 .iter()
                 .map(|fid| files.by_id[*fid].name.as_str()),
         );
+        let pure_link = is_pure_link(
+            build.cmdline.as_deref(),
+            build
+                .outs()
+                .iter()
+                .map(|fid| files.by_id[*fid].name.as_str()),
+            build
+                .explicit_ins()
+                .iter()
+                .map(|fid| files.by_id[*fid].name.as_str()),
+        );
         let mut worklist: Vec<(FileId, bool)> =
             build.ordering_ins().iter().map(|f| (*f, false)).collect();
         // The names a compile's own translation units `#include`, so the
@@ -4060,6 +4071,17 @@ impl Runner {
                 direct.contains(&fid),
                 Path::new(files.by_id[fid].name.as_str()),
                 &tu_includes,
+            ) {
+                continue;
+            }
+            // A link or archive opens only what it names, so a header or
+            // source a phony expansion reached is unread weight; see
+            // `link_filter_drops`.
+            if link_filter_drops(
+                via_phony && pure_link,
+                direct.contains(&fid),
+                Path::new(files.by_id[fid].name.as_str()),
+                build.cmdline.as_deref().unwrap_or(""),
             ) {
                 continue;
             }
@@ -16694,6 +16716,239 @@ fn compile_filter_drops(
         && !is_tree_path(p)
         && !named_by_tu
         && compile_artifact_shaped(p)
+}
+
+/// Programs that link or archive. A link that names none of them keeps
+/// every input it carries today.
+const LINK_TOOLS: [&str; 15] = [
+    "cc", "c++", "gcc", "g++", "gfortran", "clang", "clang++", "ld", "ld.bfd", "ld.gold", "ld.lld",
+    "lld", "ar", "gcc-ar", "llvm-ar",
+];
+
+/// Spellings of a file some compiler or assembler reads as a source. A link
+/// line carrying one compiles too, and a compile reads headers.
+fn source_shaped(p: &Path) -> bool {
+    matches!(
+        p.extension().and_then(|e| e.to_str()),
+        Some(
+            "c" | "cc"
+                | "cp"
+                | "cpp"
+                | "cxx"
+                | "c++"
+                | "C"
+                | "CPP"
+                | "i"
+                | "ii"
+                | "m"
+                | "mm"
+                | "M"
+                | "s"
+                | "S"
+                | "sx"
+                | "asm"
+                | "f"
+                | "F"
+                | "for"
+                | "FOR"
+                | "ftn"
+                | "FTN"
+                | "fpp"
+                | "FPP"
+                | "f77"
+                | "F77"
+                | "f90"
+                | "F90"
+                | "f95"
+                | "F95"
+                | "f03"
+                | "F03"
+                | "f08"
+                | "F08"
+                | "cu"
+        )
+    )
+}
+// Not `.d`: CMake's link lines carry `-Wl,--dependency-file=<x>.d`.
+
+/// A task that ONLY links or archives: every output is a link product, the
+/// command names a linker or archiver, and nothing on the line or among the
+/// explicit inputs is compiled.
+///
+/// Narrower than `is_link_task` on purpose. That one calls any edge with an
+/// extensionless output a link, which is right for admission weight and
+/// wrong here: a generator script writing `gen/foo` reads what it likes,
+/// and `cc tool.c -o tool` compiles and so reads headers. Each such edge
+/// answers false and keeps its whole input set. An unparseable line, and
+/// `-E`, `-M`, `-MM` or `-S` (a preprocessor or compiler run whose output
+/// happens to lack a dot), answer false too.
+fn is_pure_link<'a>(
+    cmdline: Option<&str>,
+    outs: impl Iterator<Item = &'a str>,
+    mut explicit_ins: impl Iterator<Item = &'a str>,
+) -> bool {
+    let Some(cmd) = cmdline else {
+        return false;
+    };
+    let Ok(args) = shell_words::split(cmd) else {
+        return false;
+    };
+    let base = |a: &String| a.rsplit('/').next().unwrap_or(a).to_owned();
+    let names_link_tool = args.iter().any(|a| LINK_TOOLS.contains(&base(a).as_str()));
+    // `ar -c` is "create silently", not a compile: GN's archive rule is
+    // `ar -T -r -c -s -D`, which `command_is_compile` reads as a compile.
+    let names_archiver = args
+        .iter()
+        .any(|a| matches!(base(a).as_str(), "ar" | "gcc-ar" | "llvm-ar"));
+    let compiles = |a: &str| {
+        let p = Path::new(a);
+        source_shaped(p) || header_like(p)
+    };
+    link_shaped_outputs(outs)
+        && (names_archiver || !command_is_compile(Some(cmd)))
+        && names_link_tool
+        && !args
+            .iter()
+            .any(|a| matches!(a.as_str(), "-E" | "-M" | "-MM" | "-S") || compiles(a))
+        && !explicit_ins.any(compiles)
+}
+
+/// Whether a link or archive task (`is_pure_link`) drops `p`, reached
+/// through a phony expansion (`expanded`), as a header or source it cannot
+/// open. A file the edge declares itself (`declared`) is never dropped.
+///
+/// THE MEASURED CASE. GN's order-only inputdeps phonies expand into the
+/// whole generated world, and only compiles shed it (`compile_filter_drops`).
+/// qtwebengine 6.140.0's `libhid.a` carried 32,334 inputs for an archive of
+/// one object, and the `v8_context_snapshot_generator` link 37,751 (16,328
+/// headers, 6,476 `.cc`): a 10.4 MB derivation whose placement realise held
+/// about 30 GiB of daemon memory.
+///
+/// WHAT STAYS, AND WHY THE LIST IS SHORT. A linker opens the files it is
+/// named, files found along `-L` for `-l`, `DT_NEEDED` entries along
+/// `-rpath-link`, linker scripts and their `INPUT`/`GROUP` members, and the
+/// members of a thin archive by path. Every one of those is an object, an
+/// archive, a shared object or a script, and none is a header or a source,
+/// so this drops only those two shapes and keeps everything else, unknown
+/// spellings included. A header or source whose file name appears anywhere
+/// on the command line is kept, and so is a directory tree. `.inc` is kept
+/// too: a GNU ld script's `INCLUDE` opens a file no command line names, and
+/// that suffix is a plausible spelling for one.
+fn link_filter_drops(expanded: bool, declared: bool, p: &Path, cmdline: &str) -> bool {
+    let inc = p.extension().is_some_and(|e| e == "inc");
+    expanded
+        && !declared
+        && !inc
+        && (header_like(p) || source_shaped(p))
+        && !is_tree_path(p)
+        && !p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| cmdline.contains(n))
+}
+
+#[cfg(test)]
+mod link_filter_tests {
+    use super::{is_pure_link, link_filter_drops};
+    use std::path::Path;
+
+    const GN_LINK: &str = "python3 \"../../build/toolchain/gcc_link_wrapper.py\" \
+         --output=\"./v8_context_snapshot_generator\" -- clang++ -pie \
+         -o \"./v8_context_snapshot_generator\" @\"./v8_context_snapshot_generator.rsp\"";
+    const GN_ALINK: &str =
+        "rm -f obj/hid/libhid.a && \"ar\" -T -r -c -s -D obj/hid/libhid.a @\"obj/hid/libhid.a.rsp\"";
+
+    fn pure(cmd: &str, out: &str, ins: &[&str]) -> bool {
+        is_pure_link(Some(cmd), [out].into_iter(), ins.iter().copied())
+    }
+
+    #[test]
+    fn gn_and_cmake_links_and_archives_are_pure_links() {
+        assert!(pure(GN_LINK, "v8_context_snapshot_generator", &["obj/a.o"]));
+        assert!(pure(GN_ALINK, "obj/hid/libhid.a", &["obj/hid/hid.o"]));
+        assert!(pure(
+            ": && /nix/store/x-gcc-wrapper/bin/g++ -O2 CMakeFiles/x.dir/a.o -o x -lz && :",
+            "x",
+            &["CMakeFiles/x.dir/a.o"]
+        ));
+        assert!(pure("gcc -shared -o libx.so.1 a.o", "libx.so.1", &["a.o"]));
+        // CMake's link depfile is not a source
+        assert!(pure(
+            "g++ a.o -o x -Wl,--dependency-file=CMakeFiles/x.dir/link.d",
+            "x",
+            &["a.o"]
+        ));
+    }
+
+    #[test]
+    fn an_edge_that_compiles_or_names_no_linker_is_not_a_pure_link() {
+        // compile and link in one step: reads headers
+        assert!(!pure(
+            "cc ../src/tool.c -o tool",
+            "tool",
+            &["../src/tool.c"]
+        ));
+        // the source rides the explicit inputs only (`$in` in an rspfile)
+        assert!(!pure("cc @tool.rsp -o tool", "tool", &["../src/tool.c"]));
+        assert!(!pure("gfortran prog.f90 -o prog", "prog", &["prog.f90"]));
+        // a generator with an extensionless output
+        assert!(!pure(
+            "python3 gen.py --out gen/foo",
+            "gen/foo",
+            &["gen.py"]
+        ));
+        // a preprocessor run whose output has no dot
+        assert!(!pure("gcc -E -P -o defs.out x", "defs.out", &[]));
+        assert!(!pure("gcc -E -P -o defs x", "defs", &[]));
+        // a compile
+        assert!(!pure("gcc -c a.c -o a.o", "a.o", &["a.c"]));
+        // unparseable, and no command at all
+        assert!(!pure("gcc -o x 'a.o", "x", &[]));
+        assert!(!is_pure_link(None, ["x"].into_iter(), std::iter::empty()));
+    }
+
+    #[test]
+    fn a_link_drops_phony_headers_and_sources_and_keeps_what_a_linker_opens() {
+        let d = |p: &str| link_filter_drops(true, false, Path::new(p), GN_LINK);
+        assert!(d("gen/v8/builtins.h"));
+        assert!(d("gen/v8/torque-generated/x.cc"));
+        assert!(d("gen/x.hpp"));
+        for kept in [
+            "obj/v8/a.o",
+            "obj/libv8_base.a",
+            "libz.so",
+            "libz.so.1",
+            "gen/x.map",
+            "gen/x.lds",
+            "gen/x.ver",
+            "gen/x.def",
+            "gen/x.inc",
+            "CMakeFiles/x.dir/link.d",
+            "gen/blob.bin",
+            "gen/noext",
+        ] {
+            assert!(!d(kept), "{kept} must stay");
+        }
+    }
+
+    #[test]
+    fn a_declared_named_or_unexpanded_header_stays() {
+        let h = Path::new("gen/x.h");
+        assert!(!link_filter_drops(true, true, h, GN_LINK), "declared");
+        assert!(
+            !link_filter_drops(false, false, h, GN_LINK),
+            "not via a phony"
+        );
+        assert!(
+            !link_filter_drops(
+                true,
+                false,
+                h,
+                "gcc -o app a.o -Wl,--version-script=gen/x.h"
+            ),
+            "named on the line"
+        );
+    }
 }
 
 /// The file names a set of translation units `#include`, by directive text
