@@ -8600,6 +8600,17 @@ fn wants_dependency_discovery(task: &Task) -> bool {
 /// `clang`, `clang++`, with a target prefix (`x86_64-unknown-linux-musl-gcc`)
 /// or a version suffix (`clang-22`, `gcc-14`).
 pub fn is_c_compiler_driver(program: &str) -> bool {
+    matches!(
+        tool_name_stem(program),
+        "gcc" | "g++" | "cc" | "c++" | "clang" | "clang++"
+    )
+}
+
+/// A tool's name with its directory, a target prefix
+/// (`x86_64-unknown-linux-musl-gcc`) and a version suffix (`clang-22`,
+/// `gcc-14.2`) stripped: `clang`, `gcc`, `ar`. The one spelling rule both
+/// `is_c_compiler_driver` and `link_tool_word` read.
+fn tool_name_stem(program: &str) -> &str {
     let base = program.rsplit('/').next().unwrap_or(program);
     let base = match base.rsplit_once('-') {
         Some((head, v)) if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.') => {
@@ -8607,8 +8618,7 @@ pub fn is_c_compiler_driver(program: &str) -> bool {
         }
         _ => base,
     };
-    let name = base.rsplit('-').next().unwrap_or(base);
-    matches!(name, "gcc" | "g++" | "cc" | "c++" | "clang" | "clang++")
+    base.rsplit('-').next().unwrap_or(base)
 }
 
 /// The command provably COMPILES, whatever its output is called.
@@ -16725,6 +16735,88 @@ const LINK_TOOLS: [&str; 15] = [
     "lld", "ar", "gcc-ar", "llvm-ar",
 ];
 
+/// The linker or archiver a link line RUNS, its tool name stem
+/// (`x86_64-unknown-linux-gnu-gcc`, `gcc-16` and `/nix/store/.../gcc` all
+/// give `gcc`), or `None` when no word in program position is one.
+///
+/// PROGRAM POSITION, not any argument: a path or operand named like a tool
+/// (`-Wl,--version-script=gen/ar`, an operand `gen/cc`) is a file the link
+/// reads, and matching every argument made such a line a pure link in the
+/// unsafe direction. Program position is the first word, and the word after
+/// a command separator (`&&`, `||`, `;`, `|`) or `then`; `env`, the known
+/// compiler launchers and `NAME=value` assignments are stepped over, and a
+/// script named after an interpreter (`python3 gcc_link_wrapper.py ...`) is
+/// the program it runs, not a tool. GN's link is `python3
+/// gcc_link_wrapper.py --output=... -- clang++ ...`, whose tool sits after
+/// the wrapper's `--` and counts only as a bare or absolute name, and its
+/// archive is `rm -f out && ar -T -r -c -s -D out @rsp` (`ar` after `&&`).
+/// A wrapper naming no tool itself (`python3 wrapper.py ...` with no `--`,
+/// `sh -c 'gcc ...'`) answers `None` and keeps its inputs, the safe side.
+fn link_tool_word(args: &[String]) -> Option<&str> {
+    let mut program_pos = true;
+    // A word after an interpreter is the script it runs, not a tool. After
+    // that script's `--` comes the tool the wrapper execs (GN's
+    // `python3 gcc_link_wrapper.py ... -- clang++ ...`); the first word
+    // there counts only as a bare or absolute name, since a relative path
+    // is an operand (`gen/cc`).
+    let mut after_interp = false;
+    let mut wrapper_dd = false;
+    let mut interp_seen = false;
+    for a in args {
+        if matches!(a.as_str(), "&&" | "||" | ";" | "|" | "then") {
+            program_pos = true;
+            after_interp = false;
+            wrapper_dd = false;
+            continue;
+        }
+        if a == "--" {
+            // a wrapper script's `--` separates its options from the tool
+            // it execs; a `--` elsewhere is an ordinary option terminator
+            if interp_seen {
+                wrapper_dd = true;
+                program_pos = true;
+            }
+            continue;
+        }
+        if wrapper_dd {
+            // the FIRST word after `--` is the exec'd program: a tool only
+            // as a bare or absolute name (a relative path is an operand)
+            wrapper_dd = false;
+            let bare_or_absolute = !a.contains('/') || a.starts_with('/');
+            if bare_or_absolute {
+                let stem = tool_name_stem(a);
+                if LINK_TOOLS.contains(&stem) {
+                    return Some(stem);
+                }
+            }
+            program_pos = false;
+            continue;
+        }
+        if !program_pos {
+            continue;
+        }
+        if is_shell_assignment(a) || matches!(a.as_str(), "env" | "ccache" | "sccache" | "distcc") {
+            continue;
+        }
+        if after_interp {
+            after_interp = false;
+            program_pos = false;
+            continue;
+        }
+        let stem = tool_name_stem(a);
+        if LINK_TOOLS.contains(&stem) {
+            return Some(stem);
+        }
+        if matches!(stem, "python3" | "python" | "perl" | "ruby" | "sh" | "bash") {
+            after_interp = true;
+            interp_seen = true;
+            continue;
+        }
+        program_pos = false;
+    }
+    None
+}
+
 /// Spellings of a file some compiler or assembler reads as a source. A link
 /// line carrying one compiles too, and a compile reads headers.
 fn source_shaped(p: &Path) -> bool {
@@ -16772,16 +16864,18 @@ fn source_shaped(p: &Path) -> bool {
 // Not `.d`: CMake's link lines carry `-Wl,--dependency-file=<x>.d`.
 
 /// A task that ONLY links or archives: every output is a link product, the
-/// command names a linker or archiver, and nothing on the line or among the
-/// explicit inputs is compiled.
+/// line RUNS a linker or archiver (program position, bare, version-suffixed
+/// or target-prefixed), and nothing on the line or among the explicit
+/// inputs is compiled.
 ///
 /// Narrower than `is_link_task` on purpose. That one calls any edge with an
 /// extensionless output a link, which is right for admission weight and
 /// wrong here: a generator script writing `gen/foo` reads what it likes,
 /// and `cc tool.c -o tool` compiles and so reads headers. Each such edge
-/// answers false and keeps its whole input set. An unparseable line, and
+/// answers false and keeps its whole input set. An unparseable line,
 /// `-E`, `-M`, `-MM` or `-S` (a preprocessor or compiler run whose output
-/// happens to lack a dot), answer false too.
+/// happens to lack a dot), and `-x`/`-` (a language forced on stdin, which
+/// can include a header the phony world carries) answer false too.
 fn is_pure_link<'a>(
     cmdline: Option<&str>,
     outs: impl Iterator<Item = &'a str>,
@@ -16793,23 +16887,23 @@ fn is_pure_link<'a>(
     let Ok(args) = shell_words::split(cmd) else {
         return false;
     };
-    let base = |a: &String| a.rsplit('/').next().unwrap_or(a).to_owned();
-    let names_link_tool = args.iter().any(|a| LINK_TOOLS.contains(&base(a).as_str()));
+    let tool = link_tool_word(&args);
     // `ar -c` is "create silently", not a compile: GN's archive rule is
     // `ar -T -r -c -s -D`, which `command_is_compile` reads as a compile.
-    let names_archiver = args
-        .iter()
-        .any(|a| matches!(base(a).as_str(), "ar" | "gcc-ar" | "llvm-ar"));
+    // `gcc-ar` and `llvm-ar` share the stem `ar`.
+    let names_archiver = tool == Some("ar");
     let compiles = |a: &str| {
         let p = Path::new(a);
         source_shaped(p) || header_like(p)
     };
     link_shaped_outputs(outs)
         && (names_archiver || !command_is_compile(Some(cmd)))
-        && names_link_tool
-        && !args
-            .iter()
-            .any(|a| matches!(a.as_str(), "-E" | "-M" | "-MM" | "-S") || compiles(a))
+        && tool.is_some()
+        && !args.iter().any(|a| {
+            matches!(a.as_str(), "-E" | "-M" | "-MM" | "-S" | "-x" | "-")
+                || (a.starts_with("-x") && a.len() > 2)
+                || compiles(a)
+        })
         && !explicit_ins.any(compiles)
 }
 
@@ -16860,6 +16954,54 @@ mod link_filter_tests {
 
     fn pure(cmd: &str, out: &str, ins: &[&str]) -> bool {
         is_pure_link(Some(cmd), [out].into_iter(), ins.iter().copied())
+    }
+
+    #[test]
+    fn a_versioned_or_prefixed_linker_is_recognised_and_only_in_program_position() {
+        for cmd in [
+            "gcc-16 a.o -o app",
+            "clang-22.1.8 a.o -o app",
+            "x86_64-unknown-linux-gnu-gcc-16 a.o -o app",
+            "/nix/store/x-gcc-wrapper/bin/x86_64-unknown-linux-musl-gcc -O2 a.o -o app",
+            "env CC=gcc gcc-16 a.o -o app",
+            "ccache g++-16 a.o -o app",
+            "ld.lld -o app a.o",
+            "ar-16 rcs libx.a a.o",
+        ] {
+            assert!(pure(cmd, "app", &["a.o"]), "{cmd}");
+        }
+        // a file or operand that merely carries a tool's name is not the tool
+        assert!(!pure("python3 gen.py --out app gen/cc", "app", &["gen.py"]));
+        assert!(!pure("python3 build/ar -o app a.o", "app", &["a.o"]));
+        // a tool after a wrapper's `--` is the linker the wrapper runs,
+        // only as a bare or absolute name; a relative operand there is a file
+        assert!(pure(
+            "python3 ../../build/toolchain/gcc_link_wrapper.py --output=./x -- clang++-22 -pie -o ./x @./x.rsp",
+            "x",
+            &["obj/a.o"]
+        ));
+        assert!(!pure(
+            "python3 ../../build/toolchain/gcc_link_wrapper.py --output=./x -- gen/cc -o ./x",
+            "x",
+            &["obj/a.o"]
+        ));
+        // a wrapper that names no tool: its inputs stay (safe side)
+        assert!(!pure(
+            "python3 build/wrapper.py --output=./x a.o",
+            "x",
+            &["a.o"]
+        ));
+        assert!(!pure("sh -c 'gcc -o x a.o'", "x", &["a.o"]));
+        // a language forced on stdin, or a bare `-`, can include a header
+        assert!(!pure("gcc -x c - a.o -o app", "app", &["a.o"]));
+        assert!(!pure("gcc -xc - a.o -o app", "app", &["a.o"]));
+        assert!(!pure("gcc -x c a.o -o app", "app", &["a.o"]));
+        assert!(!pure("gcc - -o app", "app", &["a.o"]));
+        // the glued `-x` form without a bare `-` (stdin named a path)
+        assert!(!pure("gcc -xc /dev/stdin -o app", "app", &[]));
+        // a tool name as an ARGUMENT of another program is not the program
+        assert!(!pure("cp gcc app", "app", &[]));
+        assert!(!pure("install -m 755 cc app", "app", &[]));
     }
 
     #[test]
