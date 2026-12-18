@@ -324,8 +324,11 @@ on B without a pin bump.
   under real ninja; `--version` and `-t` (meson's own calls among them)
   go to nix-ninja. A nested nix-ninja under
   `NIX_NINJA_DRV` submits the outer output; the build phase runs
-  nix-ninja by name. Saxum uses
-  them, so editing them is emission-side. `packages` holds the
+  nix-ninja by name. Every
+  `legacyPackages` example is built with them; the consumer's own route is
+  not (its one call site is a measurement harness,
+  `scripts/rung2-meson.sh`), so an edit to them moves the examples and
+  no consumer package. `packages` holds the
   `mkRecursivePackage` examples (B), `legacyPackages` the DRV-mode ones (C);
   spell them in full (`.#legacyPackages.x86_64-linux.example-dynamic-deps`)
   and count them from the `attrNames` of both sets, never from this file or

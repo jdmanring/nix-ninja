@@ -19,7 +19,7 @@ numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 163 says how much of `0.3`
+counts verified deliverables inside the milestone, so 164 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
@@ -207,20 +207,23 @@ What you can run today, from a clone, with nothing else installed:
 
     nix flake check
 
-That runs the Rust test suite under `cargo-nextest`, the format, clippy and
-dependency checks, and thirteen NixOS VM tests that exercise dynamic-derivation
+That runs the Rust test suite under `cargo-nextest`, deps-infer's tests again
+with its libclang scanner enabled, the format, clippy and
+dependency checks, and sixteen NixOS VM tests that exercise dynamic-derivation
 builds end to end, one per example shape: hello, header, multi-source,
 shared-lib, generated-header, CMake order-only header, the dotdot source
 include, dynamic deps, a run script, the C++20 Fortran-module example, CMake
-collect, CMake install and meson install. `example-nix` has no VM test (below). Some closed
+collect, CMake install, a CMake try_compile with a named target (configured
+in the build and in a cached configure), Fortran/C interface detection and
+meson install. `example-nix` has no VM test (below). Some closed
 classes also carry a unit test here, and those are the ones that survive a
 refactor; a class whose only instrument is a corpus gate is listed in `0.3` and
 is what work item 1 is about. This sentence previously claimed every
 unit-testable class had a test here, a universal form the count in `0.3` does
 not support.
 
-The counts, measured on a clean tree rather than stated: 21 checks, of which 13
-are VM tests, and 1142 Rust tests across the workspace, all passing. A reader who
+The counts, measured on a clean tree rather than stated: 25 checks, of which 16
+are VM tests, and 1149 Rust tests across the workspace, all passing. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
@@ -236,7 +239,7 @@ and `example-nix` is built but not run by any check (below). This section said "
 can run" for a day before anything in it had been run; the distinction between
 a command that resolves and one that works is the whole point of the section.
 
-Two things to know before running it. The thirteen VM checks boot a NixOS machine, so
+Two things to know before running it. The sixteen VM checks boot a NixOS machine, so
 they need `/dev/kvm` and take a while; on a host without it they fail for that
 reason and not because the tree is broken. And `nix flake check` needs the
 experimental features the README lists, in the DAEMON's configuration as well as
