@@ -12517,10 +12517,11 @@ fn new_opaque_file(
     // keeps every entry absolute and makes them name paths that exist where
     // the command runs.
     //
-    // DEFER(a package needs it): scoped to CMake's `*DependInfo.json` by
-    // name. C++ modules use the same mechanism through `CXXDependInfo.json`
-    // and would be covered by the same suffix, but nothing here has driven
-    // one, so the claim stops at what has been run.
+    // DEFER(a build reads host paths from a non-DependInfo JSON): scoped to
+    // CMake's `*DependInfo.json` by name. C++ modules use the same
+    // mechanism through `CXXDependInfo.json` and would be covered by the
+    // same suffix, but nothing here has driven one, so the claim stops at
+    // what has been run.
     let upload_src = match upload_src {
         Some(p) => Some(p),
         None if is_cmake_depend_info(&canonical_path) => {
