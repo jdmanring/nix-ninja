@@ -9,14 +9,14 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.164**, the one `Cargo.toml` carries and the
+The development version is **0.3.165**, the one `Cargo.toml` carries and the
 newest changelog row. `nix-ninja --version` does not print it: it answers
 `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
 inherited `0.1` correctness and `0.2` performance
 milestones are complete; `0.3` real-package resilience is in progress. The
 first two numbers name the milestone and the third counts verified deliverables
-inside it, so 164 says how much of `0.3` is done, not that `0.3` is met. The
+inside it, so 165 says how much of `0.3` is done, not that `0.3` is met. The
 tagged release is `v0.3.0`; the tree carries commits after it. See
 [the release policy](RELEASE_POLICY.md).
 

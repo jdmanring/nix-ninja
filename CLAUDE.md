@@ -368,14 +368,15 @@ binding rule; the long form is the detail file's mechanism notes.
   copy's directory; an unregistered produced grd DEFERS through the qrc
   machinery; an absolute value or a climb past the grd's directory is
   dropped, never joined.
-- **Environment**: `forwarded_to_tasks` is an allowlist (the
-  `NIX_CFLAGS_COMPILE`, `NIX_LDFLAGS`, `NIX_CC_WRAPPER`,
-  `NIX_BINTOOLS_WRAPPER`, `NIX_HARDENING_ENABLE` prefixes, never `NIX_*`
-  at large: `NIX_NINJA_*` knobs reach no task), `XML_CATALOG_FILES`, `PYTHONPATH`, `XDG_DATA_DIRS`,
-  `NIX_GOBJECT_INTROSPECTION_DEFAULT_FALLBACK_LIBPATH`, `PKG_CONFIG_PATH`)
-  plus `command_scoped` keys (`GETTEXTDATADIRS`, `NODEJS_EXECUTABLE`) that
-  reach a task whose COMMAND names the consumer or whose INPUTS carry it by
-  file name; values go through `outer_rewrite_map`, whose store paths become
+- **Environment**: `forwarded_to_tasks` is an allowlist of four
+  predicates, and their members are read from them, not listed here:
+  `forwarded_to_every_task` (exact names and wrapper prefixes, never
+  `NIX_*` at large: `NIX_NINJA_*` knobs reach no task; a name added here
+  re-keys every task of every build that sets it, as `SOURCE_DATE_EPOCH`
+  did), `link_scoped` (a task that links), `cc_scoped` (a task carrying
+  the compiler wrapper) and `command_scoped` (one tool's key, reaching a
+  task whose COMMAND names the consumer or whose INPUTS carry it by file
+  name); values go through `outer_rewrite_map`, whose store paths become
   inputs. Forwarding everything bakes `$out` into every key. A task runs no
   stdenv setup hooks. The self-rpath pair in `NIX_LDFLAGS` is a name-keyed
   placeholder (`outer_output_names`).
