@@ -24,7 +24,7 @@ is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
 The state of the tree today, class by class, is a table of 248 rows. It remains
-in the private development repository, and the gate inventory beyond the published 102 is still
+in the private development repository, and the gate inventory beyond the published 103 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -547,7 +547,7 @@ provide: what to open, and how to know the change is right.
 ### 1. Publish the wider corpus, cheapest group first
 
 The instrument that verifies every closed class is not in this repository. A
-triage over the whole corpus, measured rather than asserted, splits 119 gate
+triage over the whole corpus, measured rather than asserted, splits 120 gate
 scripts three ways:
 
 1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
@@ -562,7 +562,7 @@ scripts three ways:
    `glslang-sibling-local-repro.sh` is published for its fixture shape rather
    than as a runnable arm, and answers NO ANSWER until given a derivation of
    the reader's own.
-2. **Gates that are self-contained.** 109 scripts. A copy into the repository,
+2. **Gates that are self-contained.** 110 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
 3. **Gates coupled to a private tree on the executable path.** 8 scripts,
@@ -571,13 +571,13 @@ scripts three ways:
    turned into a fixture first. Two read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 119 paths: 2 + 109 + 8 = 119, and no
+The split is exact and exhaustive over the 120 paths: 2 + 110 + 8 = 120, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
 
 **Publishing is a copy; running is the cost.** Measured over the same corpus,
-100 of the 119 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
+101 of the 120 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
 `nix-store --realise`). The other 19 do not invoke it themselves (`land-ready.sh`
 reaches `nix eval` through `roadmap-numbers.sh`), though 2 of those 19 query the
 store without building:
@@ -589,7 +589,7 @@ read files that only the private development tree carries, so they fail or
 answer NO ANSWER rather than proving their subject. The private reason list
 records that per script in the separate `local/` repository.
 
-6 of the 119 EXECUTE in a clean clone and are counted by the probe that derives
+6 of the 120 EXECUTE in a clean clone and are counted by the probe that derives
 this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
 `cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
 `status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
@@ -610,9 +610,9 @@ call said 13, and a probe that scored any nonzero exit as "ran" said 5 without
 separating tools from corpus arms. The second counted `round-intercept-sweep.sh`,
 which needs a round log and reads a retained store path.
 
-100 of 119 development-corpus paths are symlinked to published tools under
-`gates/`; the private repository holds 19 scripts of its own and those 100
-symlinks. `gates/` carries 102, because `gate-repo-lookup.sh` was written in the
+101 of 120 development-corpus paths are symlinked to published tools under
+`gates/`; the private repository holds 19 scripts of its own and those 101
+symlinks. `gates/` carries 103, because `gate-repo-lookup.sh` was written in the
 public tree and has no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
@@ -1138,7 +1138,7 @@ None is hypothetical: the first three are why upstream is dormant.
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
 - **The verification apparatus is private.** The 248-row class table and the
-  19 of the gate corpus's 119 scripts live outside this repository. `0.5` and
+  19 of the gate corpus's 120 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, every claim here is
   checkable only by its
   author, which is the property that made upstream's work hard to continue.
