@@ -326,7 +326,7 @@ on B without a pin bump.
   `NIX_NINJA_DRV` submits the outer output; the build phase runs
   nix-ninja by name. Every
   `legacyPackages` example is built with them; the consumer's own route is
-  not (its one call site is a measurement harness,
+  not (its only caller is a measurement harness,
   `scripts/rung2-meson.sh`), so an edit to them moves the examples and
   no consumer package. `packages` holds the
   `mkRecursivePackage` examples (B), `legacyPackages` the DRV-mode ones (C);
