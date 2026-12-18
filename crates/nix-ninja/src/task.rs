@@ -16888,6 +16888,8 @@ mod link_filter_tests {
             "tool",
             &["../src/tool.c"]
         ));
+        // the source rides the command line only (written into the rule)
+        assert!(!pure("cc ../src/tool.c -o tool", "tool", &[]));
         // the source rides the explicit inputs only (`$in` in an rspfile)
         assert!(!pure("cc @tool.rsp -o tool", "tool", &["../src/tool.c"]));
         assert!(!pure("gfortran prog.f90 -o prog", "prog", &["prog.f90"]));
