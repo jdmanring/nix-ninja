@@ -13,13 +13,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.162** (`Cargo.toml`, and the newest row of
-[the changelog](../CHANGELOG.md); a gate holds the two equal). The first two
+The tree is at **0.3.166** (`Cargo.toml`, and the newest row of
+[the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
+the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
 finished, which is why its open classes are listed below. The third number
-counts verified deliverables inside the milestone, so 165 says how much of `0.3`
+counts verified deliverables inside the milestone, so 166 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
@@ -223,7 +224,7 @@ unit-testable class had a test here, a universal form the count in `0.3` does
 not support.
 
 The counts, measured on a clean tree rather than stated: 25 checks, of which 16
-are VM tests, and 1151 Rust tests across the workspace, all passing. A reader who
+are VM tests, and 1156 Rust tests across the workspace, all passing. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
