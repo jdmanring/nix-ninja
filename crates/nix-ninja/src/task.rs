@@ -14031,6 +14031,57 @@ pub fn docbookl10nhelper_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf>
 /// it is an output, and a copy already in the tree is an edit-in-place input
 /// the task copies writable. A relative `<save>` resolves against the last
 /// `cd` before the script.
+/// The export list compiler-rt's `gen_dynamic_list.py ... -o <list>` writes.
+/// `add_sanitizer_rt_symbols` runs it on an edge that declares only its
+/// `.syms-stamp`, so the list stayed in the sandbox and the install died
+/// `file INSTALL cannot find ".../lib/linux/libclang_rt.ubsan_standalone-
+/// x86_64.a.syms"` (compiler-rt 21.1.8, B). The script requires its output
+/// (`-o`/`--output`), so a run naming none is a shape this cannot read.
+pub fn gen_dynamic_list_writes_checked(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let Some(at) = toks
+        .iter()
+        .position(|t| token_program(t) == Some("gen_dynamic_list.py"))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut args = toks[at + 1..]
+        .iter()
+        .take_while(|t| !matches!(**t, "&&" | ";" | "|" | "||"));
+    let mut out = None;
+    while let Some(a) = args.next() {
+        out = match *a {
+            "-o" | "--output" => args.next().copied(),
+            _ => a.strip_prefix("--output=").or_else(|| {
+                a.strip_prefix("-o")
+                    .filter(|v| !v.is_empty() && !a.starts_with("--"))
+            }),
+        }
+        .or(out);
+    }
+    let Some(list) = out else {
+        return Err(anyhow!(
+            "gen_dynamic_list.py writes the export list named by -o, and this edge names none"
+        ));
+    };
+    let cwd = toks[..at]
+        .windows(3)
+        .rev()
+        .find(|w| w[0] == "cd" && w[2] == "&&")
+        .map_or(build_dir.to_path_buf(), |w| {
+            build_dir.join(w[1].trim_matches('"'))
+        });
+    let file = normalize_build_path_lexical(&cwd.join(list.trim_matches('"')));
+    Ok(relative_from(&file, build_dir)
+        .filter(|rel| rel.is_relative() && !rel.starts_with(".."))
+        .into_iter()
+        .collect())
+}
+
+pub fn gen_dynamic_list_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    gen_dynamic_list_writes_checked(cmdline, build_dir).unwrap_or_default()
+}
+
 pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let Some(at) = toks
@@ -15486,6 +15537,7 @@ pub fn undeclared_output_refusal(cmdline: &str, build_dir: &Path) -> Result<()> 
     cl2cpp_header_checked(cmdline, build_dir)?;
     katehighlightingindexer_trees_checked(cmdline, build_dir)?;
     docbookl10nhelper_writes_checked(cmdline, build_dir)?;
+    gen_dynamic_list_writes_checked(cmdline, build_dir)?;
     css_js_tsconfig_writes_checked(cmdline, build_dir)?;
     external_project_extract_dirs_checked(cmdline, build_dir)?;
     Ok(())
@@ -15529,6 +15581,7 @@ fn undeclared_outputs(
             .chain(docbookl10nhelper_writes(c, build_dir))
             .chain(ical_glib_generator_writes(c, build_dir))
             .chain(libsize_report_writes(c, build_dir))
+            .chain(gen_dynamic_list_writes(c, build_dir))
             .chain(css_js_tsconfig_writes(c, build_dir))
             .chain(shiboken_written_headers(c, declared))
             .chain(codegen_undeclared_writes(c, build_dir, declared))
@@ -44594,6 +44647,50 @@ mod mojom_import_tests {
             .map(|s| s.to_string())
             .collect();
         assert!(mojom_invocation(&plain).is_none());
+    }
+}
+
+#[cfg(test)]
+mod gen_dynamic_list_tests {
+    use super::{gen_dynamic_list_writes_checked, undeclared_output_refusal, undeclared_outputs};
+    use std::path::{Path, PathBuf};
+
+    /// compiler-rt 21.1.8's msan_cxx export-list edge, argv verbatim from its
+    /// task drv (`dk19s3k1`, B): the list is written beside the archive, the
+    /// edge declares only the stamp. Controls: the other spellings argparse
+    /// takes, a run naming no output (refused), and a command that runs no
+    /// gen_dynamic_list.py.
+    #[test]
+    fn the_export_list_a_gen_dynamic_list_run_writes_is_declared() {
+        let b = Path::new("/build/compiler-rt-src-21.1.8/compiler-rt/build");
+        let head = "cd /build/compiler-rt-src-21.1.8/compiler-rt/lib/msan && /nix/store/phzh0ymkfypfmmcgcdmj6rhd73iypiax-python3-3.14.10/bin/python3.14 /build/compiler-rt-src-21.1.8/compiler-rt/lib/sanitizer_common/scripts/gen_dynamic_list.py --extra msan.syms.extra /build/compiler-rt-src-21.1.8/compiler-rt/build/lib/linux/libclang_rt.msan_cxx-x86_64.a --nm-executable /nix/store/2kc8y3acq22x2s36q52haxkagvvkj8ag-gcc-wrapper-16.2.0/bin/nm";
+        let list = "/build/compiler-rt-src-21.1.8/compiler-rt/build/lib/linux/libclang_rt.msan_cxx-x86_64.a.syms";
+        let tail = "&& /nix/store/g19cd27vf7sznmddvsj05gvgjbf0z9ma-cmake-4.5.0/bin/cmake -E touch /build/compiler-rt-src-21.1.8/compiler-rt/build/lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp";
+        let want = vec![PathBuf::from(
+            "lib/linux/libclang_rt.msan_cxx-x86_64.a.syms",
+        )];
+        let real = format!("{head} -o {list} {tail}");
+        assert_eq!(gen_dynamic_list_writes_checked(&real, b).unwrap(), want);
+        for spelled in [
+            format!("--output {list}"),
+            format!("--output={list}"),
+            format!("-o{list}"),
+        ] {
+            let c = format!("{head} {spelled} {tail}");
+            assert_eq!(gen_dynamic_list_writes_checked(&c, b).unwrap(), want, "{c}");
+        }
+        assert!(undeclared_output_refusal(&format!("{head} {tail}"), b).is_err());
+        assert!(undeclared_output_refusal(&real, b).is_ok());
+        assert!(
+            gen_dynamic_list_writes_checked("cmake -E touch x.syms-stamp", b)
+                .unwrap()
+                .is_empty()
+        );
+        // The wiring: the stamp edge's undeclared outputs carry the list.
+        let stamp = [PathBuf::from(
+            "lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp",
+        )];
+        assert!(undeclared_outputs(&stamp, Some(&real), b).contains(&want[0]));
     }
 }
 
