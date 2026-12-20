@@ -1060,6 +1060,22 @@ mod link_tree_tests {
     }
 }
 
+/// One `NIX_NINJA_OUTER_LINKS` entry, `<link>=<target>`, as the link to
+/// make and its text, or None: the link must lie strictly inside `store`
+/// with no `..` component, and the target must be absolute. The driver
+/// sends one for each link a package's own build made inside its outer
+/// output; the task binary's main says why.
+pub fn outer_link<'a>(pair: &'a str, store: &Path) -> Option<(PathBuf, &'a str)> {
+    let (link, target) = pair.split_once('=')?;
+    let link = Path::new(link);
+    let inside = link.starts_with(store)
+        && link.components().count() > store.components().count() + 1
+        && !link
+            .components()
+            .any(|c| c == std::path::Component::ParentDir);
+    (inside && Path::new(target).is_absolute()).then(|| (link.to_path_buf(), target))
+}
+
 /// Whether a RELATIVE directory spelling may be created against `cwd`.
 ///
 /// A compile resolves `-I../subprojects/gvdb` literally, so the directory has

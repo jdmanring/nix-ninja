@@ -9593,6 +9593,23 @@ fn build_task_derivation(
         drv.env
             .insert(b"NIX_NINJA_COPY_INPUTS"[..].into(), b"1"[..].into());
     }
+    // The links the package's own build made inside its outer output, for a
+    // task that loads a typelib (`outer_build_links`). Inserted only where
+    // carried, so every other task keeps its hash.
+    if task
+        .inputs
+        .iter()
+        .chain(discovered_inputs.iter())
+        .any(|i| i.build_path.extension().is_some_and(|e| e == "typelib"))
+    {
+        let links = outer_build_links(&task.build_dir);
+        if !links.is_empty() {
+            drv.env.insert(
+                b"NIX_NINJA_OUTER_LINKS"[..].into(),
+                links.join(ENCODED_LIST_SEP).into_bytes().into(),
+            );
+        }
+    }
 
     // UPSTREAM #17, STEP ONE: the depfile becomes a declared output.
     //
@@ -12251,6 +12268,74 @@ mod placeholder_residue_tests {
             );
         }
     }
+}
+
+/// The links a package's own build made inside its outer output to a file
+/// in the build tree, each spelled for a task as `<stand-in link>=<target>`.
+/// nixpkgs' NetworkManager links `$out/lib/libnm.so.0` to the build tree's
+/// copy in preBuild, because its patched gobject-introspection writes that
+/// installed path into the typelib and the docs generators load the
+/// typelib before install. A task sees the outer output only as its
+/// stand-in, which its sandbox lacks, and the generator died `Failed to
+/// load shared library '<stand-in>/lib/libnm.so.0' referenced by the
+/// typelib` (B, task `c1ygwnfh`). Read once per process: the links exist
+/// before the build phase runs the driver.
+fn outer_build_links(build_dir: &Path) -> &'static [String] {
+    static LINKS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LINKS.get_or_init(|| outer_build_links_in(&outer_rewrite_map(), build_dir))
+}
+
+/// `outer_build_links` over an explicit (real, stand-in) map. An output
+/// holding more than `OUTER_STAGE_MAX_FILES` entries contributes nothing,
+/// as a staged include directory does; a relative link, one leaving the
+/// project tree, and a spelling the encoding cannot carry are skipped.
+pub fn outer_build_links_in(map: &[(String, String)], build_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    'outputs: for (real, stand_in) in map {
+        let real = Path::new(real);
+        let mut found = Vec::new();
+        let mut seen = 0usize;
+        let mut stack = vec![real.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&d) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                seen += 1;
+                if seen > OUTER_STAGE_MAX_FILES {
+                    continue 'outputs;
+                }
+                let p = e.path();
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => stack.push(p),
+                    Ok(t) if t.is_symlink() => {
+                        let Ok(target) = fs::read_link(&p) else {
+                            continue;
+                        };
+                        let Ok(rel) = p.strip_prefix(real) else {
+                            continue;
+                        };
+                        let pair = format!(
+                            "{}={}",
+                            Path::new(stand_in).join(rel).display(),
+                            target.display()
+                        );
+                        if target.is_absolute()
+                            && same_project_tree(build_dir, &target)
+                            && pair.matches('=').count() == 1
+                            && !pair.contains(ENCODED_LIST_SEP)
+                        {
+                            found.push(pair);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out.extend(found);
+    }
+    out.sort();
+    out
 }
 
 /// The outer derivation's output NAMES; one reader, shared with the
@@ -36725,6 +36810,51 @@ mod outer_include_mirror_tests {
     fn no_outer_outputs_means_no_flags() {
         let f = super::outer_include_stage_dirs(&format!("gcc -I{OUT}/private/nss -c a.c"), &[]);
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    /// NetworkManager 1.58.1's preBuild link (B, task `c1ygwnfh`): the
+    /// absolute link into the build tree is sent under the stand-in, and
+    /// the task accepts it. Controls: a link leaving the project tree, a
+    /// relative link, and on the task side a link outside the store, one
+    /// climbing out of it, a store entry itself, and a relative target.
+    #[test]
+    fn a_prebuild_link_in_the_outer_output_reaches_the_task() {
+        let root = std::env::temp_dir().join(format!("nn-outer-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let build = root.join("NetworkManager-1.58.1/build");
+        let lib = build.join("src/libnm-client-impl/libnm.so.0");
+        let out = root.join("out");
+        std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(out.join("lib")).unwrap();
+        std::fs::write(&lib, "").unwrap();
+        std::os::unix::fs::symlink(&lib, out.join("lib/libnm.so.0")).unwrap();
+        std::os::unix::fs::symlink("/usr/lib/libx.so", out.join("lib/libx.so")).unwrap();
+        std::os::unix::fs::symlink("libnm.so.0", out.join("lib/libnm.so")).unwrap();
+        let fake = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-networkmanager-1.58.1";
+        let map = vec![(out.display().to_string(), fake.to_string())];
+        let got = super::outer_build_links_in(&map, &build);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            got,
+            vec![format!("{fake}/lib/libnm.so.0={}", lib.display())]
+        );
+        let store = std::path::Path::new("/nix/store");
+        let link = nix_ninja_task::derived_file::outer_link;
+        assert_eq!(
+            link(&got[0], store).map(|(l, t)| (l, t.to_string())),
+            Some((
+                std::path::PathBuf::from(format!("{fake}/lib/libnm.so.0")),
+                lib.display().to_string()
+            ))
+        );
+        for bad in [
+            "/etc/libnm.so.0=/build/a",
+            "/nix/store/x-a/../../../etc/passwd=/build/a",
+            "/nix/store/x-a=/build/a",
+            "/nix/store/x-a/lib/l=build/a",
+        ] {
+            assert!(link(bad, store).is_none(), "{bad}");
+        }
     }
 
     /// nss 3.125.1's `utilwrap.o` (B, task `wrx0n7xg`): `templates.c` in the

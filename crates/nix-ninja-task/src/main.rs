@@ -380,6 +380,36 @@ fn main() -> Result<()> {
             }
         }
     }
+    // LINKS A PACKAGE'S OWN BUILD MADE INSIDE ITS OUTER OUTPUT. nixpkgs'
+    // NetworkManager runs `ln -s $PWD/src/libnm-client-impl/libnm.so.0
+    // $out/lib/libnm.so.0` in preBuild: its patched gobject-introspection
+    // writes the library's installed, absolute path into the typelib, and
+    // the docs generators load the typelib before anything is installed. A
+    // task sees the outer output only as the driver's same-length stand-in,
+    // which does not exist here, so the driver sends each such link under
+    // the stand-in and it is made in this sandbox's store directory, which
+    // the build user may write. Only a path that names nothing yet.
+    if let Some(raw) = optional_inline_or_pass_as_file("NIX_NINJA_OUTER_LINKS")? {
+        let store = PathBuf::from(env::var("NIX_STORE").unwrap_or_else(|_| "/nix/store".into()));
+        for pair in split_encoded_list(&raw) {
+            let Some((link, target)) = nix_ninja_task::derived_file::outer_link(pair, &store)
+            else {
+                continue;
+            };
+            if link.symlink_metadata().is_ok() {
+                continue;
+            }
+            if let Some(parent) = link.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Err(e) = std::os::unix::fs::symlink(target, &link) {
+                eprintln!(
+                    "nix-ninja-task: outer link {} -> {target}: {e}",
+                    link.display()
+                );
+            }
+        }
+    }
     // A `..`-spelled path in the command needs its INTERMEDIATE
     // directory to exist: the kernel resolves `..` component-wise, so
     // `-I/build/source/build/cmake/../../lib` first walks into
