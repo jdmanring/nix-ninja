@@ -9199,7 +9199,7 @@ fn build_task_derivation(
                 files,
                 Some(virtual_paths),
                 task.depfile.as_deref().map(Path::new),
-                task.is_gcc_task
+                defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
                     .then_some(task.producer_index.as_deref())
                     .flatten(),
                 &carried_module_trees(&task.inputs),
@@ -10841,7 +10841,7 @@ fn handle_derivation_result(
                 &config.build_dir,
                 &drv,
                 built_paths,
-                task.is_gcc_task
+                defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
                     .then_some(task.producer_index.as_deref())
                     .flatten(),
                 &carried_module_trees(&task.inputs),
@@ -32838,6 +32838,27 @@ fn object_shaped_outputs<'a>(mut outs: impl Iterator<Item = &'a str>) -> bool {
 mod command_is_compile_tests {
     use super::command_is_compile;
 
+    /// mesa 26.3.2's `bindings.rs` edge (B, task `qr8w7xii`), program and
+    /// leading arguments verbatim: a bindgen run defers on the producer
+    /// index as a compile does. Controls: a
+    /// generator that names bindgen as an argument, and an ordinary
+    /// generator, defer only when they are compiles.
+    #[test]
+    fn a_bindgen_run_defers_on_the_producer_index() {
+        let real = "/nix/store/89ny6j5h67d80w3wqvkggjm1narz0lav-rust-bindgen-0.72.1/bin/bindgen ../src/compiler/rust/bindings.h --output /build/source/build/src/compiler/rust/bindings.rs -- -Isrc -I../src";
+        assert!(super::defers_on_misses(false, Some(real)));
+        assert!(!super::defers_on_misses(
+            false,
+            Some("python3 run.py bindgen")
+        ));
+        assert!(!super::defers_on_misses(
+            false,
+            Some("python3 gen.py -o x.h")
+        ));
+        assert!(!super::defers_on_misses(false, None));
+        assert!(super::defers_on_misses(true, Some("python3 gen.py -o x.h")));
+    }
+
     /// krb5's own shape: an object named like a shared library.
     #[test]
     fn a_dash_c_compile_naming_a_so_output_is_a_compile() {
@@ -40171,6 +40192,25 @@ fn same_project_tree(base: &Path, target: &Path) -> bool {
         (Some(a), Some(b)) => a == b,
         _ => false,
     }
+}
+
+/// Whether a task's unresolved includes defer on the producer index: every
+/// compile, and a bindgen run, which preprocesses its header with clang
+/// exactly as a compile does. mesa 26.3.2's `bindings.rs` edge reaches
+/// `util/format/u_format_gen.h` through `u_formats.h`; no ninja edge
+/// declares it for bindgen, and the task died `'util/format/u_format_gen.h'
+/// file not found` (B, task `qr8w7xii`) where a compile reaching the same
+/// header would have deferred on its producer.
+///
+/// The confirming `-M -MG` run is made of bindgen too. It fails while the
+/// header is absent, and a failed run keeps every candidate
+/// (`preprocessor_confirmed`).
+fn defers_on_misses(is_gcc_task: bool, cmdline: Option<&str>) -> bool {
+    is_gcc_task
+        || cmdline
+            .and_then(command_program)
+            .and_then(|p| p.rsplit('/').next())
+            .is_some_and(|b| b == "bindgen")
 }
 
 /// Whether a compile command will actually WRITE a depfile. CMake's LTO
