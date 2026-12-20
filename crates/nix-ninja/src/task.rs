@@ -38749,8 +38749,39 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
     }
     if let Some(text) = script(".py", |n| n.starts_with("python")).and_then(read) {
         python_subprocess_programs(&text, &mut out);
+        pycparser_cpp_program(&text, &mut out);
     }
     out
+}
+
+/// The preprocessor pycparser runs for `parse_file(..., use_cpp=True)`: its
+/// `cpp_path` argument, `cpp` by bare name when none is given. mesa 26.3.2's
+/// `src/etnaviv/hwdb/hwdb.h.py` passes none, and its task died `Unable to
+/// invoke 'cpp'` over `[Errno 2] No such file or directory: 'cpp'` (B, task
+/// `14gzdbzd`): the command names only python, so no compiler rode. A
+/// `cpp_path` that is not a string literal names nothing.
+fn pycparser_cpp_program(text: &str, out: &mut Vec<String>) {
+    let code: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !code.contains("pycparser") || !code.contains("use_cpp=True") {
+        return;
+    }
+    let name = match code.split_once("cpp_path=") {
+        None => Some("cpp"),
+        Some((_, r)) => r
+            .chars()
+            .next()
+            .filter(|c| *c == '"' || *c == '\'')
+            .and_then(|q| r[1..].split(q).next()),
+    };
+    if let Some(w) = name.filter(|w| bare_program_word(w)) {
+        if !out.iter().any(|o| o == w) {
+            out.push(w.to_string());
+        }
+    }
 }
 
 /// A word that can be a program's bare name: nothing a store lookup could
@@ -44790,6 +44821,38 @@ mod script_bare_programs_tests {
             &mut none,
         );
         assert!(none.is_empty(), "{none:?}");
+    }
+
+    /// mesa 26.3.2's `hwdb.h.py` (its import and call lines verbatim), run
+    /// as a python operand the way task `14gzdbzd` ran it: `cpp` is what the
+    /// task lacked. Controls: the same call without `use_cpp=True` runs no
+    /// preprocessor, a literal `cpp_path` names its program, and a variable
+    /// one names nothing.
+    #[test]
+    fn a_pycparser_script_names_the_preprocessor_it_runs() {
+        let dir = std::env::temp_dir().join(format!("nn-hwdb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("hwdb.h.py");
+        let call = "from pycparser import parse_file, c_ast\n\
+                    ast = parse_file(self.filename, use_cpp=True, cpp_args=['-E', r'-I./utils/fake_libc_include', '-DgctUINT32=unsigned int', '-DgctINT=int'])\n";
+        std::fs::write(&script, call).unwrap();
+        let got = script_bare_programs(&format!(
+            "/nix/store/x-python3-3.14/bin/python3.14 {} --output src/etnaviv/hwdb/hwdb.h ../src/etnaviv/hwdb/amlogic/gc_feature_database.h",
+            script.display()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, vec!["cpp".to_string()]);
+        let read = |text: &str| {
+            let mut out = Vec::new();
+            super::pycparser_cpp_program(text, &mut out);
+            out
+        };
+        assert!(read(&call.replace("use_cpp=True, ", "")).is_empty());
+        assert_eq!(
+            read(&call.replace("use_cpp=True", "use_cpp=True, cpp_path='gcc'")),
+            vec!["gcc".to_string()]
+        );
+        assert!(read(&call.replace("use_cpp=True", "use_cpp=True, cpp_path=CPP")).is_empty());
     }
 }
 
