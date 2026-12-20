@@ -39863,6 +39863,19 @@ pub(crate) fn command_argv(
             tok if is_shell_assignment(tok) => {
                 toks.next();
             }
+            // A QUOTED assignment is one word however many spaces it holds:
+            // meson wraps pipewire 1.6.12's doc edge in `env ... 'LIBPIPEWIRE_
+            // MODULES=<ul><li>\ref page_module_access "..."</li>...'`, and
+            // its second token was resolved as the program (`Failed to find
+            // LIBPIPEWIRE_MODULES=<ul><li>\ref`, B).
+            tok if tok.starts_with(['\'', '"']) && is_shell_assignment(&tok[1..]) => {
+                let q = &tok[..1];
+                let mut word = &tok[1..];
+                toks.next();
+                while !(word.ends_with(q) && !(q == "\"" && word.ends_with("\\\""))) {
+                    word = toks.next()?;
+                }
+            }
             _ => return Some(toks),
         }
     }
@@ -42517,6 +42530,18 @@ mod command_program_tests {
         );
         assert_eq!(command_program("env python3 x.py"), Some("python3"));
         assert_eq!(command_program("env"), None);
+        // pipewire 1.6.12's doc edge, cut to two entries per quoted value:
+        // each quoted assignment is one word whatever it holds.
+        let pw = r#"env BUILD_DIR=/build/source/build/doc 'LIBPIPEWIRE_MODULES=<ul><li>\ref page_module_access "libpipewire-module-access(7)"</li></ul>' 'PIPEWIRE_PULSE_MODULES=<ul><li>\ref page_pulse_module_alsa_sink "x(7)"</li></ul>' /build/source/doc/input-filter-md.py --index ../doc/tree.dox"#;
+        assert_eq!(
+            command_program(pw),
+            Some("/build/source/doc/input-filter-md.py")
+        );
+        assert_eq!(
+            command_program(r#"env "A=x y\" z" 'B=1' prog"#),
+            Some("prog")
+        );
+        assert_eq!(command_program("env 'A=never closed"), None);
         // Not assignments: a flag with a value, a path, a name a shell rejects.
         assert_eq!(command_program("-DX=1 prog"), Some("-DX=1"));
         assert_eq!(command_program("./a=b"), Some("./a=b"));
