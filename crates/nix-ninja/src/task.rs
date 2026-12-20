@@ -252,6 +252,10 @@ struct Task {
     /// target's non-stamp outputs among them are emitted, as
     /// `NIX_NINJA_REQUIRED_OUTPUTS`.
     read_outputs: Vec<PathBuf>,
+    /// Files this edge writes that a no-op edge declares
+    /// (`noop_edge_adoptions`): declared here as outputs riding the
+    /// declared ones. Empty for every edge no such edge names.
+    adopted_outputs: Vec<PathBuf>,
     /// The producer index this task's discovery consults for misses. `Arc`
     /// so the shared read-only table is handed to the worker threads;
     /// `None` is the byte-identity case, which pays one `None` check.
@@ -1859,6 +1863,10 @@ pub struct Runner {
     /// Each produced `.pch`, with the explicit inputs of the edge producing
     /// it: the header a `-include-pch` compile is validated against.
     pch_sources: HashMap<FileId, Vec<FileId>>,
+    /// The outputs of no-op edges, by the edge that writes them, and the
+    /// same outputs' nodes (`noop_edge_adoptions`).
+    adopted_outputs: HashMap<BuildId, Vec<PathBuf>>,
+    adopted_seeds: HashSet<FileId>,
     /// Python extension modules the graph produces, by directory, with
     /// each one's module name; built on the first task carrying a `.py`
     /// (`produced_ext_modules_by_dir`).
@@ -2100,6 +2108,8 @@ impl Runner {
             stamp_files: Default::default(),
             co_outputs: HashMap::new(),
             pch_sources: HashMap::new(),
+            adopted_outputs: HashMap::new(),
+            adopted_seeds: HashSet::new(),
             ext_modules_by_dir: None,
             soname_links: HashMap::new(),
             gir_includes: HashMap::new(),
@@ -2250,6 +2260,13 @@ impl Runner {
                 if graph.files.by_id[*out].name.ends_with(".pch") {
                     self.pch_sources.insert(*out, build.explicit_ins().to_vec());
                 }
+            }
+        }
+        for (producer, outs) in noop_edge_adoptions(graph) {
+            let paths = self.adopted_outputs.entry(producer).or_default();
+            for fid in outs {
+                paths.push(PathBuf::from(&graph.files.by_id[fid].name));
+                self.adopted_seeds.insert(fid);
             }
         }
     }
@@ -2785,6 +2802,9 @@ impl Runner {
             task.producer_index = None;
             task.qrc_defer = None;
         }
+        if let Some(adopted) = self.adopted_outputs.get(&bid) {
+            task.adopted_outputs = adopted.clone();
+        }
         let resolve_ms = t0.elapsed().as_millis() as u64;
         RESOLVE_MS.fetch_add(resolve_ms, Ordering::Relaxed);
         let n_tasks = TASKS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -3051,6 +3071,7 @@ impl Runner {
                         &config.build_dir,
                         &task.inputs,
                     ))
+                    .chain(task.adopted_outputs.iter().cloned())
                 {
                     if !paths.contains(&dir) && !drv_outputs.iter().any(|d| d.build_path == dir) {
                         drv_outputs.push(new_built_file(final_derived_path.clone(), dir));
@@ -3073,6 +3094,11 @@ impl Runner {
                 if let Some(c) = task.cmdline.as_deref() {
                     undeclared_files = riding_files(&paths, c, &config.build_dir, &task.inputs);
                     undeclared_dirs = riding_trees(&paths, c, &config.build_dir);
+                }
+                for a in &task.adopted_outputs {
+                    if !undeclared_files.contains(a) {
+                        undeclared_files.push(a.clone());
+                    }
                 }
                 // UPSTREAM #17: record this task's depfile output. NOT
                 // pushed into drv_outputs - the depfile is not a ninja
@@ -3707,6 +3733,7 @@ impl Runner {
             make_dirs: Vec::new(),
             copy_inputs: false,
             read_outputs: Vec::new(),
+            adopted_outputs: Vec::new(),
             producer_index: None,
             is_gcc_task: false,
             qrc_defer: None,
@@ -5931,6 +5958,20 @@ impl Runner {
                 input_set.insert(seeded.build_path.clone(), seeded);
             }
         }
+        // A NO-OP EDGE'S OUTPUTS ARE ITS INPUT PRODUCER'S WRITES
+        // (`noop_edge_adoptions`): the producer declares them, and each is
+        // seeded from the producer's output the same way. The no-op edge
+        // depends on the producer, so its registration is in place.
+        for fid in build.outs() {
+            if !self.adopted_seeds.contains(fid) {
+                continue;
+            }
+            if let Some(df) = self.derived_files.get(fid) {
+                let mut seeded = df.clone();
+                seeded.build_path = Path::new(SEEDED_DIR).join(&df.build_path);
+                input_set.insert(seeded.build_path.clone(), seeded);
+            }
+        }
 
         lap(&NT_CMDLINE_MS);
 
@@ -6873,6 +6914,7 @@ impl Runner {
             make_dirs,
             copy_inputs,
             read_outputs,
+            adopted_outputs: Vec::new(),
             is_gcc_task,
             qrc_defer: qrc_defer_out,
             local_mode: !self.config.is_output_derivation,
@@ -9713,6 +9755,7 @@ fn build_task_derivation(
             &task.build_dir,
             &task.inputs,
         ))
+        .chain(task.adopted_outputs.iter().cloned())
     {
         if !task_outputs.contains(&dir) {
             task_outputs.push(dir);
@@ -16702,6 +16745,74 @@ pub fn configure_time_outputs(
         })
         .cloned()
         .collect()
+}
+
+/// Whether a command writes nothing: `true`, `:`, or a Python run of an
+/// empty or `pass` program. Meson cannot declare a custom target's output
+/// in a subdirectory, so a project names files another target writes there
+/// on a target whose command does nothing: qemu 11.1.2's `QAPI test
+/// (include)` declares the `tests/include/*-sub-module.{c,h}` that its
+/// input's `qapi-gen.py -o tests` writes, and runs `python3 -c ''`.
+pub fn is_noop_command(cmdline: &str) -> bool {
+    let Ok(args) = shell_words::split(cmdline) else {
+        return false;
+    };
+    let name = |a: &str| {
+        Path::new(a)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+    };
+    match args.as_slice() {
+        [p] => matches!(name(p).as_deref(), Some("true" | ":")),
+        [p, c, prog] => {
+            c == "-c"
+                && name(p).is_some_and(|n| n.starts_with("python"))
+                && matches!(prog.trim(), "" | "pass")
+        }
+        _ => false,
+    }
+}
+
+/// For every edge `is_noop_command` accepts whose explicit inputs are all
+/// outputs of ONE other edge with a real command, that edge and the no-op
+/// edge's build-relative outputs. Real ninja finds those files because the
+/// producer wrote them into the shared tree; here the producer declares
+/// them and the no-op edge copies each from the producer's output
+/// (`SEEDED_DIR`). An edge with inputs from two producers, or an output
+/// outside the build dir, is left as it was.
+pub fn noop_edge_adoptions(graph: &graph::Graph) -> Vec<(BuildId, Vec<FileId>)> {
+    let mut adopted = Vec::new();
+    for bid in graph.builds.all_ids() {
+        let b = &graph.builds[bid];
+        if !b.cmdline.as_deref().is_some_and(is_noop_command) {
+            continue;
+        }
+        let mut producers = b.explicit_ins().iter().map(|f| graph.files.by_id[*f].input);
+        let Some(Some(p)) = producers.next() else {
+            continue;
+        };
+        if !producers.all(|q| q == Some(p)) {
+            continue;
+        }
+        match graph.builds[p].cmdline.as_deref() {
+            Some(c) if !is_noop_command(c) => {}
+            _ => continue,
+        }
+        let outs: Vec<FileId> = b
+            .outs()
+            .iter()
+            .copied()
+            .filter(|f| {
+                let n = Path::new(&graph.files.by_id[*f].name);
+                n.is_relative() && !n.starts_with("..")
+            })
+            .collect();
+        if !outs.is_empty() {
+            adopted.push((p, outs));
+        }
+    }
+    adopted
 }
 
 /// The inputs beneath the syncqt tree (`include/<Module>`) that an edge
@@ -50837,5 +50948,104 @@ mod scan_source_tree_tests {
         assert_eq!(chosen.unwrap(), t);
         assert_eq!(plain.unwrap(), t);
         assert!(scan_source_tree(None, None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod noop_edge_adoption_tests {
+    use super::*;
+
+    fn graph_of(text: &str) -> n2::graph::Graph {
+        let mut loader = n2::load::Loader::new();
+        let mut content = text.as_bytes().to_vec();
+        content.push(0);
+        loader
+            .parse(PathBuf::from("build.ninja"), &content)
+            .unwrap();
+        loader.graph
+    }
+
+    fn adopted(g: &n2::graph::Graph) -> Vec<(String, Vec<String>)> {
+        noop_edge_adoptions(g)
+            .into_iter()
+            .map(|(p, outs)| {
+                let first = g.builds[p].outs()[0];
+                (
+                    g.files.by_id[first].name.clone(),
+                    outs.iter()
+                        .map(|f| g.files.by_id[*f].name.clone())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// qemu 11.1.2's two edges, as its build.ninja spells them: qapi-gen
+    /// writes `tests/include/` beside its declared outputs, and the no-op
+    /// `QAPI test (include)` target declares those files.
+    #[test]
+    fn a_noop_edge_hands_its_outputs_to_the_edge_that_writes_them() {
+        let head = "
+rule CUSTOM_COMMAND
+  command = $COMMAND
+build tests/test-qapi-types.c tests/test-qapi-types.h: CUSTOM_COMMAND ../tests/qapi-schema/qapi-schema-test.json | /build/q/build/pyvenv/bin/python3
+  COMMAND = /build/q/build/pyvenv/bin/python3 /build/q/scripts/qapi-gen.py -o /build/q/build/tests -b -p test- ../tests/qapi-schema/qapi-schema-test.json --suppress-tracing
+build other.c: CUSTOM_COMMAND other.in
+  COMMAND = gen other.in other.c
+";
+        let edge = |cmd: &str, ins: &str| {
+            format!(
+                "{head}build tests/include/test-qapi-types-sub-module.c tests/include/test-qapi-types-sub-module.h: CUSTOM_COMMAND {ins} | /build/q/build/pyvenv/bin/python3\n  COMMAND = {cmd}\n"
+            )
+        };
+        let real = edge(
+            "/build/q/build/pyvenv/bin/python3 -c ''",
+            "tests/test-qapi-types.c tests/test-qapi-types.h",
+        );
+        assert_eq!(
+            adopted(&graph_of(&real)),
+            vec![(
+                "tests/test-qapi-types.c".to_string(),
+                vec![
+                    "tests/include/test-qapi-types-sub-module.c".to_string(),
+                    "tests/include/test-qapi-types-sub-module.h".to_string(),
+                ]
+            )]
+        );
+        // CONTROLS: a command that writes, and inputs from two producers.
+        let writes = edge(
+            "/build/q/build/pyvenv/bin/python3 -c 'open(\"x\",\"w\")'",
+            "tests/test-qapi-types.c tests/test-qapi-types.h",
+        );
+        assert!(adopted(&graph_of(&writes)).is_empty());
+        let two = edge(
+            "/build/q/build/pyvenv/bin/python3 -c ''",
+            "tests/test-qapi-types.c other.c",
+        );
+        assert!(adopted(&graph_of(&two)).is_empty());
+        let source = edge("/build/q/build/pyvenv/bin/python3 -c ''", "other.in");
+        assert!(adopted(&graph_of(&source)).is_empty());
+    }
+
+    #[test]
+    fn a_noop_command_is_one_that_writes_nothing() {
+        for c in [
+            "true",
+            "/usr/bin/true",
+            ":",
+            "python3 -c ''",
+            "/x/bin/python3.13 -c pass",
+        ] {
+            assert!(is_noop_command(c), "{c}");
+        }
+        for c in [
+            "true x",
+            "python3 -c 'print(1)'",
+            "python3 gen.py",
+            "cp a b",
+            "sh -c ''",
+        ] {
+            assert!(!is_noop_command(c), "{c}");
+        }
     }
 }
