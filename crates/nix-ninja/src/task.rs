@@ -9371,14 +9371,17 @@ fn build_task_derivation(
     // The whole named directory is carried rather than the headers a scan
     // picks, for the same reason: nothing here knows which of them the
     // preprocessor will open.
+    let built: rustc_hash::FxHashSet<PathBuf> = task
+        .inputs
+        .iter()
+        .chain(discovered_inputs.iter())
+        .filter(|i| matches!(i.derived_path, SingleDerivedPath::Built { .. }))
+        .map(|i| normalize_build_path_lexical(&i.build_path))
+        .collect();
     for (real, staged) in &outer_stage {
-        let files = files_under(real, OUTER_STAGE_MAX_FILES);
-        for file in files {
-            let Ok(rel) = file.strip_prefix(real) else {
-                continue;
-            };
-            let mut derived = new_opaque_file(rpc_client, &task.build_dir, file.clone())?;
-            derived.build_path = staged.join(rel);
+        for (file, build_path) in outer_stage_uploads(real, staged, &built) {
+            let mut derived = new_opaque_file(rpc_client, &task.build_dir, file)?;
+            derived.build_path = build_path;
             let encoded = derived.to_encoded(&task.store_dir);
             if input_set.insert(encoded) {
                 drv.inputs.insert(derived.derived_path.clone());
@@ -36660,6 +36663,31 @@ mod outer_include_mirror_tests {
         let f = super::outer_include_stage_dirs(&format!("gcc -I{OUT}/private/nss -c a.c"), &[]);
         assert!(f.is_empty(), "{f:?}");
     }
+
+    /// nss 3.125.1's `utilwrap.o` (B, task `wrx0n7xg`): `templates.c` in the
+    /// staged directory is an edge's output, so only its neighbor is
+    /// uploaded. Control: with no edge output, both are.
+    #[test]
+    fn a_staged_file_an_edge_produces_is_not_uploaded_again() {
+        let dir = std::env::temp_dir().join(format!("nn-outer-stage-{}", std::process::id()));
+        let real = dir.join("private/nss");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("templates.c"), "x").unwrap();
+        std::fs::write(real.join("basicutil.h"), "y").unwrap();
+        let staged = std::path::Path::new(".nn-outer/private/nss");
+        let mut built = rustc_hash::FxHashSet::default();
+        built.insert(std::path::PathBuf::from(
+            ".nn-outer/private/nss/templates.c",
+        ));
+        let got = super::outer_stage_uploads(&real, staged, &built);
+        let none = super::outer_stage_uploads(&real, staged, &Default::default());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            got,
+            vec![(real.join("basicutil.h"), staged.join("basicutil.h"))]
+        );
+        assert_eq!(none.len(), 2, "{none:?}");
+    }
 }
 
 /// How many files are carried out of one include directory inside the outer
@@ -36693,6 +36721,28 @@ fn files_under(dir: &Path, cap: usize) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+/// The files of one outer include directory to upload, each with its staged
+/// build path: every file under `real`, except one an edge's output already
+/// places at that path. nss 3.125.1 copies `templates.c` into
+/// `$out/private/nss` with an edge, and its `utilwrap.o` compile carried that
+/// output AND an upload of the copy the outer build had placed, both at
+/// `.nn-outer/private/nss/templates.c`; sandbox setup refused the pair (B,
+/// task `wrx0n7xg`). The edge's output is the one the build means, as in
+/// the shadowing pass above the staging.
+fn outer_stage_uploads(
+    real: &Path,
+    staged: &Path,
+    built: &rustc_hash::FxHashSet<PathBuf>,
+) -> Vec<(PathBuf, PathBuf)> {
+    files_under(real, OUTER_STAGE_MAX_FILES)
+        .into_iter()
+        .filter_map(|file| {
+            let at = staged.join(file.strip_prefix(real).ok()?);
+            (!built.contains(&normalize_build_path_lexical(&at))).then_some((file, at))
+        })
+        .collect()
 }
 
 /// Where a header copied out of the outer derivation's own output is staged
