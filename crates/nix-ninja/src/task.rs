@@ -15143,6 +15143,7 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .chain(qrcalias_trees(cmdline, build_dir))
         .chain(katehighlightingindexer_trees(cmdline, build_dir))
         .chain(doxygen_xml_trees(declared))
+        .chain(doxygen_man_output(declared, cmdline, build_dir))
         .chain(tar_source_trees(declared, cmdline, build_dir))
         .collect::<Vec<_>>();
     // Appended only where absent: a custom step running in SOURCE_DIR already
@@ -15402,7 +15403,10 @@ fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, PathBuf)> {
             continue;
         };
         let mut toks = toks.iter().peekable();
-        let Some(first) = toks.next() else {
+        // meson's `custom_target(env: ...)` runs the tool behind `env` and
+        // its assignments: pipewire 1.6.12's docs edge is
+        // `env ... BUILD_DIR=<b>/doc '<list>' doxygen doc/Doxyfile`.
+        let Some(first) = toks.find(|t| *t != "env" && !is_shell_assignment(t)) else {
             continue;
         };
         if first == "cd" {
@@ -15546,6 +15550,41 @@ mod doxygen_output_tests {
         assert!(!got.iter().any(|p| p.starts_with("doc/man")), "{got:?}");
         let got = undeclared_outputs(&html, Some(&cmd("Doxyfile-off")), &build);
         assert!(!got.iter().any(|p| p.starts_with("doc/man")), "{got:?}");
+    }
+
+    /// pipewire 1.6.12's docs edge (B, task `h7fzizrg`), argv shape from its
+    /// drv: meson runs doxygen behind `env` and quoted assignments, declares
+    /// the `doc/html` directory, and the Doxyfile quotes its absolute
+    /// OUTPUT_DIRECTORY and gives MAN_EXTENSION without a dot. The man-page
+    /// edges depend on `doc/html` alone and read `doc/html/../man/man3`, so
+    /// the tree must ride the declared output, not only be stored.
+    #[test]
+    fn a_doxygen_man_tree_behind_env_rides_the_declared_html() {
+        let root = Scratch::new(format!("nn-doxy-env-{}", std::process::id()));
+        let build = root.join("source/build");
+        fs::create_dir_all(build.join("doc")).unwrap();
+        let write = |man: &str| {
+            fs::write(
+                build.join("doc/Doxyfile"),
+                format!(
+                    "OUTPUT_DIRECTORY       = \"{}\"\nGENERATE_MAN           = {man}\nMAN_EXTENSION          = 3\n",
+                    build.join("doc").display()
+                ),
+            )
+            .unwrap();
+        };
+        let cmd = format!(
+            "env PACKAGE_NAME=pipewire BUILD_DIR={}/doc 'PIPEWIRE_PULSE_MODULES=<ul><li>\\ref page_x \"x(7)\"</li></ul>' /nix/store/x-doxygen-1.17.0/bin/doxygen doc/Doxyfile",
+            build.display()
+        );
+        let html = [PathBuf::from("doc/html")];
+        let man3 = PathBuf::from("doc/man/man3");
+        write("YES");
+        let got = riding_trees(&html, &cmd, &build);
+        assert!(got.contains(&man3), "{got:?}");
+        assert!(undeclared_outputs(&html, Some(&cmd), &build).contains(&man3));
+        write("NO");
+        assert!(!riding_trees(&html, &cmd, &build).contains(&man3));
     }
 }
 
