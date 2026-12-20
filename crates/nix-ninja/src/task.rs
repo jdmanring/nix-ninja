@@ -39169,9 +39169,21 @@ fn python_subprocess_programs(text: &str, out: &mut Vec<String>) {
             }
         };
         // A list spanning lines starts its first string on the next one.
-        let Some(list) = list.map(str::trim_start) else {
+        let Some(mut list) = list.map(str::trim_start) else {
             continue;
         };
+        // An overridable program names its default: nss 3.125.1's
+        // `certdata.py` runs `[os.environ.get('PERL', 'perl'), script]`, and
+        // the task died `FileNotFoundError: ... 'perl'` (B, task `1201ds78`).
+        if let Some(a) = ["os.environ.get(", "os.getenv("]
+            .iter()
+            .find_map(|p| list.strip_prefix(p))
+        {
+            let Some((_, default)) = a.split_once(')').and_then(|(a, _)| a.split_once(',')) else {
+                continue;
+            };
+            list = default.trim_start();
+        }
         let Some(q @ ('"' | '\'')) = list.chars().next() else {
             continue;
         };
@@ -45207,6 +45219,27 @@ mod script_bare_programs_tests {
         let mut none = Vec::new();
         super::python_subprocess_programs(
             "import subprocess\nargs = sys.argv[1:]\nsubprocess.run(args)\nsubprocess.run(cmd)\n",
+            &mut none,
+        );
+        assert!(none.is_empty(), "{none:?}");
+    }
+
+    /// nss 3.125.1's `certdata.py`, its call verbatim from the task's
+    /// traceback: the program is an environment lookup with a default, and
+    /// the default is what runs when the variable is unset. Control: a
+    /// lookup without a default names nothing.
+    #[test]
+    fn a_python_script_names_the_default_of_an_overridable_program() {
+        let mut got = Vec::new();
+        super::python_subprocess_programs(
+            "import os, subprocess\n    subprocess.check_call([os.environ.get('PERL', 'perl'), script] + args,\n                          env=os.environ)\n\
+             subprocess.run([os.getenv(\"TOOL\", \"xsltproc\"), x])\n",
+            &mut got,
+        );
+        assert_eq!(got, vec!["perl".to_string(), "xsltproc".to_string()]);
+        let mut none = Vec::new();
+        super::python_subprocess_programs(
+            "subprocess.run([os.environ.get('PERL'), script])\n",
             &mut none,
         );
         assert!(none.is_empty(), "{none:?}");
