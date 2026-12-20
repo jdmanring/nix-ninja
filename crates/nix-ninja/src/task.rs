@@ -6527,7 +6527,11 @@ impl Runner {
         // its co-outputs, the same shape as the grd candidates above.
         // Members of a GENERATED qrc are not covered here: the qrc is
         // unreadable at (re-)resolution, so they never become candidates
-        // single-pass (open shape).
+        // single-pass (open shape). A `./` path a shell script the edge runs
+        // names (`shell_script_dot_paths`) takes the same route.
+        if let Some(c) = build.cmdline.as_deref() {
+            qrc_candidates.extend(shell_script_dot_paths(c, &self.config.build_dir));
+        }
         for cand in &qrc_candidates {
             if input_set.contains_key(cand) {
                 continue;
@@ -39371,46 +39375,104 @@ pub fn compiler_assignment_bare_programs(cmdline: &str) -> Vec<String> {
 // ponytail: a lexical scan, not a shell or Python parser; a junk word
 // resolves to no store binary and the caller drops it
 pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let script = |ext: &str, runner: fn(&str) -> bool| {
-        toks.iter().enumerate().find_map(|(i, t)| {
-            let runner_before = i > 0 && token_program(toks[i - 1]).is_some_and(runner);
-            (t.ends_with(ext) && (i == 0 || runner_before || toks[i - 1] == "&&")).then_some(*t)
-        })
-    };
-    // A RELATIVE SCRIPT RESOLVES AGAINST THE COMMAND'S `cd`, not this
-    // process's cwd: kde-gtk-config 6.7.5 runs `cd <src>/kded/scss &&
-    // ./build_decorations_css.sh <out>`, the read missed, and its task died
-    // `sass: not found` with sass among the package's inputs (KDE round
-    // 2026-10-19, task zisa14gn). gyp writes the same as `cd <dir>; <cmd>`:
-    // nss 3.125.1's certdata action is `cd ../../lib/ckfw/builtins; python3
-    // certdata.py ...`, and its task died `FileNotFoundError: ... 'perl'`
-    // with the script's default program read nowhere (B, task `p215lpa8`).
-    let cd = match toks.as_slice() {
-        ["cd", d, "&&" | ";", ..] => Some(Path::new(d.trim_matches('"'))),
-        ["cd", d, ..] if d.len() > 1 && d.ends_with(';') => {
-            Some(Path::new(d.trim_end_matches(';').trim_matches('"')))
-        }
-        _ => None,
-    };
-    let read = |p: &str| {
-        let p = Path::new(p.trim_matches('"'));
-        let p = match cd {
-            Some(d) if p.is_relative() => d.join(p),
-            _ => p.to_path_buf(),
-        };
-        fs::read_to_string(p).ok()
-    };
     let mut out: Vec<String> = Vec::new();
-    if let Some(text) = script(".sh", |n| matches!(n, "sh" | "bash")).and_then(read) {
+    if let Some((text, _)) = command_script_text(cmdline, ".sh", |n| matches!(n, "sh" | "bash")) {
         shell_programs(&text, &mut out);
     }
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
     for text in shell_c_strings(&toks) {
         shell_programs(&text, &mut out);
     }
-    if let Some(text) = script(".py", |n| n.starts_with("python")).and_then(read) {
+    if let Some((text, _)) = command_script_text(cmdline, ".py", |n| n.starts_with("python")) {
         python_subprocess_programs(&text, &mut out);
         pycparser_cpp_program(&text, &mut out);
+    }
+    out
+}
+
+/// The text of the script `cmdline` runs whose name ends in `ext`: the
+/// program, the operand of a runner `runner` accepts, or the first word after
+/// `&&`. Read where the command spells it, absolute or against the command's
+/// leading `cd`, which is returned beside the text.
+///
+/// A RELATIVE SCRIPT RESOLVES AGAINST THE COMMAND'S `cd`, not this process's
+/// cwd: kde-gtk-config 6.7.5 runs `cd <src>/kded/scss &&
+/// ./build_decorations_css.sh <out>`, the read missed, and its task died
+/// `sass: not found` with sass among the package's inputs (KDE round
+/// 2026-10-19, task zisa14gn). gyp writes the same as `cd <dir>; <cmd>`: nss
+/// 3.125.1's certdata action is `cd ../../lib/ckfw/builtins; python3
+/// certdata.py ...`, and its task died `FileNotFoundError: ... 'perl'` with
+/// the script's default program read nowhere (B, task `p215lpa8`).
+fn command_script_text(
+    cmdline: &str,
+    ext: &str,
+    runner: fn(&str) -> bool,
+) -> Option<(String, Option<PathBuf>)> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let script = toks.iter().enumerate().find_map(|(i, t)| {
+        let runner_before = i > 0 && token_program(toks[i - 1]).is_some_and(runner);
+        (t.ends_with(ext) && (i == 0 || runner_before || toks[i - 1] == "&&")).then_some(*t)
+    })?;
+    let cd = match toks.as_slice() {
+        ["cd", d, "&&" | ";", ..] => Some(PathBuf::from(d.trim_matches('"'))),
+        ["cd", d, ..] if d.len() > 1 && d.ends_with(';') => {
+            Some(PathBuf::from(d.trim_end_matches(';').trim_matches('"')))
+        }
+        _ => None,
+    };
+    let p = Path::new(script.trim_matches('"'));
+    let p = match &cd {
+        Some(d) if p.is_relative() => d.join(p),
+        _ => p.to_path_buf(),
+    };
+    Some((fs::read_to_string(p).ok()?, cd))
+}
+
+/// The build-tree files a shell script an edge runs names with a `./`
+/// spelling, build-dir relative, read against the directory the command
+/// runs in. NetworkManager 1.58.1's `create-exports-NetworkManager.sh`
+/// tests `./src/core/libNetworkManager.a` and exits "must be called from
+/// NetworkManager top build dir after building the tree" when it is absent;
+/// its edge declares the plugins and `NetworkManager-all-sym`, never the
+/// archive, which real ninja's shared tree holds because all-sym links it
+/// (B, task `4qb8av2j`). A candidate becomes an input only where it names a
+/// produced graph node (the caller), so a source path or a junk word adds
+/// nothing; a glob, a variable, a directory or a climb is not a candidate.
+pub fn shell_script_dot_paths(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let Some((text, cd)) = command_script_text(cmdline, ".sh", |n| matches!(n, "sh" | "bash"))
+    else {
+        return Vec::new();
+    };
+    let cwd = match cd {
+        Some(d) if d.is_absolute() => match relative_from(&d, build_dir) {
+            Some(r) => r,
+            None => return Vec::new(),
+        },
+        Some(d) => d,
+        None => PathBuf::new(),
+    };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for word in text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(|l| l.split(|c: char| c.is_whitespace() || "\"'`;|&()<>=".contains(c)))
+    {
+        let Some(rest) = word.strip_prefix("./") else {
+            continue;
+        };
+        if rest.is_empty()
+            || rest.ends_with('/')
+            || rest.contains(['*', '?', '$', '{', '['])
+            || Path::new(rest)
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        {
+            continue;
+        }
+        let p = normalize_build_path_lexical(&cwd.join(rest));
+        if !p.as_os_str().is_empty() && !out.contains(&p) {
+            out.push(p);
+        }
     }
     out
 }
@@ -45687,6 +45749,49 @@ mod script_bare_programs_tests {
         assert_eq!(joined, vec!["perl".to_string()]);
         assert_eq!(spaced, vec!["perl".to_string()]);
         assert!(no_cd.is_empty(), "{no_cd:?}");
+    }
+
+    /// NetworkManager 1.58.1's `create-exports-NetworkManager.sh`, the lines
+    /// naming `./` paths verbatim, run as its edge runs it (task `4qb8av2j`,
+    /// B). The archive the script tests is the candidate the edge lacked.
+    /// Controls: globs, a directory and a commented line name nothing, and a
+    /// script that is only an argument is not read.
+    #[test]
+    fn a_shell_script_names_the_build_tree_files_it_tests() {
+        let root = super::Scratch::new(format!("nn-nm-exports-{}", std::process::id()));
+        let build = root.join("build");
+        std::fs::create_dir_all(root.join("tools")).unwrap();
+        std::fs::create_dir_all(&build).unwrap();
+        let script = root.join("tools/create-exports-NetworkManager.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/bash\n\
+             get_symbols_nm () {\n    base=./src/core/NetworkManager-all-sym\n    call_nm \"$base\" |\n}\n\
+             \x20   (for f in $(find ./src/core/settings/plugins/*/ \\\n                     ./src/core/devices/*/ \\\n                     ./src/core/ppp/ -name '*.so' 2>/dev/null); do\n\
+             # ./src/core/commented.a\n\
+             do_update() {\n    do_generate > ./src/core/NetworkManager.ver\n}\n\
+             test -f ./src/core/libNetworkManager.a || die \"must be called from NetworkManager top build dir after building the tree\"\n",
+        )
+        .unwrap();
+        let got = super::shell_script_dot_paths(
+            &format!(
+                "{} --called-from-build {}",
+                script.display(),
+                root.display()
+            ),
+            &build,
+        );
+        let unrun = super::shell_script_dot_paths(&format!("cat {}", script.display()), &build);
+        assert_eq!(
+            got,
+            [
+                "src/core/NetworkManager-all-sym",
+                "src/core/NetworkManager.ver",
+                "src/core/libNetworkManager.a"
+            ]
+            .map(std::path::PathBuf::from)
+        );
+        assert!(unrun.is_empty(), "{unrun:?}");
     }
 
     /// mesa 26.3.2's `hwdb.h.py` (its import and call lines verbatim), run
