@@ -6838,7 +6838,14 @@ impl Runner {
             rspfile: build
                 .rspfile
                 .as_ref()
-                .map(|r| (r.path.clone(), r.content.clone()))
+                .map(|r| {
+                    let path = rspfile_place(
+                        r.path.clone(),
+                        &outer_output_paths(),
+                        !self.config.is_output_derivation,
+                    );
+                    (path, r.content.clone())
+                })
                 .or(extra_rspfile),
             depfile: build.depfile.clone(),
             // SHARED, NOT COPIED: a deep clone per task made the index cost
@@ -36631,6 +36638,20 @@ fn outer_stage_output_path(declared: &Path) -> Option<PathBuf> {
     outer_stage_output_path_in(declared, &outer_output_paths())
 }
 
+/// Where a task writes the rspfile its graph names: staged like an output
+/// when it lies inside the outer output, because the command naming it as
+/// `@<file>` is rewritten with the outputs. nss's gyp link edges spell
+/// `rspfile = $out.rsp` with `$out` under `nss_dist_dir`, the outer output:
+/// the task wrote the store path while the linker read
+/// `@.nn-outer/lib/libfreebl3.so.rsp` and died `cannot find` (nss 3.125.1,
+/// B). `allow_stage` is local mode, as for outputs.
+fn rspfile_place(path: PathBuf, outer: &[String], allow_stage: bool) -> PathBuf {
+    allow_stage
+        .then(|| outer_stage_output_path_in(&path, outer))
+        .flatten()
+        .unwrap_or(path)
+}
+
 fn outer_stage_output_path_in(declared: &Path, outer: &[String]) -> Option<PathBuf> {
     outer.iter().find_map(|root| {
         let rest = declared.strip_prefix(root).ok()?;
@@ -36764,6 +36785,27 @@ mod outer_stage_output_tests {
         );
         assert_eq!(result_side.len(), 1);
         assert_eq!(result_side[0].build_path, task_side);
+    }
+
+    /// nss 3.125.1's freebl link edge (B): the rspfile is `$out.rsp` for an
+    /// output inside the outer output. Where the task writes it must be the
+    /// file the staged command's `@` names; the output-derivation route and a
+    /// build-dir rspfile keep their spelling.
+    #[test]
+    fn an_rspfile_beside_a_staged_output_is_staged_with_it() {
+        let so = format!("{OUT}/lib/libfreebl3.so");
+        let rsp = PathBuf::from(format!("{so}.rsp"));
+        let placed = super::rspfile_place(rsp.clone(), &outer(), true);
+        let staged_so = outer_stage_output_path_in(Path::new(&so), &outer()).unwrap();
+        let cmd = rewrite_str(
+            &format!("g++ -shared -o {so} @{so}.rsp"),
+            &[(so.clone(), staged_so.display().to_string())],
+        );
+        assert_eq!(placed, PathBuf::from(".nn-outer/lib/libfreebl3.so.rsp"));
+        assert!(cmd.ends_with(&format!(" @{}", placed.display())), "{cmd}");
+        assert_eq!(super::rspfile_place(rsp.clone(), &outer(), false), rsp);
+        let local = PathBuf::from("obj/libfreebl3.so.rsp");
+        assert_eq!(super::rspfile_place(local.clone(), &outer(), true), local);
     }
 
     #[test]
