@@ -14756,16 +14756,26 @@ pub fn vapigen_unwritten_outputs(
 /// that file from the build tree, where real ninja leaves it and a task
 /// does not: an undeclared write stays in the task's sandbox. Declared here
 /// as an output so it is stored, placed, and rides the stamp to consumers.
-/// Gated on `cmake_dotted_stamp_outputs`, the edges that fail today, so
-/// every other `-P` edge emits what it did. Reads either spelling of the
-/// command: the original under the `/build` mirror, the rewritten one
-/// elsewhere.
+/// shaderc 2026.1's `shaderc-pkg-config` target is the extensionless form:
+/// it declares `CMakeFiles/shaderc-pkg-config`, its `write_pkg_config.cmake`
+/// ends `configure_file(${TEMPLATE_FILE} ${OUT_FILE} @ONLY)`, and the
+/// install step died `cannot find ".../build/shaderc.pc"` (B, 2026-12-20),
+/// so a `configure_file` output counts as a write too. Gated on a stamp
+/// edge, dotted or extensionless, so an edge with a real declared output
+/// emits what it did; a write the script skips is created empty by the
+/// task binary's stamp rule unless a command reads it. Reads either
+/// spelling of the command: the original under the `/build` mirror, the
+/// rewritten one elsewhere.
 fn cmake_p_stamp_edge_writes(
     declared: &[PathBuf],
     cmdline: &str,
     build_dir: &Path,
 ) -> Vec<PathBuf> {
-    if cmake_dotted_stamp_outputs(declared).is_empty() {
+    if cmake_dotted_stamp_outputs(declared).is_empty()
+        && !declared
+            .iter()
+            .any(|p| nix_ninja_task::is_custom_target_stamp(p))
+    {
         return Vec::new();
     }
     let Ok(args) = shell_words::split(cmdline) else {
@@ -14799,13 +14809,16 @@ fn cmake_p_stamp_edge_writes(
         }
     }
     let mut out = Vec::new();
-    for body in cmake_call_bodies(&text, "file") {
-        let mut toks = body.split_whitespace();
-        if toks.next() != Some("WRITE") {
-            continue;
-        }
-        let Some(p) = toks
-            .next()
+    // `file(WRITE <path>` and `configure_file(<template> <path>`: the path
+    // is the second word of either.
+    let writes = cmake_call_bodies(&text, "file")
+        .into_iter()
+        .filter(|b| b.split_whitespace().next() == Some("WRITE"))
+        .chain(cmake_call_bodies(&text, "configure_file"));
+    for body in writes {
+        let Some(p) = body
+            .split_whitespace()
+            .nth(1)
             .and_then(|raw| expand_cmake_vars(raw.trim_matches('"'), &vars))
         else {
             continue;
@@ -27793,8 +27806,8 @@ find_package(Ninja 1.7.2 REQUIRED)
     /// only its dotted stamp; `install_freerdp_man` installs the file from
     /// the build tree. Both spellings production hands over are read: the
     /// original command (the `/build` mirror) and the rewritten one. The
-    /// control is the same edge with an extensionless stamp, which must emit
-    /// exactly what it did.
+    /// control is the same edge declaring a real output and no stamp, which
+    /// must emit exactly what it did.
     #[test]
     fn a_dotted_stamp_edge_declares_the_manpage_its_script_writes() {
         let root = std::env::temp_dir().join(format!("nn-manpage-out-{}", std::process::id()));
@@ -27812,8 +27825,14 @@ find_package(Ninja 1.7.2 REQUIRED)
         );
         let rewritten = rewrite_cmdline(&cmdline, &build);
         let stamp = vec![PathBuf::from("client/X11/man/CMakeFiles/xfreerdp.1.target")];
-        let plain = vec![PathBuf::from("client/X11/man/CMakeFiles/manpages")];
-        let want = vec![PathBuf::from("client/X11/man/xfreerdp.1")];
+        let plain = vec![PathBuf::from("client/X11/man/manpages.txt")];
+        // The script's first write is `configure_file(${SRC} ${manpage}.tmp`,
+        // relative to the directory cmake runs in; it is never removed, so
+        // it is an output like the page.
+        let want = vec![
+            PathBuf::from("client/X11/man/xfreerdp.1"),
+            PathBuf::from("client/X11/man/xfreerdp.1.tmp"),
+        ];
         let got_orig = cmake_p_stamp_edge_writes(&stamp, &cmdline, &build);
         let got_rw = cmake_p_stamp_edge_writes(&stamp, &rewritten, &build);
         let via_undeclared = undeclared_outputs(&stamp, Some(&cmdline), &build);
@@ -27823,6 +27842,53 @@ find_package(Ninja 1.7.2 REQUIRED)
         assert_eq!(got_rw, want);
         assert!(via_undeclared.contains(&want[0]), "{via_undeclared:?}");
         assert!(!control.contains(&want[0]), "{control:?}");
+    }
+
+    /// shaderc 2026.1's `shaderc-pkg-config` edge declares only the
+    /// extensionless stamp `CMakeFiles/shaderc-pkg-config`; its script ends
+    /// in `configure_file(${TEMPLATE_FILE} ${OUT_FILE} @ONLY)` and the
+    /// install step died `cannot find ".../build/shaderc.pc"`. The command
+    /// is the real one from the kept B build tree. Controls: the same edge
+    /// declaring a real output instead of the stamp carries nothing, and a
+    /// write outside the build tree is never declared.
+    #[test]
+    fn an_extensionless_stamp_edge_declares_the_file_its_script_configures() {
+        let root = std::env::temp_dir().join(format!("nn-shaderc-pc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (src, build) = (root.join("source"), root.join("source/build"));
+        std::fs::create_dir_all(&build).unwrap();
+        touch(
+            &src.join("cmake/write_pkg_config.cmake"),
+            "file(STRINGS ${CHANGES_FILE} CHANGES_CONTENT)\n\
+             cmake_path(APPEND PKG_CONFIG_LIBDIR \"\\${exec_prefix}\" \"${CMAKE_INSTALL_LIBDIR}\")\n\
+             configure_file(${TEMPLATE_FILE} ${OUT_FILE} @ONLY)\n",
+        );
+        let cmd = |out: &str| {
+            format!(
+                "cd {b} && /nix/store/g19cd27vf7sznmddvsj05gvgjbf0z9ma-cmake-4.5.0/bin/cmake -DCHANGES_FILE={s}/CHANGES -DTEMPLATE_FILE={s}/cmake/shaderc.pc.in -DOUT_FILE={out} -DCMAKE_INSTALL_PREFIX=/nix/store/dagc84h64xjrcp4hhnzggs2w21dgx183-shaderc-2026.1 -DLIBS=-lshaderc_shared -P {s}/cmake/write_pkg_config.cmake",
+                b = build.display(),
+                s = src.display()
+            )
+        };
+        let cmdline = cmd(&format!("{}/shaderc.pc", build.display()));
+        let rewritten = rewrite_cmdline(&cmdline, &build);
+        let outside = cmd(&format!("{}/shaderc.pc", root.join("elsewhere").display()));
+        let stamp = vec![PathBuf::from("CMakeFiles/shaderc-pkg-config")];
+        let real = vec![PathBuf::from("shaderc.pc.stamp")];
+        let want = vec![PathBuf::from("shaderc.pc")];
+        let got_orig = cmake_p_stamp_edge_writes(&stamp, &cmdline, &build);
+        let got_rw = cmake_p_stamp_edge_writes(&stamp, &rewritten, &build);
+        let riding = super::riding_files(&stamp, &cmdline, &build, &[]);
+        let via_undeclared = undeclared_outputs(&stamp, Some(&cmdline), &build);
+        let control = undeclared_outputs(&real, Some(&cmdline), &build);
+        let outside_got = cmake_p_stamp_edge_writes(&stamp, &outside, &build);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got_orig, want);
+        assert_eq!(got_rw, want);
+        assert!(riding.contains(&want[0]), "{riding:?}");
+        assert!(via_undeclared.contains(&want[0]), "{via_undeclared:?}");
+        assert!(!control.contains(&want[0]), "{control:?}");
+        assert!(outside_got.is_empty(), "{outside_got:?}");
     }
 
     /// flatpak 1.18.4's gtkdoc edge died `FileNotFoundError:
