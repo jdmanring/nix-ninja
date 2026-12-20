@@ -39324,9 +39324,15 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
     // process's cwd: kde-gtk-config 6.7.5 runs `cd <src>/kded/scss &&
     // ./build_decorations_css.sh <out>`, the read missed, and its task died
     // `sass: not found` with sass among the package's inputs (KDE round
-    // 2026-10-19, task zisa14gn).
+    // 2026-10-19, task zisa14gn). gyp writes the same as `cd <dir>; <cmd>`:
+    // nss 3.125.1's certdata action is `cd ../../lib/ckfw/builtins; python3
+    // certdata.py ...`, and its task died `FileNotFoundError: ... 'perl'`
+    // with the script's default program read nowhere (B, task `p215lpa8`).
     let cd = match toks.as_slice() {
-        ["cd", d, "&&", ..] => Some(Path::new(d.trim_matches('"'))),
+        ["cd", d, "&&" | ";", ..] => Some(Path::new(d.trim_matches('"'))),
+        ["cd", d, ..] if d.len() > 1 && d.ends_with(';') => {
+            Some(Path::new(d.trim_end_matches(';').trim_matches('"')))
+        }
         _ => None,
     };
     let read = |p: &str| {
@@ -45593,6 +45599,36 @@ mod script_bare_programs_tests {
             &mut none,
         );
         assert!(none.is_empty(), "{none:?}");
+    }
+
+    /// The same script reached the way production runs it: gyp's action is
+    /// `cd <dir>; <cmd>` relative to the build dir (argv verbatim from nss
+    /// 3.125.1's task `p215lpa8`, B), and the driver runs in the build dir.
+    /// The `cd <dir> ; <cmd>` spelling reads the same. Control: with no cd
+    /// the relative script is not found and nothing is named.
+    #[test]
+    fn a_script_behind_a_gyp_cd_is_read_where_it_runs() {
+        let _g = super::CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = super::Scratch::new(format!("nn-gyp-cd-{}", std::process::id()));
+        let build = root.join("out/Release");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::create_dir_all(root.join("lib/ckfw/builtins")).unwrap();
+        std::fs::write(
+            root.join("lib/ckfw/builtins/certdata.py"),
+            "import os, subprocess, sys\ndef main():\n    subprocess.check_call([os.environ.get('PERL', 'perl'), script] + args,\n                          env=os.environ)\n",
+        )
+        .unwrap();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&build).unwrap();
+        let joined = script_bare_programs("cd ../../lib/ckfw/builtins; python3 certdata.py certdata.txt ../../../out/Release/obj/lib/ckfw/builtins/nssckbi.gen/certdata.c");
+        let spaced = script_bare_programs(
+            "cd ../../lib/ckfw/builtins ; python3 certdata.py certdata.txt x.c",
+        );
+        let no_cd = script_bare_programs("python3 certdata.py certdata.txt x.c");
+        std::env::set_current_dir(prev).unwrap();
+        assert_eq!(joined, vec!["perl".to_string()]);
+        assert_eq!(spaced, vec!["perl".to_string()]);
+        assert!(no_cd.is_empty(), "{no_cd:?}");
     }
 
     /// mesa 26.3.2's `hwdb.h.py` (its import and call lines verbatim), run
