@@ -5230,7 +5230,11 @@ impl Runner {
                 ));
             }
             // A build-tree script whose interpreter is in the tree too.
-            referenced.extend(in_tree_shebang_interpreter(cmdline, &self.config.build_dir));
+            referenced.extend(in_tree_shebang_interpreter(
+                cmdline,
+                &self.config.build_dir,
+                &cd_dir,
+            ));
             // THE SCANNER PREPROCESSES WHAT IT IS HANDED, so the headers those
             // sources include are read too (gnome-desktop's GnomeBG gir).
             if gir_filelists.is_some() || gir_positional.is_some() {
@@ -21405,16 +21409,28 @@ mod its_and_swig_reader_tests {
         let real = script("meson", &py.display().to_string());
         let store = script("host", "/bin/sh");
         let gone = script("gone", &bin.join("python9").display().to_string());
-        let got = |c: &str| super::in_tree_shebang_interpreter(c, &build);
-        let (r, s, g, rel) = (
+        let got = |c: &str| super::in_tree_shebang_interpreter(c, &build, Path::new(""));
+        // What new_task hands the reader: the command as `rewrite_cmdline`
+        // respells it, the program build-dir relative.
+        let spelled = super::rewrite_cmdline(&real, &build);
+        assert!(spelled.starts_with("pyvenv/bin/meson "), "{spelled}");
+        let (r, sp, s, g, bare) = (
             got(&real),
+            got(&spelled),
             got(&store),
             got(&gone),
-            got("pyvenv/bin/meson --internal exe"),
+            got("meson --internal exe"),
+        );
+        let from_cd = super::in_tree_shebang_interpreter(
+            "cd pyvenv && bin/meson --internal exe",
+            &build,
+            Path::new("pyvenv"),
         );
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(r, Some(py.display().to_string()));
-        assert_eq!((s, g, rel), (None, None, None));
+        assert_eq!(sp, Some(py.display().to_string()));
+        assert_eq!(from_cd, Some(py.display().to_string()));
+        assert_eq!((s, g, bare), (None, None, None));
     }
 
     /// libical 3.0.20's generator edge, argv as task drv
@@ -40057,16 +40073,28 @@ fn has_python_shebang(path: &Path) -> bool {
 /// `#!<build>/pyvenv/bin/python3`, the venv link configure made. The script
 /// was carried and its interpreter was not, so `/bin/sh` reported the
 /// script `not found` (exit 127; B, task `3xfs9zfr`). A store or host
-/// interpreter is already where the shebang says; a relative program names
-/// nothing here.
-fn in_tree_shebang_interpreter(cmdline: &str, build_dir: &Path) -> Option<String> {
+/// interpreter is already where the shebang says. The program arrives as
+/// `rewrite_cmdline` respells it, build-dir relative even at the `/build`
+/// mirror (`pyvenv/bin/meson`), and is read against the directory the
+/// command runs in (`cd_dir`, build-dir relative); a bare name is a PATH
+/// lookup and names nothing here. The first version took absolute programs
+/// only, which no command reaching it spells, and qemu failed the same way
+/// after it (B at `0db34d8`, task `3cqwafxc`).
+fn in_tree_shebang_interpreter(cmdline: &str, build_dir: &Path, cd_dir: &Path) -> Option<String> {
     use std::io::{BufRead as _, Read as _};
     let prog = Path::new(command_program(cmdline)?);
-    if !prog.is_absolute() || !same_project_tree(build_dir, prog) {
+    let prog = if prog.is_absolute() {
+        prog.to_path_buf()
+    } else if prog.components().count() > 1 {
+        lexical_join(&build_dir.join(cd_dir), prog)
+    } else {
+        return None;
+    };
+    if !same_project_tree(build_dir, &prog) {
         return None;
     }
     let mut line = String::new();
-    let f = fs::File::open(prog).ok()?;
+    let f = fs::File::open(&prog).ok()?;
     let _ = std::io::BufReader::new(f).take(256).read_line(&mut line);
     let interp = line.strip_prefix("#!")?.split_whitespace().next()?;
     let p = Path::new(interp);
