@@ -21075,11 +21075,20 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
         };
         // The path, and whether a `cfg_attr` condition decides it.
         let mut path_attr: Option<(String, bool)> = None;
+        // Inline modules open at this point, each with the brace depth its
+        // body opened at: `mod gen { mod clone; }` in the crate root is
+        // `gen/clone.rs` (syn 2.0.87, which mesa 26.3.2 builds; its task died
+        // `file not found for module clone`, B, task `svmvwkka`).
+        let mut depth: i32 = 0;
+        let mut inline: Vec<(String, i32)> = Vec::new();
         for line in text.lines() {
             let mut t = line.trim();
             if t.starts_with("//") {
                 continue;
             }
+            let depth_before = depth;
+            depth += rust_line_brace_delta(t);
+            let base = inline.iter().fold(mod_dir.clone(), |d, (n, _)| d.join(n));
             let mut found: Vec<(PathBuf, bool)> = Vec::new();
             for mac in ["include!(", "include_str!(", "include_bytes!("] {
                 if let Some(lit) = t.split_once(mac).and_then(|(_, r)| literal(r)) {
@@ -21113,19 +21122,27 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
                 if n > 0 && rest[n..].trim_start().starts_with(';') {
                     let name = &rest[..n];
                     // A `cfg_attr` path is taken only when its condition
-                    // holds, so the default files are read otherwise.
+                    // holds, so the default files are read otherwise. Inside
+                    // an inline module a path is relative to that module's
+                    // directory.
                     let default = match path_attr.take() {
                         Some((p, conditional)) => {
-                            found.push((dir.join(p), true));
+                            let at = if inline.is_empty() { &dir } else { &base };
+                            found.push((at.join(p), true));
                             conditional
                         }
                         None => true,
                     };
                     if default {
-                        found.push((mod_dir.join(format!("{name}.rs")), false));
-                        found.push((mod_dir.join(name).join("mod.rs"), false));
+                        found.push((base.join(format!("{name}.rs")), false));
+                        found.push((base.join(name).join("mod.rs"), false));
                     }
+                } else if n > 0 && rest[n..].trim_start().starts_with('{') {
+                    inline.push((rest[..n].to_string(), depth_before));
                 }
+            }
+            while inline.last().is_some_and(|(_, d)| depth <= *d) {
+                inline.pop();
             }
             path_attr = None;
             for (c, owns) in found {
@@ -21137,6 +21154,26 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// The change in brace depth one line of Rust makes, counting braces outside
+/// string literals, `'{'`/`'}'` char literals and a trailing `//` comment.
+/// Lexical, like the walk that uses it.
+fn rust_line_brace_delta(line: &str) -> i32 {
+    let line = line.replace("'{'", "").replace("'}'", "");
+    let (mut delta, mut in_str, mut prev) = (0i32, false, '\0');
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if prev != '\\' => in_str = !in_str,
+            '/' if !in_str && chars.peek() == Some(&'/') => break,
+            '{' if !in_str => delta += 1,
+            '}' if !in_str => delta -= 1,
+            _ => {}
+        }
+        prev = if prev == '\\' && c == '\\' { '\0' } else { c };
+    }
+    delta
 }
 
 /// The literal a `path = "..."` item in an attribute's text assigns:
@@ -50076,6 +50113,51 @@ mod rust_module_tests {
     use super::{rust_module_files, rustc_crate_root};
     use std::fs;
     use std::path::PathBuf;
+
+    /// syn 2.0.87's crate root declares its generated modules inside an
+    /// inline `mod gen { ... }` (lines verbatim, doc comments shortened), so
+    /// rustc reads them from `gen/`. A brace inside a doc comment, a string
+    /// or a char literal does not move the depth, and a declaration after the
+    /// inline module closes resolves beside the root again. Controls:
+    /// `src/clone.rs` and `src/verbatim2.rs` exist and are not read.
+    #[test]
+    fn a_module_declared_inside_an_inline_module_is_read_from_its_directory() {
+        let d = std::env::temp_dir().join(format!("nn-rust-inline-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let s = d.join("src");
+        fs::create_dir_all(s.join("gen")).unwrap();
+        let w = |rel: &str, text: &str| fs::write(s.join(rel), text).unwrap();
+        w(
+            "lib.rs",
+            "#[cfg(all(any(feature = \"full\", feature = \"derive\"), feature = \"parsing\"))]\nmod verbatim;\n\n\
+             #[rustfmt::skip] // https://github.com/rust-lang/rustfmt/issues/6176\nmod gen {\n\
+             \x20   /// pub trait Fold {\n\
+             \x20   #[cfg(feature = \"visit-mut\")]\n    #[cfg_attr(docsrs, doc(cfg(feature = \"visit-mut\")))]\n    #[rustfmt::skip]\n    pub mod visit_mut;\n\n\
+             \x20   const S: &str = \"{\"; const C: char = '}';\n\
+             \x20   #[cfg(feature = \"clone-impls\")]\n    #[rustfmt::skip]\n    mod clone;\n}\n\n\
+             mod whitespace;\n",
+        );
+        w("verbatim.rs", "\n");
+        w("whitespace.rs", "\n");
+        w("gen/visit_mut.rs", "\n");
+        w("gen/clone.rs", "\n");
+        w("clone.rs", "\n");
+        w("verbatim2.rs", "\n");
+        let mut got = rust_module_files(&s.join("lib.rs"));
+        got.sort();
+        let _ = fs::remove_dir_all(&d);
+        let mut want: Vec<PathBuf> = [
+            "gen/clone.rs",
+            "gen/visit_mut.rs",
+            "verbatim.rs",
+            "whitespace.rs",
+        ]
+        .iter()
+        .map(|r| s.join(r))
+        .collect();
+        want.sort();
+        assert_eq!(got, want);
+    }
 
     /// An include cycle spelled through a climb is one file, walked once,
     /// never until the walk's limit.
