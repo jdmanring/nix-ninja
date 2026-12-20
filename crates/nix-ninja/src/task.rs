@@ -14100,22 +14100,54 @@ pub fn gen_dynamic_list_writes_checked(cmdline: &str, build_dir: &Path) -> Resul
             "gen_dynamic_list.py writes the export list named by -o, and this edge names none"
         ));
     };
-    let cwd = toks[..at]
+    Ok(build_dir_write(&toks[..at], list, build_dir))
+}
+
+pub fn gen_dynamic_list_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    gen_dynamic_list_writes_checked(cmdline, build_dir).unwrap_or_default()
+}
+
+/// A path a command writes, as the build dir names it: joined to the last
+/// `cd <dir> &&` among the tokens before the writing program (`before`), or
+/// to the build dir. A path outside the build dir names nothing.
+fn build_dir_write(before: &[&str], written: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let cwd = before
         .windows(3)
         .rev()
         .find(|w| w[0] == "cd" && w[2] == "&&")
         .map_or(build_dir.to_path_buf(), |w| {
             build_dir.join(w[1].trim_matches('"'))
         });
-    let file = normalize_build_path_lexical(&cwd.join(list.trim_matches('"')));
-    Ok(relative_from(&file, build_dir)
+    let file = normalize_build_path_lexical(&cwd.join(written.trim_matches('"')));
+    relative_from(&file, build_dir)
         .filter(|rel| rel.is_relative() && !rel.starts_with(".."))
         .into_iter()
-        .collect())
+        .collect()
 }
 
-pub fn gen_dynamic_list_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    gen_dynamic_list_writes_checked(cmdline, build_dir).unwrap_or_default()
+/// The version header a `update_build_version.py` run writes, its last
+/// argument: shaderc's `<shaderc> <spirv-tools> <glslang> <output>` and
+/// SPIRV-Tools' `<changes> <output>` alike. shaderc 2026.1 runs it from an
+/// `add_custom_target`, whose only declared output is the phony
+/// `CMakeFiles/build-version`, so `build-version.inc` stayed in the task's
+/// sandbox and glslc's `main.cc` died `build-version.inc: No such file or
+/// directory` (B, task `0xhmh2ha`).
+pub fn update_build_version_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let Some(at) = toks
+        .iter()
+        .position(|t| token_program(t) == Some("update_build_version.py"))
+    else {
+        return Vec::new();
+    };
+    match toks[at + 1..]
+        .iter()
+        .take_while(|t| !matches!(**t, "&&" | ";" | "|" | "||"))
+        .last()
+    {
+        Some(out) => build_dir_write(&toks[..at], out, build_dir),
+        None => Vec::new(),
+    }
 }
 
 pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
@@ -14132,18 +14164,7 @@ pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     if matches!(save, "&&" | ";" | "|" | "||") {
         return Vec::new();
     }
-    let cwd = toks[..at]
-        .windows(3)
-        .rev()
-        .find(|w| w[0] == "cd" && w[2] == "&&")
-        .map_or(build_dir.to_path_buf(), |w| {
-            build_dir.join(w[1].trim_matches('"'))
-        });
-    let file = normalize_build_path_lexical(&cwd.join(save));
-    relative_from(&file, build_dir)
-        .filter(|rel| rel.is_relative() && !rel.starts_with(".."))
-        .into_iter()
-        .collect()
+    build_dir_write(&toks[..at], save, build_dir)
 }
 
 /// The header libical's `ical-glib-src-generator <tools> <api>` writes
@@ -15618,6 +15639,7 @@ fn undeclared_outputs(
             .chain(ical_glib_generator_writes(c, build_dir))
             .chain(libsize_report_writes(c, build_dir))
             .chain(gen_dynamic_list_writes(c, build_dir))
+            .chain(update_build_version_writes(c, build_dir))
             .chain(css_js_tsconfig_writes(c, build_dir))
             .chain(shiboken_written_headers(c, declared))
             .chain(codegen_undeclared_writes(c, build_dir, declared))
@@ -44846,6 +44868,35 @@ mod gen_dynamic_list_tests {
             "lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp",
         )];
         assert!(undeclared_outputs(&stamp, Some(&real), b).contains(&want[0]));
+    }
+
+    /// shaderc 2026.1's `build-version` custom target, argv verbatim from
+    /// its task drv (`r0ksr10q`, B): the header is the last argument and the
+    /// only declared output is the phony stamp. SPIRV-Tools' two-argument
+    /// form names its output last too; a path outside the build dir and a
+    /// command running no such script declare nothing.
+    #[test]
+    fn the_header_an_update_build_version_run_writes_is_declared() {
+        use super::update_build_version_writes;
+        let b = Path::new("/build/source/build");
+        let real = "cd /build/source/build && /nix/store/phzh0ymkfypfmmcgcdmj6rhd73iypiax-python3-3.14.10/bin/python3.14 /build/source/utils/update_build_version.py dummy dummy dummy /build/source/build/build-version.inc";
+        let want = vec![PathBuf::from("build-version.inc")];
+        assert_eq!(update_build_version_writes(real, b), want);
+        let spirv = "cd /build/source/build/source && python3 ../../utils/update_build_version.py ../../CHANGES build-version.inc";
+        assert_eq!(
+            update_build_version_writes(spirv, b),
+            vec![PathBuf::from("source/build-version.inc")]
+        );
+        assert!(update_build_version_writes(
+            "python3 /s/utils/update_build_version.py a /tmp/v.inc",
+            b
+        )
+        .is_empty());
+        assert!(
+            update_build_version_writes("cmake -E touch CMakeFiles/build-version", b).is_empty()
+        );
+        let stamp = [PathBuf::from("CMakeFiles/build-version")];
+        assert!(undeclared_outputs(&stamp, Some(real), b).contains(&want[0]));
     }
 }
 
