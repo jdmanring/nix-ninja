@@ -76,7 +76,7 @@ let
   # An ORDINARY derivation: a real $out, no builder-rpc-v0, no dynamic
   # derivations. That is the entire point - it is cacheable and
   # substitutable by any machine, which the ninja derivation is not.
-  # THREE ATTRIBUTES A PACKAGE CAN SET THAT THIS OPTION CANNOT HONOUR.
+  # THREE ATTRIBUTES A PACKAGE CAN SET THAT THIS OPTION CANNOT HONOR.
   # Each would diverge silently, so each is refused with its reason.
   cacheBlockers =
     (lib.optional (args' ? configurePhase)

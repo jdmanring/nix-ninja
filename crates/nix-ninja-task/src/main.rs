@@ -612,7 +612,7 @@ fn main() -> Result<()> {
     rewrite_autogen_info(&cli.cmdline, &build_dir)?;
 
     // WHAT THE COMMAND CAN SEE OF A SOURCE TREE ABOVE THE BUILD DIR. An
-    // input materialised at `../src/...` and a command told to look at
+    // input materialized at `../src/...` and a command told to look at
     // `../../../src/...` from a subdirectory resolve to the same place only
     // if the depth compensation is right, and when it is not the tool finds
     // an EMPTY directory rather than a missing one: syncqt then generates
@@ -688,7 +688,7 @@ fn main() -> Result<()> {
     // writes generated_src/git_state only on a run that finds the
     // previous run's gitversion.cpp, so a first run declares it and never
     // writes it. Real ninja tolerates the absent file because the edge
-    // re-runs every build. The edge is recognised by its stamp; an
+    // re-runs every build. The edge is recognized by its stamp; an
     // `add_custom_command` OUTPUT has no stamp and stays the loud error
     // (raptor2's turtle_parser.tab.c is a package defect and must fail).
     //
@@ -1401,7 +1401,7 @@ fn json_string_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// nix-ninja rewrites absolute ancestor prefixes in the COMMAND LINE, and it
 /// rewrites and re-ships RSPFILE CONTENT. A Qt module's automoc step reads
 /// neither: cmake writes `AutogenInfo.json` at CONFIGURE time with the paths
-/// it saw then, and a task materialises the same tree at a different root, so
+/// it saw then, and a task materializes the same tree at a different root, so
 /// every path in the file dangles. cmake reports it as
 ///
 ///     The header file "SRC:/build/include/QtSvg/qtsvgexports.h" does not exist.
@@ -1420,7 +1420,7 @@ fn json_string_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// relative step from the new binary dir lands on the new source dir. Deepest
 /// prefix first, because a shallower one is a prefix of it.
 ///
-/// The rewritten file REPLACES the materialised symlink, so the command line
+/// The rewritten file REPLACES the materialized symlink, so the command line
 /// needs no change and nothing else has to learn a second spelling.
 fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<()> {
     if !cmdline.contains("cmake_autogen") {
@@ -1477,7 +1477,7 @@ fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<()> {
         // The placeholder cannot occur in a path, so the second replace
         // cannot see the first's output.
         let out = rewrite_nested_roots(&text, &jb, &js, &actual_b, &actual_s);
-        // The materialised input is a read-only store symlink; replace it.
+        // The materialized input is a read-only store symlink; replace it.
         let _ = fs::remove_file(&path);
         fs::write(&path, &out).map_err(|e| anyhow::anyhow!("rewriting {}: {e}", path.display()))?;
         println!(
@@ -1503,8 +1503,8 @@ fn rewrite_nested_roots(text: &str, jb: &str, js: &str, actual_b: &str, actual_s
 }
 
 /// The `../` chain and remainder from `base` to `path`, both absolute and
-/// both already normalised by cmake. Falls back to `path` itself when they
-/// share no root, which the caller then normalises to an absolute result.
+/// both already normalized by cmake. Falls back to `path` itself when they
+/// share no root, which the caller then normalizes to an absolute result.
 fn pathdiff_lexical(path: &str, base: &str) -> String {
     let pc: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
     let bc: Vec<&str> = base.split('/').filter(|c| !c.is_empty()).collect();
@@ -1726,7 +1726,7 @@ fn archived_by_cmake_script(
 /// Run CMDLINE under `/bin/sh -c` in DIR, sourcing PRELUDE first when given.
 ///
 /// The `cd` prologue is read from the BARE command, before the prelude line
-/// is composed in front of it: `cd_prologue_dir` recognises a prologue only
+/// is composed in front of it: `cd_prologue_dir` recognizes a prologue only
 /// at the start of the string, so reading the composed one found none and a
 /// step that enters a directory no input creates failed only when a prelude
 /// was set.
@@ -2045,7 +2045,7 @@ mod edit_in_place_tests {
     ///
     /// THE NEGATIVE CONTROL IS THE SECOND ARM: a plain input that no output
     /// declares must NOT be diverted, or every input would be copied and the
-    /// symlink materialisation the whole design rests on would be gone.
+    /// symlink materialization the whole design rests on would be gone.
     #[test]
     fn a_file_declared_as_an_output_is_diverted_and_a_plain_input_is_not() {
         let depfile = "CMakeFiles/d/3bbd087b.d";
@@ -2068,7 +2068,7 @@ mod edit_in_place_tests {
         assert_eq!(
             names(&linked),
             vec![source.to_string()],
-            "a plain input must still be materialised as a symlink"
+            "a plain input must still be materialized as a symlink"
         );
     }
 }

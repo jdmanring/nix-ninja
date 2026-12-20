@@ -580,7 +580,7 @@ fn build_view(
             let _ = std::fs::create_dir_all(parent);
         }
         // A TREE IS REAL DIRECTORIES WITH A LINK PER FILE, as the task's own
-        // `link_tree` materialises it. One link to the store directory made
+        // `link_tree` materializes it. One link to the store directory made
         // the kernel resolve `..` physically from inside the store, so
         // qtbase's `moc_*.cpp` climbing out of its autogen tree to the gtk3
         // headers reached nothing and the miss behind them went unconfirmed.
@@ -782,7 +782,7 @@ pub struct RunnerConfig {
     /// The depths are NOT independent wisdom - GN computes them on the
     /// generating machine from its CPU count and its cgroup `memory.max`, so
     /// on this host they are partly a reflection of our own ceiling. They are
-    /// still the right thing to honour: they are per-EDGE, which the driver
+    /// still the right thing to honor: they are per-EDGE, which the driver
     /// cannot derive, and being wrong the same way ninja would be wrong is a
     /// better failure than being wrong in a way nobody can reproduce.
     pub pools: HashMap<String, usize>,
@@ -866,7 +866,7 @@ fn load_average() -> f64 {
 /// measured rather than assumed: load average counts D-state, and a build
 /// driven through the nix daemon parks many processes there waiting on the
 /// store. This machine has read a load of 20.6 with PSI cpu full at 0.00 -
-/// nothing was CPU-starved and the number said otherwise. So `-l` is honoured
+/// nothing was CPU-starved and the number said otherwise. So `-l` is honored
 /// because a user who passes it means it, while the memory taper above is
 /// what actually protects the machine. Never reach for load when the question
 /// is memory.
@@ -1304,7 +1304,7 @@ fn child_pids(pid: u32) -> Vec<u32> {
 /// The utime + stime sum from one `/proc/<pid>/stat` line. Split out so the
 /// parse is testable without a live process.
 fn child_cpu_ticks_from_stat(stat: &str) -> u64 {
-    // The comm field is parenthesised and may contain spaces AND parentheses,
+    // The comm field is parenthesized and may contain spaces AND parentheses,
     // so the fields after it are counted from the LAST ')' rather than split
     // naively.
     let Some(rest) = stat.rfind(')').map(|i| &stat[i + 1..]) else {
@@ -1943,7 +1943,7 @@ pub struct Runner {
     /// The in-flight SET as it stood at the last announcement, and when that
     /// set was first seen unchanged. A FIELD, not a local of `wait`: `wait` is
     /// called once per completion (`build.rs:805`), so a local would be
-    /// re-initialised on every finished edge and the clock could never reach
+    /// re-initialized on every finished edge and the clock could never reach
     /// `WAIT_ANNOUNCE_EVERY`. That is the fail-open this field closes, and an
     /// automated review caught the local version.
     still_set: Option<(Vec<BuildId>, std::time::Instant)>,
@@ -3774,7 +3774,7 @@ impl Runner {
     /// Resolves one edge into the [`Task`] its derivation is emitted from:
     /// the inputs (phony aliases expanded, produced files named by their
     /// producing derivations, source files uploaded), the undeclared reads
-    /// the readers find on its command, the outputs (normalised, staged under
+    /// the readers find on its command, the outputs (normalized, staged under
     /// `.nn-outer` where they sit inside the outer output), the forwarded
     /// environment, and the flags the task binary acts on (`copy_inputs`,
     /// `make_dirs`, `alias_symlinks`). Everything this decides is part of
@@ -4180,7 +4180,7 @@ impl Runner {
             // consumer as a derivation output and nothing holds its bytes to
             // copy back, so staging would move the write and silently drop
             // it. Refusing is what happens today on that path, so it keeps
-            // its emission as well as its behaviour.
+            // its emission as well as its behavior.
             let placed = staged_or_normalized_output(
                 &self.config.build_dir,
                 declared.clone(),
@@ -6364,7 +6364,7 @@ impl Runner {
         // the graph must not build (RunnerConfig::emit_only, Task::emit_only).
         // The predicate is the same one `moc_walk` applies, spelled from
         // `config` because `new_task` runs before the Task exists. A query
-        // therefore sees the pre-fix behaviour: a generated grd that is
+        // therefore sees the pre-fix behavior: a generated grd that is
         // absent is skipped, never built.
         let realise_ok = !self.config.is_output_derivation && !self.config.emit_only;
         let produced_grds: Vec<DerivedFile> = grd_list
@@ -7161,10 +7161,10 @@ fn shared_library_spelling(name: &str) -> bool {
 /// build dir: `-I`, `-iquote`, `-isystem`, `-idirafter`, joined or as the
 /// next word. These are the flags `-Wmissing-include-dirs` checks. An
 /// absolute directory under the build dir (the exact mirror keeps them
-/// absolute) is relativised so it can match the walk's spelling; one
+/// absolute) is relativized so it can match the walk's spelling; one
 /// outside it is dropped, since the walk cannot have listed it.
 /// DEFER(a package whose build system writes absolute include paths above the
-/// build directory): an absolute spelling is relativised with `strip_prefix`
+/// build directory): an absolute spelling is relativized with `strip_prefix`
 /// alone, so one naming a directory above `build_dir` is dropped rather than
 /// respelled with `..`. glib is not that shape on either route, since meson
 /// emits both of its spellings relative and the compiler drop-in passes the
@@ -7876,7 +7876,7 @@ mod include_dirs_named_tests {
 /// GRAPH NAMES ARE NINJA SPELLINGS, so an ABSOLUTE candidate cannot match a
 /// lookup taken on the spelling as written. Both spellings occur in the same
 /// class: compiler-rt names its version script relative and cmake emits the
-/// flag absolute, so a reader that skips the relativisation resolves one of
+/// flag absolute, so a reader that skips the relativization resolves one of
 /// them and silently falls through to the bytes for the other, which is
 /// indistinguishable from having no fix at all wherever the bytes happen to
 /// be present. A path outside the build directory has no graph node by
@@ -7927,7 +7927,7 @@ mod wl_produced_output_tests {
     //! (A, FAILS at `2bc9b1e`, BUILDS at `21767b0`) and by
     //! `version-script-generated-b.sh` under the exact mirror. What is
     //! covered here is the two guards INSIDE the predicate, both cheap to
-    //! break and one of them invisible on configuration A, which relativises
+    //! break and one of them invisible on configuration A, which relativizes
     //! the candidate before the reader ever sees it.
     use super::*;
     use harmonia_store_path::StorePath;
@@ -9679,7 +9679,7 @@ fn build_task_derivation(
     // does not exist - a dangling reference rather than a missing header.
     // For a task that is not syncqt the rule declares a directory holding
     // exactly its own declared outputs, which is redundant and correct.
-    // An edge whose undeclared write a reader recognises and cannot name is
+    // An edge whose undeclared write a reader recognizes and cannot name is
     // refused here, naming the command, rather than emitted without it.
     // It reads the command `undeclared_outputs` reads below, not the
     // rewritten one: the outer mirror appends arguments a tail-reading reader
@@ -9930,7 +9930,7 @@ fn build_task_derivation(
         // also a shell builtin, so a PATH lookup for it cannot succeed: it
         // fails the whole task with "Failed to find cd: cannot find binary
         // path", which reads as a missing tool rather than as a command shape
-        // this resolver does not handle. `cd_depth` above already recognises
+        // this resolver does not handle. `cd_depth` above already recognizes
         // this exact prefix to compute how far a post-cd relative path has to
         // climb back to the build root; only the binary pick was never taught
         // it.
@@ -10110,7 +10110,7 @@ fn build_task_derivation(
         // same package, so pushing per tool put its `bin` on the emitted
         // PATH twice for a command naming two of them - and the PATH is in
         // the derivation key, so two commands differing only in how many
-        // they name would emit different keys for identical behaviour.
+        // they name would emit different keys for identical behavior.
         let tools = gcc_toolchain_tools_named(cmdline);
         if !tools.is_empty() {
             if let Some(cc_dir) = cc_dir.as_deref() {
@@ -11613,7 +11613,7 @@ pub fn rewrite_str(s: &str, map: &[(String, String)]) -> String {
 /// A plain substring replace rewrites that occurrence, the command then
 /// writes under a hash nothing declares, and the declared output keeps the
 /// real spelling, so the task is checked somewhere it was never sent.
-/// Normalised against the build directory the two spellings are identical
+/// Normalized against the build directory the two spellings are identical
 /// but for the hash, which is why the command line was twice read as the
 /// outer-output class before anyone opened the derivation.
 ///
@@ -11678,7 +11678,7 @@ mod outer_rewrite_boundary_tests {
         // merely contains the outer output. Rewriting that occurrence sends
         // the command to a path nothing declares, while the declared output
         // keeps the real spelling, so the task writes one place and is
-        // checked at another. Normalised against the build directory the two
+        // checked at another. Normalized against the build directory the two
         // are identical but for the hash, which is why two readings of this
         // command line were published as the outer-output class before
         // either session opened the derivation.
@@ -13047,7 +13047,7 @@ fn rewrite_cmdline(cmdline: &str, build_dir: &Path) -> String {
             // below turn command tokens into input build paths by reading
             // that spelling. Measured 2026-08-22 - every input in a qtsvg
             // task registered TWICE, once correctly and once at a path one
-            // component off, and the task then died materialising two
+            // component off, and the task then died materializing two
             // symlinks at one destination. Changing the emitted paths is a
             // wide change; deleting three characters is a narrow one, and
             // both fix the same command.
@@ -13179,11 +13179,11 @@ fn common_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
     // `<T>_autogen/include/` - declared nowhere, consumed by the compile of
     // that source (qtsvg's imageformats plugin, `main.moc: No such file`,
     // 2026-08-23). Same remedy as syncqt: the directory rides the declared
-    // outputs as a co-output, and is_tree_path() recognises it downstream.
+    // outputs as a co-output, and is_tree_path() recognizes it downstream.
     if let Some(r) = autogen_include_root(outputs) {
         return Some(r);
     }
-    // ONLY SYNCQT'S OWN EDGE, recognised by the timestamp it declares (every
+    // ONLY SYNCQT'S OWN EDGE, recognized by the timestamp it declares (every
     // one of the 90 stored syncqt task derivations that carried the tree
     // declares `<M>_syncqt_timestamp`). Any other generator writing one file
     // under `include/<X>/` was handed the whole directory: glslang's
@@ -13216,7 +13216,7 @@ fn common_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
     // why this shipped inert. The rule it has to cover is syncqt, whose edge
     // declares a timestamp and a SINGLE include file - so a floor of two
     // rejected the one task that writes the tree, while firing happily on a
-    // neighbouring rule that declares several. Measured: exactly one tree
+    // neighboring rule that declares several. Measured: exactly one tree
     // output in a whole qtsvg run, and not from the syncqt task, which is
     // indistinguishable from the tree working until you check WHICH task
     // produced it.
@@ -13237,7 +13237,7 @@ fn common_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
 fn autogen_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for o in outputs {
-        // ONLY THE AUTOGEN EDGE ITSELF, recognised by what it declares:
+        // ONLY THE AUTOGEN EDGE ITSELF, recognized by what it declares:
         // `<T>_autogen/mocs_compilation.cpp` or `<T>_autogen/timestamp`.
         // The object that COMPILES mocs_compilation.cpp lives at
         // `CMakeFiles/<T>.dir/<T>_autogen/mocs_compilation.cpp.o`, which
@@ -15170,8 +15170,8 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .collect::<Vec<_>>();
     // Appended only where absent: a custom step running in SOURCE_DIR already
     // rides through the extract reader, and a second entry would change what
-    // that edge emits. Compared lexically normalised, since the extract reader
-    // keeps the script's spelling and this reader normalises.
+    // that edge emits. Compared lexically normalized, since the extract reader
+    // keeps the script's spelling and this reader normalizes.
     for t in external_project_custom_step_trees(declared, cmdline, build_dir) {
         if !v
             .iter()
@@ -15589,7 +15589,7 @@ pub fn qt_final_prl_paths(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf
         .collect())
 }
 
-/// Every reader of an undeclared write that RECOGNISES its tool on this
+/// Every reader of an undeclared write that RECOGNIZES its tool on this
 /// command and cannot read the path it writes, as an error. Each reader's
 /// `*_checked` form answers Ok(empty) when its tool is absent and Err when
 /// it is present and the argument shape is not the one it knows: the shape
@@ -15608,7 +15608,7 @@ pub fn undeclared_output_refusal(cmdline: &str, build_dir: &Path) -> Result<()> 
 /// Paths this task writes that its edge does not declare: the directories
 /// known to be written beside its declared outputs (`undeclared_trees`:
 /// syncqt's include directory, CMake's autogen directories) and the writes
-/// each output reader recognises on the command (Qt's final prl files,
+/// each output reader recognizes on the command (Qt's final prl files,
 /// cl2cpp's header, vapigen's vapi, bison's side headers and the rest).
 /// `build_task_derivation` declares them as task outputs and `start`
 /// records them with the result, so a later edge can read them. The
@@ -15742,7 +15742,7 @@ fn undeclared_outputs(
                 v.push(dir);
             }
         }
-        // Normalised comparison, as in `riding_trees`.
+        // Normalized comparison, as in `riding_trees`.
         for dir in external_project_custom_step_trees(declared, c, build_dir) {
             if !v
                 .iter()
@@ -16539,7 +16539,7 @@ pub fn configure_time_outputs(
 /// manifest's mtime): files an earlier pass placed there. Configure's own
 /// files in that tree (`<Module>Depends`, `<module>exports.h`) are written
 /// before the manifest and stay. A path some edge declares as an output
-/// keeps its route through that edge. Only syncqt's edge, recognised by
+/// keeps its route through that edge. Only syncqt's edge, recognized by
 /// the `<T>_syncqt_timestamp` it declares: `common_include_root` also
 /// answers for any edge with an output under a CMake `include/` subdir
 /// (FreeRDP's `include/CMakeFiles/...`), which writes no such tree. Empty
@@ -16835,7 +16835,7 @@ fn compile_artifact_shaped(p: &Path) -> bool {
 /// undeclared master header the tree exists to carry, was absent from the
 /// SvgWidgets PCH task while the Svg syncqt task's log listed it among the
 /// tree's eight files (qtsvg, 2026-08-23). Same predicate wait() uses to
-/// recognise the tree.
+/// recognize the tree.
 fn compile_filter_drops(
     expanded: bool,
     declared: bool,
@@ -17855,7 +17855,7 @@ fn alias_symlink_entry(build_dir: &Path, link_abs: &Path) -> Option<(String, Str
     // any climb left the sandbox without the link while the headers it
     // reaches were placed at `../ccan` (configuration B, 2026-09-04). A
     // target leaving the project tree (`/etc`, `/nix/store`) is refused,
-    // the same test the output normaliser applies.
+    // the same test the output normalizer applies.
     let mut resolved: Vec<std::ffi::OsString> = build_dir
         .join(rel_link.parent().unwrap_or(Path::new("")))
         .components()
@@ -18046,7 +18046,7 @@ pub(crate) fn normalize_build_path_lexical(p: &Path) -> PathBuf {
 /// `normalize_build_path_lexical`, with a `..` at the root dropped as the
 /// kernel drops it, so `/build/../../x` is `/x`, never `/../x`. A key built
 /// from it cannot grow past the root as a climbing cycle turns. A relative
-/// path is returned as normalised: its leading `..` are meaningful.
+/// path is returned as normalized: its leading `..` are meaningful.
 pub(crate) fn resolved_lexical(p: &Path) -> PathBuf {
     let n = normalize_build_path_lexical(p);
     if !n.is_absolute() {
@@ -19488,7 +19488,7 @@ fn valac_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
 ///     dropped in silence by the `starts_with(store_dir)` filter - the trap
 ///     `swig_referenced_paths` records - so an absolute `--vapidir` is emitted
 ///     relative to the build dir when it can be, and skipped when it cannot.
-///     Skipping costs the old behaviour; emitting an absolute would cost a
+///     Skipping costs the old behavior; emitting an absolute would cost a
 ///     drop that reads as a fix that changed nothing.
 /// (4) ONLY A FILE THAT EXISTS IS CARRIED. An unresolvable package is dropped,
 ///     so the worst case is an input nobody needed and never a path that fails
@@ -19657,7 +19657,7 @@ fn sassc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
             it.next();
         } else if !a.starts_with('-') {
             // DEFER(a package passing a `-`-led source after `--`): getopt's
-            // `--` is not honoured, so `sassc -- -x.scss out.css` reads the
+            // `--` is not honored, so `sassc -- -x.scss out.css` reads the
             // output in place of `-x.scss`, whose imports go undeclared and
             // fail loudly `File to import not found`.
             positional += 1;
@@ -20198,7 +20198,7 @@ fn licenses_abs(root: &Path, dir: &str, filename: &str) -> PathBuf {
     } else {
         Path::new(dir).join(filename)
     };
-    // os.path.normpath semantics, the way `py_path_eval` normalises: a `..`
+    // os.path.normpath semantics, the way `py_path_eval` normalizes: a `..`
     // that climbs past the start survives as a leading `..`, and AbsolutePath
     // joins that under the root and checks existence.
     lexical_join(root, &lexical_join(Path::new(""), &rel))
@@ -20367,7 +20367,7 @@ fn licenses_find_dirs(root: &Path, declared: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 /// `ParseMetadataFile` plus `ProcessMetadata`'s license-path resolution.
-/// Fields the script does not recognise are ignored the same way. A DUPLICATE
+/// Fields the script does not recognize are ignored the same way. A DUPLICATE
 /// field is an `InvalidMetadata` upstream, which only omits that dependency
 /// with exit 0; refusing the edge instead is the safe choice, since a partial
 /// declaration would otherwise be a silent short page.
@@ -20506,7 +20506,7 @@ fn licenses_emit_spellings(declared: &[PathBuf], build_dir: &Path, cd_dir: &Path
     let run_dir = lexical_join(build_dir, cd_dir);
     let mut out = Vec::new();
     for p in declared {
-        // Every declared path is absolute under the root. Relativise against
+        // Every declared path is absolute under the root. Relativize against
         // the run directory the way the swig and flatc readers do; the wiring
         // rebases the rest onto the command's directory.
         let Some(rel) = relative_from(p, &run_dir) else {
@@ -20520,7 +20520,7 @@ fn licenses_emit_spellings(declared: &[PathBuf], build_dir: &Path, cd_dir: &Path
 }
 
 /// The declared set as ABSOLUTE paths under the Chromium root. No layout
-/// string lives here: the single caller relativises each one against the
+/// string lives here: the single caller relativizes each one against the
 /// build dir with `relative_from`, the helper the other readers use, so the
 /// spelling is right for whatever build dir the edge ran under. Separate
 /// from `licenses_resolve` so a synthetic root can exercise the walk
@@ -21023,7 +21023,7 @@ fn gir_filter_cmd_referenced_paths(
 /// them either: `add_custom_command(OUTPUT idotypebuiltins.h WORKING_DIRECTORY
 /// ${CMAKE_CURRENT_SOURCE_DIR} COMMAND glib-mkenums --template
 /// idotypebuiltins.h.template ${HEADERS} ...)`. Real ninja reads both off that
-/// working directory and succeeds; the sandbox materialises the working
+/// working directory and succeeds; the sandbox materializes the working
 /// directory from declared inputs, so a file nothing declares is not there and
 /// the tool dies `FileNotFoundError: 'idotypebuiltins.h.template'`.
 ///
@@ -23042,7 +23042,7 @@ mod its_and_swig_reader_tests {
     /// below `/` arrives relative. That is checked on those literal paths,
     /// since the rewrite reads only the strings: a fixture under
     /// `temp_dir()` cannot model it, because a deep `TMPDIR` is itself an
-    /// ancestor the rewrite relativises.
+    /// ancestor the rewrite relativizes.
     #[test]
     fn protoc_and_valac_candidates_survive_a_cd_into_the_build_dir() {
         let root = std::env::temp_dir().join(format!("nn-cwdin2-{}", std::process::id()));
@@ -23082,7 +23082,7 @@ mod its_and_swig_reader_tests {
         );
 
         // The rewrite new_task applies, on the production geometry: the `cd`
-        // is relativised and the sibling vapidir is left absolute.
+        // is relativized and the sibling vapidir is left absolute.
         let line = super::rewrite_cmdline(
             "cd /build/a/build/src && valac --vapidir /build/b/vapi --pkg foo x.vala",
             Path::new("/build/a/build"),
@@ -23388,7 +23388,7 @@ fn swig_referenced_paths(
                 // The first root holding the target, as swig searches them.
                 // A relative root is spelled from the cwd like the arm above,
                 // and the wiring rebases it. An absolute one stays absolute:
-                // the wiring drops a store or foreign root and relativises
+                // the wiring drops a store or foreign root and relativizes
                 // an in-tree one against the build dir, where a build-dir
                 // relative spelling would be rebased under the `cd` a second
                 // time.
@@ -25628,7 +25628,7 @@ pub fn autogen_reached_under(
 /// Source directories a `meson --internal gtkdoc` run reads that no edge
 /// declares: its doc directory `<sourcedir>/<subdir>` (meson's gtkdochelper
 /// copies the `--mainfile` and `<module>-sections.txt`/`-overrides.txt` from
-/// there, and the main file xi:includes its neighbours) and each
+/// there, and the main file xi:includes its neighbors) and each
 /// `--headerdirs` entry gtkdoc-scan reads. flatpak 1.18.4's gtkdoc edge died
 /// `FileNotFoundError: .../doc/reference/libflatpak-docs.xml`. Values are the
 /// REWRITTEN spellings, resolved against the command's directory. A directory
@@ -25670,7 +25670,7 @@ fn gtkdoc_dirs_to_carry(
         // `--headerdirs=src` names `<sourcedir>/src` FIRST and the build tree
         // only as a fallback. Resolving against the build dir instead sent the
         // reader to `<builddir>/src`, which does not exist, so the directory was
-        // dropped and the task materialised a tree without it: libpsl's gtkdoc
+        // dropped and the task materialized a tree without it: libpsl's gtkdoc
         // edge died `FileNotFoundError: /build/source/src` (Saxum qtwebengine
         // round, 2026-11-16, task r3y97n3i66njs2m9a803k7hybbj8vjp3).
         //
@@ -26504,7 +26504,7 @@ fn python_imported_segments(dir: &Path) -> HashSet<String> {
 
 fn import_line_segments(body: &str) -> Vec<String> {
     let mut out = Vec::new();
-    // Inside a parenthesised `from x import (` list that spans lines.
+    // Inside a parenthesized `from x import (` list that spans lines.
     let mut open = false;
     for line in body.lines() {
         let line = line.trim_start();
@@ -27237,7 +27237,7 @@ find_package(Ninja 1.7.2 REQUIRED)
         let ride = riding_trees(&stamp("edit2"), &in_src, &build);
         assert_eq!(ride.iter().filter(|t| **t == src[0]).count(), 1, "{ride:?}");
         // The extract reader keeps the script's spelling; a `..` in it must
-        // still dedupe against this reader's normalised tree, in both lists.
+        // still dedupe against this reader's normalized tree, in both lists.
         std::fs::write(
             stamp_dir.join("extract-dep.cmake"),
             format!("get_filename_component(directory \"{b}/deps/src/x/../dep\" ABSOLUTE)\n"),
@@ -27741,7 +27741,7 @@ find_package(Ninja 1.7.2 REQUIRED)
     /// source tree, and `gtkdochelper.build_gtkdoc` joins each entry with
     /// `source_root` before `build_root`. Resolving the relative entry against
     /// the build dir named `<builddir>/src`, which does not exist, so it was
-    /// dropped and the task materialised a tree without it.
+    /// dropped and the task materialized a tree without it.
     ///
     /// Controls, each a way the fix could be too wide: the build-tree spelling
     /// of the same relative name is not carried, an entry that exists in
@@ -30422,7 +30422,7 @@ fn resolve_watch(label: &str) -> ResolveWatch {
         });
     });
     *RESOLVE_LABEL.lock().unwrap() = label.to_string();
-    // Clamped off zero: PROCESS_START initialises on first read, so the
+    // Clamped off zero: PROCESS_START initializes on first read, so the
     // process's first-ever resolve would otherwise store a zero start, which
     // the predicate reads as idle and the watchdog would never fire for it.
     RESOLVE_STARTED_MS.store(
@@ -31840,7 +31840,7 @@ fn still_present(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 /// what produced the error they assert; with the absolute build directory
 /// production uses, every absolute output relativizes to a climbing path and
 /// is accepted. `/etc/passwd` declared as an output was silently relocated
-/// under `.nn-up`, which is the behaviour the refusal exists to prevent.
+/// under `.nn-up`, which is the behavior the refusal exists to prevent.
 ///
 /// AND THE OBVIOUS REPAIR IS THE ONE THIS TREE ALREADY REJECTED: refusing a
 /// path that climbs would refuse openfec, whose link edge legitimately
@@ -36654,7 +36654,7 @@ pub const OUTER_STAGE_DIR: &str = ".nn-outer";
 /// during the build, so an edge declares `$out/private/nss/basicutil.h`.
 /// That path cannot be declared to the daemon (the outer output is not a
 /// valid store path while the build producing it runs) and does not
-/// relativise under the build directory, so it was refused. Staging it
+/// relativize under the build directory, so it was refused. Staging it
 /// beside the headers the include side already carries gives both halves
 /// one directory: a read finds what was staged in, a write lands beside it.
 ///
@@ -36726,7 +36726,7 @@ mod outer_stage_output_tests {
     // An absolute output OUTSIDE the outer output keeps the refusal
     // normalize_build_path exists for. Staging /etc/passwd would relocate a
     // path that has no business being an output at all, which is the
-    // behaviour that guard was written to stop.
+    // behavior that guard was written to stop.
     #[test]
     fn an_absolute_output_elsewhere_is_not_staged() {
         assert_eq!(
@@ -37697,7 +37697,7 @@ pub fn discover_c_includes(
                 // `tree_reached_headers` already uses for the same reason; its
                 // documented blind spot (a compiler inside one quoted `sh -c`
                 // reads as NOT a compile) fails SAFE here, since such an edge
-                // keeps today's behaviour and still runs the fallback.
+                // keeps today's behavior and still runs the fallback.
                 if let FallbackSkip::Skip(reason) =
                     fallback_skip_reason(cmdline, tu_generated_absent)
                 {
@@ -37966,7 +37966,7 @@ pub fn discover_c_includes(
     let mut to_upload: Vec<PathBuf> = Vec::new();
     // (absolute path under an outer output, where the task will stage it)
     let mut outer_files: Vec<(PathBuf, PathBuf)> = Vec::new();
-    // Discovered paths that are not on disk and were not recognised as
+    // Discovered paths that are not on disk and were not recognized as
     // declared. See the upload guard below.
     let mut absent: Vec<PathBuf> = Vec::new();
 
@@ -39213,7 +39213,7 @@ fn generator_execs_cc_unnamed(cmdline: &str) -> bool {
 /// its own.
 ///
 /// ponytail: the program must be named `meson`; a meson run as `python3 -m
-/// mesonbuild.mesonmain` is not recognised and falls back to
+/// mesonbuild.mesonmain` is not recognized and falls back to
 /// `command_program`. Widen on a failing task whose command starts that way.
 fn meson_exe_wrapped(cmdline: &str) -> Option<(&str, Option<&str>)> {
     let mut argv = command_argv(cmdline)?;
@@ -39754,7 +39754,7 @@ mod define_names_outer_path_tests {
     }
 }
 
-/// The program's build-root-relative spelling: absolute programs relativised
+/// The program's build-root-relative spelling: absolute programs relativized
 /// against the build dir, relative ones resolved against the command's own
 /// `cd` target first. The upload path rebases the same way, so this is the
 /// spelling an input carrying the program holds. A command with no `cd`
@@ -40000,7 +40000,7 @@ fn same_project_tree(base: &Path, target: &Path) -> bool {
 /// gcc never writes the file and a task that declared it as an output
 /// dies collecting it (`canonicalize(...o.d): No such file`). The edge
 /// declaration is a promise about the RULE; the command is the truth.
-/// -MMD implies -MD's writing behaviour; -MF names the file explicitly
+/// -MMD implies -MD's writing behavior; -MF names the file explicitly
 /// (spaced or fused). The rspfile is part of the command line.
 /// Does this command actually WRITE a dependency file?
 ///
@@ -40495,7 +40495,7 @@ mod prune_gate_tests {
         );
 
         // And the complement must never feed it. Checked on the call's own
-        // ARGUMENT rather than its neighbourhood: the first version of this
+        // ARGUMENT rather than its neighborhood: the first version of this
         // scanned six lines either side and failed on the correct code,
         // because the function returns `discovered_deps` three lines below.
         let feeds: Vec<usize> = lines
@@ -41125,7 +41125,7 @@ mod external_project_extract_tests {
         std::fs::create_dir_all(&bd).unwrap();
         let ok = |c: &str| undeclared_output_refusal(c, &bd).is_ok();
 
-        // No recognised writer: nothing to refuse.
+        // No recognized writer: nothing to refuse.
         assert!(ok("cc -c a.c -o a.o"));
 
         // kdoctools POST_BUILD, as its CMakeLists writes it: three paths.
@@ -41794,7 +41794,7 @@ mod create_symlink_undeclared_output_tests {
     ///
     /// The second assertion is the one the obvious repair fails. Resolving
     /// the empty parent to `.` respells every entry, so a path comparison
-    /// stops recognising the directory as itself and re-queues it.
+    /// stops recognizing the directory as itself and re-queues it.
     #[test]
     fn a_one_component_relative_dir_lists_siblings_and_excludes_itself() {
         let _g = CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -42282,7 +42282,7 @@ mod tablegen_reader_tests {
             "cd /build/llvm/lib/Target/X86 && /nix/store/x/bin/llvm-tblgen              -I/build/llvm-src/llvm/include /build/llvm-src/llvm/lib/Target/X86/X86.td              -o X86GenInstrInfo.inc -d X86GenInstrInfo.inc.d",
         )
         .unwrap();
-        let got = tablegen_invocation(&args).expect("a cd-prefixed tblgen run must be recognised");
+        let got = tablegen_invocation(&args).expect("a cd-prefixed tblgen run must be recognized");
         assert_eq!(got.0, "/build/llvm-src/llvm/lib/Target/X86/X86.td");
         assert_eq!(got.1, vec!["/build/llvm-src/llvm/include".to_string()]);
     }
@@ -42299,7 +42299,7 @@ mod tablegen_reader_tests {
             "/nix/store/x/bin/llvm-min-tblgen -I /b/llvm/include -Ifoo \
              /b/llvm/include/llvm/IR/Intrinsics.td -o out.inc -d out.inc.d",
         ))
-        .expect("a tblgen run must be recognised");
+        .expect("a tblgen run must be recognized");
         assert_eq!(got.0, "/b/llvm/include/llvm/IR/Intrinsics.td");
         assert_eq!(
             got.1,
@@ -42373,7 +42373,7 @@ mod xinclude_reader_tests {
         assert!(xinclude_invocation(&mk("xsltproc --nonet style.xsl doc.xml")).is_none());
         assert!(xinclude_invocation(&mk("cp a.xml b.xml")).is_none());
         let got = xinclude_invocation(&mk("xsltproc --nonet --xinclude style.xsl doc.xml"))
-            .expect("an xinclude run must be recognised");
+            .expect("an xinclude run must be recognized");
         assert_eq!(got, vec![std::path::PathBuf::from("doc.xml")]);
     }
 
@@ -42381,7 +42381,7 @@ mod xinclude_reader_tests {
     /// ARE INERT. An earlier version of this arm ran the closure and
     /// asserted nothing came back, which passes with the whole refusal
     /// predicate deleted: `<dir>/#frag` and `<dir>/https:/...` do not
-    /// exist, so the caller's `is_file` check hides the parser's behaviour.
+    /// exist, so the caller's `is_file` check hides the parser's behavior.
     /// The one refusal that is NOT redundant there is the absolute path,
     /// which joins to a real file and would be uploaded, and nothing
     /// covered it.
@@ -43478,7 +43478,7 @@ mod macro_arm_headers_tests {
 
     /// THE PRE-FIX READING, and the name says so: this test asserts the
     /// DEFECT, so it goes RED when the fix lands and must be flipped in the
-    /// same commit that flips the behaviour. That is the corpus convention
+    /// same commit that flips the behavior. That is the corpus convention
     /// (`run-all.sh`: "each was written to REPRODUCE a defect, so its
     /// headline verdict is the PRE-FIX one").
     ///

@@ -128,7 +128,7 @@ pub fn rapidhash(data: &[u8]) -> u64 {
 }
 
 /// Prerequisites of every rule in a depfile, through n2's own parser (the one
-/// `depfile_read_back` uses), canonicalised as n2 names graph files. None when
+/// `depfile_read_back` uses), canonicalized as n2 names graph files. None when
 /// the file is absent or does not parse: no record, which ninja reads as dirty.
 fn depfile_inputs(path: &Path) -> Option<Vec<String>> {
     let buf = n2::scanner::read_file_with_nul(path).ok()?;

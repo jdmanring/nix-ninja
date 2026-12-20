@@ -193,7 +193,7 @@ fn files_fingerprint(build_dir: &Path, key_dir: &Path, paths: &[PathBuf]) -> Opt
 /// `/build` is outside the walk, exists, is writable, and dies with the
 /// derivation.
 ///
-/// THE MEMO STAYS OFF THERE ON PURPOSE. It memoises RESOLUTION, so a stale
+/// THE MEMO STAYS OFF THERE ON PURPOSE. It memoizes RESOLUTION, so a stale
 /// entry changes a task's discovered inputs, which is what
 /// `resolve-cache-added-input.sh` exists to catch. Stamps only skip
 /// re-uploading bytes whose size and mtime still match, validated per hit
@@ -312,7 +312,7 @@ pub fn init(store_dir: StoreDir, build_dir: PathBuf) {
         // every task declares. `/build` is outside the walk, exists, is
         // writable, and dies with the derivation.
         //
-        // THE MEMO STAYS OFF HERE ON PURPOSE. It memoises RESOLUTION, so a
+        // THE MEMO STAYS OFF HERE ON PURPOSE. It memoizes RESOLUTION, so a
         // stale entry changes a task's discovered inputs, which is what
         // `resolve-cache-added-input.sh` exists to catch. Stamps only skip
         // re-uploading bytes whose size and mtime still match, validated per

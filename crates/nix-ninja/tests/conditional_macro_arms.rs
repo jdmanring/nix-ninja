@@ -34,7 +34,7 @@
 //! The first test below was written against the DEFECT and failed with
 //! `got [..., entry_x86_tls.h, entry_ppc64le_tls.h]` after the fix, which is
 //! the reading that confirms the mechanism. It now asserts the fixed
-//! behaviour, so a regression to last-wins fails it.
+//! behavior, so a regression to last-wins fails it.
 //!
 //! THIS FILE LIVES IN `crates/nix-ninja` DELIBERATELY. The scanner is in
 //! `crates/deps-infer`, inside `nix-ninja-task`'s fileset, so the same test

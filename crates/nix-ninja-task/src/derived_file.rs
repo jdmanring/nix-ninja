@@ -317,7 +317,7 @@ pub fn placement_link_text(source_path: &Path) -> PathBuf {
 /// pointing to the actual file at `derived_file.rel_path`.
 /// Link every file under `src` into `dst`, creating real directories on the
 /// way. Existing entries are left alone rather than replaced: a declared
-/// output already materialised at that path is the same file this would link.
+/// output already materialized at that path is the same file this would link.
 fn link_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     fs::create_dir_all(dst).map_err(|e| {
         anyhow!(
@@ -942,7 +942,7 @@ mod link_tree_tests {
     /// walked and each file symlinked back into the build directory "to have
     /// the same side-effect and make it available to the user". Resolution -
     /// following phony aliases to concrete outputs - has five tests in
-    /// task.rs. The materialisation had none, so the half that actually
+    /// task.rs. The materialization had none, so the half that actually
     /// touches the user's build directory was the untested one.
     ///
     /// No `tempfile` here on purpose: `nix-ninja-task` has no

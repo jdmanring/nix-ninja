@@ -725,7 +725,7 @@ fn serial(mut args: impl Iterator<Item = String>) {
 }
 
 /// NN_PASSES=P: realise TASKS P times over, on ONE raw daemon connection.
-/// The crate's client memoises realises per process, so its second pass
+/// The crate's client memoizes realises per process, so its second pass
 /// would send nothing; a raw harmonia client sends the same
 /// BuildPathsWithResults request every time. Realise lines are numbered
 /// across passes (pass 2 of 100 tasks is 101..200).

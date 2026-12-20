@@ -609,7 +609,7 @@ build call_mod.f90.o: fc call_mod.f90
     fn an_implicit_input_does_not_disturb_the_existing_ones() {
         // The counts in BuildIns name the boundaries between explicit,
         // implicit and order-only. Inserting in the wrong place would
-        // silently reclassify a neighbour - an order-only input becoming
+        // silently reclassify a neighbor - an order-only input becoming
         // dirtying is invisible until something rebuilds too often.
         let text = "\
 rule cc

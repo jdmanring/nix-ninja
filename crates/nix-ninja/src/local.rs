@@ -332,7 +332,7 @@ fn place_realised(
             // rebuilt the run a second time (a whole package on the ninja
             // route), and then to swap the hash's surviving pieces in place,
             // which compiler output proved cannot be done from the bytes
-            // alone (a piece's edge matches its neighbour by chance). A file
+            // alone (a piece's edge matches its neighbor by chance). A file
             // still carrying it is NOT placed: it is wrong in a way nothing
             // downstream detects.
             let after = rewritten.as_deref().unwrap_or(&data);
@@ -639,7 +639,7 @@ fn placement_is_ours(dest: &Path, src: &Path) -> bool {
     // comparison says yes and the alias becomes a third copy - which is the
     // defect, not a case the comparison excludes.
     //
-    // An output that is a link in the store is a NAME. Materialising it as
+    // An output that is a link in the store is a NAME. Materializing it as
     // content is what loses the soname relationship, so it is refused on the
     // source's own type rather than on where anything resolves to.
     if std::fs::symlink_metadata(src).is_ok_and(|m| m.file_type().is_symlink()) {

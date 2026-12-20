@@ -42,7 +42,7 @@ const CONNECT_BACKOFF_S: [u64; 6] = [5, 10, 20, 30, 60, 60];
 
 /// Connect attempts before surrendering. One per entry in the ladder above,
 /// so the two cannot drift: the last entry repeats if this were ever raised
-/// alone, which is a silent behaviour change, hence the assertion in tests.
+/// alone, which is a silent behavior change, hence the assertion in tests.
 const CONNECT_RETRIES: u32 = CONNECT_BACKOFF_S.len() as u32;
 
 #[derive(thiserror::Error, Debug)]
@@ -508,7 +508,7 @@ impl Drop for InFlightRequest {
 ///
 /// Inside a build the socket is the build's own daemon, one thread per
 /// connection in one process, and none of this is measured there, so the
-/// pool keeps its default behaviour on that route.
+/// pool keeps its default behavior on that route.
 ///
 /// A path an exchange added or built loses its temp root when the worker
 /// that added it exits, and a retired worker exits while the driver still
@@ -1389,7 +1389,7 @@ pub struct BuilderRpcClient {
     /// OOM-killed after 6h40m.
     ///
     /// Default true, so a caller that does not think about it keeps today's
-    /// behaviour exactly.
+    /// behavior exactly.
     retain_drvs: bool,
 
     /// ATerm bytes kept because builder-rpc-v0 does not materialize uploaded .drv files in the sandbox.
@@ -1398,7 +1398,7 @@ pub struct BuilderRpcClient {
     /// Derived path (as displayed) -> the store path it realised to.
     ///
     /// Outside a sandbox every gcc task realises its own built inputs before
-    /// the local header scan, and neighbouring tasks share nearly all of
+    /// the local header scan, and neighboring tasks share nearly all of
     /// them - the generated-header set of one component is an input to every
     /// TU in it. Without this the driver pays a daemon round trip per task
     /// for paths it realised seconds earlier, on the SERIAL resolve loop, and
@@ -2147,7 +2147,7 @@ impl BuilderRpcClient {
             .enable_all()
             .build()?;
         // Reaping and recycling are measured on the host route only (see
-        // REAP_QUIET); inside a build the pool keeps its default behaviour.
+        // REAP_QUIET); inside a build the pool keeps its default behavior.
         let pool = if in_drv {
             BoundedPool::new(
                 path,
@@ -3124,7 +3124,7 @@ impl BuilderRpcClient {
                         // wearing an error instead of a hang, and recovery
                         // itself inflicts it on siblings: dropping a wedged
                         // connection kills a daemon child, and the reaping
-                        // daemon resets its neighbours. Retry those on a
+                        // daemon resets its neighbors. Retry those on a
                         // fresh connection exactly like a timeout. A daemon-
                         // REPORTED error (Remote) is a real verdict about
                         // the request and stays terminal.
@@ -3419,7 +3419,7 @@ pub fn nar_upload_stats() -> (u64, u64, u64) {
 /// afterwards either.
 ///
 /// Measured around the whole call rather than around the transfer, since a
-/// cache hit is part of what the phase spends and an optimisation that only
+/// cache hit is part of what the phase spends and an optimization that only
 /// moves misses off the critical path has to be visible as such.
 ///
 /// THE TOTAL IS THREAD TIME AND NOT WALL CLOCK. Adds already run eight wide
@@ -3432,7 +3432,7 @@ pub fn nar_upload_stats() -> (u64, u64, u64) {
 /// The hit total is carried separately because the two halves have different
 /// remedies and only their split says which is worth pursuing. A memo hit
 /// never reaches the daemon: it stats the key and reads an in-process map, so
-/// where the hits are cheap, spreading them across threads parallelises
+/// where the hits are cheap, spreading them across threads parallelizes
 /// almost nothing and the only route to the remaining time is making fewer
 /// real uploads. Microseconds, since a hit that took a whole millisecond
 /// would already be the answer.
@@ -3762,7 +3762,7 @@ mod realise_memo_tests {
     }
 
     /// An all-hit request never reaches the daemon; an all-miss one is the
-    /// pre-memo behaviour and must be unchanged.
+    /// pre-memo behavior and must be unchanged.
     #[test]
     fn the_two_extremes_are_both_identity() {
         assert_eq!(
@@ -3776,7 +3776,7 @@ mod realise_memo_tests {
     }
 
     /// A short reply must abort rather than leave a slot holding a
-    /// neighbour's path, which is the corruption this function exists to
+    /// neighbor's path, which is the corruption this function exists to
     /// make impossible.
     #[test]
     #[should_panic(expected = "realise returned")]

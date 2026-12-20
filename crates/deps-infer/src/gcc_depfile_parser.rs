@@ -104,7 +104,7 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
             }
         }
         // Handle the other include-path flags. `-iquote` was dropped here
-        // while the scanner honoured it, so a TU whose only route to a
+        // while the scanner honored it, so a TU whose only route to a
         // header was a quote dir preprocessed against a narrower search
         // path than the compile uses and failed for a reason that was not
         // the TU's: qemu's `-iquote .` is where every `<target>-config-

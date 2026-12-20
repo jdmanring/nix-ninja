@@ -919,7 +919,7 @@ pub fn extract_includes(
     // and the spelled path is still the one the compiler opens: rdma-core
     // links every public header into build/include and its compiles died
     // `ccan/str.h: No such file` when only relative spellings were kept
-    // (configuration B, 2026-09-05; the same command with a relativised
+    // (configuration B, 2026-09-05; the same command with a relativized
     // `-I` on configuration A carried both spellings).
     let mut dotdot_dirs: Vec<PathBuf> = Vec::new();
     {
@@ -1062,7 +1062,7 @@ mod virtual_lookup_agreement_tests {
             .expect("a declared virtual path resolves without existing");
 
         // The resolver answers with the DECLARED spelling, which is the one
-        // the upload filter recognises.
+        // the upload filter recognizes.
         assert_eq!(resolved, declared);
         assert!(is_declared_virtual(&resolved, Some(&vp)));
 

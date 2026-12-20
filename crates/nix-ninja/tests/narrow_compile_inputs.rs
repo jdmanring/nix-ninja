@@ -49,7 +49,7 @@ fn the_unit_is_the_one_source_operand() {
         "gcc @args.rsp -c x.c -o x.o",                     // operands hidden in a file
         "gcc -imacros m.h -c x.c -o x.o",                  // macros forced, separated
         "cd sub && gcc -c x.c -o x.o",                     // a chained command
-        "gcc -x c -c conftest -o conftest.o",              // no recognised unit
+        "gcc -x c -c conftest -o conftest.o",              // no recognized unit
         "gcc -c x.c -o x.o;rm x.o",                        // operator glued to a word
         "gcc -c x.c -o x.o 2>log",                         // a redirection
         "gcc -Wp,-include,pre.h -c x.c -o x.o",            // forced through -Wp

@@ -62,7 +62,7 @@ pub struct Cli {
     /// from memory thrash and a load-keyed governor would have been reading
     /// swap pressure through the wrong instrument. Erroring is also wrong:
     /// generators pass -l unprompted and a hard failure would break them.
-    /// So it warns, which is the one behaviour that is neither a lie nor a
+    /// So it warns, which is the one behavior that is neither a lie nor a
     /// regression.
     #[arg(short = 'l', default_value = "0.0", hide = true)]
     pub load_average: f64,
@@ -77,7 +77,7 @@ pub struct Cli {
     /// so any other value means keep going.
     ///
     /// DEFER(a caller that passes -k N for N greater than 1): the COUNT is
-    /// not honoured. ninja stops after N failures; `build.rs` reads one
+    /// not honored. ninja stops after N failures; `build.rs` reads one
     /// boolean, so every N other than 1 behaves as `-k 0`. The observed
     /// callers pass 0, and a driver that keeps going too long fails no build
     /// that would otherwise pass - it only reports more of them.
@@ -88,7 +88,7 @@ pub struct Cli {
     ///
     /// ACCEPTED AND IGNORED, deliberately. Every line this driver prints on
     /// a build is already on stderr and the progress tick is one line per
-    /// 500 tasks, so honouring it would save almost nothing; rejecting it
+    /// 500 tasks, so honoring it would save almost nothing; rejecting it
     /// exits 2 having built nothing, which is worse than being louder than
     /// asked. The direction matters: a consumer that passes `--quiet` and
     /// receives output is inconvenienced, one that receives rc=2 and an
@@ -193,7 +193,7 @@ pub struct Cli {
 /// the caller's side, which is how -l survived unnoticed. The warning is the
 /// whole fix.
 /// `-l` used to be accepted and ignored, which is worse than refusing it: a
-/// user who passes a load limit gets no limit and no error. It is honoured
+/// user who passes a load limit gets no limit and no error. It is honored
 /// now, so the warning says what it actually does instead - load average
 /// counts D-state, and a nix-daemon-backed build parks many processes there,
 /// so on this workload it reads high while nothing is CPU-starved (measured:
@@ -201,7 +201,7 @@ pub struct Cli {
 fn warn_ignored_flags(cli: &Cli) {
     if cli.load_average != 0.0 {
         eprintln!(
-            "nix-ninja: -l {} honoured, but load average counts D-state and this \
+            "nix-ninja: -l {} honored, but load average counts D-state and this \
              driver parks processes there waiting on the daemon; it reads high while \
              nothing is CPU-starved. Admission is bounded by memory first.",
             cli.load_average,
@@ -481,11 +481,11 @@ pub const HANDED_OFF_VAR: &str = "NIX_NINJA_HANDED_TO_REAL_NINJA";
 /// A drop-in that shadows `ninja` on PATH for a whole derivation also
 /// catches the projects a check phase builds for itself. meson-python's
 /// tests configure meson projects under pytest's temporary directory, break
-/// them on purpose, and assert on real ninja's behaviour: its `ninja: build
+/// them on purpose, and assert on real ninja's behavior: its `ninja: build
 /// stopped: subcommand failed.` line, and the manifest regeneration that
 /// makes an edited `meson.build` fail the next build. Nothing of such a
 /// build is banked, so it gains nothing from this driver and loses the
-/// behaviour it tests.
+/// behavior it tests.
 ///
 /// The discriminator is `PYTEST_CURRENT_TEST`, which pytest sets for each
 /// stage of a test and removes when the stage ends. A build phase sees it
@@ -1127,7 +1127,7 @@ mod tests {
     fn connections_are_capped_independently_of_admission() {
         // Asserted against the CONSTANT, not against a literal 3. The literal
         // pinned the value in two places, so raising the cap failed a test
-        // whose subject is the capping BEHAVIOUR rather than the number - and a
+        // whose subject is the capping BEHAVIOR rather than the number - and a
         // test that fails on a deliberate retune teaches people to edit tests.
         // The number itself is defended by the arithmetic at its definition,
         // which a literal here cannot restate and would only duplicate.
@@ -1239,7 +1239,7 @@ mod ignored_flag_tests {
     /// -l parses and is readable. The defect it guards is not a parse
     /// failure but a SILENT one: the field had a single occurrence in the
     /// whole tree, its own declaration, so every caller passing it got the
-    /// ninja behaviour it names and none of it.
+    /// ninja behavior it names and none of it.
     #[test]
     fn dash_l_parses_and_is_not_silently_dropped() {
         let cli = Cli::parse_from(["nix-ninja", "-l", "4.5"]);

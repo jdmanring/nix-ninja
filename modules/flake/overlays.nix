@@ -306,7 +306,7 @@
       # the driver's dyndep pre-build cannot realise the dyndep file. Two
       # files and one module are enough, which bounds the defect to the
       # dyndep pre-build itself and to the configuration these examples run
-      # under. Its neighbour failed the same way only inside its
+      # under. Its neighbor failed the same way only inside its
       # configure-time try_compile, which real ninja now runs.
       example-fortran-module = self.mkCMakePackage {
         name = "example-fortran-module";

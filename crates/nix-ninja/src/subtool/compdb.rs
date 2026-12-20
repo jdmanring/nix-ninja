@@ -33,7 +33,7 @@ pub struct Entry {
 /// treats them.
 ///
 /// `ninja -t compdb` takes optional RULE names to filter by, and n2 does not
-/// retain rule names on a `Build`, so we cannot honour them. Emitting a
+/// retain rule names on a `Build`, so we cannot honor them. Emitting a
 /// superset is harmless for every consumer of this format - they look entries
 /// up by `file` - but ACCEPTING an argument and quietly not applying it is
 /// not, so `run` says so on stderr rather than letting the caller believe a

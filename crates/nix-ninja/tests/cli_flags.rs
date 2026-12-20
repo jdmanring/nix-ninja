@@ -8,7 +8,7 @@
 //! Five of ninja 1.13.2's options were rejected this way; `-n` is a feature
 //! and is still absent, the other four are a compatibility surface.
 //!
-//! This asserts the SURFACE, not the behaviour: that the driver accepts what
+//! This asserts the SURFACE, not the behavior: that the driver accepts what
 //! a caller may pass. What each flag then does is documented at its field.
 
 use clap::Parser;
