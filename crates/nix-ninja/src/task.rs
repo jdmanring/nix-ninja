@@ -5229,6 +5229,8 @@ impl Runner {
                     names,
                 ));
             }
+            // A build-tree script whose interpreter is in the tree too.
+            referenced.extend(in_tree_shebang_interpreter(cmdline, &self.config.build_dir));
             // THE SCANNER PREPROCESSES WHAT IT IS HANDED, so the headers those
             // sources include are read too (gnome-desktop's GnomeBG gir).
             if gir_filelists.is_some() || gir_positional.is_some() {
@@ -21265,6 +21267,46 @@ mod its_and_swig_reader_tests {
         }
         assert!(!super::has_python_shebang(&root.join("absent")));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// qemu 11.1.2's capture edge (B, task `3xfs9zfr`), its program and
+    /// first line as the task carried them: the venv's meson script names
+    /// the venv's python. Controls: an existing interpreter outside the
+    /// tree, a venv python that does not exist, and a relative program name
+    /// nothing.
+    #[test]
+    fn a_build_tree_scripts_build_tree_interpreter_is_carried() {
+        let root = std::env::temp_dir().join(format!("nn-venv-{}", std::process::id()));
+        let build = root.join("qemu-11.1.2/build");
+        let bin = build.join("pyvenv/bin");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&bin).unwrap();
+        let py = bin.join("python3");
+        std::fs::write(&py, "").unwrap();
+        let script = |name: &str, interp: &str| {
+            std::fs::write(
+                bin.join(name),
+                format!("#!{interp}\n# -*- coding: utf-8 -*-\nimport re\n"),
+            )
+            .unwrap();
+            format!(
+                "{} --internal exe --capture hmp-commands.h -- x",
+                bin.join(name).display()
+            )
+        };
+        let real = script("meson", &py.display().to_string());
+        let store = script("host", "/bin/sh");
+        let gone = script("gone", &bin.join("python9").display().to_string());
+        let got = |c: &str| super::in_tree_shebang_interpreter(c, &build);
+        let (r, s, g, rel) = (
+            got(&real),
+            got(&store),
+            got(&gone),
+            got("pyvenv/bin/meson --internal exe"),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(r, Some(py.display().to_string()));
+        assert_eq!((s, g, rel), (None, None, None));
     }
 
     /// libical 3.0.20's generator edge, argv as task drv
@@ -39664,6 +39706,28 @@ fn has_python_shebang(path: &Path) -> bool {
                 .is_some_and(|b| b.starts_with("python"))
         })
     })
+}
+
+/// The interpreter a build-tree program's `#!` names, when it is an
+/// absolute path in the project tree. qemu 11.1.2 runs meson's capture
+/// wrapper as `<build>/pyvenv/bin/meson`, whose first line is
+/// `#!<build>/pyvenv/bin/python3`, the venv link configure made. The script
+/// was carried and its interpreter was not, so `/bin/sh` reported the
+/// script `not found` (exit 127; B, task `3xfs9zfr`). A store or host
+/// interpreter is already where the shebang says; a relative program names
+/// nothing here.
+fn in_tree_shebang_interpreter(cmdline: &str, build_dir: &Path) -> Option<String> {
+    use std::io::{BufRead as _, Read as _};
+    let prog = Path::new(command_program(cmdline)?);
+    if !prog.is_absolute() || !same_project_tree(build_dir, prog) {
+        return None;
+    }
+    let mut line = String::new();
+    let f = fs::File::open(prog).ok()?;
+    let _ = std::io::BufReader::new(f).take(256).read_line(&mut line);
+    let interp = line.strip_prefix("#!")?.split_whitespace().next()?;
+    let p = Path::new(interp);
+    (p.is_absolute() && same_project_tree(build_dir, p) && p.exists()).then(|| interp.to_string())
 }
 
 /// A perl command's glued `-I<dir>` as the separated pair `-I`, `<dir>`,
