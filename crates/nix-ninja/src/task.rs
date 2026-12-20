@@ -8849,6 +8849,12 @@ fn build_task_derivation(
         .iter()
         .map(|(real, staged)| (real.display().to_string(), staged.display().to_string()))
         .collect();
+    // An input another edge staged is sent to where it is placed, before
+    // the placeholder map can take its outer-output spelling.
+    cmd_rewrite.extend(outer_staged_input_pairs(
+        task.inputs.iter().map(|i| i.build_path.as_path()),
+        &outer_output_paths(),
+    ));
     if !lto_raw {
         cmd_rewrite.extend(outer_rewrite_map());
     }
@@ -37041,6 +37047,32 @@ fn rspfile_place(path: PathBuf, outer: &[String], allow_stage: bool) -> PathBuf 
         .unwrap_or(path)
 }
 
+/// The command rewrite for inputs another edge staged: each input placed
+/// under `OUTER_STAGE_DIR` is named in the command by the outer output's own
+/// absolute path, which no sandbox holds. nss 3.125.1's `mozpkix_gtest` link
+/// names `$out/lib/libmozpkix.a`, placed at `.nn-outer/lib/libmozpkix.a`,
+/// and died `ld: cannot find .../lib/libmozpkix.a` (B, task `i3lvkim7`).
+/// One pair per outer output, since only the spelling the command uses
+/// matches; empty for a task with no staged input.
+fn outer_staged_input_pairs<'a>(
+    inputs: impl IntoIterator<Item = &'a Path>,
+    outer: &[String],
+) -> Vec<(String, String)> {
+    inputs
+        .into_iter()
+        .filter_map(|p| p.strip_prefix(OUTER_STAGE_DIR).ok())
+        .filter(|rest| *rest != Path::new(""))
+        .flat_map(|rest| {
+            outer.iter().map(move |root| {
+                (
+                    Path::new(root).join(rest).display().to_string(),
+                    Path::new(OUTER_STAGE_DIR).join(rest).display().to_string(),
+                )
+            })
+        })
+        .collect()
+}
+
 fn outer_stage_output_path_in(declared: &Path, outer: &[String]) -> Option<PathBuf> {
     outer.iter().find_map(|root| {
         let rest = declared.strip_prefix(root).ok()?;
@@ -37050,13 +37082,39 @@ fn outer_stage_output_path_in(declared: &Path, outer: &[String]) -> Option<PathB
 
 #[cfg(test)]
 mod outer_stage_output_tests {
-    use super::{outer_stage_output_path_in, rewrite_str};
+    use super::{outer_stage_output_path_in, outer_staged_input_pairs, rewrite_str};
     use std::path::{Path, PathBuf};
 
     const OUT: &str = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nss-3.112.5";
 
     fn outer() -> Vec<String> {
         vec![OUT.to_string()]
+    }
+
+    /// nss 3.125.1's mozpkix_gtest link tail, with its outer output, as the
+    /// task `i3lvkim7` ran it: both archives are inputs placed under
+    /// `.nn-outer`, and the command must name them there. Controls: a build
+    /// input outside the stage adds no pair, and an archive the command
+    /// names that is not an input keeps its spelling.
+    #[test]
+    fn a_staged_input_named_by_its_outer_path_is_sent_where_it_is_placed() {
+        let inputs = [
+            PathBuf::from(".nn-outer/lib/libmozpkix.a"),
+            PathBuf::from(".nn-outer/lib/libmozpkix-testlib.a"),
+            PathBuf::from("obj/gtests/common/mozpkix_gtest.gtests.o"),
+        ];
+        let pairs = outer_staged_input_pairs(inputs.iter().map(PathBuf::as_path), &outer());
+        assert_eq!(pairs.len(), 2, "{pairs:?}");
+        let cmd = format!(
+            "g++ -o .nn-outer/bin/mozpkix_gtest -Wl,--start-group libnsspki.a {OUT}/lib/libmozpkix.a {OUT}/lib/libmozpkix-testlib.a {OUT}/lib/libother.a -Wl,--end-group"
+        );
+        assert_eq!(
+            rewrite_str(&cmd, &pairs),
+            format!(
+                "g++ -o .nn-outer/bin/mozpkix_gtest -Wl,--start-group libnsspki.a .nn-outer/lib/libmozpkix.a .nn-outer/lib/libmozpkix-testlib.a {OUT}/lib/libother.a -Wl,--end-group"
+            )
+        );
+        assert!(outer_staged_input_pairs([Path::new(".nn-outer")], &outer()).is_empty());
     }
 
     #[test]
