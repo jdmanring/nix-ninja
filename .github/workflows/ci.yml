@@ -112,6 +112,10 @@ jobs:
           # not: most gates found the repository by the private tree's depth,
           # so every one failed in a clone. This holds the property at a push.
           check gate-repo-lookup.sh                  '^PASS: every published gate locates the repository from any depth'
+          # A document naming a file a rename moved points a reader at
+          # nothing. Commit hashes are changelog-citations.sh's; this reads
+          # the paths under directories this repository publishes.
+          check doc-paths.sh                         '^PASS: every published path the documents name exists'
           exit $fail
 
   integration-test:
