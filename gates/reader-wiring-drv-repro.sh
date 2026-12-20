@@ -5128,7 +5128,7 @@ rule gendyn
   command = cd $S84/build/lib/msan && $PYREAL/bin/python3 $S84/src/sanitizer_common/scripts/gen_dynamic_list.py --extra msan.syms.extra $S84/build/lib/linux/libclang_rt.msan_cxx-x86_64.a --nm-executable $CC/bin/nm -o $S84/build/lib/linux/libclang_rt.msan_cxx-x86_64.a.syms && $CMAKE_BIN -E touch \$out
 rule plain
   command = $CMAKE_BIN -E touch \$out
-build lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp: gendyn ../lib/linux/libclang_rt.msan_cxx-x86_64.a
+build lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp: gendyn lib/linux/libclang_rt.msan_cxx-x86_64.a
 build none-stamp: plain
 EOF
 gendyn_read() { # <driver> <task> <tag>: floor list plain
@@ -5148,13 +5148,13 @@ $GDY_CTL
 EOT
 # THE REFUSAL HALF: same script, no -o. A second tree, so its drive.err does
 # not clobber the subject's.
-S84B=$D/gendynno; mkdir -p "$S84B/build/lib/msan" "$S84B/src/sanitizer_common/scripts"
+S84B=$D/gendynno; mkdir -p "$S84B/build/lib/msan" "$S84B/build/lib/linux" "$S84B/src/sanitizer_common/scripts"
 : > "$S84B/src/sanitizer_common/scripts/gen_dynamic_list.py"
 : > "$S84B/build/lib/linux/libclang_rt.msan_cxx-x86_64.a"
 cat > "$S84B/build/build.ninja" <<EOF
 rule gendynno
   command = cd $S84B/build/lib/msan && $PYREAL/bin/python3 $S84B/src/sanitizer_common/scripts/gen_dynamic_list.py --extra msan.syms.extra $S84B/build/lib/linux/libclang_rt.msan_cxx-x86_64.a --nm-executable $CC/bin/nm && $CMAKE_BIN -E touch \$out
-build lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp: gendynno ../lib/linux/libclang_rt.msan_cxx-x86_64.a
+build lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp: gendynno lib/linux/libclang_rt.msan_cxx-x86_64.a
 EOF
 GDY_REFUSED=0
 GDY_NOANS=0
