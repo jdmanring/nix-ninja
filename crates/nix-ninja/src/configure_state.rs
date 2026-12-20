@@ -87,6 +87,9 @@ fn state_dir_in(top: Option<&Path>, build_dir: &Path) -> PathBuf {
         .join(format!("{:016x}", h.finish()))
 }
 
+/// What the build directory held when the first pass walked it, as build-dir
+/// relative paths: the record a later pass resolves against instead of the
+/// disk (`save`, `load`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ConfigureState {
     pub dirs: HashSet<String>,

@@ -288,9 +288,9 @@ fn now_ms() -> u64 {
 /// `Err(())` is that silence. A realise is one call however large its
 /// closure, and the daemon reports each build it starts and finishes on the
 /// connection, so a wall-clock bound over the whole call dropped a working
-/// connection: qtwebengine's assert_grd realise built 128 derivations of
-/// its closure in the five minutes before its 300 s allowance ran out, the
-/// drop interrupted the rest, and the retry failed "1 dependency failed".
+/// connection: the daemon finished 177 task builds in the five minutes
+/// before the 300 s allowance of qtwebengine's assert_grd realise ran out,
+/// and the request was dropped and sent again while it was being served.
 async fn idle_timeout<T>(
     allowance: std::time::Duration,
     last: &std::sync::atomic::AtomicU64,

@@ -1159,12 +1159,14 @@ fn single_pid_cpu_ticks(pid: u32) -> u64 {
 /// How long a local edge's child may make no progress before it is killed.
 ///
 /// The permit for a local edge is bound to the thread that waits on its child,
-/// so it is released only when that wait RETURNS. A wedged child therefore
-/// holds the whole budget indefinitely and every other waiter parks forever:
-/// qtwebengine's nested ninja went silent at 150 of 278 tasks while holding 6
-/// of 6 units, and the round sat there for 34,539 s until it was killed from
-/// outside. The permit bail cannot see this, because it measures whether ANY
-/// holder released, and unrelated edges releasing keep resetting it.
+/// so it is released only when that wait RETURNS. A child that stops
+/// therefore holds its units indefinitely and every waiter that needs them
+/// parks behind it. The permit bail cannot see this, because it measures
+/// whether ANY holder released, and unrelated edges releasing keep resetting
+/// it. A WORKING child holds its units just as long and is left alone:
+/// qtwebengine's `QtWebEngineCore.stamp` edge held 6 of 6 for 34,539 s while
+/// its nested driver built, with the outer scheduler parked at 150 of 278 on
+/// the second local edge's permits.
 const LOCAL_EDGE_STALL_BAIL: std::time::Duration = std::time::Duration::from_secs(1800);
 /// How often the watchdog samples the child's subtree CPU.
 const LOCAL_EDGE_STALL_TICK: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1255,10 +1257,9 @@ fn wait_child_watched_with(
 /// SIGKILL every descendant of `pid`, deepest first.
 ///
 /// Used by the local-edge watchdog: a nested ninja that stops making progress
-/// holds the whole permit budget until it exits, and nothing else can free it
-/// (qtwebengine, 2026-11-12: a nested edge wedged at 150 of 278 tasks and held
-/// 6 units for 34,539 s). Also used by test fixtures so a forked child cannot
-/// outlive the test.
+/// holds its permits until it exits, and nothing else can free them, since a
+/// local edge's units are released only when the wait on its child returns.
+/// Also used by test fixtures so a forked child cannot outlive the test.
 fn kill_subtree(pid: u32) {
     fn walk(pid: u32, depth: usize) -> Vec<u32> {
         if depth > SUBTREE_DEPTH {
@@ -12957,6 +12958,12 @@ fn task_desc(desc: Option<&str>, build_dir: &Path) -> Option<String> {
     })
 }
 
+/// A command line respelled for the task sandbox: absolute paths under an
+/// ancestor of the build dir become build-dir relative
+/// (`rewrite_ancestor_paths`). A leading `cd <dir> && ` that descends into
+/// the build tree is kept and the rest respelled from there; one that climbs
+/// above the build dir is dropped; one whose target stays absolute keeps its
+/// prologue.
 fn rewrite_cmdline(cmdline: &str, build_dir: &Path) -> String {
     if let Some(after_cd) = cmdline.strip_prefix("cd ") {
         if let Some((dir, tail)) = after_cd.split_once(" && ") {
@@ -29123,6 +29130,7 @@ mod sibling_python_package_tests {
     }
 }
 
+/// `upload_python_closure` without its memo: the walk itself.
 fn upload_python_closure_uncached(
     rpc_client: &Arc<BuilderRpcClient>,
     build_dir: &Path,
@@ -32972,12 +32980,12 @@ mod job_permits_tests {
     /// A LIVE WEDGE IS NOT KILLED, and that is the watchdog's real blind spot.
     ///
     /// The progress signal is CPU consumed, so a child that keeps burning CPU
-    /// while completing nothing reads as healthy forever. qtwebengine's nested
-    /// ninja did exactly that for 34,539 s: `completed=150 total=278` with no
-    /// further line, while its driver sat at 222% CPU and bought zero outputs
-    /// over 100 s of CPU (measured by counting, 2026-11-12). This arm PINS the
-    /// limitation rather than closing it, so the next reader does not mistake
-    /// "the watchdog is green" for "a wedge is now survivable".
+    /// while completing nothing reads as healthy forever. No round has shown
+    /// one: the qtwebengine stall this watchdog followed was a working child
+    /// holding the budget while the outer scheduler parked, not a spinning
+    /// one. This arm PINS the limitation rather than closing it, so the next
+    /// reader does not mistake "the watchdog is green" for "a wedge is now
+    /// survivable".
     #[test]
     fn a_child_that_burns_cpu_without_completing_is_not_killed() {
         let bail = std::time::Duration::from_millis(300);
