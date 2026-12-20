@@ -3071,30 +3071,7 @@ impl Runner {
                 // module includes and which no edge declares, and the `.vapi`
                 // a vapigen edge writes beside the name its rule declares.
                 if let Some(c) = task.cmdline.as_deref() {
-                    undeclared_files = cl2cpp_header(c, &config.build_dir)
-                        .into_iter()
-                        .chain(vapigen_vapi(c, &config.build_dir))
-                        .chain(bison_side_headers(c, &config.build_dir))
-                        .chain(shiboken_written_headers(c, &paths))
-                        .chain(codegen_undeclared_writes(c, &config.build_dir, &paths))
-                        .chain(particleshadergen_writes(c, &config.build_dir))
-                        .chain(docbookl10nhelper_writes(c, &config.build_dir))
-                        .chain(ical_glib_generator_writes(c, &config.build_dir))
-                        .chain(css_js_tsconfig_writes(c, &config.build_dir))
-                        .chain(cmake_p_stamp_edge_writes(&paths, c, &config.build_dir))
-                        .chain(copy_writes_not_inputs(
-                            &paths,
-                            Some(c),
-                            &config.build_dir,
-                            &task.inputs,
-                        ))
-                        .chain(gdbus_docbook_interface_outputs(
-                            c,
-                            &config.build_dir,
-                            &paths,
-                        ))
-                        .chain(gtkdoc_written_outputs(c, &config.build_dir))
-                        .collect();
+                    undeclared_files = riding_files(&paths, c, &config.build_dir, &task.inputs);
                     undeclared_dirs = riding_trees(&paths, c, &config.build_dir);
                 }
                 // UPSTREAM #17: record this task's depfile output. NOT
@@ -15181,6 +15158,43 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         }
     }
     v
+}
+
+/// The undeclared FILES that ride a task's co-outputs to its consumers, the
+/// file counterpart of `riding_trees`. A file `undeclared_outputs` names but
+/// this list omits is stored and placed, but a consumer of the declared
+/// outputs never receives it: shaderc's `build-version.inc` reached the store
+/// beside the phony `CMakeFiles/build-version` while glslc's `main.cc`, which
+/// depends on that stamp, still compiled without it (B, 2026-12-20).
+fn riding_files(
+    declared: &[PathBuf],
+    cmdline: &str,
+    build_dir: &Path,
+    inputs: &[DerivedFile],
+) -> Vec<PathBuf> {
+    cl2cpp_header(cmdline, build_dir)
+        .into_iter()
+        .chain(vapigen_vapi(cmdline, build_dir))
+        .chain(bison_side_headers(cmdline, build_dir))
+        .chain(shiboken_written_headers(cmdline, declared))
+        .chain(codegen_undeclared_writes(cmdline, build_dir, declared))
+        .chain(particleshadergen_writes(cmdline, build_dir))
+        .chain(docbookl10nhelper_writes(cmdline, build_dir))
+        .chain(ical_glib_generator_writes(cmdline, build_dir))
+        .chain(css_js_tsconfig_writes(cmdline, build_dir))
+        .chain(cmake_p_stamp_edge_writes(declared, cmdline, build_dir))
+        .chain(copy_writes_not_inputs(
+            declared,
+            Some(cmdline),
+            build_dir,
+            inputs,
+        ))
+        .chain(gdbus_docbook_interface_outputs(
+            cmdline, build_dir, declared,
+        ))
+        .chain(gtkdoc_written_outputs(cmdline, build_dir))
+        .chain(update_build_version_writes(cmdline, build_dir))
+        .collect()
 }
 
 /// A directory the command makes and then archives into a declared tar file:
@@ -44927,6 +44941,9 @@ mod gen_dynamic_list_tests {
         );
         let stamp = [PathBuf::from("CMakeFiles/build-version")];
         assert!(undeclared_outputs(&stamp, Some(real), b).contains(&want[0]));
+        // Declared is not delivered: `main.cc` depends on the stamp alone,
+        // so the header reaches it only by riding the stamp's co-outputs.
+        assert!(super::riding_files(&stamp, real, b, &[]).contains(&want[0]));
     }
 }
 
