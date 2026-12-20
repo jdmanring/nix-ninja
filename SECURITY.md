@@ -21,7 +21,7 @@ nix-ninja reads a `build.ninja` and emits Nix derivations, then builds them
 inside a sandbox. The areas worth scrutiny:
 
 - **Task derivations do not use `stdenv.mkDerivation`.** `nix-ninja-task`
-  materialises inputs and places outputs itself. A path that escapes the build
+  materializes inputs and places outputs itself. A path that escapes the build
   directory, or an input placed outside the writable tree, is a defect worth
   reporting.
 - **The include scanner reads the source tree**, and a reader added for a new

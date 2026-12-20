@@ -377,7 +377,7 @@ own output produces none, and its derivation is unchanged.
 
 A package that stages headers into its own output also writes there, and an
 edge then declares an output inside it. That path is refused for the same
-reason the include was, and it does not relativise under the build
+reason the include was, and it does not relativize under the build
 directory, so the edge cannot be built at all. Such an output is written
 under `.nn-outer` instead, at the output's own layout, and the driver copies
 the result into the real output once the task has run. The two halves share

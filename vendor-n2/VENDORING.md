@@ -31,8 +31,8 @@ tested by nothing while still being inside the derivation key.
 Each is independent, each builds and passes n2's own suite alone, and each is
 prepared as a patch to be offered upstream rather than kept here.
 
-1. `scanner`: read the file instead of calling `set_len` on uninitialised
-   bytes, which is undefined behaviour whenever the read comes up short.
+1. `scanner`: read the file instead of calling `set_len` on uninitialized
+   bytes, which is undefined behavior whenever the read comes up short.
 2. `signal`: cast the handler through a thin pointer.
 3. `pools`: make `Loader.pools` public.
 4. `rspfile`: bind `${rspfile}` in commands.

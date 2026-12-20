@@ -246,7 +246,7 @@ not exist. The contract is in the [design notes].
 
 - `crates/nix-ninja` is the driver. It reads a `build.ninja`, turns each edge
   into a derivation, and drives the build.
-- `crates/nix-ninja-task` is the builder of those derivations. It materialises
+- `crates/nix-ninja-task` is the builder of those derivations. It materializes
   inputs, runs the edge's command, and places outputs.
 - `crates/deps-infer` infers the headers a translation unit opens, which Nix
   needs declared upfront.

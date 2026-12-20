@@ -287,7 +287,7 @@ ninja `dyndep` realises a file before scheduling, so Fortran and C++20
 modules FAIL under C (`Operation 46 not allowed`) and WORK under B. A
 verification is a claim about its configuration: say which letter or do not
 write it down. When a package fails, build its shape on both. An A
-reduction cannot reach a mirror-only class (A relativises paths), so an
+reduction cannot reach a mirror-only class (A relativizes paths), so an
 A-only verification of a B-witnessed class is about the wrong
 configuration. Driving a package on A: `local/second-run.sh`;
 `generator-edge-execution-b.sh` with `NN_PROBE_FULL=1` builds any package
@@ -309,7 +309,7 @@ on B without a pin bump.
   here too with `built_paths` (REALISED), not `virtual_paths`.
   `discover_c_includes` has three callers (static, dynamic, moc:
   `task.rs` twice, `subtool/dynamic_task.rs` once).
-- `crates/nix-ninja-task`: builder of every task; materialises inputs
+- `crates/nix-ninja-task`: builder of every task; materializes inputs
   (`derived_file.rs`, `create_symlinks`), runs, patches rpaths
   (`patchelf.rs`, `assemble_rpath`). `crates/deps-infer`: include scanner
   (`retrieve_c_includes_checked`, `canonicalize_cached`), outside the

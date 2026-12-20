@@ -368,7 +368,7 @@ live in one place:
 
 - **Where the wall clock goes.** Most of a campaign's time is unaccounted for by
   the driver's own instruments, and the term that holds it is a daemon round trip
-  the driver could batch or memoise.
+  the driver could batch or memoize.
 - **Retained memory.** The driver holds a little more per task than it releases,
   linearly, and nothing bounds it because it runs outside the build cgroup.
 - **The daemon's serialization point.** Realise latency under a round is
