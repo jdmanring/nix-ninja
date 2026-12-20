@@ -2328,16 +2328,21 @@ impl Runner {
             return None;
         }
         let cmdline = build.cmdline.as_deref()?;
-        crate::local_edge::local_edge(cmdline, self.drop_in_ninja.is_some(), |program| {
-            let found = if program.starts_with('/') {
-                fs::canonicalize(program).ok()
-            } else if !program.contains('/') {
-                which(program).ok().and_then(|p| fs::canonicalize(p).ok())
-            } else {
-                None
-            };
-            found.is_some_and(|p| self.drop_in_ninja.as_ref() == Some(&p))
-        })
+        crate::local_edge::local_edge(
+            cmdline,
+            self.drop_in_ninja.is_some(),
+            |program| {
+                let found = if program.starts_with('/') {
+                    fs::canonicalize(program).ok()
+                } else if !program.contains('/') {
+                    which(program).ok().and_then(|p| fs::canonicalize(p).ok())
+                } else {
+                    None
+                };
+                found.is_some_and(|p| self.drop_in_ninja.as_ref() == Some(&p))
+            },
+            script_bare_programs(cmdline).iter().any(|p| p == "cargo"),
+        )
     }
 
     /// Run a local edge here, in the build dir, instead of emitting a task

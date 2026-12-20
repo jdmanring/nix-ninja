@@ -13,6 +13,15 @@
 //!
 //! The class is closed and named, never a shape: a member is added with the
 //! edge that needs it.
+//!
+//! rutabaga_gfx 0.1.6 is the third: meson runs `ffi/build.sh`, which runs
+//! `cargo build` over a crate with a path dependency on its parent, the
+//! vendored registry the package's cargo setup hook copied into the build
+//! tree and the `.cargo/config.toml` it wrote above it. As a task the edge
+//! carried the two scripts and four crate files and died `failed to read
+//! /build/crosvm/rutabaga_gfx/Cargo.toml` (B). What cargo reads is open
+//! (every path dependency, every build script's own lookups), and the
+//! package sandbox already holds all of it.
 
 use crate::task::{command_argv, is_shell_assignment};
 
@@ -33,6 +42,8 @@ pub(crate) enum Member {
     NestedNinja,
     /// `cmake -P <...>/cmake/QtGnGen.cmake` and its credits sibling.
     GnScript,
+    /// `cargo build`, run by the command or by a script it runs.
+    CargoBuild,
 }
 
 impl std::fmt::Display for Member {
@@ -40,6 +51,7 @@ impl std::fmt::Display for Member {
         f.write_str(match self {
             Member::NestedNinja => "nested ninja",
             Member::GnScript => "gn generator",
+            Member::CargoBuild => "cargo build",
         })
     }
 }
@@ -48,16 +60,29 @@ impl std::fmt::Display for Member {
 ///
 /// `drop_in_set` is whether `NN_NIX_NINJA` is set, the consumer's mark that
 /// `ninja` on PATH is its drop-in; `is_drop_in` answers whether a program
-/// word names the same file as that `ninja`. Both are parameters so the
-/// predicate reads nothing from the process.
+/// word names the same file as that `ninja`; `script_runs_cargo` whether a
+/// script the command runs execs `cargo` (`script_bare_programs`). All are
+/// parameters so the predicate reads nothing from the process.
 pub(crate) fn local_edge(
     cmdline: &str,
     drop_in_set: bool,
     is_drop_in: impl Fn(&str) -> bool,
+    script_runs_cargo: bool,
 ) -> Option<Member> {
+    if script_runs_cargo {
+        return Some(Member::CargoBuild);
+    }
     let mut argv = command_argv(cmdline)?;
     let mut program = unquote(argv.next()?);
     let mut args: Vec<&str> = argv.collect();
+    // The subcommand is the first word that is no flag or `+toolchain`; a
+    // flag taking a value before it (`--manifest-path x build`) reads as no
+    // member, and the edge stays a task.
+    if basename(program) == "cargo"
+        && args.iter().find(|a| !a.starts_with(['-', '+'])) == Some(&"build")
+    {
+        return Some(Member::CargoBuild);
+    }
     if basename(program) == "cmake" {
         if args.get(..2) == Some(&["-E", "env"]) {
             // `cmake -E env [NAME=VALUE | --unset=NAME | --modify ...]... [--]
@@ -127,12 +152,12 @@ mod tests {
     #[test]
     fn the_nested_ninja_under_cmake_env_is_a_member() {
         assert_eq!(
-            local_edge(NESTED, true, is_drop_in),
+            local_edge(NESTED, true, is_drop_in, false),
             Some(Member::NestedNinja)
         );
         // Bare, with the `-C` joined.
         assert_eq!(
-            local_edge(&format!("{DROP_IN} -Csub all"), true, is_drop_in),
+            local_edge(&format!("{DROP_IN} -Csub all"), true, is_drop_in, false),
             Some(Member::NestedNinja)
         );
     }
@@ -140,12 +165,12 @@ mod tests {
     #[test]
     fn both_gn_scripts_are_members() {
         assert_eq!(
-            local_edge(GN_GEN, false, is_drop_in),
+            local_edge(GN_GEN, false, is_drop_in, false),
             Some(Member::GnScript)
         );
         let credits = GN_GEN.replace("QtGnGen.cmake", "QtGnCredits.cmake");
         assert_eq!(
-            local_edge(&credits, false, is_drop_in),
+            local_edge(&credits, false, is_drop_in, false),
             Some(Member::GnScript)
         );
     }
@@ -154,21 +179,74 @@ mod tests {
     #[test]
     fn a_ninja_that_is_not_the_drop_in_is_not() {
         let other = NESTED.replace(DROP_IN, "/nix/store/aaaa-ninja-1.13.2/bin/ninja");
-        assert_eq!(local_edge(&other, true, is_drop_in), None);
+        assert_eq!(local_edge(&other, true, is_drop_in, false), None);
     }
 
     #[test]
     fn a_cmake_script_of_another_name_is_not() {
         let other = GN_GEN.replace("QtGnGen.cmake", "QtGnHelpers.cmake");
-        assert_eq!(local_edge(&other, true, is_drop_in), None);
+        assert_eq!(local_edge(&other, true, is_drop_in, false), None);
         // The script's NAME decides, not a substring elsewhere on the line.
         let mentioned = format!("{} -DX=/s/cmake/QtGnGen.cmake", other);
-        assert_eq!(local_edge(&mentioned, true, is_drop_in), None);
+        assert_eq!(local_edge(&mentioned, true, is_drop_in, false), None);
+    }
+
+    /// rutabaga_gfx 0.1.6's ffi edge (task `cwm8yynz`, B): its `build.sh`
+    /// runs cargo, which `script_bare_programs` reads from the script text;
+    /// a bare `cargo build` is a member too. Controls: the same command with
+    /// a script that runs no cargo, and cargo without `build`.
+    #[test]
+    fn a_cargo_build_is_a_member() {
+        let ffi = "/build/crosvm/rutabaga_gfx/ffi/build.sh gfxstream \
+            /build/crosvm/rutabaga_gfx/ffi/build librutabaga_gfx_ffi.so 0.1.6 debug ''";
+        let dir = std::env::temp_dir().join(format!("nn-cargo-edge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("build.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/bash\nFEATURES=\"$1\"\nTARGET_DIR=\"$2\"\n\
+             CARGO_TARGET_DIR=\"$TARGET_DIR\" cargo build --features=\"$FEATURES\" --target-dir=\"$TARGET_DIR\"\n\
+             cp x86_64-unknown-linux-gnu/debug/librutabaga_gfx_ffi.so librutabaga_gfx_ffi.so.0.1.6\n",
+        )
+        .unwrap();
+        let cmd = ffi.replace(
+            "/build/crosvm/rutabaga_gfx/ffi/build.sh",
+            &script.display().to_string(),
+        );
+        let runs = crate::task::script_bare_programs(&cmd)
+            .iter()
+            .any(|p| p == "cargo");
+        std::fs::write(&script, "#!/bin/bash\ncp a b\n").unwrap();
+        let other = crate::task::script_bare_programs(&cmd)
+            .iter()
+            .any(|p| p == "cargo");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(runs && !other);
+        assert_eq!(
+            local_edge(&cmd, false, is_drop_in, runs),
+            Some(Member::CargoBuild)
+        );
+        assert_eq!(local_edge(&cmd, false, is_drop_in, other), None);
+        let bare = "cd /build/s && /nix/store/x-cargo-1.99.1/bin/cargo build --release";
+        assert_eq!(
+            local_edge(bare, false, is_drop_in, false),
+            Some(Member::CargoBuild)
+        );
+        let meta = "/nix/store/x-cargo-1.99.1/bin/cargo metadata --format-version 1";
+        assert_eq!(local_edge(meta, false, is_drop_in, false), None);
+        // `build` as an argument of another subcommand is not a build.
+        let run = "/nix/store/x-cargo-1.99.1/bin/cargo run -- build";
+        assert_eq!(local_edge(run, false, is_drop_in, false), None);
+        let tc = "cargo +nightly build -p ffi";
+        assert_eq!(
+            local_edge(tc, false, is_drop_in, false),
+            Some(Member::CargoBuild)
+        );
     }
 
     #[test]
     fn without_nn_nix_ninja_the_drop_in_is_not() {
-        assert_eq!(local_edge(NESTED, false, is_drop_in), None);
+        assert_eq!(local_edge(NESTED, false, is_drop_in, false), None);
     }
 
     /// The pair the guard reads: drop-in AND `-C`. Without `-C` the drop-in
@@ -176,6 +254,6 @@ mod tests {
     #[test]
     fn the_drop_in_without_a_directory_is_not() {
         let no_dir = NESTED.replace(" -C ", " ");
-        assert_eq!(local_edge(&no_dir, true, is_drop_in), None);
+        assert_eq!(local_edge(&no_dir, true, is_drop_in, false), None);
     }
 }
