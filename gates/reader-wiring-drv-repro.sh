@@ -512,16 +512,20 @@ print(int(any(l.split(':')[1]=='deps/build/dep' for v in d.values() for l in v['
 # `sub` back in NIX_NINJA_OUTPUTS and this FAILS. `-B` points UNDER the build
 # dir deliberately: a destination outside it is dropped by relative_from, which
 # is why a fixture with an absolute -B elsewhere cannot see this class.
+# The edge's output is `regen.out`, not `build.ninja`: since dc5a0fa a request
+# for the manifest the run loaded is answered without deriving anything, so a
+# drive of `build.ninja` emits nothing. The reader is gated on step-shaped
+# outputs, which neither name is.
 S5=$D/regen; mkdir -p "$S5/build/CMakeFiles"
 printf 'stamp\n' > "$S5/build/CMakeFiles/foo.stamp"
-printf 'rule RERUN_CMAKE\n  command = cd . && %s --regenerate-during-build -S%s/build -B%s/build/sub\n  pool = console\nbuild build.ninja: RERUN_CMAKE | CMakeFiles/foo.stamp\n' "$CMAKE_BIN" "$S5" "$S5" \
+printf 'rule RERUN_CMAKE\n  command = cd . && %s --regenerate-during-build -S%s/build -B%s/build/sub\n  pool = console\nbuild regen.out: RERUN_CMAKE | CMakeFiles/foo.stamp\n' "$CMAKE_BIN" "$S5" "$S5" \
   > "$S5/build/build.ninja"
 ( cd "$S5/build"
   PATH="$NN/bin:$TASK/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin:$CMAKE_BIN_DIR" \
   NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
   NIX_CONFIG="experimental-features = $FEAT" \
   NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
-  "$NN/bin/nix-ninja" -t drv build.ninja > "$D/regen.json" 2>"$S5/build/drive.err"
+  "$NN/bin/nix-ninja" -t drv regen.out > "$D/regen.json" 2>"$S5/build/drive.err"
 ) || { echo "NO ANSWER: the REGENERATE drive did not emit a derivation"; tail -3 "$S5/build/drive.err"; exit 2; }
 E_REGEN=$(python3 -c "
 import json,sys
