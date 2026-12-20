@@ -61,67 +61,43 @@ made to it.
 
 ## Developing locally
 
-### The checks that need nothing
+### The gates
 
-`gates/` holds checks that run against a clone with nothing installed, not even
-nix. Run them before opening a pull request; CI runs the four that print a
-verdict and fails when one changes.
+`gates/` holds the published gate scripts. Most reproduce one driver defect
+each and need the experimental features, a store and minutes: run the one for
+the class a change touches. A few need no nix and no build. Run those before
+opening a pull request; CI runs them on every push, and
+[project status](./docs/STATUS.md) lists the set.
 
 ```sh
 gates/stdout-contract-sweep.sh               # stdout writes against the logging contract
 gates/duplicate-predicate-sweep.sh           # any predicate implemented twice
 gates/cmake-byproducts-target-expression.sh  # a cmake legality question
 gates/changelog-citations.sh                 # cited commits reachable from the default branch
-gates/daemon-gap-cpu-probe.sh                # samples a live daemon; no verdict, run by hand
+gates/status-contract.sh                     # the status page against the tree
+gates/changelog-versions.sh                  # the changelog's version sequence
+gates/gate-repo-lookup.sh                    # every gate finds the repository from any directory
 ```
 
-The first four print a verdict line. `duplicate-predicate-sweep.sh` exits
-non-zero when it finds pairs: they are a candidate set to READ, not a failure,
-which is why CI matches each gate's verdict text rather than its exit status.
-The fifth is a diagnostic tool, not a gate: it samples running nix-daemon
-workers and prints no verdict, so CI cannot judge it and does not try. CI
-exercises the four verdict gates; `changelog-citations.sh` also covers every
-tracked Markdown document, so a stale commit citation fails before it lands.
+Each prints a verdict line. `duplicate-predicate-sweep.sh` exits non-zero when
+it finds pairs: they are a candidate set to READ, not a failure, which is why
+CI matches each gate's verdict text rather than its exit status.
+`changelog-citations.sh` covers every tracked Markdown document, so a stale
+commit citation fails before it lands. `gates/daemon-gap-cpu-probe.sh` is a
+diagnostic, not a gate: it samples running nix-daemon workers and prints no
+verdict, so it is run by hand.
 
-Everything else needs the experimental features, a store and time. The wider
-corpus is not published yet and the roadmap's work item 1 tracks what each
-outstanding check needs.
+The gates that stay private are tied to one machine or to the consumer; the
+roadmap's work item 1 says which.
 
-Currently, the easiest way to develop `nix-ninja` is to use [nix@d904921]
-directly as your nix daemon. This way, you can build `nix-ninja` itself and the
-examples (e.g. when iterating on `nix build .#example-nix`) all in one build.
+### A daemon to develop against
 
-```nix
-# flake.nix
-{
-  inputs = {
-    nix = {
-      url = "github:NixOS/nix?ref=d904921eecbc17662fef67e8162bd3c7d1a54ce0";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  };
-
-  outputs: inputs:
-    let
-      pkgs = import inputs.nixpkgs {
-        system = "x86_64-linux";
-        overlays = [ inputs.nix.overlays.default ];
-      };
-
-    in {
-      # ... NixOS module
-      nix.extraOptions = ''
-        experimental-features = flakes nix-command dynamic-derivations recursive-nix ca-derivations
-      '';
-      # ...
-    };
-}
-```
-
-If there's a good UX way of iterating on `nix-ninja` in a tmp store and without
-modifying your main nix, please contribute!
+The examples and most gates need a daemon that carries `dynamic-derivations`,
+`ca-derivations` and `recursive-nix` in its own configuration and advertises
+`builder-rpc-v0`. The nix this tree is developed against is its `nix` flake
+input; read the revision from `flake.lock`, because it moves. Either make that
+nix your system daemon, or use the throwaway store below and leave the system
+alone.
 
 ### Iterating without touching your system nix
 
@@ -157,17 +133,16 @@ with a message that does not name the cause.
 
 ### The `gh` CLI reads the wrong repository here
 
-This checkout has two remotes: `origin`, which is this project, and `upstream`,
-the archived original it was forked from. `gh` resolves a repository from the
-remotes it finds and picks `upstream`, so a bare `gh` command answers about the
-archived repository:
+A checkout with two remotes has `origin`, which is this project, and `upstream`,
+the original it was forked from. `gh` resolves a repository from the remotes it
+finds and picks `upstream`, so a bare `gh` command answers about the original:
 
     $ gh repo view --json nameWithOwner
     pdtpartners/nix-ninja      # not this project
 
 That is silent and it is wrong in a way that reads as a real answer: `gh run
-list` shows the archive's workflow history, `gh issue list` the archive's
-issues, and neither is this repository's. Pass `--repo jdmanring/nix-ninja` on
+list` shows upstream's workflow history, `gh issue list` upstream's issues,
+and neither is this repository's. Pass `--repo jdmanring/nix-ninja` on
 every `gh` call, or `gh repo set-default jdmanring/nix-ninja` once. The GitHub
 web UI is unaffected; only the CLI.
 
@@ -190,8 +165,7 @@ web UI is unaffected; only the CLI.
 
 - See [the roadmap] for remaining work.
 - See `DEFER(...)` and `ponytail:` comments in code for open questions and the
-  conditions that would reopen them; `TODO:` appears twice and is not the
-  mechanism this project uses.
+  conditions that would reopen them; `TODO:` survives in a few inherited
+  comments and is not the mechanism this project uses.
 
-[nix@d904921]: https://github.com/NixOS/nix/commit/d904921eecbc17662fef67e8162bd3c7d1a54ce0
 [the roadmap]: ./docs/ROADMAP.md

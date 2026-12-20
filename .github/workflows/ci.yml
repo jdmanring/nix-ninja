@@ -70,7 +70,7 @@ jobs:
           # documented result. Matching the text also fails the job when a
           # gate's verdict changes without its caller being updated.
           #
-          # THREE GATES, NOT FOUR. `daemon-gap-cpu-probe.sh` is a diagnostic
+          # `daemon-gap-cpu-probe.sh` IS NOT RUN HERE. It is a diagnostic
           # tool that samples live nix-daemon workers and prints no verdict, so
           # there is nothing to assert on and a runner with no daemon would
           # make a pattern match the wrong line. It is published because it is

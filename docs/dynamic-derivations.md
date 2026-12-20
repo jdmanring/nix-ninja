@@ -210,8 +210,9 @@ def unknown_ca_output(drv_path: str, output_name: str) -> str:
 
 # For dynamic derivations
 def unknown_derivation(placeholder: str, output_name: str) -> str:
-    # Take first 20 bytes of the input placeholder hash
-    compressed = placeholder[:20]
+    # Fold the 32-byte placeholder hash into 20 bytes by XOR, as Nix's
+    # compressHash does: byte i goes into position i % 20
+    compressed = compress_hash(placeholder, 20)
     clear_text = f"nix-computed-output:{compressed}:{output_name}"
     digest = sha256sum(clear_text)
     return nixbase32.encode(digest)

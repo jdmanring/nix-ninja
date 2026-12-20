@@ -136,9 +136,10 @@ build main: LINK main.c main.p/generated.c.o
 
 The names below are illustrative. A plain task derivation is named
 `ninja-build-` followed by the file name of its first output
-(`ninja-build-generated.c`), and its dynamic wrapper adds `.drv`. Where the
-longest output name leaves no room under the store's 211-character limit,
-the name is `ninja-build` alone.
+(`ninja-build-generated.c`), and its dynamic wrapper adds `.drv`. The store
+limits a name to 211 characters with the longest output name appended, so a
+long file name keeps only the tail that fits, and with no room left the name
+is `ninja-build` alone (`task_derivation_name`).
 
 ```
 generated.c.drv:

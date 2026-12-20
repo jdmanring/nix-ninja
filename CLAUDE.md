@@ -15,7 +15,7 @@ bullet here is not enough.
 
 `nix-ninja` emits one Nix derivation per translation unit: a killed build
 costs one object, a binary cache substitutes objects, editing one `.cpp`
-rebuilds one TU. This tree continues the dormant `pdtpartners/nix-ninja`
+rebuilds one TU. This tree continues `pdtpartners/nix-ninja`
 and **is the primary project**. The consumer is Saxum, a distribution built
 on one workstation, checkout `~/Projects/saxum` (lowercase; the capitalized
 spelling broke things), editions `.#saxum-kde`, `.#saxum-xfce`,
@@ -25,7 +25,7 @@ spelling broke things), editions `.#saxum-kde`, `.#saxum-xfce`,
 ## Remotes and branch hygiene
 
     origin     git@github.com:jdmanring/nix-ninja.git     THE PROJECT; push freely
-    upstream   https://github.com/pdtpartners/nix-ninja   FETCH ONLY, dormant
+    upstream   https://github.com/pdtpartners/nix-ninja   FETCH ONLY
 
 Default branch `main`, tracking `origin/main` (never `upstream/main`).
 Commits carry no AI attribution; James is sole author. Never `git add -A`
@@ -187,9 +187,10 @@ question and beside a boundary. `34038d2` and `e93c9da` MUST NOT BE PINNED
 or later. The consumer's `scripts/test_upstream_status.py`
 `_REV_HISTORICAL` is the complementary hand list; both run. A new
 MUST-NOT-PIN revision goes here, in that gate, and in the consumer's table
-in the SAME change. The single global re-key was taken at pin `b00dfaf`
-(2026-09-29); the task binary has moved since, which under the knob moves
-only `/nn-task`. Never assume the fileset axis is quiet: read the task
+in the SAME change. A global re-key was taken at pin `b00dfaf`
+(2026-09-29). What the next bump costs is the ledger's latest price
+against the pin, never this file: a derivation rename re-keys every task
+even under the knob. Never assume the fileset axis is quiet: read the task
 `drvPath`.
 
 **Re-key cost never holds work in this tree** (James, 2026-12-16): Saxum
@@ -263,11 +264,10 @@ carries a `DEFER` naming the driver defect; count it from the file every
 time; one `git merge-base --is-ancestor` per entry says whether its fix is
 in the pin; a fired trigger still earns one build on B before removal.
 Driver defects are fixed HERE: never propose a reroute as a fix (it gives
-up resumability). `shared-mime-info` (store-path ITS datadir dropped by the
-wiring) and `harfbuzz` (typelib abort, unmeasured) are not cleared by any
-pin bump. A rerouted package is MASKED: a green round over it, or a fix
-for what it hits on its NEW route, says nothing about the defect that
-rerouted it. `withNixNinjaAttrs` appends the nix package (`nixPkg`) to
+up resumability). A rerouted package is MASKED: a green round over it, or
+a fix for what it hits on its NEW route, says nothing about the defect
+that rerouted it; whether an entry's defect still stands is read from its
+status row and one build on B, never from this file. `withNixNinjaAttrs` appends the nix package (`nixPkg`) to
 every routed package (cc branch: `pkgs-gaming.nix`), so a failing nix
 build kills every routed package and surfaces under an unrelated name:
 read a nix-shaped failure first. The nix

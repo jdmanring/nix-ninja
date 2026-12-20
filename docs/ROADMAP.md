@@ -18,8 +18,8 @@ The tree is at **0.3.166** (`Cargo.toml`, and the newest row of
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
-`0.3` means `0.1` and `0.2` are met and `0.3` is in progress rather than
-finished, which is why its open classes are listed below. The third number
+`0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
+what is still open in it is listed below. The third number
 counts verified deliverables inside the milestone, so 166 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
@@ -58,9 +58,9 @@ And the supporting sections:
 
 ## Where this file comes from
 
-The project began when `pdtpartners/nix-ninja` stopped. Work continued here:
-the tree is more than 1400 commits past the last upstream commit of May 2026,
-and the milestone numbering above two is new. `docs/todo.md` records the state
+This project continues `pdtpartners/nix-ninja`: the tree is
+more than 1400 commits past the upstream commit it forked from, and the
+milestone numbering above two is new. `docs/todo.md` records the state
 of the issues that came with the project; this file is what comes after them.
 
 ## What this project is not trying to do
@@ -91,7 +91,7 @@ still reaches the task that needs it. MET.
 
 The criterion is upstream's, stated in its README; the milestone is this
 project's to mark MET, and the phony work that finished the last of it landed
-here in September, after upstream stopped.
+here in September.
 
 ## 0.2 PERFORMANCE (upstream)
 
@@ -213,7 +213,7 @@ with its libclang scanner enabled, the format, clippy and
 dependency checks, and sixteen NixOS VM tests that exercise dynamic-derivation
 builds end to end, one per example shape: hello, header, multi-source,
 shared-lib, generated-header, CMake order-only header, the dotdot source
-include, dynamic deps, a run script, the C++20 Fortran-module example, CMake
+include, dynamic deps, a run script, the Fortran module example, CMake
 collect, CMake install, a CMake try_compile with a named target (configured
 in the build and in a cached configure), Fortran/C interface detection and
 meson install. `example-nix` has no VM test (below). Some closed
@@ -471,8 +471,8 @@ nothing is outstanding.
   are unmeasured. Until they are, the granularity is per translation unit by
   construction, which is a fact about the design, and no measurement here says
   what that is worth.
-- **One open class in `0.3`**, which action item 2 below names, and
-  **three inherited items** carried with no diagnosis, in item 6.
+- **No open class in `0.3`**: each class action item 2 below names is closed.
+  There are **three inherited items** carried with no diagnosis, in item 6.
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
   repeatedly on the consumer's route (the logs are the consumer's and are not
@@ -659,7 +659,7 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the one open class
+### 2. Close the open classes (none open)
 
 - **A macro arm.** CLOSED, and it took four axes rather than the one this item
   named. The reader now accepts the delimiter a body is spelled with
@@ -784,7 +784,8 @@ original environment before the second depends on it.
   closed by comparing the package with plain nixpkgs, not by its build
   succeeding. The reader for each member is a shape, so the next undeclared
   writer is found the same way, one package at a time.
-- **A tree output loses its dotfiles.** FIXED in 0.3.161 (`43373c9`).
+- **A tree output loses its dotfiles.** CLOSED on configuration B in 0.3.161
+  (`43373c9`).
   wayland's `-doc` lacked `book/.nojekyll`: the task binary's tree copy
   skipped every name that starts with a dot, though it was written to skip
   tools' state DIRECTORIES (`.syncqt_staging` excepted). Only dot
@@ -792,7 +793,7 @@ original environment before the second depends on it.
   the file, 1 dot file in 86 files as plain nixpkgs has. The change alters
   what a task writes, so the task ABI moves with the pin that takes it.
 
-Not a fifth class: the preprocessor fallback is now skipped when the TU is a
+Not a new class: the preprocessor fallback is now skipped when the TU is a
 declared-but-unwritten generated file (the confirming `gcc -M` would die on
 the absent TU itself, so the scan answer is kept without the spawn). That is
 a refinement of the fallback's polarity, not a new failure shape: the static
@@ -1123,7 +1124,6 @@ drain reset; `logging-contract-repro.sh` holds the stderr contract.
 
 Every milestone above assumes the project keeps moving. These are the ways it
 might not, named so that a stall is visible as one rather than as slow progress.
-None is hypothetical: the first three are why upstream is dormant.
 
 - **The dependency is experimental and moves under the project.** `0.4` exists
   precisely because an edit anywhere can re-key everything; the same is true of a
@@ -1140,9 +1140,8 @@ None is hypothetical: the first three are why upstream is dormant.
   seen from two directions.
 - **The verification apparatus is private.** The 248-row class table and the
   19 of the gate corpus's 120 scripts live outside this repository. `0.5` and
-  work item 1 exist to publish them, and until they land, every claim here is
-  checkable only by its
-  author, which is the property that made upstream's work hard to continue.
+  work item 1 exist to publish them, and until they land, a claim that rests
+  on them is checkable only by its author.
 - **The scale claim is a projection.** `0.8`'s two slopes are measured at small n
   and extrapolated to 30,000 translation units. A linear fit over a small range is
   the classic way to be wrong, and the failure would appear first as a build that

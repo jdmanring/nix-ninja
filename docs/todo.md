@@ -23,7 +23,8 @@ issues that came with the project.
     content-addressed output placeholders after
 - [x] Phony target support (upstream #5)
   - Resolution: `resolve_target_in` follows phony aliases transitively to
-    concrete outputs, five tests including chains and empty phonies.
+    concrete outputs; `target_resolution_tests` covers chains, a cycle and
+    an edge's other outputs.
   - Materialisation: `derived_file.rs::link_tree` walks a tree file by file,
     keeping directories REAL so a separately declared output can still land
     in them. Three tests added 2026-08-30, verified failing first.

@@ -12,8 +12,7 @@ graph representation lets us support any build system that outputs ninja like
 CMake, meson, premake, gn, etc.
 
 This tree is maintained here, alongside upstream rather than in place of
-it: upstream has not committed since May 2026, so development continues in
-this fork in the meantime. See [Origins](#origins) for the lineage.
+it. See [Origins](#origins) for the lineage.
 
 [![Demo](docs/demo.gif)](https://asciinema.org/a/711344)
 
@@ -60,7 +59,7 @@ equivalent.*
 > stock multi-user install leaves them out on any platform. Being in
 > `trusted-users` does not substitute for it.
 
-- Parses `ninja.build` files and generates a derivation per compilation unit.
+- Parses `build.ninja` files and generates a derivation per compilation unit.
 - Stores build inputs & outputs in content-addressed derivations for granular
   and Nix-native incrementality.
 - Compatible CLI for ninja, so if you set `$NINJA` to `nix-ninja` then meson
@@ -147,10 +146,10 @@ nix build .#example-fortran-module-recursive
 nix build .#example-dotdot-source-include
 ```
 
-See `modules/flake/overlays.nix` for the full set: `example-hello`,
-`example-header`, `example-multi-source`, `example-shared-lib`,
-`example-generated-header`, `example-cmake-hello`, `example-nix`, and the
-Fortran and C++20 module examples that need `-recursive` variants.
+`modules/flake/packages.nix` names both sets, and the sources are under
+`modules/flake/examples/`. The two Fortran examples also have `-recursive`
+variants under `packages`: ninja's `dyndep` realises a file before it
+schedules, which DRV mode refuses and an ordinary recursive-nix build allows.
 
 ## Contributing
 
@@ -255,17 +254,20 @@ not exist. The contract is in the [design notes].
 - `vendor-n2/` is n2, by Evan Martin, vendored rather than depended on. It
   carries its own Apache-2.0 `LICENSE`, and `vendor-n2/VENDORING.md` records the
   revision it was taken from and the four changes made to it.
-- `gates/` holds the checks that can run against a clone with nothing installed.
-  `stdout-contract-sweep.sh` reads every stdout write in both binaries and
-  classifies it against the logging contract; `duplicate-predicate-sweep.sh`
-  reports any predicate implemented twice; and
+- `gates/` holds the published gate scripts. Most are per-class arms: each
+  reproduces one driver defect and fails on the revision before its fix, so
+  it needs the experimental features, a store and minutes. Some run against
+  a clone with nothing installed, and CI runs those on every push. Among
+  them, `stdout-contract-sweep.sh` reads every stdout write in both binaries
+  and classifies it against the logging contract,
+  `duplicate-predicate-sweep.sh` reports any predicate implemented twice, and
   `cmake-byproducts-target-expression.sh` asks the cmake on PATH whether a
-  generator expression is legal in `BYPRODUCTS`. Each prints a verdict and CI
-  runs them on every push. `daemon-gap-cpu-probe.sh` also lives here and samples
-  live nix-daemon workers; it is a diagnostic tool that prints no verdict, so it
-  is run by hand. Most checks in this project need the experimental features, a
-  store and time, and are not published yet; the roadmap's work item 1 tracks
-  that and names what each outstanding one needs.
+  generator expression is legal in `BYPRODUCTS`.
+  [docs/STATUS.md](docs/STATUS.md) lists the CI set and counts the directory. `daemon-gap-cpu-probe.sh` also
+  lives here and samples live nix-daemon workers; it is a diagnostic that
+  prints no verdict, so it is run by hand. The gates still private are the
+  ones tied to one machine or to the consumer; the roadmap's work item 1
+  says which and why.
 - `bench/` holds the end-to-end and generation benchmarks, and the records they
   wrote. The measured figures this README quotes trace to a run under
   `bench/records/`, whose README names what each record is and which figures it
@@ -282,15 +284,16 @@ cover `vendor-n2/`, which is Apache-2.0 and carries its own license file.
 ## Origins
 
 nix-ninja was started by [PDT Partners][pdt] as
-[pdtpartners/nix-ninja][upstream], and this repository continues it independently. 
-The original design, the `0.1` and `0.2` milestones, and the vendored n2 are theirs,
-and their MIT license is retained in `LICENSE` below.
+[pdtpartners/nix-ninja][upstream], and this repository continues it independently.
+The original design, the `0.1` and `0.2` milestones, and the choice of n2 as the
+parser are theirs, and their MIT license is retained in `LICENSE` below.
 
-Upstream's last commit was in May 2026 and development has since continued independently 
-here, where it is active. The lineage matters for the parts that were inherited; the
-roadmap and everything after `0.2` are this project's.  The intention of this project 
-is to provide progress back upstream if it is desired.  Otherwise this fork will be 
-maintained on it's own.
+As of December 2026, upstream's main branch last moved in July 2026, when its
+newest commit landed (that commit's author date is May 2026). Development has
+continued independently here, where it is active. The lineage matters for the
+parts that were inherited; the roadmap and everything after `0.2` are this
+project's. The intention of this project is to provide progress back upstream if
+it is desired. Otherwise this fork will be maintained on its own.
 
 ## License
 
