@@ -135,7 +135,9 @@ pub fn build(
     rpc_client: &Arc<BuilderRpcClient>,
 ) -> Result<Built> {
     let mut loader = task::time_phase(task::Phase::Parse, || load_file(build_filename))?;
-    let targets = requested_targets(targets, &loader)?;
+    let Some(targets) = targets_to_build(targets, build_filename, &loader)? else {
+        return Ok((Vec::new(), HashMap::new(), HashMap::new()));
+    };
 
     let tools = task::Tools::new(&config.store_dir)?;
     // Kept because `config.store_dir` is moved into the runner below and
@@ -428,6 +430,53 @@ pub fn placement_depths(graph: &Graph) -> HashMap<PathBuf, u32> {
 /// every root node; that case refuses instead.
 /// DEFER(an invocation with no target against a build.ninja that has no
 /// `default` statement): fall back to every root node, as ninja does.
+/// The targets a run builds: the named ones less the loaded manifest, or the
+/// `default` statements when none was named. `None` when every named target
+/// was the manifest, so there is nothing to build.
+pub fn targets_to_build(
+    named: Vec<String>,
+    manifest: &str,
+    loader: &load::Loader,
+) -> Result<Option<Vec<String>>> {
+    let any_named = !named.is_empty();
+    let named = without_loaded_manifest(named, manifest);
+    if any_named && named.is_empty() {
+        return Ok(None);
+    }
+    requested_targets(named, loader).map(Some)
+}
+
+/// The named targets less the manifest this run loaded.
+///
+/// A REQUEST FOR THE LOADED MANIFEST IS ALREADY ANSWERED. qemu 11.1.2's
+/// GNUmakefile runs `ninja build.ninja` to refresh a stamp, and real ninja
+/// answers "no work to do" because configure has just written the file. The
+/// driver judges no freshness, so it built meson's regeneration edge as a
+/// task, whose command (`build/pyvenv/bin/meson`) the sandbox does not carry:
+/// exit 127, and make then built nothing. Every edge producing the loaded
+/// manifest is a regeneration edge, so the path alone identifies it. Inside a
+/// build the manifest is always the one configure wrote; nothing here
+/// regenerates it, which is what real ninja does when the file is current.
+// shortcut: compares canonical spellings, so an absolute name for a relative
+// manifest still schedules the edge; resolve both against the cwd if a
+// caller spells it that way.
+pub fn without_loaded_manifest(named: Vec<String>, manifest: &str) -> Vec<String> {
+    let manifest = canon::to_owned_canon_path(manifest);
+    named
+        .into_iter()
+        .filter(|t| {
+            let is_manifest = canon::to_owned_canon_path(t.as_str()) == manifest;
+            if is_manifest {
+                eprintln!(
+                    "nix-ninja: {t} is the manifest this run loaded; configure wrote it, \
+                     so it is current and is not rebuilt"
+                );
+            }
+            !is_manifest
+        })
+        .collect()
+}
+
 fn requested_targets(named: Vec<String>, loader: &load::Loader) -> Result<Vec<String>> {
     if !named.is_empty() {
         return Ok(named);
@@ -1207,6 +1256,53 @@ mod requested_targets_tests {
             let e = requested_targets(vec![], &l).unwrap_err().to_string();
             assert!(e.contains(&format!("names {name},")), "{e}");
         }
+    }
+
+    /// meson's regeneration edge, in the shape qemu 11.1.2's graph carries it:
+    /// the manifest is an output of a generator edge whose program lives in
+    /// the build tree.
+    const REGEN: &str = "rule REGENERATE_BUILD\n  \
+                         command = build/pyvenv/bin/meson --internal regenerate .. .\n  \
+                         generator = 1\n\
+                         build build.ninja: REGENERATE_BUILD ../meson.build\n";
+
+    /// Naming only the loaded manifest builds nothing, as real ninja answers
+    /// "no work to do" for a manifest configure has just written. Reverting
+    /// the filter schedules the regeneration edge and this fails.
+    #[test]
+    fn naming_only_the_loaded_manifest_builds_nothing() {
+        let l = loader(&format!("{GRAPH}{REGEN}"));
+        for spelling in ["build.ninja", "./build.ninja"] {
+            let got = super::targets_to_build(vec![spelling.into()], "build.ninja", &l).unwrap();
+            assert_eq!(got, None, "{spelling}");
+        }
+    }
+
+    /// The manifest is dropped and every other named target kept, in order.
+    #[test]
+    fn the_manifest_is_dropped_beside_other_targets() {
+        let l = loader(&format!("{GRAPH}{REGEN}"));
+        let got = super::targets_to_build(
+            vec!["c".into(), "build.ninja".into(), "a".into()],
+            "build.ninja",
+            &l,
+        )
+        .unwrap();
+        assert_eq!(got, Some(vec!["c".to_string(), "a".to_string()]));
+    }
+
+    /// Control: a manifest under another name is not this one, and a named
+    /// target that merely contains the name is kept; with nothing named the
+    /// defaults still decide.
+    #[test]
+    fn only_the_loaded_manifest_is_dropped() {
+        let l = loader(&format!("{GRAPH}{REGEN}default b\n"));
+        let other = super::targets_to_build(vec!["build.ninja".into()], "sub/build.ninja", &l);
+        assert_eq!(other.unwrap(), Some(vec!["build.ninja".to_string()]));
+        let near = super::targets_to_build(vec!["build.ninja.stamp".into()], "build.ninja", &l);
+        assert_eq!(near.unwrap(), Some(vec!["build.ninja.stamp".to_string()]));
+        let none = super::targets_to_build(vec![], "build.ninja", &l);
+        assert_eq!(none.unwrap(), Some(vec!["b".to_string()]));
     }
 }
 
