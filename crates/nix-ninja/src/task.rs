@@ -4317,6 +4317,7 @@ impl Runner {
             // as the `--filelist` arm and the glib-mkenums reader.
             let gir_positional = gir_positional_sources_invocation(scanner_args);
             let gir_filters = gir_filter_cmd_operands(scanner_args);
+            let nm_headers = nm_property_infos_headers(&args);
             let rustc_root = rustc_crate_root(&args);
             let gir_gdump = in_tree_scanner_gdump(scanner_args, &self.config.build_dir);
             let protoc = protoc_invocation(&args);
@@ -5235,6 +5236,16 @@ impl Runner {
                 {
                     referenced.push(p);
                 }
+            }
+            // NetworkManager's property-info generator opens the public header
+            // beside each setting source it is handed (`nm_property_infos_headers`).
+            if let Some(names) = &nm_headers {
+                referenced.extend(cwd_named_referenced_paths(
+                    &self.config.build_dir,
+                    &cd_dir,
+                    &cmd_cwd,
+                    names,
+                ));
             }
             // THE SCANNER PREPROCESSES WHAT IT IS HANDED, so the headers those
             // sources include are read too (gnome-desktop's GnomeBG gir).
@@ -21044,6 +21055,30 @@ fn glib_mkenums_invocation(args: &[String]) -> Option<Vec<String>> {
 /// One reader for every tool that names its inputs bare against the
 /// directory it runs in: the glib generators and a g-ir-scanner run that
 /// names its sources positionally.
+/// The headers NetworkManager's `tools/generate-docs-nm-property-infos.py`
+/// opens: for each `<p>/libnm-core-impl/nm-setting-<x>.c` it is handed, it
+/// reads `<p>/libnm-core-public/nm-setting-<x>.h` for the setting's name
+/// (`get_setting_names`; `nm-setting-ip-config` is a base class and opens
+/// none). The edge declares the sources only, and the nmcli docs task died
+/// `Can not open header file` (1.58.1, B, task `wzx77ipa`). Spelled as the
+/// sources are, for the command's own directory; None for any other command.
+pub fn nm_property_infos_headers(args: &[String]) -> Option<Vec<String>> {
+    args.iter()
+        .any(|a| a.ends_with("/generate-docs-nm-property-infos.py"))
+        .then(|| {
+            args.iter()
+                .filter_map(|a| {
+                    let (prefix, file) = a.rsplit_once("/libnm-core-impl/")?;
+                    let base = file.strip_suffix(".c")?;
+                    (base.starts_with("nm-setting-")
+                        && !base.contains('/')
+                        && base != "nm-setting-ip-config")
+                        .then(|| format!("{prefix}/libnm-core-public/{base}.h"))
+                })
+                .collect()
+        })
+}
+
 fn cwd_named_referenced_paths(
     build_dir: &Path,
     cd_dir: &Path,
@@ -21260,6 +21295,66 @@ mod its_and_swig_reader_tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(gir_positional_sources_invocation(&other), None);
+    }
+
+    /// NetworkManager 1.58.1's nmcli property-info edge, its argv shape from
+    /// task `wzx77ipa` (B, sources cut to three): the public header beside
+    /// each setting source is read, spelled as the build dir reaches it. The
+    /// base class `nm-setting-ip-config` opens none; a header absent from the
+    /// tree is not carried; another command names nothing.
+    #[test]
+    fn nm_property_infos_reads_the_header_beside_each_setting_source() {
+        let root = std::env::temp_dir().join(format!("nn-nmprop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (imp, public, build) = (
+            root.join("src/libnm-core-impl"),
+            root.join("src/libnm-core-public"),
+            root.join("build"),
+        );
+        for d in [&imp, &public, &build] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for f in [
+            "nm-setting-bond.c",
+            "nm-setting-ip-config.c",
+            "nm-setting-vpn.c",
+        ] {
+            std::fs::write(imp.join(f), b"int x;\n").unwrap();
+        }
+        for f in ["nm-setting-bond.h", "nm-setting-ip-config.h"] {
+            std::fs::write(
+                public.join(f),
+                b"#define NM_SETTING_BOND_SETTING_NAME \"bond\"\n",
+            )
+            .unwrap();
+        }
+        let args: Vec<String> = [
+            "/nix/store/fhavcc5rlfkg3b96nnyz06xzf0q6wniq-python3-3.14.10-env/bin/python3",
+            "/build/NetworkManager-1.58.1/tools/generate-docs-nm-property-infos.py",
+            "nmcli",
+            "src/libnm-client-impl/nm-property-infos-nmcli.xml",
+            "src/libnm-client-impl/NM-1.0.gir",
+            "../src/libnm-core-impl/nm-setting-bond.c",
+            "../src/libnm-core-impl/nm-setting-ip-config.c",
+            "../src/libnm-core-impl/nm-setting-vpn.c",
+        ]
+        .map(String::from)
+        .to_vec();
+        let names = super::nm_property_infos_headers(&args).unwrap();
+        assert_eq!(
+            names,
+            vec![
+                "../src/libnm-core-public/nm-setting-bond.h",
+                "../src/libnm-core-public/nm-setting-vpn.h"
+            ]
+        );
+        let got = cwd_named_referenced_paths(&build, Path::new(""), &build, &names);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got, vec!["../src/libnm-core-public/nm-setting-bond.h"]);
+        let mut other = args.clone();
+        other[1] =
+            "/build/NetworkManager-1.58.1/tools/generate-docs-nm-settings-docs-gir.py".into();
+        assert_eq!(super::nm_property_infos_headers(&other), None);
     }
 
     /// The positional names resolve against the command's own directory, not
