@@ -111,6 +111,15 @@ RSPA_TASK=${NN_RSPA_TASK:-$(b "git+file://$REPO?rev=$RSPA_REV#nix-ninja-task")}
 CWD_REV=$(git -C "$REPO" rev-parse "${NN_CWD_REV:-bc73280}") || exit 2
 CWD_DRV=${NN_CWD_DRV:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja")}
 CWD_TASK=${NN_CWD_TASK:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja-task")}
+# ARMS 82 TO 86 share one control, 93b298c, which precedes the series6
+# branch's first fix commit (f20c18a, the pycparser preprocessor), so NONE of
+# their fixes is present there: the pycparser reader, NetworkManager's
+# property-info headers, the two undeclared-write readers (gen_dynamic_list,
+# update_build_version) and the quoted-assignment step-over are all absent.
+# One pair for all five, pinned by revision like the controls above.
+SR6_REV=$(git -C "$REPO" rev-parse "${NN_SR6_REV:-93b298c}") || exit 2
+SR6_DRV=${NN_SR6_DRV:-$(b "git+file://$REPO?rev=$SR6_REV#nix-ninja")}
+SR6_TASK=${NN_SR6_TASK:-$(b "git+file://$REPO?rev=$SR6_REV#nix-ninja-task")}
 px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 SRC=${NN_GATE_SRC:-$REPO}
@@ -4958,6 +4967,328 @@ if [ "${MJ_LONE:-0}" -ge 1 ]; then
   echo "FAIL: a parser run whose mojom imports nothing carried core.mojom - its emission moved"; exit 1
 fi
 
+# ---- ARM 82: the preprocessor a pycparser script runs ----------------------
+# MEASURED on mesa 26.3.2 (B, task `14gzdbzd`): `python3 ../src/etnaviv/hwdb/
+# hwdb.h.py --output src/etnaviv/hwdb/hwdb.h <headers>` runs pycparser's
+# `parse_file(..., use_cpp=True)`, which execs `cpp` (or a literal `cpp_path`)
+# by bare name, and the task died `Unable to invoke 'cpp'` over `[Errno 2] No
+# such file or directory: 'cpp'`: the command names only python, so no
+# compiler rode. Fixed in f20c18a (`pycparser_cpp_program`, called from
+# `script_bare_programs`'s `.py` arm; the wiring is the bare-name loop in
+# `build_task_derivation`). The script body here is the unit test's, the
+# measured import and call verbatim. The tool never runs: `-t drv` parses
+# argv and reads the script.
+# `cpp` RESOLVES ON THE DRIVE'S OWN PATH: the drive PATH carries `$CC/bin`
+# (the gcc wrapper), whose `bin/cpp` is a regular file (verified in this
+# store), and no earlier entry carries one, so no DRIVE_EXTRA_PATH is needed
+# and the store path the fix pushes is the wrapper itself, the way arm 34's
+# orig-cc is read off a real wrapper rather than assumed.
+# Subject: the wrapper's bin is a whole element of the emitted PATH AND the
+# wrapper is in `inputs.srcs` - both halves, the arm-7 lesson: a fix that
+# supplies one without the other still fails at run time. Floor: the declared
+# header operand, carried whatever the reader does. Fixture control: the same
+# script with `use_cpp` removed runs no preprocessor, so its task must gain
+# neither half. Control: 93b298c, before f20c18a (the series6 branch's
+# first fix commit), where `pycparser_cpp_program` does not exist.
+S82=$D/hwdb; mkdir -p "$S82/build/src/etnaviv/hwdb" "$S82/src/etnaviv/hwdb/amlogic"
+: > "$S82/src/etnaviv/hwdb/amlogic/gc_feature_database.h"
+cat > "$S82/src/etnaviv/hwdb/hwdb.h.py" <<'PYEOF'
+from pycparser import parse_file, c_ast
+ast = parse_file(self.filename, use_cpp=True, cpp_args=['-E', r'-I./utils/fake_libc_include', '-DgctUINT32=unsigned int', '-DgctINT=int'])
+PYEOF
+cat > "$S82/src/etnaviv/hwdb/hwdb_plain.h.py" <<'PYEOF'
+from pycparser import parse_file, c_ast
+ast = parse_file(self.filename, cpp_args=['-E', r'-I./utils/fake_libc_include', '-DgctUINT32=unsigned int', '-DgctINT=int'])
+PYEOF
+cat > "$S82/build/build.ninja" <<EOF
+rule hwdb
+  command = $PYREAL/bin/python3 $S82/src/etnaviv/hwdb/hwdb.h.py --output \$out ../src/etnaviv/hwdb/amlogic/gc_feature_database.h
+rule hwdbplain
+  command = $PYREAL/bin/python3 $S82/src/etnaviv/hwdb/hwdb_plain.h.py --output \$out ../src/etnaviv/hwdb/amlogic/gc_feature_database.h
+build src/etnaviv/hwdb/hwdb.h: hwdb ../src/etnaviv/hwdb/amlogic/gc_feature_database.h
+build src/etnaviv/hwdb/hwdb_plain.h: hwdbplain ../src/etnaviv/hwdb/amlogic/gc_feature_database.h
+EOF
+hwdb_read() { # <driver> <task> <tag>: floor cc-path cc-srcs plain-path plain-srcs
+  drive "$1" "$2" "$S82/build" src/etnaviv/hwdb/hwdb.h > "$D/hwdb.$3.json" \
+    || { echo "NO ANSWER: the pycparser drive ($3) did not emit a derivation"; tail -3 "$S82/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S82/build" src/etnaviv/hwdb/hwdb_plain.h > "$D/hwdb-plain.$3.json" \
+    || { echo "NO ANSWER: the no-use_cpp drive ($3) did not emit a derivation"; tail -3 "$S82/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/hwdb.$3.json" 'gc_feature_database\.h') $(path_has "$D/hwdb.$3.json" "$CC/bin") $(srcs_has "$D/hwdb.$3.json" "$CC") $(path_has "$D/hwdb-plain.$3.json" "$CC/bin") $(srcs_has "$D/hwdb-plain.$3.json" "$CC")"
+}
+HWDB_HERE=$(hwdb_read "$NN" "$TASK" here) || { echo "$HWDB_HERE"; exit 2; }
+HWDB_CTL=$(hwdb_read "$SR6_DRV" "$SR6_TASK" ctl) || { echo "$HWDB_CTL"; exit 2; }
+read -r HW_FLOOR HW_PATH HW_SRCS HW_PLAINPATH HW_PLAINSRCS <<EOT
+$HWDB_HERE
+EOT
+read -r HWC_FLOOR HWC_PATH HWC_SRCS HWC_PLAINPATH HWC_PLAINSRCS <<EOT
+$HWDB_CTL
+EOT
+echo "pycparser floor=$HW_FLOOR wrapper-bin-on-PATH=$HW_PATH wrapper-in-srcs=$HW_SRCS no-use_cpp path=$HW_PLAINPATH srcs=$HW_PLAINSRCS; control($SR6_REV) floor=$HWC_FLOOR path=$HWC_PATH srcs=$HWC_SRCS plain=$HWC_PLAINPATH/$HWC_PLAINSRCS"
+if [ "${HW_FLOOR:-0}" -lt 1 ] || [ "${HWC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a pycparser drive does not carry its own declared header, so its counts are not readings"; exit 2
+fi
+if [ "${HWC_PATH:-0}" -ge 1 ] || [ "${HWC_SRCS:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $SR6_REV already puts the wrapper on the pycparser task, so the fixture does not model the class"; exit 2
+fi
+if [ "${HW_PATH:-0}" -lt 1 ] || [ "${HW_SRCS:-0}" -lt 1 ]; then
+  echo "FAIL: the preprocessor a pycparser use_cpp=True run needs did not reach the task (PATH=$HW_PATH srcs=$HW_SRCS) - the task will die Unable to invoke 'cpp'"
+  exit 1
+fi
+if [ "${HW_PLAINPATH:-0}" -ge 1 ] || [ "${HW_PLAINSRCS:-0}" -ge 1 ]; then
+  echo "FAIL: a pycparser run without use_cpp=True carried the preprocessor - its emission moved"
+  exit 1
+fi
+
+# ---- ARM 83: the public headers NetworkManager's property-info generator ---
+# MEASURED on NetworkManager 1.58.1 (B, task `wzx77ipa`): `tools/
+# generate-docs-nm-property-infos.py nmcli <out.xml> <gir>
+# ../src/libnm-core-impl/nm-setting-<x>.c ...` opens the public header beside
+# each setting source it is handed (`get_setting_names`), and the nmcli docs
+# task died `Can not open header file`. Fixed in a86a01a
+# (`nm_property_infos_headers`, resolved by `cwd_named_referenced_paths` in
+# `new_task`). `nm-setting-ip-config` is a base class and opens none. The
+# script is an empty stub: the trigger is the argv suffix. No `cd` prologue,
+# so the reader resolves against the build dir and the emitted spelling is
+# the climb the unit test's, `../src/libnm-core-public/<base>.h`.
+# Subjects: bond.h and vpn.h reach NIX_NINJA_INPUTS. Controls: ip-config's
+# header EXISTS on disk but is not read (0 here); a source whose header is
+# absent from disk (`nm-setting-missing.c`) names nothing (0 here). Control:
+# 93b298c, before a86a01a, where the reader does not exist. Floors:
+# the declared sources, argv operands carried both sides.
+S83=$D/nmprop; mkdir -p "$S83/build" "$S83/src/libnm-core-impl" "$S83/src/libnm-core-public" "$S83/tools"
+: > "$S83/tools/generate-docs-nm-property-infos.py"
+for f in nm-setting-bond.c nm-setting-ip-config.c nm-setting-vpn.c nm-setting-missing.c; do
+  : > "$S83/src/libnm-core-impl/$f"
+done
+: > "$S83/src/libnm-core-public/nm-setting-bond.h"
+: > "$S83/src/libnm-core-public/nm-setting-ip-config.h"
+cat > "$S83/build/build.ninja" <<EOF
+rule nmprop
+  command = $PYREAL/bin/python3 $S83/tools/generate-docs-nm-property-infos.py nmcli \$out src/libnm-client-impl/NM-1.0.gir ../src/libnm-core-impl/nm-setting-bond.c ../src/libnm-core-impl/nm-setting-ip-config.c ../src/libnm-core-impl/nm-setting-vpn.c ../src/libnm-core-impl/nm-setting-missing.c
+build src/libnm-client-impl/nm-property-infos-nmcli.xml: nmprop ../src/libnm-core-impl/nm-setting-bond.c ../src/libnm-core-impl/nm-setting-ip-config.c ../src/libnm-core-impl/nm-setting-vpn.c ../src/libnm-core-impl/nm-setting-missing.c
+EOF
+nmprop_read() { # <driver> <task> <tag>: floor bond vpn ipconfig missing
+  drive "$1" "$2" "$S83/build" src/libnm-client-impl/nm-property-infos-nmcli.xml > "$D/nmprop.$3.json" \
+    || { echo "NO ANSWER: the nm property-infos drive ($3) did not emit a derivation"; tail -3 "$S83/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/nmprop.$3.json" 'libnm-core-impl/nm-setting-bond\.c') $(carries_inputs "$D/nmprop.$3.json" 'libnm-core-public/nm-setting-bond\.h') $(carries_inputs "$D/nmprop.$3.json" 'libnm-core-public/nm-setting-vpn\.h') $(carries_inputs "$D/nmprop.$3.json" 'libnm-core-public/nm-setting-ip-config\.h') $(carries_inputs "$D/nmprop.$3.json" 'libnm-core-public/nm-setting-missing\.h')"
+}
+NMP_HERE=$(nmprop_read "$NN" "$TASK" here) || { echo "$NMP_HERE"; exit 2; }
+NMP_CTL=$(nmprop_read "$SR6_DRV" "$SR6_TASK" ctl) || { echo "$NMP_CTL"; exit 2; }
+read -r NMP_FLOOR NMP_BOND NMP_VPN NMP_IPC NMP_MISS <<EOT
+$NMP_HERE
+EOT
+read -r NMPC_FLOOR NMPC_BOND NMPC_VPN NMPC_IPC NMPC_MISS <<EOT
+$NMP_CTL
+EOT
+echo "nm property-infos floor=$NMP_FLOOR bond.h=$NMP_BOND vpn.h=$NMP_VPN ip-config.h=$NMP_IPC missing.h=$NMP_MISS; control($SR6_REV) floor=$NMPC_FLOOR bond=$NMPC_BOND vpn=$NMPC_VPN ip-config=$NMPC_IPC missing=$NMPC_MISS"
+if [ "${NMP_FLOOR:-0}" -lt 1 ] || [ "${NMPC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: an nm property-infos drive does not carry its own declared sources, so its counts are not readings"; exit 2
+fi
+if [ "${NMPC_BOND:-0}" -ge 1 ] || [ "${NMPC_VPN:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $SR6_REV already carries the property-info headers, so the fixture does not model the class"; exit 2
+fi
+if [ "${NMP_BOND:-0}" -lt 1 ] || [ "${NMP_VPN:-0}" -lt 1 ]; then
+  echo "FAIL: a public header beside a setting source did not reach the emitted derivation (bond.h=$NMP_BOND vpn.h=$NMP_VPN) - the generator will die Can not open header file"
+  exit 1
+fi
+if [ "${NMPC_IPC:-0}" -ge 1 ] || [ "${NMPC_MISS:-0}" -ge 1 ]; then
+  echo "FAIL: a control drive carried a header the reader's class excludes (ip-config=$NMPC_IPC missing=$NMPC_MISS), so the fixture does not model the class"
+  exit 1
+fi
+if [ "${NMP_IPC:-0}" -ge 1 ] || [ "${NMP_MISS:-0}" -ge 1 ]; then
+  echo "FAIL: the property-info reader carried a header the generator never opens (ip-config=$NMP_IPC missing=$NMP_MISS) - its emission moved"
+  exit 1
+fi
+
+# ---- ARM 84: the export list gen_dynamic_list.py writes, and its refusal ---
+# MEASURED on compiler-rt 21.1.8 (B): `add_sanitizer_rt_symbols` runs
+# `gen_dynamic_list.py ... -o <list>` on an edge declaring only its
+# `.syms-stamp`, the list stayed in the task's sandbox and the install died
+# `file INSTALL cannot find ".../lib/linux/libclang_rt.ubsan_standalone-
+# x86_64.a.syms"`. Fixed in 42bd5a3 (`gen_dynamic_list_writes_checked`,
+# chained in `undeclared_outputs`, refused in `undeclared_output_refusal`).
+# The argv is the unit test's, cut to one source and the real store tools.
+# Subject: the list reaches NIX_NINJA_OUTPUTS as the build dir names it.
+# Floor: the stamp. Negative: a plain touch edge declares nothing extra.
+# Refusal: the same script with NO `-o` names a write the reader cannot
+# read, and the drive must FAIL with the refusal text, read from the drive's
+# stderr the way arm 28 reads its refusal. Control: 93b298c, before
+# 42bd5a3, where the reader does not exist and the same edge emits without
+# the list.
+S84=$D/gendyn; mkdir -p "$S84/build/lib/msan" "$S84/build/lib/linux" "$S84/src/sanitizer_common/scripts"
+: > "$S84/src/sanitizer_common/scripts/gen_dynamic_list.py"
+: > "$S84/build/lib/linux/libclang_rt.msan_cxx-x86_64.a"
+cat > "$S84/build/build.ninja" <<EOF
+rule gendyn
+  command = cd $S84/build/lib/msan && $PYREAL/bin/python3 $S84/src/sanitizer_common/scripts/gen_dynamic_list.py --extra msan.syms.extra $S84/build/lib/linux/libclang_rt.msan_cxx-x86_64.a --nm-executable $CC/bin/nm -o $S84/build/lib/linux/libclang_rt.msan_cxx-x86_64.a.syms && $CMAKE_BIN -E touch \$out
+rule plain
+  command = $CMAKE_BIN -E touch \$out
+build lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp: gendyn ../lib/linux/libclang_rt.msan_cxx-x86_64.a
+build none-stamp: plain
+EOF
+gendyn_read() { # <driver> <task> <tag>: floor list plain
+  drive "$1" "$2" "$S84/build" lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp > "$D/gendyn.$3.json" \
+    || { echo "NO ANSWER: the gen_dynamic_list drive ($3) did not emit a derivation"; tail -3 "$S84/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S84/build" none-stamp > "$D/gendyn-plain.$3.json" \
+    || { echo "NO ANSWER: the plain stamp drive ($3) did not emit a derivation"; tail -3 "$S84/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/gendyn.$3.json" 'clang_rt.msan_cxx-x86_64.syms-stamp') $(carries_outputs "$D/gendyn.$3.json" 'lib/linux/libclang_rt.msan_cxx-x86_64\.a\.syms') $(carries_outputs "$D/gendyn-plain.$3.json" 'syms')"
+}
+GDY_HERE=$(gendyn_read "$NN" "$TASK" here) || { echo "$GDY_HERE"; exit 2; }
+GDY_CTL=$(gendyn_read "$SR6_DRV" "$SR6_TASK" ctl) || { echo "$GDY_CTL"; exit 2; }
+read -r GDY_FLOOR GDY_LIST GDY_PLAIN <<EOT
+$GDY_HERE
+EOT
+read -r GDYC_FLOOR GDYC_LIST GDYC_PLAIN <<EOT
+$GDY_CTL
+EOT
+# THE REFUSAL HALF: same script, no -o. A second tree, so its drive.err does
+# not clobber the subject's.
+S84B=$D/gendynno; mkdir -p "$S84B/build/lib/msan" "$S84B/src/sanitizer_common/scripts"
+: > "$S84B/src/sanitizer_common/scripts/gen_dynamic_list.py"
+: > "$S84B/build/lib/linux/libclang_rt.msan_cxx-x86_64.a"
+cat > "$S84B/build/build.ninja" <<EOF
+rule gendynno
+  command = cd $S84B/build/lib/msan && $PYREAL/bin/python3 $S84B/src/sanitizer_common/scripts/gen_dynamic_list.py --extra msan.syms.extra $S84B/build/lib/linux/libclang_rt.msan_cxx-x86_64.a --nm-executable $CC/bin/nm && $CMAKE_BIN -E touch \$out
+build lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp: gendynno ../lib/linux/libclang_rt.msan_cxx-x86_64.a
+EOF
+GDY_REFUSED=0
+GDY_NOANS=0
+if drive "$NN" "$TASK" "$S84B/build" lib/msan/clang_rt.msan_cxx-x86_64.syms-stamp > "$D/gendynno.json"; then
+  GDY_REFUSED=0
+else
+  if command grep -q 'refused command:.*gen_dynamic_list\|writes the export list named by -o' "$S84B/build/drive.err"; then
+    GDY_REFUSED=1
+  else
+    GDY_NOANS=1
+  fi
+fi
+echo "gen_dynamic_list floor=$GDY_FLOOR list=$GDY_LIST plain=$GDY_PLAIN refused-no-o=$GDY_REFUSED; control($SR6_REV) floor=$GDYC_FLOOR list=$GDYC_LIST plain=$GDYC_PLAIN"
+if [ "${GDY_FLOOR:-0}" -lt 1 ] || [ "${GDYC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a gen_dynamic_list drive does not declare its own stamp, so its counts are not readings"; exit 2
+fi
+if [ "${GDYC_LIST:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $SR6_REV already declares the export list, so the fixture does not model the class"; exit 2
+fi
+if [ "${GDY_LIST:-0}" -lt 1 ]; then
+  echo "FAIL: the export list gen_dynamic_list.py writes is not declared - the install will die file INSTALL cannot find"
+  exit 1
+fi
+if [ "${GDY_PLAIN:-0}" -ge 1 ]; then
+  echo "FAIL: an edge running no gen_dynamic_list.py declared a syms report - its emission moved"; exit 1
+fi
+if [ "${GDY_REFUSED:-0}" -lt 1 ]; then
+  if [ "${GDY_NOANS:-0}" -ge 1 ]; then
+    echo "NO ANSWER: the no -o drive failed for another reason, so its failure is not the refusal"; tail -3 "$S84B/build/drive.err"; exit 2
+  fi
+  echo "FAIL: a gen_dynamic_list.py run naming no -o was emitted, not refused"; exit 1
+fi
+
+# ---- ARM 85: the header update_build_version.py writes ---------------------
+# MEASURED on shaderc 2026.1 (B, task `0xhmh2ha`): `update_build_version.py
+# <shaderc> <spirv-tools> <glslang> <output>` runs from an add_custom_target
+# whose only declared output is the phony `CMakeFiles/build-version`, the
+# header stayed in the task's sandbox and glslc's `main.cc` died
+# `build-version.inc: No such file or directory`. Fixed in ead7c28
+# (`update_build_version_writes`, chained in `undeclared_outputs`): the
+# header is the run's LAST argument. Subject: it reaches
+# NIX_NINJA_OUTPUTS as the build dir names it. Floor: the phony stamp.
+# Negative: a command running no such script declares nothing extra.
+# Control: 93b298c, before ead7c28, where the reader does not exist.
+S85=$D/buildver; mkdir -p "$S85/build/CMakeFiles" "$S85/src/utils"
+: > "$S85/src/utils/update_build_version.py"
+cat > "$S85/build/build.ninja" <<EOF
+rule buildver
+  command = cd $S85/build && $PYREAL/bin/python3 $S85/src/utils/update_build_version.py dummy dummy dummy $S85/build/build-version.inc
+rule plain
+  command = $CMAKE_BIN -E touch \$out
+build CMakeFiles/build-version: buildver
+build CMakeFiles/plain-stamp: plain
+EOF
+bldver_read() { # <driver> <task> <tag>: floor header plain
+  drive "$1" "$2" "$S85/build" CMakeFiles/build-version > "$D/buildver.$3.json" \
+    || { echo "NO ANSWER: the update_build_version drive ($3) did not emit a derivation"; tail -3 "$S85/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S85/build" CMakeFiles/plain-stamp > "$D/buildver-plain.$3.json" \
+    || { echo "NO ANSWER: the plain stamp drive ($3) did not emit a derivation"; tail -3 "$S85/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/buildver.$3.json" 'CMakeFiles/build-version') $(carries_outputs "$D/buildver.$3.json" 'build-version\.inc') $(carries_outputs "$D/buildver-plain.$3.json" 'build-version\.inc')"
+}
+BV_HERE=$(bldver_read "$NN" "$TASK" here) || { echo "$BV_HERE"; exit 2; }
+BV_CTL=$(bldver_read "$SR6_DRV" "$SR6_TASK" ctl) || { echo "$BV_CTL"; exit 2; }
+read -r BV_FLOOR BV_HDR BV_PLAIN <<EOT
+$BV_HERE
+EOT
+read -r BVC_FLOOR BVC_HDR BVC_PLAIN <<EOT
+$BV_CTL
+EOT
+echo "update_build_version floor=$BV_FLOOR header=$BV_HDR plain=$BV_PLAIN; control($SR6_REV) floor=$BVC_FLOOR header=$BVC_HDR plain=$BVC_PLAIN"
+if [ "${BV_FLOOR:-0}" -lt 1 ] || [ "${BVC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: an update_build_version drive does not declare its own stamp, so its counts are not readings"; exit 2
+fi
+if [ "${BVC_HDR:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $SR6_REV already declares the build-version header, so the fixture does not model the class"; exit 2
+fi
+if [ "${BV_HDR:-0}" -lt 1 ]; then
+  echo "FAIL: the header update_build_version.py writes is not declared - glslc will die build-version.inc: No such file or directory"
+  exit 1
+fi
+if [ "${BV_PLAIN:-0}" -ge 1 ]; then
+  echo "FAIL: a command running no update_build_version.py declared a build-version header - its emission moved"; exit 1
+fi
+
+# ---- ARM 86: a quoted assignment's second word is not the program ----------
+# MEASURED on pipewire 1.6.12 (B): meson wraps the doc edge in `env ...
+# 'LIBPIPEWIRE_MODULES=<ul><li>\ref page_module_access "..."</li></ul>' ...
+# <program>`, and the quoted assignment's second word was resolved as the
+# program (`Failed to find LIBPIPEWIRE_MODULES=<ul><li>\ref`). Fixed in
+# 8eb475d (`command_argv` steps over a quoted assignment as one word,
+# whatever it holds). The argv is the unit test's, cut to two quoted values,
+# the program a stub under the build root named by absolute path (the arm-21
+# layout: a stub beside the build root breaks program resolution, and the
+# absolute path is carried as an input only when it exists, which is what
+# makes the emission tolerate it).
+# Subject: the drive EMITS, naming the program. Control: 93b298c, the parent
+# of 8eb475d, where the same drive FAILS with `Failed to find
+# LIBPIPEWIRE_MODULES=<ul><li>\ref` - a control that emits means the fixture
+# does not model the class.
+S86=$D/pwdoc; mkdir -p "$S86/build/doc"
+printf '#!/bin/sh\nexit 0\n' > "$S86/build/doc/input-filter-md.py"; chmod +x "$S86/build/doc/input-filter-md.py"
+mkdir -p "$S86/doc"; : > "$S86/doc/tree.dox"
+cat > "$S86/build/build.ninja" <<EOF
+rule pwdoc
+  command = env BUILD_DIR=$S86/build/doc 'LIBPIPEWIRE_MODULES=<ul><li>\\ref page_module_access "libpipewire-module-access(7)"</li></ul>' 'PIPEWIRE_PULSE_MODULES=<ul><li>\\ref page_pulse_module_alsa_sink "x(7)"</li></ul>' $S86/build/doc/input-filter-md.py --index ../doc/tree.dox
+build doc/index.md: pwdoc
+EOF
+if drive "$NN" "$TASK" "$S86/build" doc/index.md > "$D/pwdoc.json"; then
+  PW_RC=0
+else
+  PW_RC=1
+fi
+PW_EMITS=0
+[ "$PW_RC" -eq 0 ] && [ -s "$D/pwdoc.json" ] && PW_EMITS=1
+# Read BEFORE the control drive overwrites drive.err: a subject that fails
+# here must show its own error, not the control's.
+PW_ERR=$(tail -3 "$S86/build/drive.err" 2>/dev/null || true)
+if drive "$SR6_DRV" "$SR6_TASK" "$S86/build" doc/index.md > "$D/pwdoc.ctl.json"; then
+  PWC_RC=0
+  PWC_FINDS=$(command grep -c 'Failed to find LIBPIPEWIRE_MODULES' "$S86/build/drive.err" || true)
+else
+  PWC_RC=1
+  PWC_FINDS=$(command grep -c 'Failed to find LIBPIPEWIRE_MODULES' "$S86/build/drive.err" || true)
+fi
+echo "pwdoc emits=$PW_EMITS; control($SR6_REV) rc=$PWC_RC failed-to-find=$PWC_FINDS"
+if [ "${PW_EMITS:-0}" -lt 1 ]; then
+  echo "FAIL: a command whose quoted assignment holds spaces did not emit - the second word of the quoted value was resolved as the program"
+  [ -n "$PW_ERR" ] && printf '%s\n' "$PW_ERR"
+  exit 1
+fi
+if [ "${PWC_RC:-1}" -eq 0 ]; then
+  echo "FAIL: the control ($SR6_REV) emits the quoted-assignment edge, so the fixture does not model the class"
+  exit 1
+fi
+if [ "${PWC_FINDS:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the control failed for another reason (no Failed to find line), so its rc is not the class's reading"; tail -3 "$S86/build/drive.err"
+  exit 2
+fi
+
 # ARM 34: the declared object is the floor; the orig-cc package rides HERE and
 # not at a343cbf^.
 if [ "${GA_DECL:-0}" -lt 1 ]; then
@@ -4976,4 +5307,4 @@ if [ "${GA_PIN_SRC:-0}" -ge 1 ] || [ "${GA_PIN_PATH:-0}" -ge 1 ]; then
   echo "FAIL: a343cbf^ already carries gcc-ar's package, so the fixture does not model the class"
   exit 1
 fi
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from"
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from, the preprocessor a pycparser script runs reaches the task with no preprocessor for a run without use_cpp, the public headers beside NetworkManager's property-info sources ride with the base class's and an absent header's staying off, the export list gen_dynamic_list.py writes is declared and a run naming no -o is refused, the header update_build_version.py writes is declared, and a command whose quoted assignment holds spaces emits naming the program"
