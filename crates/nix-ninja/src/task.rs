@@ -28651,6 +28651,17 @@ mod closure_step_tests {
             vec![PathBuf::from("s/third_party")]
         );
 
+        // mesa 26.3.2's src/amd/common/gfx10_format_table.py, verbatim.
+        let gfx = Path::new("../src/amd/common/gfx10_format_table.py");
+        let body = "AMD_REGISTERS = os.path.abspath(os.path.join(os.path.dirname(sys.argv[0]), \"../registers\"))\nUTIL_FORMAT = os.path.abspath(os.path.join(os.path.dirname(sys.argv[0]), \"../../util/format\"))\nsys.path.extend([AMD_REGISTERS, UTIL_FORMAT])\n";
+        assert_eq!(
+            super::py_computed_paths(gfx, body).1,
+            vec![
+                PathBuf::from("../src/amd/registers"),
+                PathBuf::from("../src/util/format")
+            ]
+        );
+
         let tp = Path::new("s/third_party/perfetto/tools/gen_tp_table_headers.py");
         let body = "ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\nsys.path.append(os.path.join(ROOT_DIR))\n";
         assert_eq!(
@@ -30987,34 +30998,38 @@ fn python_syspath_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
 /// `path.X` or bare. A list literal yields each element. Anything else
 /// (`os.getcwd()`, a call into another module) is no answer, so a value that
 /// does not trace back to the file is never carried.
+/// A Python argument list or list literal's items, split at the commas no
+/// bracket or quote encloses, trimmed, empty items dropped.
+fn py_split_top(s: &str) -> Vec<&str> {
+    let (mut depth, mut quote, mut start, mut out) = (0i32, None::<char>, 0usize, Vec::new());
+    for (i, c) in s.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out.into_iter()
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .collect()
+}
+
 fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Vec<PathBuf> {
     #[derive(Clone)]
     enum V {
         P(PathBuf),
         S(String),
     }
-    fn split_top(s: &str) -> Vec<&str> {
-        let (mut depth, mut quote, mut start, mut out) = (0i32, None::<char>, 0usize, Vec::new());
-        for (i, c) in s.char_indices() {
-            match (quote, c) {
-                (Some(q), c) if c == q => quote = None,
-                (Some(_), _) => {}
-                (None, '\'' | '"') => quote = Some(c),
-                (None, '(' | '[') => depth += 1,
-                (None, ')' | ']') => depth -= 1,
-                (None, ',') if depth == 0 => {
-                    out.push(&s[start..i]);
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-        out.push(&s[start..]);
-        out.into_iter()
-            .map(str::trim)
-            .filter(|x| !x.is_empty())
-            .collect()
-    }
+    use py_split_top as split_top;
     fn norm(p: &Path) -> PathBuf {
         lexical_join(Path::new(""), p)
     }
@@ -31067,7 +31082,15 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
             return Some(V::S(e[1..e.len() - 1].to_string()));
         }
         match e {
-            "__file__" => return Some(V::P(file.to_path_buf())),
+            // `sys.argv[0]` is the script as run, which is `file` when the
+            // walk reads the script itself: mesa 26.3.2's
+            // `gfx10_format_table.py` puts `dirname(sys.argv[0])/../../util/
+            // format` on sys.path and imports `u_format_parse` from it (B,
+            // task `mhndddjm`, `ModuleNotFoundError`). In a module the
+            // script imports it names the script instead, so a root read
+            // there can be one the run never uses: an extra input, never a
+            // missing one.
+            "__file__" | "sys.argv[0]" => return Some(V::P(file.to_path_buf())),
             "os.pardir" | "os.path.pardir" | "path.pardir" => return Some(V::S("..".into())),
             "os.curdir" | "os.path.curdir" | "path.curdir" => return Some(V::S(".".into())),
             _ => {}
@@ -31449,6 +31472,16 @@ fn py_computed_paths_uncached(
                     arg
                 };
                 syspath.extend(py_path_eval(path_arg, file, &names));
+            }
+            // extend([a, b]): each item of the list literal, as append.
+            if let Some(items) = call
+                .strip_prefix("extend(")
+                .and_then(|a| a.rfind(')').map(|j| a[..j].trim()))
+                .and_then(|a| a.strip_prefix('[')?.strip_suffix(']'))
+            {
+                for item in py_split_top(items) {
+                    syspath.extend(py_path_eval(item, file, &names));
+                }
             }
             continue;
         }
