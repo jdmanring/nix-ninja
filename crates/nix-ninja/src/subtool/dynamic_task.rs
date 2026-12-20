@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
 use harmonia_store_path::{StoreDir, StorePath};
@@ -97,7 +97,8 @@ fn prepare_build_environment(store_dir: &StoreDir) -> Result<(PathBuf, HashMap<P
 
     // Copy $src into source_dir so we can discover dependencies from $src.
     let src = env::var("src").map_err(|_| anyhow!("Expected $src to be set"))?;
-    copy_dir_all(PathBuf::from(src), &source_dir)?;
+    copy_dir_all(PathBuf::from(&src), &source_dir)
+        .with_context(|| format!("copying $src {src} to {}", source_dir.display()))?;
 
     // Get NIX_NINJA_INPUTS from process environment, these are the built
     // inputs to a derivation that may have discovered inputs and should be

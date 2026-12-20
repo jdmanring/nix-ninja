@@ -83,9 +83,13 @@ in {
       # a PATH rather than added to an input list: a `writeShellScript`
       # output is a FILE, and stdenv SOURCES a non-directory input as a setup
       # hook, which runs it.
+      # The builders' `NIX_NINJA_SCAN_SRC`, the unpacked source the dynamic
+      # tasks scan, is the same: a derivation attribute no input list names.
+      # Building it needs stdenvNoCC, which the VM cannot bootstrap offline.
       additionalPaths = [
         inputsClosure
       ] ++ lib.concatMap (p: lib.optional (p ? dispatchNinja) p.dispatchNinja) inputsFrom
+        ++ lib.concatMap (p: lib.optional (p ? NIX_NINJA_SCAN_SRC) p.NIX_NINJA_SCAN_SRC) inputsFrom
         ++ (builtins.attrValues self.inputs);
 
       # With nothing set the guest gets 1024 MiB and runs with panic_on_oom.

@@ -16,6 +16,7 @@
 , nix-ninja
 , nix-ninja-task
 , patchelf
+, srcOnly
 , stdenv
 }:
 
@@ -192,6 +193,9 @@ let
     # See mkMesonPackage: stdenv's genericBuild assumes `out` is set, and
     # builder-rpc-v0 intentionally leaves it unset.
     out = "/nonexistent";
+
+    # The unpacked, patched tree the dynamic tasks scan (see mkMesonPackage).
+    NIX_NINJA_SCAN_SRC = srcOnly (baseArgs // { inherit name; });
 
     nativeBuildInputs = [
       cmake

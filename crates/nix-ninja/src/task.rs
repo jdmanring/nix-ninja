@@ -10208,6 +10208,24 @@ fn build_task_derivation(
     Ok(drv)
 }
 
+/// The source tree a dynamic task copies to scan for includes:
+/// `NIX_NINJA_SCAN_SRC` (the builders' unpacked, patched tree) over `src`.
+/// A tree that is not a directory is refused here, before any derivation
+/// names it: a packed `src` (c-ares 1.34.9's tarball through mkCMakePackage)
+/// reached every dynamic task, which died `Is a directory (os error 21)`
+/// copying the archive onto its source directory, naming no path.
+pub fn scan_source_tree(scan_src: Option<String>, src: Option<String>) -> Result<String> {
+    let tree = scan_src
+        .or(src)
+        .ok_or_else(|| anyhow!("Expected $NIX_NINJA_SCAN_SRC or $src to be set"))?;
+    if !Path::new(&tree).is_dir() {
+        return Err(anyhow!(
+            "a dynamic task scans its source as a directory, and {tree} is not one (a packed archive?); mkMesonPackage and mkCMakePackage pass the unpacked tree as NIX_NINJA_SCAN_SRC"
+        ));
+    }
+    Ok(tree)
+}
+
 // For dynamic tasks, we generate an intermediary derivation that will then
 // generate the final derivation with any discovered dependencies from its
 // dependencies.
@@ -10298,7 +10316,7 @@ fn build_dynamic_task_derivation(
         .insert(b"name"[..].into(), dyn_drv_name.into_bytes().into());
 
     // Propagate sources to dynamic task for it discover inputs.
-    let src = env::var("src").map_err(|_| anyhow!("Expected $src to be set"))?;
+    let src = scan_source_tree(env::var("NIX_NINJA_SCAN_SRC").ok(), env::var("src").ok())?;
     drv.env
         .insert(b"src"[..].into(), src.clone().into_bytes().into());
     let src_store_path: StorePath = store_dir.parse(&src)?;
@@ -49889,5 +49907,31 @@ mod required_output_tests {
         // No stamp, no tolerance to narrow: an add_custom_command output is
         // already required by the task, and its derivation stays as it was.
         assert!(required_outputs_of(&p(&["gen/a.c", "gen/a.h"]), &p(&["gen/a.c"])).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod scan_source_tree_tests {
+    use super::scan_source_tree;
+
+    /// c-ares 1.34.9's packed `src` through mkCMakePackage: a file is refused
+    /// naming it; the builders' unpacked tree wins over `src`; `src` alone
+    /// still serves a builder that sets nothing.
+    #[test]
+    fn a_dynamic_task_scans_a_directory_and_refuses_an_archive() {
+        let d = std::env::temp_dir().join(format!("nn-scan-src-{}", std::process::id()));
+        let tree = d.join("tree");
+        std::fs::create_dir_all(&tree).unwrap();
+        let archive = d.join("c-ares-1.34.9.tar.gz");
+        std::fs::write(&archive, b"\x1f\x8b").unwrap();
+        let (t, a) = (tree.display().to_string(), archive.display().to_string());
+        let packed = scan_source_tree(None, Some(a.clone()));
+        let chosen = scan_source_tree(Some(t.clone()), Some(a.clone()));
+        let plain = scan_source_tree(None, Some(t.clone()));
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(packed.unwrap_err().to_string().contains(&a));
+        assert_eq!(chosen.unwrap(), t);
+        assert_eq!(plain.unwrap(), t);
+        assert!(scan_source_tree(None, None).is_err());
     }
 }

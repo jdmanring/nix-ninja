@@ -9,6 +9,7 @@
 , nix-ninja
 , nix-ninja-task
 , patchelf
+, srcOnly
 , stdenv
 }:
 
@@ -174,6 +175,11 @@ let
     # directly, without nixpkgs.
     # For more complex programs, however, stdenv is necessary to run hooks, such as from `pkg-config`.
     out = "/nonexistent";
+
+    # The tree each dynamic task copies to scan for includes: `src`
+    # unpacked and patched, as this build sees it. `src` itself may be an
+    # archive, which a task cannot copy, and is never patched.
+    NIX_NINJA_SCAN_SRC = srcOnly (baseArgs // { inherit name; });
 
     nativeBuildInputs = [
       coreutils
