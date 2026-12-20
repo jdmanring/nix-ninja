@@ -5065,6 +5065,7 @@ for f in nm-setting-bond.c nm-setting-ip-config.c nm-setting-vpn.c nm-setting-mi
   : > "$S83/src/libnm-core-impl/$f"
 done
 : > "$S83/src/libnm-core-public/nm-setting-bond.h"
+: > "$S83/src/libnm-core-public/nm-setting-vpn.h"
 : > "$S83/src/libnm-core-public/nm-setting-ip-config.h"
 cat > "$S83/build/build.ninja" <<EOF
 rule nmprop
