@@ -5380,8 +5380,55 @@ impl Runner {
             // as the gir filter reader above spells its words.
             if let Some(r) = &rustc_root {
                 let base = self.config.build_dir.join(&cd_dir);
-                for f in rust_module_files(&lexical_join(&base, Path::new(r))) {
+                // A PRODUCED FILE IS READ FROM ITS REALISED COPY and bound to
+                // its producer's output: nothing is placed mid-run, so a
+                // generated crate root reads as absent from disk. Realised
+                // only where a build may run (never a `-t drv` query), as
+                // the gir walk above.
+                let build_dir = &self.config.build_dir;
+                let produced = |p: &Path| -> Option<DerivedFile> {
+                    let rel = relative_from(p, build_dir)?;
+                    files
+                        .lookup(&rel.to_string_lossy())
+                        .and_then(|fid| self.derived_files.get(&fid))
+                        .filter(|d| matches!(d.derived_path, SingleDerivedPath::Built { .. }))
+                        .cloned()
+                };
+                let realise_ok = !self.config.is_output_derivation && !self.config.emit_only;
+                let mut realise_err: Option<anyhow::Error> = None;
+                let modules = rust_module_files(
+                    &lexical_join(&base, Path::new(r)),
+                    &mut |p| {
+                        if let Ok(t) = std::fs::read_to_string(p) {
+                            return Some(t);
+                        }
+                        let df = produced(p).filter(|_| realise_ok)?;
+                        match local::build_derived_files(
+                            &self.rpc_client,
+                            &self.config.store_dir,
+                            std::slice::from_ref(&df),
+                        ) {
+                            Ok(built) => std::fs::read_to_string(built.get(&df.build_path)?).ok(),
+                            Err(e) => {
+                                realise_err.get_or_insert(e.context(format!(
+                                    "realising produced rust module {}",
+                                    df.build_path.display()
+                                )));
+                                None
+                            }
+                        }
+                    },
+                    &|p| p.is_file() || produced(p).is_some(),
+                );
+                if let Some(e) = realise_err {
+                    return Err(e);
+                }
+                for f in modules {
                     if !same_project_tree(&self.config.build_dir, &f) {
+                        continue;
+                    }
+                    if let Some(df) = produced(&f) {
+                        input_set.insert(df.build_path.clone(), df);
                         continue;
                     }
                     if let Some(rel) = relative_from(&f, &base) {
@@ -21164,7 +21211,18 @@ pub fn rustc_crate_root(args: &[String]) -> Option<String> {
 /// module behind a `cfg` is carried anyway, over-declaring as the include
 /// walk does; an attribute spanning lines is not read. The root itself is
 /// not returned.
-pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
+///
+/// The file system is behind `read` and `exists`, so a file another edge
+/// produces is read from its realised copy and counts as present before it
+/// is placed. mesa 26.3.2 generates `src/nouveau/headers/lib.rs`, whose 168
+/// `mod nvh_*;` files bindgen edges produce; read from disk, the unplaced
+/// root named none of them and the task died `file not found for module
+/// nvh_hwref_gp100_mmu` (B, task `crhhhxmq`).
+pub fn rust_module_files(
+    root: &Path,
+    read: &mut dyn FnMut(&Path) -> Option<String>,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
     const LIMIT: usize = 10_000;
     let mut out: Vec<PathBuf> = Vec::new();
     // Keyed by the resolved spelling: a cycle through a climb
@@ -21173,7 +21231,7 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
     let mut queue: Vec<(PathBuf, bool)> = vec![(root.to_path_buf(), true)];
     let literal = |s: &str| s.split('"').nth(1).map(str::to_string);
     while let Some((file, owns_dir)) = queue.pop() {
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Some(text) = read(&file) else {
             continue;
         };
         let Some(dir) = file.parent().map(Path::to_path_buf) else {
@@ -21257,7 +21315,7 @@ pub fn rust_module_files(root: &Path) -> Vec<PathBuf> {
             }
             path_attr = None;
             for (c, owns) in found {
-                if out.len() < LIMIT && c.is_file() && seen.insert(resolved_lexical(&c)) {
+                if out.len() < LIMIT && exists(&c) && seen.insert(resolved_lexical(&c)) {
                     out.push(c.clone());
                     queue.push((c, owns));
                 }
@@ -50221,9 +50279,49 @@ mod compiler_assignment_tests {
 
 #[cfg(test)]
 mod rust_module_tests {
-    use super::{rust_module_files, rustc_crate_root};
+    use super::rustc_crate_root;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    fn rust_module_files(root: &Path) -> Vec<PathBuf> {
+        super::rust_module_files(root, &mut |p| fs::read_to_string(p).ok(), &|p| p.is_file())
+    }
+
+    /// mesa 26.3.2's nouveau headers crate: the root and its modules are
+    /// produced and none is on disk. Read through the producers' copies they
+    /// are found, nested ones included; a module named nowhere is not.
+    /// Control: the same walk over the disk alone finds nothing.
+    #[test]
+    fn a_produced_crate_root_names_the_produced_modules_it_declares() {
+        let b = Path::new("/nn-absent/build/src/nouveau/headers");
+        let produced: std::collections::HashMap<PathBuf, &str> = [
+            (
+                b.join("lib.rs"),
+                "mod nvh_hwref_gp100_mmu;\npub mod nvh_classes_cl85b5;\n",
+            ),
+            (b.join("nvh_hwref_gp100_mmu.rs"), "pub const X: u32 = 1;\n"),
+            (b.join("nvh_classes_cl85b5.rs"), "mod mthd;\n"),
+            (b.join("nvh_classes_cl85b5/mthd.rs"), ""),
+            (b.join("nvh_unnamed.rs"), ""),
+        ]
+        .into_iter()
+        .collect();
+        let mut got = super::rust_module_files(
+            &b.join("lib.rs"),
+            &mut |p| produced.get(p).map(|t| t.to_string()),
+            &|p| produced.contains_key(p),
+        );
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                b.join("nvh_classes_cl85b5/mthd.rs"),
+                b.join("nvh_classes_cl85b5.rs"),
+                b.join("nvh_hwref_gp100_mmu.rs"),
+            ]
+        );
+        assert!(rust_module_files(&b.join("lib.rs")).is_empty());
+    }
 
     /// syn 2.0.87's crate root declares its generated modules inside an
     /// inline `mod gen { ... }` (lines verbatim, doc comments shortened), so
