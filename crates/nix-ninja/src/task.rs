@@ -9881,14 +9881,14 @@ fn build_task_derivation(
             b"NIX_NINJA_RSPFILE_PATH"[..].into(),
             rsp_path.to_string_lossy().into_owned().into_bytes().into(),
         );
-        // Raw on the raw arm like the command line it extends: CMake moves
-        // long compile and link lines here, and a placeholder that rides in
-        // one reaches an object the restore cannot repair.
-        let rsp_content = if lto_raw {
-            rsp_content.clone()
-        } else {
-            rewrite_str(rsp_content, &outer_rewrite_map())
-        };
+        // The command line's own rewrite, since it is the command line moved
+        // to a file: raw on the raw arm (CMake moves long compile and link
+        // lines here, and a placeholder that rides in one reaches an object
+        // the restore cannot repair), and staged paths sent to the stage on
+        // both. nss's libsoftokn3.so link names `$out/lib/libnssutil3.so`
+        // in its rspfile, placed at `.nn-outer/lib/libnssutil3.so`, and died
+        // `ld: cannot find` (B at `01da8e7`, task `1fyx8bka`).
+        let rsp_content = rewrite_str(rsp_content, &cmd_rewrite);
         drv.env.insert(
             b"NIX_NINJA_RSPFILE_CONTENT"[..].into(),
             rsp_content.into_bytes().into(),
