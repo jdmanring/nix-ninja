@@ -9,7 +9,7 @@
     # the upstream `versionOlder "1.88"` guard, and nix built against it is
     # on cache.nixos.org. Move it only together with `nix`, after checking
     # that the pair still substitutes.
-    nixpkgs-for-nix.url = "github:NixOS/nixpkgs/f13cc2263db2091fb4650f8029eb334455cbde33";
+    nixpkgs-for-nix.url = "github:NixOS/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
     # The source example-nix builds per translation unit with this flake's
     # own nixpkgs. Held at the previous nix input revision, so that package
     # does not change: nix 2.37 needs boost >= 1.93, which that nixpkgs does
@@ -19,7 +19,7 @@
       flake = false;
     };
     nix = {
-      url = "github:NixOS/nix/9938140bbb9d6f7814220eaee4cfa0a0a9526d46";
+      url = "github:NixOS/nix/2984107c252701cd23103cdc6b8ac2b229ebe7a9";
       inputs.nixpkgs.follows = "nixpkgs-for-nix";
       inputs.nixpkgs-23-11.follows = "";
       inputs.nixpkgs-regression.follows = "";
