@@ -180,8 +180,8 @@ fn an_undeclared_absent_tu_still_runs_the_fallback() {
 
 /// NEGATIVE CONTROL THREE: the output must not read as the TU. The
 /// fallback's own rule takes the last non-flag dotted word skipping
-/// `-o`/`-MF`/`-MQ`/`-MT` values; this pins the same rule, so a TU
-/// followed by `-o out.o` still resolves to the TU.
+/// the values of `-o` and the other flags that take a file; this pins the
+/// same rule, so a TU followed by `-o out.o` still resolves to the TU.
 #[test]
 fn the_output_is_not_mistaken_for_the_tu() {
     let bd = std::env::temp_dir();
@@ -191,6 +191,12 @@ fn the_output_is_not_mistaken_for_the_tu() {
     // TU before -o: must skip.
     assert!(fallback_tu_is_generated_absent(
         "cc -I. -c gen/jumbo_1.cc -o jumbo_1.o",
+        &bd,
+        Some(&vp)
+    ));
+    // A forced header after the TU is not the TU either.
+    assert!(fallback_tu_is_generated_absent(
+        "cc -c gen/jumbo_1.cc -include cfg.h",
         &bd,
         Some(&vp)
     ));

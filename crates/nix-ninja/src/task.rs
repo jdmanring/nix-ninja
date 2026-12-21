@@ -26541,7 +26541,7 @@ fn generated_not_yet_written(
 /// Whether the preprocessor fallback would die on the translation unit
 /// itself, before reaching any include. The fallback's `create_deps_command`
 /// takes the LAST non-flag dotted argv word as its input file (skipping the
-/// values of `-o`/`-MF`/`-MQ`/`-MT`); this mirrors that rule so the driver
+/// values of `-o`/`-MF`/`-MQ`/`-MT`/`-include`/`-imacros`); this mirrors that rule so the driver
 /// and the fallback agree on which file gcc would open. When that file is a
 /// declared-but-unwritten generated TU, the spawn cannot succeed: gcc exits
 /// on the missing TU and the scan's answer is kept anyway. Pure, so the
@@ -26640,7 +26640,7 @@ fn fallback_tu_is_generated_absent(
             skip_next = false;
             continue;
         }
-        if arg == "-o" || arg == "-MF" || arg == "-MQ" || arg == "-MT" {
+        if ["-o", "-MF", "-MQ", "-MT", "-include", "-imacros"].contains(&arg.as_str()) {
             skip_next = true;
             continue;
         }

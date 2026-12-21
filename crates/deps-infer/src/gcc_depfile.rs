@@ -102,6 +102,22 @@ mod tests {
     }
 
     #[test]
+    fn a_forced_header_names_a_computed_include() {
+        let d = std::env::temp_dir().join(format!("nn-forced-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("cfg.h"), "#define HDR \"late.h\"\n").unwrap();
+        fs::write(d.join("late.h"), "").unwrap();
+        fs::write(d.join("a.c"), "#ifndef __linux__\n#include HDR\n#endif\n").unwrap();
+        let dir = d.display();
+        // Flags after the source, where a value read as a source would win.
+        let got = retrieve_c_includes(&format!(
+            "gcc -c {dir}/a.c -o {dir}/a.o -U__linux__ -include {dir}/cfg.h"
+        ));
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got.unwrap(), ["a.c", "cfg.h", "late.h"].map(|n| d.join(n)));
+    }
+
+    #[test]
     fn a_run_that_cannot_finish_still_fails() {
         assert_eq!(
             listed(

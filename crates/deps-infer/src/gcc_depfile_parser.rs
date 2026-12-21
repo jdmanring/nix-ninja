@@ -124,16 +124,25 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
                 i += 1;
             }
         }
+        // A forced header and an undefinition decide macros exactly as `-D`
+        // does, and `#include HDR` may take its name from either. Their
+        // values are consumed here so a header is never read as the source.
+        else if ["-include", "-imacros"].contains(&arg.as_str()) && i + 1 < args.len() {
+            include_flags.push(arg.clone());
+            include_flags.push(args[i + 1].clone());
+            i += 1;
+        }
         // Handle language standard
         else if arg.starts_with("-std=") {
             std_flag = Some(arg.clone());
         }
         // Handle preprocessor definitions
-        else if arg.starts_with("-D") {
+        // Order matters between the two: the last one wins.
+        else if arg.starts_with("-D") || arg.starts_with("-U") {
             if arg.len() > 2 {
                 define_flags.push(arg.clone());
             } else if i + 1 < args.len() {
-                define_flags.push(format!("-D{}", args[i + 1]));
+                define_flags.push(format!("{arg}{}", args[i + 1]));
                 i += 1;
             }
         }
@@ -142,7 +151,7 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
             input_file = Some(arg.clone());
         }
         // Skip output file specification
-        else if (arg == "-o" || arg == "-MF" || arg == "-MQ") && i + 1 < args.len() {
+        else if ["-o", "-MF", "-MQ", "-MT"].contains(&arg.as_str()) && i + 1 < args.len() {
             i += 1; // Skip the argument too
         }
 
@@ -262,6 +271,12 @@ mod tests {
                     include_system_headers: true,
                 },
                 expected: Ok("g++ -isystem /usr/include/boost -M -MG -MF system.d file.cpp"),
+            },
+            TestCase {
+                name: "forced headers and undefinitions, after the source too",
+                input: "gcc -DA -U B -UA -DA=2 -c a.c -imacros m.h -MT x.y -include cfg.h",
+                config: DepsConfig::default(),
+                expected: Ok("gcc -imacros m.h -include cfg.h -DA -UB -UA -DA=2 -MM -MG -MF deps.d a.c"),
             },
             TestCase {
                 name: "MQ MF flags removal",
