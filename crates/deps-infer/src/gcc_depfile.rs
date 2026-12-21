@@ -51,3 +51,64 @@ impl Drop for DepfileGuard {
         let _ = std::fs::remove_file(&self.0);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::retrieve_c_includes;
+    use std::collections::BTreeSet;
+    use std::fs;
+
+    /// Each body preprocessed with only `ok.h` and `late.h` on disk; what the
+    /// depfile lists, by file name, or None when the run failed.
+    fn listed(tag: &str, body: &str) -> Option<BTreeSet<String>> {
+        let d = std::env::temp_dir().join(format!("nn-mg-{tag}-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("ok.h"), "int ok;\n").unwrap();
+        fs::write(d.join("late.h"), "int late;\n").unwrap();
+        fs::write(d.join("a.c"), body).unwrap();
+        let dir = d.display();
+        let got = retrieve_c_includes(&format!("gcc -I{dir} -c {dir}/a.c -o {dir}/a.o"));
+        fs::remove_dir_all(&d).unwrap();
+        got.ok().map(|v| {
+            v.iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .filter(|n| n != "a.c")
+                .collect()
+        })
+    }
+
+    fn set(names: &[&str]) -> Option<BTreeSet<String>> {
+        Some(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    #[test]
+    fn a_header_not_generated_yet_does_not_end_the_run() {
+        // The computed include sits behind the absent header.
+        assert_eq!(
+            listed(
+                "taken",
+                "#define CFG \"late.h\"\n#include \"absent.h\"\n#include CFG\n"
+            ),
+            set(&["absent.h", "late.h"])
+        );
+        // qemu's osdep.h: the computed include is in the branch not taken.
+        assert_eq!(
+            listed(
+                "untaken",
+                "#include \"ok.h\"\n#ifdef PT\n#include CFG\n#else\n#include \"absent.h\"\n#endif\n"
+            ),
+            set(&["ok.h", "absent.h"])
+        );
+    }
+
+    #[test]
+    fn a_run_that_cannot_finish_still_fails() {
+        assert_eq!(
+            listed(
+                "macro",
+                "#include \"absent.h\"\n#include FROM_ABSENT\n#include \"late.h\"\n"
+            ),
+            None
+        );
+    }
+}

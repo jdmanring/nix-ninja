@@ -36865,6 +36865,30 @@ fn merge_scan_and_preprocessor(scanned: Vec<PathBuf>, preprocessed: Vec<PathBuf>
     out
 }
 
+/// The listed paths that exist, and how many do not. The preprocessor names a
+/// quoted header nothing has written yet by its bare spelling (`-MG`), which
+/// is no path to upload; the scan resolves the ones the graph produces.
+fn on_disk(listed: Vec<PathBuf>) -> (Vec<PathBuf>, usize) {
+    let n = listed.len();
+    let present: Vec<PathBuf> = listed.into_iter().filter(|p| p.exists()).collect();
+    let absent = n - present.len();
+    (present, absent)
+}
+
+#[cfg(test)]
+mod on_disk_tests {
+    use super::{on_disk, Scratch};
+
+    #[test]
+    fn a_header_nothing_has_written_is_counted_and_not_returned() {
+        let d = Scratch::new(format!("nn-on-disk-{}", std::process::id()));
+        let there = d.join("there.h");
+        std::fs::write(&there, "").unwrap();
+        let absent = std::path::PathBuf::from("nn-absent-config-poison.h");
+        assert_eq!(on_disk(vec![there.clone(), absent]), (vec![there], 1));
+    }
+}
+
 #[cfg(test)]
 mod forced_include_wiring_tests {
     //! THE WIRING, NOT THE RULE. `forced_include_seeds` has three tests of
@@ -38951,11 +38975,19 @@ pub fn discover_c_includes(
                             // upload - while under-declaring is silent and ships the wrong
                             // artifact.
                             answer_source = "the scan and the preprocessor".to_string();
+                            let (deps, absent) = on_disk(deps);
                             let merged = merge_scan_and_preprocessor(scanned, deps);
                             eprintln!(
                                 "nix-ninja: computed include unresolvable by scan; \
-                             scan and preprocessor union to {} input(s)",
-                                merged.len()
+                             scan and preprocessor union to {} input(s){}",
+                                merged.len(),
+                                match absent {
+                                    0 => String::new(),
+                                    n => format!(
+                                        ", {n} header(s) it lists not generated yet, \
+                                         so a branch their macros decide may be missing"
+                                    ),
+                                }
                             );
                             merged
                         }

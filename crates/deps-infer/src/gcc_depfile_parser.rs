@@ -175,6 +175,14 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
     } else {
         cmd.arg("-MM");
     }
+    // A quoted header another edge has yet to write is listed by its bare
+    // spelling and the run goes on; without this it stops there, and a
+    // computed include after it is never expanded. A run with no header
+    // absent lists the same files either way. The caller drops what is not
+    // on disk. nvcc refuses the flag and the whole run with it.
+    if !compiler_name.contains("nvcc") {
+        cmd.arg("-MG");
+    }
     cmd.arg("-MF").arg(&config.output_path);
     cmd.arg(input_file);
 
@@ -226,19 +234,19 @@ mod tests {
                 name: "basic command",
                 input: "g++ -Iinclude -I. -Wall -O2 -std=c++14 -DDEBUG -o output.o -c src/main.cpp",
                 config: DepsConfig::default(),
-                expected: Ok("g++ -Iinclude -I. -std=c++14 -DDEBUG -MM -MF deps.d src/main.cpp"),
+                expected: Ok("g++ -Iinclude -I. -std=c++14 -DDEBUG -MM -MG -MF deps.d src/main.cpp"),
             },
             TestCase {
                 name: "quote and after dirs are forwarded, attached and separate",
                 input: "gcc -iquote . -iquote/src/include -idirafter /sys -I. -c cpu.c",
                 config: DepsConfig::default(),
-                expected: Ok("gcc -iquote . -iquote /src/include -idirafter /sys -I. -MM -MF deps.d cpu.c"),
+                expected: Ok("gcc -iquote . -iquote /src/include -idirafter /sys -I. -MM -MG -MF deps.d cpu.c"),
             },
             TestCase {
                 name: "spaces in include paths",
                 input: "g++ -I include -I . -I /usr/include -std=c++14 -c main.cpp",
                 config: DepsConfig::default(),
-                expected: Ok("g++ -Iinclude -I. -I/usr/include -std=c++14 -MM -MF deps.d main.cpp"),
+                expected: Ok("g++ -Iinclude -I. -I/usr/include -std=c++14 -MM -MG -MF deps.d main.cpp"),
             },
             TestCase {
                 name: "unsupported compiler",
@@ -253,25 +261,25 @@ mod tests {
                     output_path: PathBuf::from("system.d"),
                     include_system_headers: true,
                 },
-                expected: Ok("g++ -isystem /usr/include/boost -M -MF system.d file.cpp"),
+                expected: Ok("g++ -isystem /usr/include/boost -M -MG -MF system.d file.cpp"),
             },
             TestCase {
                 name: "MQ MF flags removal",
                 input: "g++ -c file.cpp -MQ file.o -MF file.d",
                 config: DepsConfig::default(),
-                expected: Ok("g++ -MM -MF deps.d file.cpp"),
+                expected: Ok("g++ -MM -MG -MF deps.d file.cpp"),
             },
             TestCase {
                 name: "real world example",
                 input: "g++ -Ihello.p -I. -I.. -I/nix/store/b2zcd1z08y0bgiiradpk34g03ny5765y-boost-1.87.0-dev/include -fdiagnostics-color=always -D_GLIBCXX_ASSERTIONS=1 -D_FILE_OFFSET_BITS=64 -Wall -Winvalid-pch -std=c++14 -O0 -g -DBOOST_ALL_NO_LIB -MD -MQ hello.p/main.cpp.o -MF hello.p/main.cpp.o.d -o hello.p/main.cpp.o -c ../main.cpp",
                 config: DepsConfig::default(),
-                expected: Ok("g++ -Ihello.p -I. -I.. -I/nix/store/b2zcd1z08y0bgiiradpk34g03ny5765y-boost-1.87.0-dev/include -std=c++14 -D_GLIBCXX_ASSERTIONS=1 -D_FILE_OFFSET_BITS=64 -DBOOST_ALL_NO_LIB -MM -MF deps.d ../main.cpp"),
+                expected: Ok("g++ -Ihello.p -I. -I.. -I/nix/store/b2zcd1z08y0bgiiradpk34g03ny5765y-boost-1.87.0-dev/include -std=c++14 -D_GLIBCXX_ASSERTIONS=1 -D_FILE_OFFSET_BITS=64 -DBOOST_ALL_NO_LIB -MM -MG -MF deps.d ../main.cpp"),
             },
             TestCase {
                 name: "escaped quotes and spaces",
                 input: "g++ -I\"path with spaces\" -D\"MACRO=\\\"value with spaces\\\"\" -c file.cpp",
                 config: DepsConfig::default(),
-                expected: Ok("g++ -Ipath with spaces -DMACRO=\"value with spaces\" -MM -MF deps.d file.cpp"),
+                expected: Ok("g++ -Ipath with spaces -DMACRO=\"value with spaces\" -MM -MG -MF deps.d file.cpp"),
             },
         ];
 
