@@ -5785,4 +5785,107 @@ if [ "${NO_DECL:-0}" -lt 1 ] || [ "${NO_SEED:-0}" -lt 1 ] || [ "${NO_CP:-0}" -lt
   echo "FAIL: a no-op edge's output is not declared by the edge that writes it and copied in - the no-op task's written-output check will fail"; exit 1
 fi
 
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from, the preprocessor a pycparser script runs reaches the task with no preprocessor for a run without use_cpp, the public headers beside NetworkManager's property-info sources ride with the base class's and an absent header's staying off, the export list gen_dynamic_list.py writes is declared and a run naming no -o is refused, the header update_build_version.py writes is declared, a command whose quoted assignment holds spaces emits naming the program, the version header reaches a consumer of its stamp, a doxygen run behind env declares its man tree and hands it to a consumer of doc/html, the default of an environment lookup a python script runs is on the task's PATH, including behind gyp's cd, and a lookup with none carries nothing, the file a custom target's cmake script configures is declared and reaches a consumer of its stamp, a build-tree file a shell script tests by ./ path is carried, the in-tree interpreter a build-tree script names is carried, a module on a sys.path root composed from sys.argv[0] is carried, and a no-op edge's outputs are declared by the edge that writes them and copied in"
+
+# ---- ARM 95: the module files a cbindgen crate root names -----------------
+# MEASURED on mesa 26.3.2 (B at 93f5a32, task `0mnyf5vn`): the nil.h edge
+# runs `cbindgen -q --config ... --output src/nouveau/nil/nil.h --depfile
+# ... -- ../src/nouveau/nil/lib.rs` and declares lib.rs and cbindgen.toml
+# only. cbindgen skips a module file it cannot open, so the sandbox wrote a
+# header with no type and the bindgen edge reading it died on incomplete
+# nil_* structs (task `wnhw33n2`). Fixture: that argv with a root naming
+# `mod descriptor;` and a `#[path]` module. Negative: a .rs beside them that
+# nothing names is not carried. cbindgen is a stand-in (`-t drv` runs
+# nothing). Control: ebce8de, the parent of aa5d4a2.
+CB_REV=$(git -C "$REPO" rev-parse "${NN_CB_REV:-ebce8de}") || exit 2
+CB_DRV=${NN_CB_DRV:-$(b "git+file://$REPO?rev=$CB_REV#nix-ninja")}
+CB_TASK=${NN_CB_TASK:-$(b "git+file://$REPO?rev=$CB_REV#nix-ninja-task")}
+CBG=$(px 'writeShellScriptBin "cbindgen" "exit 0"')
+[ -x "$CBG/bin/cbindgen" ] || { echo "NO ANSWER: the cbindgen stand-in did not build"; exit 2; }
+S95=$D/cbindgen; mkdir -p "$S95/source/src/nil/fmt" "$S95/source/build/src/nil"
+printf 'mod descriptor;\n#[path = "fmt/table.rs"]\nmod format;\n' > "$S95/source/src/nil/lib.rs"
+printf 'pub struct Descriptor;\n' > "$S95/source/src/nil/descriptor.rs"
+printf 'pub struct Format;\n' > "$S95/source/src/nil/fmt/table.rs"
+printf 'pub fn unused() {}\n' > "$S95/source/src/nil/unrelated.rs"
+: > "$S95/source/src/nil/cbindgen.toml"
+printf 'rule CUSTOM_COMMAND_DEP\n  command = $COMMAND\n  deps = gcc\n  depfile = $DEPFILE_UNQUOTED\nbuild src/nil/nil.h: CUSTOM_COMMAND_DEP ../src/nil/cbindgen.toml ../src/nil/lib.rs\n  DEPFILE_UNQUOTED = src/nil/nil.h.d\n  COMMAND = %s/bin/cbindgen -q --config ../src/nil/cbindgen.toml --lang c --output src/nil/nil.h --depfile src/nil/nil.h.d -- ../src/nil/lib.rs\n' \
+  "$CBG" > "$S95/source/build/build.ninja"
+cb_read() { # <driver> <task> <tag>: floor module path unrelated
+  drive "$1" "$2" "$S95/source/build" src/nil/nil.h > "$D/cbindgen.$3.json" \
+    || { echo "NO ANSWER: the cbindgen drive ($3) did not emit a derivation"; tail -3 "$S95/source/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/cbindgen.$3.json" 'src/nil/lib.rs') $(carries_inputs "$D/cbindgen.$3.json" 'src/nil/descriptor.rs') $(carries_inputs "$D/cbindgen.$3.json" 'src/nil/fmt/table.rs') $(carries_inputs "$D/cbindgen.$3.json" 'unrelated.rs')"
+}
+CB_HERE=$(cb_read "$NN" "$TASK" here) || { echo "$CB_HERE"; exit 2; }
+CB_CTL=$(cb_read "$CB_DRV" "$CB_TASK" ctl) || { echo "$CB_CTL"; exit 2; }
+read -r CB_FLOOR CB_MOD CB_PATH CB_UNREL <<EOT
+$CB_HERE
+EOT
+read -r CBC_FLOOR CBC_MOD CBC_PATH CBC_UNREL <<EOT
+$CB_CTL
+EOT
+echo "cbindgen modules floor=$CB_FLOOR module=$CB_MOD path-attr=$CB_PATH unrelated=$CB_UNREL; control($CB_REV) floor=$CBC_FLOOR module=$CBC_MOD path-attr=$CBC_PATH unrelated=$CBC_UNREL"
+if [ "${CB_FLOOR:-0}" -lt 1 ] || [ "${CBC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: a cbindgen drive does not carry its own crate root, so its counts are not readings"; exit 2
+fi
+if [ "$((CBC_MOD + CBC_PATH))" -ge 1 ]; then
+  echo "NO ANSWER: $CB_REV already carries the crate's module files, so the fixture does not model the class"; exit 2
+fi
+if [ "${CB_MOD:-0}" -lt 1 ] || [ "${CB_PATH:-0}" -lt 1 ]; then
+  echo "FAIL: a cbindgen run does not carry the module files its crate root names - mesa's nil.h is written empty"; exit 1
+fi
+if [ "${CB_UNREL:-0}" -ge 1 ]; then
+  echo "FAIL: a cbindgen run carries a .rs file its crate never names - its emission moved"; exit 1
+fi
+
+# ---- ARM 96: the qapi-features pair qapi-gen writes, declared and handed on -
+# MEASURED on qemu 11.1.2 (B at 93f5a32, task `zzjdk90s`): qapi-gen writes
+# <dir>/<prefix>qapi-features.{c,h} on every run, the generated sources
+# include the header, and `qapi/meson.build` lists neither; every compile
+# of a generated qapi source died `qapi-features.h: No such file or
+# directory`. Fixture: the `qapi` target as qemu's build.ninja spells it,
+# and a touch consuming one declared output, so no include scan can reach
+# the header another way. Readings: the generator declares the header
+# (floor: its own declared output), and the consumer receives it (floor:
+# the declared output it names). Negative: another python generator with
+# the same -o declares nothing extra. Control: aa5d4a2, the parent of
+# 1389184.
+QF_REV=$(git -C "$REPO" rev-parse "${NN_QF_REV:-aa5d4a2}") || exit 2
+QF_DRV=${NN_QF_DRV:-$(b "git+file://$REPO?rev=$QF_REV#nix-ninja")}
+QF_TASK=${NN_QF_TASK:-$(b "git+file://$REPO?rev=$QF_REV#nix-ninja-task")}
+S96=$D/qapifeat; mkdir -p "$S96/source/scripts" "$S96/source/qapi" "$S96/source/build"
+printf '#!/bin/sh\nexit 0\n' > "$S96/source/scripts/qapi-gen.py"
+printf '#!/bin/sh\nexit 0\n' > "$S96/source/scripts/other-gen.py"
+printf '{}\n' > "$S96/source/qapi/qapi-schema.json"
+printf 'rule CUSTOM_COMMAND\n  command = $COMMAND\nrule consume\n  command = %s/bin/touch $out\nbuild qapi/qapi-types.c qapi/qapi-types.h: CUSTOM_COMMAND ../qapi/qapi-schema.json\n  COMMAND = %s/bin/python3 %s/source/scripts/qapi-gen.py -o qapi -b ../qapi/qapi-schema.json\nbuild qapi-consumer.stamp: consume | qapi/qapi-types.c\nbuild other/other.c: CUSTOM_COMMAND ../qapi/qapi-schema.json\n  COMMAND = %s/bin/python3 %s/source/scripts/other-gen.py -o other ../qapi/qapi-schema.json\n' \
+  "$CU" "$PYREAL" "$S96" "$PYREAL" "$S96" > "$S96/source/build/build.ninja"
+qf_read() { # <driver> <task> <tag>: floor declared cfloor received other
+  drive "$1" "$2" "$S96/source/build" qapi/qapi-types.c > "$D/qapifeat.$3.json" \
+    || { echo "NO ANSWER: the qapi-gen drive ($3) did not emit a derivation"; tail -3 "$S96/source/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S96/source/build" qapi-consumer.stamp > "$D/qapifeat-use.$3.json" \
+    || { echo "NO ANSWER: the qapi consumer drive ($3) did not emit a derivation"; tail -3 "$S96/source/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S96/source/build" other/other.c > "$D/qapifeat-other.$3.json" \
+    || { echo "NO ANSWER: the other generator drive ($3) did not emit a derivation"; tail -3 "$S96/source/build/drive.err"; exit 2; }
+  echo "$(carries_outputs "$D/qapifeat.$3.json" 'qapi/qapi-types.c') $(carries_outputs "$D/qapifeat.$3.json" 'qapi/qapi-features.h') $(input_entry "$D/qapifeat-use.$3.json" qapi/qapi-types.c) $(input_entry "$D/qapifeat-use.$3.json" qapi/qapi-features.h) $(carries_outputs "$D/qapifeat-other.$3.json" 'qapi-features')"
+}
+QF_HERE=$(qf_read "$NN" "$TASK" here) || { echo "$QF_HERE"; exit 2; }
+QF_CTL=$(qf_read "$QF_DRV" "$QF_TASK" ctl) || { echo "$QF_CTL"; exit 2; }
+read -r QF_FLOOR QF_DECL QF_CFLOOR QF_RECV QF_OTHER <<EOT
+$QF_HERE
+EOT
+read -r QFC_FLOOR QFC_DECL QFC_CFLOOR QFC_RECV QFC_OTHER <<EOT
+$QF_CTL
+EOT
+echo "qapi-features floor=$QF_FLOOR declared=$QF_DECL consumer-floor=$QF_CFLOOR received=$QF_RECV other=$QF_OTHER; control($QF_REV) floor=$QFC_FLOOR declared=$QFC_DECL consumer-floor=$QFC_CFLOOR received=$QFC_RECV other=$QFC_OTHER"
+if [ "${QF_FLOOR:-0}" -lt 1 ] || [ "${QFC_FLOOR:-0}" -lt 1 ] || [ "${QF_CFLOOR:-0}" -lt 1 ] || [ "${QFC_CFLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the qapi-gen drives do not carry their own declared output, so their counts are not readings"; exit 2
+fi
+if [ "$((QFC_DECL + QFC_RECV))" -ge 1 ]; then
+  echo "NO ANSWER: $QF_REV already declares or hands on the qapi-features pair, so the fixture does not model the class"; exit 2
+fi
+if [ "${QF_DECL:-0}" -lt 1 ] || [ "${QF_RECV:-0}" -lt 1 ]; then
+  echo "FAIL: the qapi-features header qapi-gen writes is not declared and handed to a consumer - qemu's qapi compiles die qapi-features.h: No such file or directory"; exit 1
+fi
+if [ "${QF_OTHER:-0}" -ge 1 ]; then
+  echo "FAIL: a generator that is not qapi-gen declared a qapi-features file - its emission moved"; exit 1
+fi
+
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from, the preprocessor a pycparser script runs reaches the task with no preprocessor for a run without use_cpp, the public headers beside NetworkManager's property-info sources ride with the base class's and an absent header's staying off, the export list gen_dynamic_list.py writes is declared and a run naming no -o is refused, the header update_build_version.py writes is declared, a command whose quoted assignment holds spaces emits naming the program, the version header reaches a consumer of its stamp, a doxygen run behind env declares its man tree and hands it to a consumer of doc/html, the default of an environment lookup a python script runs is on the task's PATH, including behind gyp's cd, and a lookup with none carries nothing, the file a custom target's cmake script configures is declared and reaches a consumer of its stamp, a build-tree file a shell script tests by ./ path is carried, the in-tree interpreter a build-tree script names is carried, a module on a sys.path root composed from sys.argv[0] is carried, a no-op edge's outputs are declared by the edge that writes them and copied in, a cbindgen run carries the module files its crate root names, and the qapi-features header qapi-gen writes is declared and reaches a consumer"
