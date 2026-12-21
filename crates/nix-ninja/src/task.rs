@@ -33275,6 +33275,19 @@ mod command_is_compile_tests {
         assert!(super::defers_on_misses(true, Some("python3 gen.py -o x.h")));
     }
 
+    /// mesa 26.3.2's `nvkcl.spv` edge (B, task `0d7gm97q`), program and
+    /// leading arguments verbatim: a mesa_clc run defers as bindgen does.
+    /// Control: a command naming mesa_clc as an argument.
+    #[test]
+    fn a_mesa_clc_run_defers_on_the_producer_index() {
+        let real = "/build/source/build/src/compiler/clc/mesa_clc -o src/nouveau/vulkan/nvkcl.spv --depfile src/nouveau/vulkan/nvkcl.spv.d ../src/nouveau/vulkan/cl/nvk_query.cl ../src/nouveau/vulkan/cl/nvk_copy_indirect.cl -- -I/build/source/src -I/build/source/build/src/nouveau/headers -cl-std=cl2.0";
+        assert!(super::defers_on_misses(false, Some(real)));
+        assert!(!super::defers_on_misses(
+            false,
+            Some("python3 run.py src/compiler/clc/mesa_clc")
+        ));
+    }
+
     /// krb5's own shape: an object named like a shared library.
     #[test]
     fn a_dash_c_compile_naming_a_so_output_is_a_compile() {
@@ -40794,12 +40807,27 @@ fn same_project_tree(base: &Path, target: &Path) -> bool {
 /// The confirming `-M -MG` run is made of bindgen too. It fails while the
 /// header is absent, and a failed run keeps every candidate
 /// (`preprocessor_confirmed`).
+///
+/// mesa's `mesa_clc` is the same kind of run: a clang front end that
+/// preprocesses its `.cl` sources with the `-I` flags after its `--`. mesa
+/// 26.3.2's `nvkcl.spv` edge declares the archive built from the generated
+/// `nv_push_*.c` files and not the `nv_push_cl90b5.h` written beside them,
+/// which `nvk_copy_indirect.cl` includes through
+/// `-I<build>/src/nouveau/headers`; the scan found the miss and nothing
+/// deferred on it, and the task died `'nv_push_cl90b5.h' file not found`
+/// (B at `93f5a32`, task `0d7gm97q`).
+///
+/// DEFER(a round failure naming another clang front end): a list of names
+/// where a predicate would be better. Every edge that discovers is not
+/// that predicate: a generator script whose template carries `#include`
+/// lines would defer on the header it is about to make, and a producer
+/// ordered after its consumer is refused as a cycle.
 fn defers_on_misses(is_gcc_task: bool, cmdline: Option<&str>) -> bool {
     is_gcc_task
         || cmdline
             .and_then(command_program)
             .and_then(|p| p.rsplit('/').next())
-            .is_some_and(|b| b == "bindgen")
+            .is_some_and(|b| matches!(b, "bindgen" | "mesa_clc"))
 }
 
 /// Whether a compile command will actually WRITE a depfile. CMake's LTO
@@ -46611,6 +46639,57 @@ mod unresolved_include_defer_tests {
     }
 
     use super::{defer_walk, find_unresolved_miss, producer_index_of, DeferMiss, ProducerIndex};
+
+    /// mesa 26.3.2's `nvkcl.spv` edge, argv as its task drv carried it:
+    /// `mesa_clc` compiles two `.cl` files, `--` then clang's flags, and
+    /// `nvk_copy_indirect.cl` includes `nv_push_cl90b5.h`, which another
+    /// edge writes and only the absolute `-I<build>/src/nouveau/headers`
+    /// reaches. The edge does not declare it.
+    #[test]
+    fn a_clc_include_through_an_absolute_build_dir_root_defers() {
+        let _g = super::CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::current_dir().unwrap();
+        let d = super::Scratch::new(format!("nn-defer-clc-{}", std::process::id()));
+        let root = d.join("source");
+        let build = root.join("build");
+        let cl = root.join("src/nouveau/vulkan/cl");
+        std::fs::create_dir_all(&cl).unwrap();
+        std::fs::create_dir_all(root.join("src/nouveau/headers")).unwrap();
+        std::fs::create_dir_all(build.join("src/nouveau/headers")).unwrap();
+        std::fs::write(
+            cl.join("nvk_copy_indirect.cl"),
+            "#include \"nv_push_cl90b5.h\"\n",
+        )
+        .unwrap();
+        let g = graph_of(
+            "rule gen\n  command = gen $out\n\
+             build src/nouveau/headers/nv_push_cl90b5.h src/nouveau/headers/nv_push_cl90b5.c: gen\n",
+        );
+        let fid = g
+            .files
+            .lookup("src/nouveau/headers/nv_push_cl90b5.h")
+            .unwrap();
+        let idx = producer_index_of(&g);
+        let r = root.display();
+        let cmd = format!(
+            "{b}/src/compiler/clc/mesa_clc -o src/nouveau/vulkan/nvkcl.spv --depfile src/nouveau/vulkan/nvkcl.spv.d ../src/nouveau/vulkan/cl/nvk_copy_indirect.cl -- -I{r}/src/compiler/libcl -I{r}/src/nouveau/vulkan/. -I{r}/src -I{r}/src/nouveau/headers -I{b}/src/nouveau/headers -cl-std=cl2.0",
+            b = build.display()
+        );
+        std::env::set_current_dir(&build).unwrap();
+        let got = first_miss(
+            &idx,
+            &[PathBuf::from(
+                "../src/nouveau/vulkan/cl/nvk_copy_indirect.cl",
+            )],
+            &cmd,
+            &build,
+            None,
+            &[],
+        );
+        std::env::set_current_dir(prev).unwrap();
+        let miss = got.expect("the undeclared generated header must defer");
+        assert_eq!(miss.fids, vec![fid]);
+    }
 
     /// The miss walk keeps seeds first, then scanned includes in first-
     /// occurrence order, minus store paths. The ORDER is the contract:
