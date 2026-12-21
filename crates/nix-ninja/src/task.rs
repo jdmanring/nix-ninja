@@ -6336,13 +6336,18 @@ impl Runner {
         // (server edition 2026-08-23, ld.bfd: "cannot open linker script
         // file /build/source/json-c.sym"). Existence decides, as in the
         // rsp scan above; values of output-taking flags are skipped
-        // because the linker WRITES those.
+        // because the linker WRITES those. The ninja rspfile is read too,
+        // made build-dir-relative as the command line is: meson puts the
+        // link arguments there, and qemu passes its plugin symbol list as
+        // `-Xlinker --dynamic-list=<build>/plugins/qemu-plugin.symbols`,
+        // a file configure writes and no edge declares.
         if let Some(cmdline) = &cmdline {
-            for tok in cmdline.split_whitespace() {
-                let Some(group) = tok.strip_prefix("-Wl,") else {
-                    continue;
-                };
-                for cand in wl_file_candidates(group) {
+            let rsp = build
+                .rspfile
+                .as_ref()
+                .map(|r| rewrite_ancestor_paths(&r.content, &self.config.build_dir));
+            for group in linker_arg_groups(cmdline, rsp.as_deref()) {
+                for cand in wl_file_candidates(&group) {
                     let p = Path::new(cand);
                     // A node an edge produces reaches the task through its
                     // edge, and what is on disk under that name is then a
@@ -12485,6 +12490,35 @@ fn outer_output_paths() -> Vec<String> {
 /// duplicate DerivedFile entry, and this helper must not change what the
 /// driver emits - an emission change moves every banked hash mid-campaign.
 /// The client's stamp cache makes the duplicate upload a map lookup anyway.
+/// The linker argument lists of a command line and then its rspfile, in
+/// the form `wl_file_candidates` parses: each `-Wl,` group stripped of its
+/// prefix, and each run of `-Xlinker <value>` pairs joined by commas. A run
+/// is one list so `-Xlinker -Map -Xlinker x.map` keeps the map an output.
+pub fn linker_arg_groups(cmdline: &str, rsp: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    for text in std::iter::once(cmdline).chain(rsp) {
+        let mut run: Vec<&str> = Vec::new();
+        let mut toks = text.split_whitespace();
+        while let Some(tok) = toks.next() {
+            if tok == "-Xlinker" {
+                run.extend(toks.next());
+                continue;
+            }
+            if !run.is_empty() {
+                out.push(run.join(","));
+                run.clear();
+            }
+            if let Some(group) = tok.strip_prefix("-Wl,") {
+                out.push(group.to_string());
+            }
+        }
+        if !run.is_empty() {
+            out.push(run.join(","));
+        }
+    }
+    out
+}
+
 /// The elements of one `-Wl,` group (already stripped of the prefix)
 /// that could name input FILES: flags and the values of output-taking
 /// flags are excluded, everything else is a candidate for the caller's
@@ -35409,6 +35443,45 @@ mod new_built_file_tests {
     /// `-Wl,--version-script,/build/source/p11-kit/p11-module.map`, which is
     /// also a source-root file outside the build directory. Across 425,031
     /// log lines there is exactly one `cannot open linker script`.
+    #[test]
+    fn linker_files_are_read_from_xlinker_pairs_and_the_rspfile() {
+        let cands = |cmd: &str, rsp: Option<&str>| -> Vec<String> {
+            super::linker_arg_groups(cmd, rsp)
+                .iter()
+                .flat_map(|g| super::wl_file_candidates(g))
+                .map(str::to_string)
+                .collect()
+        };
+        // qemu 11.1.2's emulator link (B, task `c37y57n6`): meson writes the
+        // link arguments to the rspfile, the symbol list as an -Xlinker pair.
+        let rsp = "-o qemu-system-i386 a.o -Wl,--as-needed -Xlinker \
+                   --dynamic-list=plugins/qemu-plugin.symbols /s/libz.so -lm";
+        assert_eq!(
+            cands("gcc -m64 @qemu-system-i386.rsp", Some(rsp)),
+            vec!["plugins/qemu-plugin.symbols"]
+        );
+        assert!(cands("gcc -m64 @qemu-system-i386.rsp", None).is_empty());
+        // The command line is still read, first.
+        assert_eq!(
+            cands("gcc -Wl,--version-script,x.map a.o", Some("-Xlinker y.map")),
+            vec!["x.map", "y.map"]
+        );
+        // A flag and its value in separate pairs.
+        assert_eq!(
+            cands("gcc -Xlinker --dynamic-list -Xlinker d.list a.o", None),
+            vec!["d.list"]
+        );
+        // A run of pairs is one list, so a map the linker writes stays an
+        // output even when its flag sits in the pair before it.
+        assert!(cands("gcc -Xlinker -Map -Xlinker out.map a.o", None).is_empty());
+        // A run ends at the first other word: `-o`'s value is no linker arg.
+        assert!(cands("gcc -Xlinker -Map -Xlinker out.map -o x.so a.o", None).is_empty());
+        assert_eq!(
+            cands("gcc -Xlinker --dynamic-list -Xlinker d.list x.map", None),
+            vec!["d.list"]
+        );
+    }
+
     #[test]
     fn a_quoted_wl_path_is_still_a_candidate() {
         assert_eq!(
