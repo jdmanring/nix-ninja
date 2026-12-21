@@ -606,6 +606,31 @@ fn directive_rest<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
     }
 }
 
+/// `rest` up to a `/*` or `//` comment outside a string literal, trimmed.
+/// qemu 11.1.2 writes `#include CONFIG_DEVICES /* CONFIG_TDX */`: read
+/// whole, the token was not a macro name, so the use was never resolved
+/// against the command line's `-D` and every TU reaching `tdx.h` alone
+/// lacked `x86_64-softmmu-config-devices.h` (B at `ad9c4b4`, tasks
+/// `79dcnxq6`, kvm apic and tdvf-hob). A string literal keeps a `//`
+/// inside it (`"http://..."`).
+fn without_trailing_comment(rest: &str) -> &str {
+    let b = rest.as_bytes();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'/' if !in_str && matches!(b.get(i + 1), Some(b'*' | b'/')) => {
+                return rest[..i].trim_end();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    rest.trim_end()
+}
+
 /// Parse a file's include directives, memoized across translation units.
 pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     use std::sync::atomic::Ordering::Relaxed;
@@ -675,7 +700,7 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
         // this parser's job; an unresolved computed include still fails
         // loudly in the task, never silently.
         if let Some(rest) = directive_rest(line, "define") {
-            let mut it = rest.splitn(2, char::is_whitespace);
+            let mut it = without_trailing_comment(rest).splitn(2, char::is_whitespace);
             if let (Some(name), Some(val)) = (it.next(), it.next()) {
                 let val = val.trim();
                 if val.len() > 2
@@ -693,7 +718,7 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
             continue;
         }
         if let Some(rest) = directive_rest(line, "include") {
-            let token = rest.trim();
+            let token = without_trailing_comment(rest);
             if let Some(paths) = macro_paths.get(token) {
                 // One directive per arm, so a checked-in arm and a generated
                 // arm both reach the walk and resolution decides.
@@ -1794,6 +1819,62 @@ mod tests {
                 ("X".to_string(), "a.h".to_string()),
                 ("Y".to_string(), "b.h".to_string())
             ]
+        );
+    }
+
+    /// qemu 11.1.2's `target/i386/kvm/tdx.h`: `#include CONFIG_DEVICES /*
+    /// CONFIG_TDX */`, the name supplied by `-DCONFIG_DEVICES=...`. A TU
+    /// reaching only this spelling lacked the header (B at `ad9c4b4`).
+    #[test]
+    fn a_computed_include_followed_by_a_comment_is_resolved() {
+        let _g = scan_lock();
+        let _scratch = Scratch::new("nn-comment-tail");
+        let d = _scratch.0.clone();
+        std::fs::write(d.join("apic.c"), "#include \"tdx.h\"\n").unwrap();
+        std::fs::write(
+            d.join("tdx.h"),
+            "#include CONFIG_DEVICES /* CONFIG_TDX */\n#include LOCAL // a note\n\
+             #define LOCAL \"local.h\" /* the same-file form */\n",
+        )
+        .unwrap();
+        let gen = d.join("x86_64-softmmu-config-devices.h");
+        let local = d.join("local.h");
+        std::fs::write(&local, "").unwrap();
+        let mut vp = HashMap::new();
+        vp.insert(gen.clone(), gen.clone());
+        let cmd = format!(
+            "gcc -I{} '-DCONFIG_DEVICES=\"x86_64-softmmu-config-devices.h\"' -c apic.c",
+            d.display()
+        );
+        let Scan {
+            includes,
+            incomplete,
+            ..
+        } = retrieve_c_includes_checked(&cmd, vec![d.join("apic.c")], Some(vp)).unwrap();
+        assert!(includes.contains(&gen), "{includes:?}");
+        assert!(includes.contains(&local), "{includes:?}");
+        assert!(!incomplete, "a commented macro include is a resolvable one");
+
+        // What is not a comment stays: a `//` inside a string literal, and
+        // a function-like token, which still asks for the preprocessor.
+        assert_eq!(
+            without_trailing_comment("URL \"http://x/y.h\" // n"),
+            "URL \"http://x/y.h\""
+        );
+        assert_eq!(
+            without_trailing_comment("N \"a\\\"//b\" // n"),
+            "N \"a\\\"//b\""
+        );
+        std::fs::write(d.join("f.c"), "#include KWSYS_HEADER(D.hxx) /* n */\n").unwrap();
+        let got = retrieve_c_includes_checked(
+            &format!("gcc -I{} -c f.c", d.display()),
+            vec![d.join("f.c")],
+            None,
+        )
+        .unwrap();
+        assert!(
+            got.incomplete,
+            "a function-like token is still beyond the scan"
         );
     }
 
