@@ -4318,6 +4318,7 @@ impl Runner {
             let tablegen = tablegen_invocation(&args);
             let xinclude_docs = xinclude_invocation(&args);
             let rst_docs = rst_invocation(&args);
+            let sphinx = sphinx_invocation(&args);
             let gresource = gresource_invocation(&args);
             let gi_docgen = gi_docgen_invocation(&args);
             let doxyfile = doxygen_invocation(&args);
@@ -5019,6 +5020,14 @@ impl Runner {
             if let Some(docs) = &rst_docs {
                 let root = self.config.build_dir.join(&cd_dir);
                 for p in rst_include_closure(&root, docs, 4096) {
+                    referenced.push(p.to_string_lossy().into_owned());
+                }
+            }
+            // A SPHINX RUN READS PAST ITS SOURCE DIR through `conf.py` and
+            // through extension directives, and the edge declares neither.
+            if let Some((src, conf)) = &sphinx {
+                let root = self.config.build_dir.join(&cd_dir);
+                for p in sphinx_referenced_files(&self.config.build_dir, &root, src, conf, 4096) {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
             }
@@ -18817,6 +18826,249 @@ fn rst_include_closure(root: &Path, docs: &[PathBuf], cap: usize) -> Vec<PathBuf
         }
     }
     out
+}
+
+/// A `sphinx-build` run's source dir and the directory holding its
+/// `conf.py` (`-c`, else the source dir), as the command spells them.
+///
+/// ponytail: `python -m sphinx` is not recognised; add it when a package
+/// runs sphinx that way.
+fn sphinx_invocation(args: &[String]) -> Option<(PathBuf, PathBuf)> {
+    const VALUED: [&str; 16] = [
+        "-b",
+        "-d",
+        "-j",
+        "-D",
+        "-A",
+        "-t",
+        "-w",
+        "-M",
+        "--builder",
+        "--doctree-dir",
+        "--jobs",
+        "--define",
+        "--html-define",
+        "--tag",
+        "--warning-file",
+        "--conf-dir",
+    ];
+    let at = args
+        .iter()
+        .position(|a| a.rsplit('/').next() == Some("sphinx-build"))?;
+    let (mut conf, mut src) = (None, None);
+    let mut it = args[at + 1..].iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "&&" | "||" | ";" | "|" => break,
+            "-c" => conf = it.next().map(PathBuf::from),
+            v if VALUED.contains(&v) => {
+                let val = it.next();
+                if v == "--conf-dir" {
+                    conf = val.map(PathBuf::from);
+                }
+            }
+            v if v.starts_with('-') => {
+                if let Some(d) = v.strip_prefix("--conf-dir=") {
+                    conf = Some(PathBuf::from(d));
+                }
+            }
+            v if src.is_none() => src = Some(PathBuf::from(v)),
+            _ => {}
+        }
+    }
+    let src = src?;
+    Some((src.clone(), conf.unwrap_or(src)))
+}
+
+/// What a sphinx run reads past its source dir, as existing regular files:
+///
+/// - files `conf.py` names by a relative string literal, against its own
+///   directory (qemu 11.1.2 reads `../VERSION` and parses it at load, so a
+///   missing file fails every docs edge `invalid literal for int()`);
+/// - files a directive names by path (`.. kernel-doc:: include/qom/object.h`,
+///   `.. qapi-doc:: qapi/qapi-schema.json`, `.. hxtool-doc:: qemu-options.hx`),
+///   against the document's directory, then the source dir and each
+///   directory above it inside the project tree, which is where qemu's
+///   extensions resolve them (`*_srctree` is `docdir/..`). The first regular
+///   file wins; a leading `/` is the source dir, as sphinx reads it;
+/// - a qapi schema's `'include'` pragmas, from each file found.
+///
+/// The source dir itself is not returned: the command line carries it.
+/// MEASURED against an strace of qemu 11.1.2's manual build: 88 files
+/// outside `docs/`, every non-python one of them returned here.
+fn sphinx_referenced_files(
+    build_dir: &Path,
+    root: &Path,
+    src: &Path,
+    conf: &Path,
+    cap: usize,
+) -> Vec<PathBuf> {
+    let src = resolved_lexical(&root.join(src));
+    let conf = resolved_lexical(&root.join(conf));
+    if !same_project_tree(build_dir, &src) || !same_project_tree(build_dir, &conf) {
+        return Vec::new();
+    }
+    // In the tree by its spelling AND by where it leads: the caller's
+    // upload follows links, so an in-tree link to a host file must stop here.
+    let regular = |p: &Path| -> Option<PathBuf> {
+        let p = resolved_lexical(p);
+        let lands_in_tree = std::fs::canonicalize(&p)
+            .ok()
+            .is_some_and(|c| same_project_tree(build_dir, &c));
+        (same_project_tree(build_dir, &p) && lands_in_tree && p.is_file()).then_some(p)
+    };
+    let mut out: Vec<PathBuf> = Vec::new();
+    let push = |p: PathBuf, out: &mut Vec<PathBuf>| {
+        if out.len() < cap && !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    let pathlike = |s: &str| {
+        !s.is_empty() && !s.starts_with('-') && !s.contains("://") && s.contains(['/', '.'])
+    };
+
+    if let Ok(text) = std::fs::read_to_string(conf.join("conf.py")) {
+        for lit in py_string_literals(&text) {
+            if pathlike(lit) && !lit.contains(char::is_whitespace) {
+                if let Some(p) = regular(&conf.join(lit)) {
+                    push(p, &mut out);
+                }
+            }
+        }
+    }
+
+    let bases: Vec<PathBuf> = src
+        .ancestors()
+        .take_while(|a| {
+            same_project_tree(build_dir, a)
+                && a.components()
+                    .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                    .count()
+                    >= 2
+        })
+        .map(Path::to_path_buf)
+        .collect();
+    let mut docs = Vec::new();
+    let mut dirs = vec![src.clone()];
+    let mut visited = 0usize;
+    'walk: while let Some(d) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            visited += 1;
+            if visited > cap * 8 || docs.len() >= cap {
+                break 'walk;
+            }
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(p),
+                Ok(t) if t.is_file() && p.extension().is_some_and(|x| x == "rst" || x == "inc") => {
+                    docs.push(p)
+                }
+                _ => {}
+            }
+        }
+    }
+    docs.sort();
+    for doc in docs.iter().take(cap) {
+        let Ok(text) = std::fs::read_to_string(doc) else {
+            continue;
+        };
+        let here = doc.parent().unwrap_or(&src);
+        for line in text.lines() {
+            let Some((name, rest)) = line
+                .trim_start()
+                .strip_prefix(".. ")
+                .and_then(|l| l.split_once("::"))
+            else {
+                continue;
+            };
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ':')
+            {
+                continue;
+            }
+            let arg = rest.split_whitespace().next().unwrap_or("");
+            if !pathlike(arg) {
+                continue;
+            }
+            let found = match arg.strip_prefix('/') {
+                Some(r) => regular(&src.join(r)),
+                None => std::iter::once(here)
+                    .chain(bases.iter().map(PathBuf::as_path))
+                    .find_map(|b| regular(&b.join(arg))),
+            };
+            if let Some(p) = found {
+                push(p, &mut out);
+            }
+        }
+    }
+
+    let mut queue: Vec<PathBuf> = out
+        .iter()
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .cloned()
+        .collect();
+    while let Some(schema) = queue.pop() {
+        if out.len() >= cap {
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(&schema) else {
+            continue;
+        };
+        let dir = schema.parent().unwrap_or(&src);
+        for line in text.lines() {
+            let Some(i) = line.find("'include'") else {
+                continue;
+            };
+            let Some(name) = py_string_literals(&line[i + "'include'".len()..]).next() else {
+                continue;
+            };
+            if let Some(p) = regular(&dir.join(name)) {
+                if out.len() < cap && !out.contains(&p) {
+                    out.push(p.clone());
+                    queue.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The single- and double-quoted string literals of a python text, in
+/// order, without their quotes. Escapes are skipped, not decoded.
+fn py_string_literals(text: &str) -> impl Iterator<Item = &str> {
+    let b = text.as_bytes();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < b.len() {
+            let q = b[i];
+            if q == b'#' {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            i += 1;
+            if q != b'\'' && q != b'"' {
+                continue;
+            }
+            let start = i;
+            while i < b.len() && b[i] != q && b[i] != b'\n' {
+                if b[i] == b'\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            let end = i.min(b.len());
+            i += 1;
+            return Some(&text[start..end]);
+        }
+        None
+    })
 }
 
 /// A `protoc` RUN RESOLVES ITS IMPORTS ITSELF. The trigger returns the
@@ -43791,6 +44043,173 @@ mod rst_reader_tests {
         );
         // The missing one is still named: existence is the caller's check.
         assert!(got.iter().any(|p| p.ends_with("common/opt_C.rst")));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    fn argv(s: &str) -> Vec<String> {
+        s.split(' ').map(String::from).collect()
+    }
+
+    /// qemu 11.1.2's two sphinx edges as `rewrite_cmdline` leaves them (B at
+    /// 4d48651, tasks `6k06b9cm` and `qlbzxfr9`).
+    #[test]
+    fn a_sphinx_run_names_its_source_and_conf_dirs() {
+        use super::sphinx_invocation;
+        let manual = argv(
+            "/nix/store/x-coreutils/bin/env CONFDIR=/etc/qemu pyvenv/bin/sphinx-build -q \
+             -Dversion=11.1.2 -Drelease= -Ddepfile=docs/docs.d -b html -d docs/manual.p \
+             ../docs docs/manual",
+        );
+        assert_eq!(
+            sphinx_invocation(&manual),
+            Some((PathBuf::from("../docs"), PathBuf::from("../docs")))
+        );
+        let test = argv(
+            "pyvenv/bin/sphinx-build -q -b text -E -c ../docs -D master_doc=doc-good \
+             -Ddepfile=tests/qapi-schema/docs.d ../tests/qapi-schema tests/qapi-schema",
+        );
+        assert_eq!(
+            sphinx_invocation(&test),
+            Some((
+                PathBuf::from("../tests/qapi-schema"),
+                PathBuf::from("../docs")
+            ))
+        );
+        let long = argv("sphinx-build --conf-dir=c --doctree-dir d s o");
+        assert_eq!(
+            sphinx_invocation(&long),
+            Some((PathBuf::from("s"), PathBuf::from("c")))
+        );
+        assert_eq!(
+            sphinx_invocation(&argv("python3 build.py ../docs out")),
+            None
+        );
+        // What follows `||` is another command's arguments.
+        assert_eq!(
+            sphinx_invocation(&argv(
+                "sphinx-build --version || sphinx-build -c docs/alt -b html docs docs/_build"
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn a_sphinx_run_carries_what_conf_py_and_its_directives_read() {
+        use super::sphinx_referenced_files;
+        let d = std::env::temp_dir().join(format!(
+            "nn-sphinx-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let q = d.join("qemu");
+        for dir in [
+            "build",
+            "docs/devel",
+            "docs/sphinx",
+            "include/qom",
+            "qapi",
+            "storage-daemon/qapi",
+            "ui/icons",
+        ] {
+            std::fs::create_dir_all(q.join(dir)).unwrap();
+        }
+        let w = |rel: &str, text: &str| std::fs::write(q.join(rel), text).unwrap();
+        // conf.py as qemu writes it: the VERSION read sits in an indented
+        // `with`, the logo in a join on a name bound inside `except`.
+        w(
+            "docs/conf.py",
+            "try:\n    qemu_docdir\nexcept NameError:\n    qemu_docdir = os.path.abspath(\".\")\n\
+             try:\n    with open(os.path.join(qemu_docdir, '../VERSION')) as f:\n        v = f.readline()\n\
+             except:\n    pass\n\
+             html_logo = os.path.join(qemu_docdir, \"../ui/icons/qemu_128x128.png\")\n\
+             templates_path = [os.path.join(qemu_docdir, '_templates')]\n\
+             # a comment naming '../NOT_READ'\n\
+             leak = '../../../../../../../../etc/hostname'\n\
+             linked = '../ui/hostname.txt'\n",
+        );
+        // An in-tree spelling that leads out of the tree is not returned.
+        std::os::unix::fs::symlink("/etc/hostname", q.join("ui/hostname.txt")).unwrap();
+        w("VERSION", "11.1.2\n");
+        w("NOT_READ", "");
+        w("ui/icons/qemu_128x128.png", "");
+        w(
+            "docs/devel/qom.rst",
+            ".. kernel-doc:: include/qom/object.h\n\
+             .. qapi-doc:: qapi/qapi-schema.json\n\
+             .. code-block:: c\n\
+             .. program:: qemu-img\n\
+             .. image:: /devel/pic.png\n\
+             .. kernel-doc:: include/qom/missing.h\n",
+        );
+        w("docs/devel/pic.png", "");
+        w(
+            "docs/devel/include.rst.inc",
+            ".. hxtool-doc:: qemu-options.hx\n",
+        );
+        w("qemu-options.hx", "");
+        w("qemu-img", "");
+        w("include/qom/object.h", "");
+        w("qapi/qapi-schema.json", "{ 'include': 'common.json' }\n");
+        w("qapi/common.json", "{ 'include': 'common.json' }\n");
+        w(
+            "storage-daemon/qapi/qapi-schema.json",
+            "{ 'include': '../../qapi/pragma.json' }\n",
+        );
+        w("qapi/pragma.json", "");
+        w(
+            "docs/devel/sd.rst",
+            ".. qapi-doc:: storage-daemon/qapi/qapi-schema.json\n",
+        );
+
+        let build = q.join("build");
+        let got = sphinx_referenced_files(
+            &build,
+            &build,
+            std::path::Path::new("../docs"),
+            std::path::Path::new("../docs"),
+            4096,
+        );
+        let mut rel: Vec<String> = got
+            .iter()
+            .map(|p| p.strip_prefix(&q).unwrap().to_string_lossy().into_owned())
+            .collect();
+        rel.sort();
+        assert_eq!(
+            rel,
+            vec![
+                "VERSION",
+                "docs/devel/pic.png",
+                "include/qom/object.h",
+                "qapi/common.json",
+                "qapi/pragma.json",
+                "qapi/qapi-schema.json",
+                "qemu-options.hx",
+                "storage-daemon/qapi/qapi-schema.json",
+                "ui/icons/qemu_128x128.png",
+            ],
+            "{got:?}"
+        );
+        // A source dir outside the project tree is not walked or read.
+        let outside = sphinx_referenced_files(
+            &build,
+            &build,
+            std::path::Path::new("/etc"),
+            std::path::Path::new("/etc"),
+            4096,
+        );
+        assert!(outside.is_empty(), "{outside:?}");
+        // The cap bounds the answer.
+        let capped = sphinx_referenced_files(
+            &build,
+            &build,
+            std::path::Path::new("../docs"),
+            std::path::Path::new("../docs"),
+            2,
+        );
+        assert_eq!(capped.len(), 2, "{capped:?}");
         std::fs::remove_dir_all(&d).ok();
     }
 }
