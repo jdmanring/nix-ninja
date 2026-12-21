@@ -1,0 +1,291 @@
+use super::{placeholder_residue, placeholder_residue_plain, rewrite_bytes};
+
+/// THE SHAPE pkg-config 0.29.2 SHIPPED (2026-10-09): a placeholder that
+/// exists only inside a zlib-compressed debug section. The fixture is
+/// `tests/fixtures/zlib_debug_placeholder.rs`, a `gcc -g3 -O2 -gz=zlib`
+/// build whose macro lands in `.debug_macro` and never in code or
+/// data, so a raw scan cannot see it. The CONTROL is that raw scan: it
+/// must MISS, or the fixture does not model the defect and the main
+/// assertion proves nothing.
+#[test]
+fn a_placeholder_inside_a_compressed_debug_section_is_residue() {
+    let obj = &crate::tests::zlib_debug_placeholder::object()[..];
+    let restore = vec![(
+        "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-pkg-config-0.29.2".to_string(),
+        "/nix/store/32a39vx421j6s4zh3nh85a5r1jlgagqg-pkg-config-0.29.2".to_string(),
+    )];
+    assert_eq!(
+        placeholder_residue_plain(obj, &restore),
+        None,
+        "control: the raw bytes must not show the placeholder"
+    );
+    assert_eq!(
+        placeholder_residue(obj, &restore).as_deref(),
+        Some(restore[0].0.as_str()),
+        "the inflated debug section carries it and must be reported"
+    );
+    // A SECTION THAT DOES NOT INFLATE cannot be read for one, and is
+    // refused as if it held one: every zlib stream's first bytes broken.
+    let mut broken = obj.to_vec();
+    let starts: Vec<usize> = broken
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| *w == [0x78, 0x9c])
+        .map(|(i, _)| i)
+        .collect();
+    for i in starts {
+        broken[i + 2..i + 10].fill(0xff);
+    }
+    assert!(
+        super::compressed_sections(&broken)
+            .iter()
+            .any(Option::is_none),
+        "control: a section no longer inflates"
+    );
+    assert_eq!(
+        placeholder_residue(&broken, &restore).as_deref(),
+        Some(restore[0].0.as_str())
+    );
+    assert_eq!(
+        placeholder_residue(&broken, &[]),
+        None,
+        "no map, nothing to find"
+    );
+}
+
+const FAKE: &str = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-llvm-22.1.8";
+const REAL: &str = "/nix/store/krcfz8rs35zpkrbwhsgvhlnk7r4hgvdk-llvm-22.1.8";
+
+fn restore() -> Vec<(String, String)> {
+    vec![(FAKE.to_string(), REAL.to_string())]
+}
+
+/// The bytes llvm-config shipped: two overlapping immediates with an
+/// opcode between, the whole placeholder nowhere.
+#[test]
+fn a_split_placeholder_is_residue() {
+    let mut data = b"\x48\xb8/nix/store/hjbdq8s5j5dkn2a110sy8".to_vec();
+    data.extend_from_slice(b"\x48\x89\x44\x24\x08\x48\xb810sy8zlhfcs4lxsx-llvm-22.1.8/bin");
+    assert!(
+        rewrite_bytes(&data, &restore()).is_none(),
+        "the swap must miss it"
+    );
+    assert_eq!(
+        placeholder_residue(&data, &restore()).as_deref(),
+        Some(FAKE)
+    );
+}
+
+#[test]
+fn a_whole_placeholder_restored_is_not_residue() {
+    let data = format!("prefix={FAKE}/bin\0").into_bytes();
+    let restored = rewrite_bytes(&data, &restore()).expect("a whole path is swapped");
+    assert_eq!(placeholder_residue(&restored, &restore()), None);
+}
+
+#[test]
+fn no_map_and_clean_bytes_are_not_residue() {
+    assert_eq!(placeholder_residue(REAL.as_bytes(), &restore()), None);
+    assert_eq!(placeholder_residue(FAKE.as_bytes(), &[]), None);
+}
+
+/// zziplib 0.13.80's `zzipmmapped.pc`: upstream's `sed` renamed the output
+/// inside its own prefix, so only the hash is left whole. Restored, it is
+/// what the plain build ships: the real hash under the renamed path.
+#[test]
+fn a_renamed_placeholder_path_is_restored_by_its_whole_hash() {
+    let data = b"prefix=/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-zzipmmapped-0.13.80\n";
+    assert!(
+        rewrite_bytes(data, &restore()).is_none(),
+        "control: the whole-path swap misses it"
+    );
+    let restored = super::restore_outer_bytes(data, &restore()).expect("the hash is swapped");
+    assert_eq!(
+        restored,
+        b"prefix=/nix/store/krcfz8rs35zpkrbwhsgvhlnk7r4hgvdk-zzipmmapped-0.13.80\n"
+    );
+    assert_eq!(placeholder_residue(&restored, &restore()), None);
+}
+
+/// One file can carry the whole placeholder path and a renamed one; both
+/// are restored, so the hash swap is not skipped when a whole path matched.
+#[test]
+fn a_file_with_a_whole_and_a_renamed_placeholder_restores_both() {
+    let renamed = |p: &str| p.replace("-llvm-", "-zzipmmapped-");
+    let data = format!("prefix={FAKE}/lib\nalias={}\n", renamed(FAKE));
+    assert!(
+        rewrite_bytes(data.as_bytes(), &restore()).is_some(),
+        "control: the whole path matches on the first line"
+    );
+    let restored =
+        super::restore_outer_bytes(data.as_bytes(), &restore()).expect("both are swapped");
+    let want = format!("prefix={REAL}/lib\nalias={}\n", renamed(REAL));
+    assert_eq!(String::from_utf8(restored.clone()).unwrap(), want);
+    assert_eq!(placeholder_residue(&restored, &restore()), None);
+}
+
+/// gstreamer 1.28.9's `libgstreamer-1.0.so`: a whole placeholder that
+/// exists only inside a zlib debug section is restored there, and the
+/// file parses with every section inflating.
+#[test]
+fn a_placeholder_inside_a_compressed_debug_section_is_restored() {
+    let obj = &crate::tests::zlib_debug_placeholder::object()[..];
+    let fake = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-pkg-config-0.29.2";
+    let real = "/nix/store/32a39vx421j6s4zh3nh85a5r1jlgagqg-pkg-config-0.29.2";
+    let restore = vec![(fake.to_string(), real.to_string())];
+    assert!(
+        rewrite_bytes(obj, &restore).is_none(),
+        "control: a byte swap over the file misses it"
+    );
+    let restored = super::restore_outer_bytes(obj, &restore).expect("the section is restored");
+    assert_eq!(placeholder_residue(&restored, &restore), None);
+    let secs = super::compressed_sections(&restored);
+    assert_eq!(secs.len(), super::compressed_sections(obj).len());
+    assert!(secs.iter().all(Option::is_some), "every section inflates");
+    assert!(secs
+        .iter()
+        .flatten()
+        .any(|s| s.windows(real.len()).any(|w| w == real.as_bytes())));
+}
+
+/// A stream that grows is moved to the end of the file and read from
+/// there; the old bytes are zeroed.
+#[test]
+fn a_section_that_no_longer_fits_moves_to_the_end_of_the_file() {
+    let obj = &crate::tests::zlib_debug_placeholder::object()[..];
+    let u = |o: usize, n: usize| {
+        let mut b = [0u8; 8];
+        b[..n].copy_from_slice(&obj[o..o + n]);
+        u64::from_le_bytes(b) as usize
+    };
+    let (shoff, shentsize, shnum) = (u(0x28, 8), u(0x3a, 2), u(0x3c, 2));
+    let sh = (0..shnum)
+        .map(|i| shoff + i * shentsize)
+        .find(|&sh| u(sh + 8, 8) & 0x800 != 0)
+        .expect("the fixture has a compressed section");
+    let (off, size) = (u(sh + 0x18, 8), u(sh + 0x20, 8));
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let noise: Vec<u8> = (0..size * 2)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u8
+        })
+        .collect();
+    let mut section = obj[off..off + 24].to_vec();
+    section.extend(miniz_oxide::deflate::compress_to_vec_zlib(&noise, 6));
+    assert!(section.len() > size, "control: the new stream does not fit");
+    let moved = super::replace_section(obj, sh, off, size, 8, &section);
+    assert!(moved.len() > obj.len());
+    assert!(moved[off..off + size].iter().all(|&b| b == 0));
+    assert!(super::compressed_sections(&moved)
+        .iter()
+        .any(|s| s.as_deref() == Some(&noise[..])));
+}
+
+/// The whole-hash swap does not reach a compiler's pieces: llvm-config's
+/// split placeholder is still residue after it.
+#[test]
+fn a_split_placeholder_survives_the_whole_hash_swap() {
+    let mut data = b"\x48\xb8/nix/store/hjbdq8s5j5dkn2a110sy8".to_vec();
+    data.extend_from_slice(b"\x48\x89\x44\x24\x08\x48\xb810sy8zlhfcs4lxsx-llvm-22.1.8/bin");
+    assert!(super::restore_outer_bytes(&data, &restore()).is_none());
+    assert_eq!(
+        placeholder_residue(&data, &restore()).as_deref(),
+        Some(FAKE)
+    );
+}
+
+/// THE OUTER-STAGE COPY IS THE SECOND PLACEHOLDER PATH AND IT RESTORED
+/// NOTHING. These pin the restore, the refusal and the file mode; the
+/// first fails outright if `copy_restoring` is reverted to `fs::copy`.
+mod copy_restoring_tests {
+    use super::super::copy_restoring;
+    use super::{restore, FAKE, REAL};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn store_object(name: &str, bytes: &[u8]) -> (crate::task::Scratch, std::path::PathBuf) {
+        let d =
+            crate::task::Scratch::new(format!("nn-copy-restoring-{name}-{}", std::process::id()));
+        let src = d.join("staged");
+        std::fs::write(&src, bytes).unwrap();
+        // A store object is read only, and the copy carries that mode into
+        // the outer output.
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
+        (d, src)
+    }
+
+    /// zziplib's renamed `.pc` prefix through the outer-stage copy: the
+    /// whole hash is swapped here as at placement, not refused.
+    #[test]
+    fn a_renamed_placeholder_path_is_restored_into_the_outer_output() {
+        let (d, src) = store_object(
+            "renamed",
+            b"prefix=/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-zzipmmapped-0.13.80\n",
+        );
+        let dst = d.join("zzipmmapped.pc");
+        copy_restoring(&src, &dst, &restore()).expect("restored, not refused");
+        assert_eq!(
+            std::fs::read_to_string(&dst).unwrap(),
+            "prefix=/nix/store/krcfz8rs35zpkrbwhsgvhlnk7r4hgvdk-zzipmmapped-0.13.80\n"
+        );
+    }
+
+    #[test]
+    fn a_whole_placeholder_is_restored_into_the_outer_output() {
+        let (d, src) = store_object("whole", format!("prefix={FAKE}/bin\n").as_bytes());
+        let dst = d.join("out-header.h");
+        // THE COUNTER MUST BE ABLE TO LEAVE ZERO, or a round reporting
+        // `outer_stage_restored: 0` is the instrument rather than the
+        // population, which is the reading this whole pair exists to
+        // replace. Compared before and after rather than to a literal,
+        // because the counter is process-wide and tests run in parallel.
+        let before =
+            super::super::OUTER_STAGE_RESTORED_N.load(std::sync::atomic::Ordering::Relaxed);
+        copy_restoring(&src, &dst, &restore()).expect("copied");
+        assert!(
+            super::super::OUTER_STAGE_RESTORED_N.load(std::sync::atomic::Ordering::Relaxed)
+                > before,
+            "the restore ran but the counter did not move"
+        );
+        let got = std::fs::read_to_string(&dst).unwrap();
+        assert!(got.contains(REAL), "the real outer path must reach $out");
+        assert!(
+            !got.contains(FAKE),
+            "a plain copy ships the placeholder: {got}"
+        );
+        assert_eq!(
+            std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
+            0o444,
+            "a different mode in $out moves the outer derivation's output"
+        );
+    }
+
+    #[test]
+    fn a_split_placeholder_is_refused_rather_than_copied() {
+        let mut bytes = b"\x48\xb8/nix/store/hjbdq8s5j5dkn2a110sy8".to_vec();
+        bytes.extend_from_slice(b"\x48\x89\x44\x24\x08\x48\xb810sy8zlhfcs4lxsx-llvm-22.1.8/bin");
+        let (d, src) = store_object("split", &bytes);
+        let dst = d.join("out-split.bin");
+        let err = copy_restoring(&src, &dst, &restore()).expect_err("residue is refused");
+        assert!(
+            err.downcast_ref::<crate::local::PlaceholderResidue>()
+                .is_some(),
+            "the run's refusal reads this type, got {err:?}"
+        );
+        assert!(!dst.exists(), "a file carrying residue must not be placed");
+    }
+
+    #[test]
+    fn an_empty_map_is_a_byte_copy() {
+        let (d, src) = store_object("plain", b"no outer path here\n");
+        let dst = d.join("out-plain.txt");
+        copy_restoring(&src, &dst, &[]).expect("copied");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"no outer path here\n");
+        assert_eq!(
+            std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777,
+            0o444
+        );
+    }
+}
