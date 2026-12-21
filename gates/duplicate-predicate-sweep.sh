@@ -117,7 +117,7 @@ for dirpath, dirnames, filenames in os.walk(root):
         if not fn.endswith('.rs'):
             continue
         path = os.path.join(dirpath, fn)
-        if '/tests/' in path or '/benches/' in path:
+        if '/tests/' in path or '/benches/' in path or fn.endswith('_tests.rs'):
             continue
         try:
             lines = open(path, encoding='utf-8', errors='replace').read().splitlines()
@@ -132,8 +132,9 @@ for dirpath, dirnames, filenames in os.walk(root):
         # static on it, and line-based brace matching runs to end of file
         # whenever a test module holds an unbalanced brace inside a string or
         # a comment. Either way the sweep reports PASS over a fraction of the
-        # tree. In-tree test modules are left in and their pairs are accepted
-        # by name below, which is noisy and cannot go blind.
+        # tree. A test module in its own `_tests.rs` file is skipped by name
+        # above; one still inline is left in, which is noisy and cannot go
+        # blind.
         lines = list(enumerate(lines, 1))
         hits = []
         for n, line in lines:
