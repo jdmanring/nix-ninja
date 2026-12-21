@@ -15631,7 +15631,7 @@ fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, PathBuf)> {
         // meson's `custom_target(env: ...)` runs the tool behind `env` and
         // its assignments: pipewire 1.6.12's docs edge is
         // `env ... BUILD_DIR=<b>/doc '<list>' doxygen doc/Doxyfile`.
-        let Some(first) = toks.find(|t| *t != "env" && !is_shell_assignment(t)) else {
+        let Some(first) = toks.find(|t| !is_env_word(t) && !is_shell_assignment(t)) else {
             continue;
         };
         if first == "cd" {
@@ -15810,6 +15810,10 @@ mod doxygen_output_tests {
         assert!(undeclared_outputs(&html, Some(&cmd), &build).contains(&man3));
         write("NO");
         assert!(!riding_trees(&html, &cmd, &build).contains(&man3));
+        // meson spells `env` by the path it found as often as bare.
+        write("YES");
+        let abs_env = cmd.replacen("env ", "/nix/store/x-coreutils-9.12/bin/env ", 1);
+        assert!(riding_trees(&html, &abs_env, &build).contains(&man3));
     }
 }
 
@@ -17379,7 +17383,10 @@ fn link_tool_word(args: &[String]) -> Option<&str> {
         if !program_pos {
             continue;
         }
-        if is_shell_assignment(a) || matches!(a.as_str(), "env" | "ccache" | "sccache" | "distcc") {
+        if is_shell_assignment(a)
+            || is_env_word(a)
+            || matches!(a.as_str(), "ccache" | "sccache" | "distcc")
+        {
             continue;
         }
         if after_interp {
@@ -21793,11 +21800,26 @@ mod its_and_swig_reader_tests {
             &build,
             Path::new("pyvenv"),
         );
+        // qemu's docs edge (B at `ad9c4b4`): the script behind meson's
+        // absolute `env` and an assignment. Control: a program merely
+        // NAMED like env is the program.
+        std::fs::write(
+            bin.join("sphinx-build"),
+            format!("#!{}\nimport sys\n", py.display()),
+        )
+        .unwrap();
+        let docs = format!(
+            "/nix/store/x-coreutils-9.12/bin/env CONFDIR=/etc/qemu {} -q -b html",
+            bin.join("sphinx-build").display()
+        );
+        let behind_env = got(&docs);
+        let envy = got(&docs.replacen("/bin/env ", "/bin/envy ", 1));
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(r, Some(py.display().to_string()));
         assert_eq!(sp, Some(py.display().to_string()));
         assert_eq!(from_cd, Some(py.display().to_string()));
-        assert_eq!((s, g, bare), (None, None, None));
+        assert_eq!(behind_env, Some(py.display().to_string()));
+        assert_eq!((s, g, bare, envy), (None, None, None, None));
     }
 
     /// libical 3.0.20's generator edge, argv as task drv
@@ -40808,7 +40830,7 @@ pub(crate) fn command_argv(
             }
             // `env VAR=value prog`: env is coreutils and always on the
             // sandbox PATH; the program it execs is what needs resolving.
-            "env" => {
+            tok if is_env_word(tok) => {
                 toks.next();
             }
             // gyp opens every shared-library link with a test, so the
@@ -40847,6 +40869,16 @@ pub(crate) fn command_argv(
             _ => return Some(toks),
         }
     }
+}
+
+/// `env` as a command word, bare or as an absolute path. meson writes the
+/// `env` of a `custom_target(env: ...)` as the path it found: qemu
+/// 11.1.2's docs edge runs `<coreutils>/bin/env CONFDIR=/etc/qemu
+/// <build>/pyvenv/bin/sphinx-build`, and with only the bare word stepped
+/// over, `env` itself was read as the program, so the script's in-tree
+/// interpreter was never carried (exit 127, B at `ad9c4b4`, docs.stamp).
+pub(crate) fn is_env_word(tok: &str) -> bool {
+    tok == "env" || (tok.starts_with('/') && tok.rsplit('/').next() == Some("env"))
 }
 
 /// `NAME=...` where NAME is a shell variable name.
@@ -43532,6 +43564,26 @@ mod command_program_tests {
         );
         assert_eq!(command_program("env python3 x.py"), Some("python3"));
         assert_eq!(command_program("env"), None);
+        // meson's absolute `env` (qemu 11.1.2's docs edge), and a program
+        // whose name only ENDS in env.
+        assert_eq!(
+            command_program(
+                "/nix/store/x-coreutils-9.12/bin/env A=1 /b/pyvenv/bin/sphinx-build -q"
+            ),
+            Some("/b/pyvenv/bin/sphinx-build")
+        );
+        assert_eq!(
+            command_program("/usr/bin/env python3 x.py"),
+            Some("python3")
+        );
+        assert_eq!(command_program("/x/bin/myenv a"), Some("/x/bin/myenv"));
+        let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::link_tool_word(&words(
+                "/nix/store/x-coreutils-9.12/bin/env A=1 ld -o x a.o"
+            )),
+            Some("ld")
+        );
         // pipewire 1.6.12's doc edge, cut to two entries per quoted value:
         // each quoted assignment is one word whatever it holds.
         let pw = r#"env BUILD_DIR=/build/source/build/doc 'LIBPIPEWIRE_MODULES=<ul><li>\ref page_module_access "libpipewire-module-access(7)"</li></ul>' 'PIPEWIRE_PULSE_MODULES=<ul><li>\ref page_pulse_module_alsa_sink "x(7)"</li></ul>' /build/source/doc/input-filter-md.py --index ../doc/tree.dox"#;
