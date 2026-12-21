@@ -1867,6 +1867,9 @@ pub struct Runner {
     /// same outputs' nodes (`noop_edge_adoptions`).
     adopted_outputs: HashMap<BuildId, Vec<PathBuf>>,
     adopted_seeds: HashSet<FileId>,
+    /// No-op edges no producer is known to write for (`noop_edge_adoptions`),
+    /// scheduled as phonies.
+    noop_phonies: HashSet<BuildId>,
     /// Python extension modules the graph produces, by directory, with
     /// each one's module name; built on the first task carrying a `.py`
     /// (`produced_ext_modules_by_dir`).
@@ -2110,6 +2113,7 @@ impl Runner {
             pch_sources: HashMap::new(),
             adopted_outputs: HashMap::new(),
             adopted_seeds: HashSet::new(),
+            noop_phonies: HashSet::new(),
             ext_modules_by_dir: None,
             soname_links: HashMap::new(),
             gir_includes: HashMap::new(),
@@ -2262,13 +2266,15 @@ impl Runner {
                 }
             }
         }
-        for (producer, outs) in noop_edge_adoptions(graph) {
+        let (adoptions, unwritten) = noop_edge_adoptions(graph);
+        for (producer, outs) in adoptions {
             let paths = self.adopted_outputs.entry(producer).or_default();
             for fid in outs {
                 paths.push(PathBuf::from(&graph.files.by_id[fid].name));
                 self.adopted_seeds.insert(fid);
             }
         }
+        self.noop_phonies.extend(unwritten);
     }
 
     /// Build `bid` once more with no producer index (see `no_defer`).
@@ -2557,7 +2563,17 @@ impl Runner {
         // build immediately, spawning nothing. Ordering falls out of the
         // nix model for free - dependents inherit the phony's inputs as
         // their own derivation inputs via the expansion in new_task.
-        if build.cmdline.is_none() {
+        //
+        // A COMMAND THAT WRITES NOTHING, OVER OUTPUTS NO EDGE WRITES, IS ONE
+        // TOO (`noop_edge_adoptions`): ninja runs it, the outputs never
+        // exist, and its consumers run after its inputs. An output already
+        // on disk (configure wrote it) keeps the task, which copies it in.
+        let noop_phony = self.noop_phonies.contains(&bid)
+            && build
+                .outs()
+                .iter()
+                .all(|fid| !self.config.build_dir.join(&files.by_id[*fid].name).exists());
+        if build.cmdline.is_none() || noop_phony {
             let ins: Vec<FileId> = build.ordering_ins().to_vec();
             for fid in build.outs() {
                 // A PHONY WITH NO INPUTS OVER AN EXISTING FILE MARKS THAT
@@ -16875,11 +16891,26 @@ pub fn configure_time_outputs(
 /// in a subdirectory, so a project names files another target writes there
 /// on a target whose command does nothing: qemu 11.1.2's `QAPI test
 /// (include)` declares the `tests/include/*-sub-module.{c,h}` that its
-/// input's `qapi-gen.py -o tests` writes, and runs `python3 -c ''`.
+/// input's `qapi-gen.py -o tests` writes, and runs `python3 -c ''`. A
+/// leading `cd <dir>;` or `cd <dir> &&` is stepped over: gyp writes every
+/// action that way, and nss 3.125.1's signing action is `cd ../../; true`.
+/// `shell_words` keeps an operator inside a word (`cd out;make; true`
+/// splits to `cd`, `out;make;`, `true`), so a directory word carrying one
+/// is not a directory and the command is not a no-op.
 pub fn is_noop_command(cmdline: &str) -> bool {
-    let Ok(args) = shell_words::split(cmdline) else {
+    let Ok(mut args) = shell_words::split(cmdline) else {
         return false;
     };
+    let plain_dir = |d: &str| !d.is_empty() && !d.contains([';', '&', '|', '<', '>', '`', '$']);
+    match args.as_slice() {
+        [cd, d, ..] if cd == "cd" && d.strip_suffix(';').is_some_and(plain_dir) => {
+            args.drain(..2);
+        }
+        [cd, d, sep, ..] if cd == "cd" && plain_dir(d) && (sep == "&&" || sep == ";") => {
+            args.drain(..3);
+        }
+        _ => {}
+    }
     let name = |a: &str| {
         Path::new(a)
             .file_name()
@@ -16887,10 +16918,18 @@ pub fn is_noop_command(cmdline: &str) -> bool {
             .map(str::to_owned)
     };
     match args.as_slice() {
-        [p] => matches!(name(p).as_deref(), Some("true" | ":")),
+        // Bare, or an absolute path such as a store coreutils; `./true` is
+        // a project's own script.
+        [p] => {
+            (p == "true" || p == ":" || Path::new(p).is_absolute())
+                && matches!(name(p).as_deref(), Some("true" | ":"))
+        }
         [p, c, prog] => {
             c == "-c"
-                && name(p).is_some_and(|n| n.starts_with("python"))
+                && name(p).is_some_and(|n| {
+                    n.strip_prefix("python")
+                        .is_some_and(|v| v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+                })
                 && matches!(prog.trim(), "" | "pass")
         }
         _ => false,
@@ -16902,26 +16941,42 @@ pub fn is_noop_command(cmdline: &str) -> bool {
 /// edge's build-relative outputs. Real ninja finds those files because the
 /// producer wrote them into the shared tree; here the producer declares
 /// them and the no-op edge copies each from the producer's output
-/// (`SEEDED_DIR`). An edge with inputs from two producers, or an output
-/// outside the build dir, is left as it was.
-pub fn noop_edge_adoptions(graph: &graph::Graph) -> Vec<(BuildId, Vec<FileId>)> {
+/// (`SEEDED_DIR`).
+///
+/// DEFER(a package whose single-producer no-op edge names files its
+/// producer does not write): adoption ASSUMES the producer writes them, as
+/// qapi-gen does. One that does not fails its own written-output check,
+/// naming the file, where ninja would leave the file absent.
+///
+/// Every other no-op edge is returned second: no edge is known to write
+/// its outputs, so under ninja they never exist, and the runner schedules
+/// the edge as a phony (`start`). nss 3.125.1 built without FIPS reduces
+/// its signing action to `cd ../../; true` over the four `$out/lib/*.chk`
+/// it declares, and the task died "declared output
+/// .nn-outer/lib/libfreebl3.chk was not written by the command" (B at
+/// `93f5a32`, task `jd7203zc`).
+pub fn noop_edge_adoptions(graph: &graph::Graph) -> (Vec<(BuildId, Vec<FileId>)>, Vec<BuildId>) {
     let mut adopted = Vec::new();
+    let mut unwritten = Vec::new();
     for bid in graph.builds.all_ids() {
         let b = &graph.builds[bid];
         if !b.cmdline.as_deref().is_some_and(is_noop_command) {
             continue;
         }
         let mut producers = b.explicit_ins().iter().map(|f| graph.files.by_id[*f].input);
-        let Some(Some(p)) = producers.next() else {
+        let single = match producers.next() {
+            Some(Some(p)) if producers.all(|q| q == Some(p)) => Some(p),
+            _ => None,
+        };
+        let Some(p) = single.filter(|p| {
+            graph.builds[*p]
+                .cmdline
+                .as_deref()
+                .is_some_and(|c| !is_noop_command(c))
+        }) else {
+            unwritten.push(bid);
             continue;
         };
-        if !producers.all(|q| q == Some(p)) {
-            continue;
-        }
-        match graph.builds[p].cmdline.as_deref() {
-            Some(c) if !is_noop_command(c) => {}
-            _ => continue,
-        }
         let outs: Vec<FileId> = b
             .outs()
             .iter()
@@ -16931,11 +16986,13 @@ pub fn noop_edge_adoptions(graph: &graph::Graph) -> Vec<(BuildId, Vec<FileId>)> 
                 n.is_relative() && !n.starts_with("..")
             })
             .collect();
-        if !outs.is_empty() {
+        if outs.is_empty() {
+            unwritten.push(bid);
+        } else {
             adopted.push((p, outs));
         }
     }
-    adopted
+    (adopted, unwritten)
 }
 
 /// The inputs beneath the syncqt tree (`include/<Module>`) that an edge
@@ -51274,6 +51331,7 @@ mod noop_edge_adoption_tests {
 
     fn adopted(g: &n2::graph::Graph) -> Vec<(String, Vec<String>)> {
         noop_edge_adoptions(g)
+            .0
             .into_iter()
             .map(|(p, outs)| {
                 let first = g.builds[p].outs()[0];
@@ -51332,6 +51390,41 @@ build other.c: CUSTOM_COMMAND other.in
         assert!(adopted(&graph_of(&two)).is_empty());
         let source = edge("/build/q/build/pyvenv/bin/python3 -c ''", "other.in");
         assert!(adopted(&graph_of(&source)).is_empty());
+        // The adopted edge is not also scheduled as a phony.
+        assert!(noop_edge_adoptions(&graph_of(&real)).1.is_empty());
+    }
+
+    /// nss 3.125.1's signing action as gyp writes it with FIPS off: a
+    /// `cd ../../; true` over four `.chk` outputs, its inputs the four
+    /// libraries four link edges write. No edge writes a `.chk`, so the edge
+    /// is returned to be scheduled as a phony and nothing is adopted.
+    /// Control: the same edge with a command that writes.
+    #[test]
+    fn a_noop_edge_no_producer_covers_is_returned_unwritten() {
+        let o = "/nix/store/z69sy5rx2wj9zg2d3k715ppaaq3b9ky0-nss-3.125.1/lib";
+        let graph = |cmd: &str| {
+            let mut t = String::from("rule link\n  command = gcc -shared -o $out $in\n");
+            for l in ["freebl3", "freeblpriv3", "nssdbm3", "softokn3"] {
+                t.push_str(&format!("build {o}/lib{l}.so: link {l}.o\n"));
+            }
+            t.push_str(&format!(
+                "rule sign\n  command = {cmd}\n  restat = 1\n\
+                 build {o}/libfreebl3.chk {o}/libfreeblpriv3.chk {o}/libnssdbm3.chk {o}/libsoftokn3.chk: sign \
+                 {o}/libfreebl3.so {o}/libfreeblpriv3.so {o}/libnssdbm3.so {o}/libsoftokn3.so || {o}/../bin/shlibsign\n"
+            ));
+            graph_of(&t)
+        };
+        let g = graph("cd ../../; true");
+        let (adoptions, unwritten) = noop_edge_adoptions(&g);
+        assert!(adoptions.is_empty());
+        let names: Vec<&str> = unwritten
+            .iter()
+            .map(|b| g.files.by_id[g.builds[*b].outs()[0]].name.as_str())
+            .collect();
+        assert_eq!(names, vec![format!("{o}/libfreebl3.chk").as_str()]);
+        assert!(noop_edge_adoptions(&graph("cd ../../; shlibsign -i x"))
+            .1
+            .is_empty());
     }
 
     #[test]
@@ -51342,6 +51435,9 @@ build other.c: CUSTOM_COMMAND other.in
             ":",
             "python3 -c ''",
             "/x/bin/python3.13 -c pass",
+            "cd ../../; true",
+            "cd ../.. && true",
+            "cd out ; :",
         ] {
             assert!(is_noop_command(c), "{c}");
         }
@@ -51351,6 +51447,18 @@ build other.c: CUSTOM_COMMAND other.in
             "python3 gen.py",
             "cp a b",
             "sh -c ''",
+            "cd ../../; shlibsign -i x",
+            "cd ../../",
+            "cd;",
+            // An operator inside the directory word is more commands.
+            "cd out;make; true",
+            "cd out&&make && true",
+            "cd src;./configure ; true",
+            // A program whose name only starts with python.
+            "python-helper -c pass",
+            // A project's own script named true.
+            "./true",
+            "scripts/true",
         ] {
             assert!(!is_noop_command(c), "{c}");
         }
