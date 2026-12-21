@@ -15403,6 +15403,7 @@ fn riding_files(
         ))
         .chain(gtkdoc_written_outputs(cmdline, build_dir))
         .chain(update_build_version_writes(cmdline, build_dir))
+        .chain(qapi_gen_feature_writes(cmdline, build_dir, declared))
         .collect()
 }
 
@@ -15850,6 +15851,79 @@ pub fn qt_final_prl_paths(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf
         .collect())
 }
 
+/// What a qapi-gen run writes that qemu's rules never declare:
+/// `<dir>/<prefix>qapi-features.c` and `.h`. qemu 11.1.2's `backend.py`
+/// writes the pair on every run (`gen_features`), the generated
+/// `qapi-types-*.c` and `qapi-commands-*.c` include the header, and none of
+/// the five qapi-gen targets lists either file. Every compile of a generated
+/// qapi source died `qapi-features.h: No such file or directory` (B at
+/// `93f5a32`, task `zzjdk90s`). `-o`/`--output-dir` and `-p`/`--prefix` are
+/// read in each spelling argparse accepts (`-o DIR`, `-oDIR`,
+/// `--output-dir=DIR`), the directory against the one the command runs in.
+/// A `-B`/`--backend` run loads a generator this cannot read: nothing. A
+/// file the edge declares (qemu's `tests` target lists its own pair) is
+/// left out.
+pub fn qapi_gen_feature_writes(
+    cmdline: &str,
+    build_dir: &Path,
+    declared: &[PathBuf],
+) -> Vec<PathBuf> {
+    let Ok(args) = shell_words::split(cmdline) else {
+        return Vec::new();
+    };
+    let Some(at) = args
+        .iter()
+        .position(|a| Path::new(a).file_name().and_then(|n| n.to_str()) == Some("qapi-gen.py"))
+    else {
+        return Vec::new();
+    };
+    let (mut dir, mut prefix) = (String::new(), String::new());
+    let mut it = args[at + 1..].iter();
+    while let Some(a) = it.next() {
+        let a = a.as_str();
+        if matches!(a, "&&" | ";" | "|") {
+            break;
+        }
+        if a.starts_with("-B") || a == "--backend" || a.starts_with("--backend=") {
+            return Vec::new();
+        }
+        for (short, long, slot) in [
+            ("-o", "--output-dir", &mut dir),
+            ("-p", "--prefix", &mut prefix),
+        ] {
+            if a == short || a == long {
+                if let Some(v) = it.next() {
+                    *slot = v.clone();
+                }
+                break;
+            }
+            if let Some(v) = a.strip_prefix(long).and_then(|r| r.strip_prefix('=')) {
+                *slot = v.to_string();
+                break;
+            }
+            if let Some(v) = a
+                .strip_prefix(short)
+                .filter(|v| !v.is_empty() && !a.starts_with("--"))
+            {
+                *slot = v.to_string();
+                break;
+            }
+        }
+    }
+    let run_dir = build_dir.join(rewritten_cd_dir(&args));
+    let out_dir = lexical_join(&run_dir, Path::new(&dir));
+    ["c", "h"]
+        .iter()
+        .filter_map(|ext| {
+            relative_from(
+                &out_dir.join(format!("{prefix}qapi-features.{ext}")),
+                build_dir,
+            )
+        })
+        .filter(|rel| rel.is_relative() && !rel.starts_with("..") && !declared.contains(rel))
+        .collect()
+}
+
 /// Every reader of an undeclared write that RECOGNIZES its tool on this
 /// command and cannot read the path it writes, as an error. Each reader's
 /// `*_checked` form answers Ok(empty) when its tool is absent and Err when
@@ -15909,6 +15983,7 @@ fn undeclared_outputs(
             .chain(css_js_tsconfig_writes(c, build_dir))
             .chain(shiboken_written_headers(c, declared))
             .chain(codegen_undeclared_writes(c, build_dir, declared))
+            .chain(qapi_gen_feature_writes(c, build_dir, declared))
         {
             if !v.contains(&h) && !declared.contains(&h) {
                 v.push(h);
@@ -51279,5 +51354,68 @@ build other.c: CUSTOM_COMMAND other.in
         ] {
             assert!(!is_noop_command(c), "{c}");
         }
+    }
+}
+
+#[cfg(test)]
+mod qapi_gen_feature_tests {
+    use super::qapi_gen_feature_writes;
+    use std::path::{Path, PathBuf};
+
+    /// qemu 11.1.2's five qapi-gen commands, verbatim from its build.ninja
+    /// (B, `/build/qemu-11.1.2/build`): each writes the features pair into
+    /// its `-o` directory under its `-p` prefix, an absolute `-o` included.
+    #[test]
+    fn a_qapi_gen_run_declares_the_features_pair_it_writes() {
+        let b = Path::new("/build/qemu-11.1.2/build");
+        let py =
+            "/build/qemu-11.1.2/build/pyvenv/bin/python3 /build/qemu-11.1.2/scripts/qapi-gen.py";
+        let pair = |d: &str| -> Vec<PathBuf> {
+            vec![
+                PathBuf::from(format!("{d}qapi-features.c")),
+                PathBuf::from(format!("{d}qapi-features.h")),
+            ]
+        };
+        for (args, want) in [
+            ("-o qapi -b ../qapi/qapi-schema.json", "qapi/"),
+            ("-o qga -p qga- ../qga/qapi-schema.json --suppress-tracing", "qga/qga-"),
+            ("-o storage-daemon/qapi ../storage-daemon/qapi/qapi-schema.json", "storage-daemon/qapi/"),
+            ("-o /build/qemu-11.1.2/build/tests -b -p test- ../tests/qapi-schema/qapi-schema-test.json --suppress-tracing", "tests/test-"),
+            ("-o /build/qemu-11.1.2/build/tests/qapi-schema -p doc-good- ../tests/qapi-schema/doc-good.json", "tests/qapi-schema/doc-good-"),
+        ] {
+            assert_eq!(qapi_gen_feature_writes(&format!("{py} {args}"), b, &[]), pair(want), "{args}");
+        }
+        // argparse's other spellings name the same files.
+        assert_eq!(
+            qapi_gen_feature_writes(
+                &format!("{py} --output-dir=qga --prefix=qga- s.json"),
+                b,
+                &[]
+            ),
+            pair("qga/qga-")
+        );
+        assert_eq!(
+            qapi_gen_feature_writes(&format!("{py} -oqga -pqga- s.json"), b, &[]),
+            pair("qga/qga-")
+        );
+        // No -o: the directory the command runs in.
+        assert_eq!(
+            qapi_gen_feature_writes(&format!("{py} s.json"), b, &[]),
+            pair("")
+        );
+        // Controls: another backend, another program, a directory outside the tree.
+        assert!(
+            qapi_gen_feature_writes(&format!("{py} -B mybackend -o qapi s.json"), b, &[])
+                .is_empty()
+        );
+        assert!(qapi_gen_feature_writes("python3 other-gen.py -o qapi s.json", b, &[]).is_empty());
+        assert!(qapi_gen_feature_writes(&format!("{py} -o /elsewhere s.json"), b, &[]).is_empty());
+        // The pair an edge declares itself is not named again.
+        assert!(qapi_gen_feature_writes(
+            &format!("{py} -o tests -p test- s.json"),
+            b,
+            &pair("tests/test-")
+        )
+        .is_empty());
     }
 }
