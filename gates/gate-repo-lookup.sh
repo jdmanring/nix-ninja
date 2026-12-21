@@ -61,7 +61,9 @@ for f in gates/*.sh; do
   # COMMENT LINES ARE NOT CODE, and this gate's own header spells the pattern
   # out to explain it, so a whole-file match reports itself. The same reasoning
   # applies to every gate: a header describing the defect is documentation.
-  hits=$(command grep -vE '^[[:space:]]*#' "$f" | command grep -nE "$PATTERN")
+  # A ninja `command =` line is fixture DATA a gate writes out, never shell
+  # it runs: nss's signing edge is literally `command = cd ../../; true`.
+  hits=$(command grep -vE '^[[:space:]]*(#|command = )' "$f" | command grep -nE "$PATTERN")
   if [ -n "$hits" ]; then
     echo "FAIL fixed-depth lookup   $(basename "$f")"
     printf '%s\n' "$hits" | sed 's/^/    /' | head -2
