@@ -3136,17 +3136,14 @@ impl BuilderRpcClient {
                                 | DaemonErrorKind::NoSinkForLoggerWrite
                                 | DaemonErrorKind::NoSourceForLoggerRead
                         );
-                        // ONE daemon-reported error is transient and named:
-                        // the daemon's own cgroup teardown races its other
-                        // builds, so a worker opens
-                        // nix-build-uid-N/cgroup.{kill,procs} after a
-                        // sibling finished and removed it - ENOENT on a
-                        // path the daemon itself manages (libxcrypt under
-                        // make -j, 2026-08-23; an upstream nix bug, not a
-                        // verdict about this request). Retry it like a
+                        // NAMED daemon-reported races are transient (the
+                        // daemon's own build-cgroup handling racing its
+                        // other workers, and its user-lock euid check; see
+                        // `transient_daemon_error`): upstream nix bugs, not
+                        // verdicts about this request. Retry them like a
                         // connection error, bounded by the same counter and
                         // logged, so a genuine failure still surfaces.
-                        if !connection_level && !transient_daemon_error(&e.to_string()) {
+                        if !connection_level && !daemon_error_is_transient(&e) {
                             break Err(Error::from(e));
                         }
                         drop(guard);
@@ -4116,10 +4113,13 @@ fn remember_nar_stamp(
 /// verdicts about the request, retried bounded exactly like a
 /// connection error so a genuine failure still surfaces.
 ///
-/// - cgroup teardown race: the daemon's own cgroup teardown races its
-///   other builds, so a worker opens nix-build-uid-N/cgroup.{kill,procs}
-///   after a sibling finished and removed it - ENOENT on a path the
-///   daemon itself manages (libxcrypt under make -j, 2026-08-23).
+/// - cgroup race: nix's `destroyCgroup` checks that a build cgroup and its
+///   files exist and then uses them, and a worker can lose that window to
+///   another worker tearing down the same cgroup (libxcrypt under make -j,
+///   2026-08-23: ENOENT opening `cgroup.kill`). Its mirror is a create
+///   that finds a cgroup a dying worker has not yet removed (fftw,
+///   2026-08-23: EEXIST). `cgroup_race` lists every step nix master
+///   (2984107c2527) can lose it at and how nix words each.
 /// - user-lock euid race: "the Nix user should not be a member of
 ///   'nixbld'" from SimpleUserLock::acquire's sanity check
 ///   (lock->uid == getuid() || geteuid()) inside the multithreaded
@@ -4132,13 +4132,6 @@ fn remember_nar_stamp(
 ///   Polarity: a GENUINE misconfiguration (a root-uid group member)
 ///   fails every retry and still surfaces after the bounded ladder.
 fn transient_daemon_error(msg: &str) -> bool {
-    // The cgroup race has TWO signatures, one per side of the same
-    // daemon defect: a worker tearing down a per-uid cgroup another
-    // worker still holds reads ENOENT, and a worker CREATING one that a
-    // dying worker has not yet removed reads EEXIST ("creating cgroup
-    // .../nix-build-uid-N: File exists" - fftw, 2026-08-23). Both are
-    // scoped to the cgroup path so an unrelated File exists (a real
-    // output collision) stays a verdict.
     // THE GROUP CLAUSE IS SCOPED THE WAY THE CGROUP ONE IS, and it was not.
     // `should not be a member of` alone is an unanchored substring, and this
     // function is handed daemon error text that CARRIES A FAILING BUILD'S OWN
@@ -4150,14 +4143,135 @@ fn transient_daemon_error(msg: &str) -> bool {
     // literal matched the English phrase `inactive/nonexistent` in a kernel
     // UAPI doc comment (2026-10-03). Nix's own text names the user and the
     // group; a compiler cannot.
-    (msg.contains("/sys/fs/cgroup/")
-        && (msg.contains("No such file") || msg.contains("File exists")))
+    cgroup_race(&without_sgr(msg))
         || (msg.contains("should not be a member of") && msg.contains("Nix user"))
+}
+
+/// Whether a daemon-reported error is one of [`transient_daemon_error`]'s
+/// races, read from the message WITH its traces. Nix sends a failed
+/// `writeFile`'s operation and errno as the message ("write of 1 bytes: No
+/// such device") and the file as a trace ("writing file ..."), and
+/// harmonia's `Display` carries only the message.
+fn daemon_error_is_transient(e: &DaemonError) -> bool {
+    transient_daemon_error(&daemon_error_text(e))
+}
+
+/// The errno texts of a build cgroup, or a file in it, that went away
+/// under nix: ENOENT once its directory is removed, ENODEV once its kernfs
+/// node is, and also when a write reaches a dead cgroup from Linux 7.3.6
+/// and 7.4 on (kernel 22098e3b6f72, in 7.3.6 as b868e75d1c69, moved
+/// `cgroup.kill` and five other writers from ENOENT to the ENODEV that
+/// `cgroup.procs` already returned).
+const CGROUP_GONE: [&str; 2] = [": No such file or directory", ": No such device"];
+
+/// The steps of nix's build-cgroup handling that can lose a race to another
+/// worker, each in nix's own words (nix master 2984107c2527:
+/// `destroyCgroup`, `prepareSandbox` and `startChild`), with the quoted
+/// path required to sit under the cgroupfs mount. Every clause names nix's
+/// operation, the path nix quoted straight after it and the errno straight
+/// after that. A build's own output reaches this text only in the log tail
+/// nix appends to a failed build, every line of it opened by `> `, and a
+/// match on such a line is not read; output phrased elsewhere as nix
+/// phrases these steps would still read as the race, retried to the bound
+/// and then reported as `DaemonStalled`. The cgroup's NAME is not read: nix
+/// renamed it once (`nix-build-uid-N`, then `nix-build@<hash>-<owner>` from
+/// 48c45c9).
+///
+/// Not covered, and left a verdict, because nix's text names no path: a
+/// read of `cgroup.procs` failing after its open ("read of N bytes"), and a
+/// failed step of the directory walk. `DirectoryIterator::operator++` builds
+/// "cannot read directory past %s" inside its own `try` and its `catch (...)`
+/// rethrows a pathless "cannot read directory", so the form with a path
+/// never leaves nix.
+fn cgroup_race(text: &str) -> bool {
+    let gone = |after: &str| CGROUP_GONE.iter().any(|e| after.starts_with(e));
+    let on_log_line = |before: &str| {
+        before
+            .rsplit('\n')
+            .next()
+            .is_some_and(|line| line.trim_start().starts_with('>'))
+    };
+    quoted_cgroup_paths(text).any(|(before, path, after)| {
+        if on_log_line(before) {
+            return false;
+        }
+        // `readFile`/`writeFile` opening `cgroup.procs`, `cgroup.kill` or
+        // `cpu.stat`, opening the directory walk, the final `rmdir`, and
+        // `prepareSandbox`'s `chown` of the new cgroup and of its
+        // `cgroup.procs` and `cgroup.threads`.
+        (gone(after)
+            && [
+                "opening file ",
+                "cannot read directory ",
+                "deleting cgroup ",
+                "changing ownership of ",
+            ]
+            .iter()
+            .any(|op| before.ends_with(op)))
+            // The create side: a cgroup a dying worker has not yet removed.
+            || (before.ends_with("creating cgroup ") && after.starts_with(": File exists"))
+            // The cgroup went between its own check and its `cgroup.procs`
+            // check; nix throws a plain Error naming the path.
+            || after.starts_with(" is not a cgroup")
+            // The two writes, `destroyCgroup`'s `cgroup.kill` and
+            // `startChild`'s `cgroup.procs`: the errno is in the message,
+            // the file only in `writeFile`'s trace.
+            || (before.ends_with("writing file ")
+                && (path.ends_with("/cgroup.kill") || path.ends_with("/cgroup.procs"))
+                && failed_write_gone(text))
+    })
+}
+
+/// Whether `text` holds nix's "write of N bytes" followed by a
+/// [`CGROUP_GONE`] errno.
+fn failed_write_gone(text: &str) -> bool {
+    text.match_indices("write of ").any(|(i, op)| {
+        let rest = &text[i + op.len()..];
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        rest.strip_prefix(" bytes")
+            .is_some_and(|r| CGROUP_GONE.iter().any(|e| r.starts_with(e)))
+    })
+}
+
+/// Every path quoted in `text` that lies under the cgroupfs mount, with the
+/// text before its opening quote and after its closing one. Older nix
+/// quoted with `'`, master's `PathFmt` with `"`.
+fn quoted_cgroup_paths(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+    text.match_indices(['\'', '"']).filter_map(move |(i, q)| {
+        let body = &text[i + 1..];
+        if !body.starts_with("/sys/fs/cgroup/") {
+            return None;
+        }
+        let end = body.find(q)?;
+        Some((&text[..i], &body[..end], &body[end + 1..]))
+    })
+}
+
+/// `text` without its terminal colouring. Nix master wraps every value it
+/// formats into an error in SGR escapes (`HintFmt`'s `Magenta`, and the
+/// errno text of a `SystemError`), and the daemon sends them as they are.
+fn without_sgr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            // Parameter and intermediate bytes, then one final byte.
+            for d in chars.by_ref() {
+                if ('@'..='~').contains(&d) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod daemon_error_text_tests {
-    use super::Error;
+    use super::{daemon_error_is_transient, Error};
     use harmonia_protocol::daemon_wire::logger::TraceLine;
     use harmonia_protocol::de::{NixRead, NixReader};
     use harmonia_protocol::log::Verbosity;
@@ -4206,6 +4320,31 @@ mod daemon_error_text_tests {
         assert!(text.contains("Argument list too long"), "{text}");
     }
 
+    /// THE CLASSIFIER READS THE TRACES. Nix master sends a failed
+    /// `cgroup.kill` write as the message "write of 1 bytes: No such
+    /// device" and the file as a trace, so a classifier handed only the
+    /// message (harmonia's `Display`) could never see the race.
+    #[test]
+    fn the_cgroup_kill_write_race_is_read_through_its_trace() {
+        let wire = |traces| {
+            DaemonError::from(RemoteError {
+                level: Verbosity::Error,
+                msg: "\u{1b}[0mwrite of \u{1b}[35;1m1\u{1b}[0m bytes: \u{1b}[35;1mNo such device\u{1b}[0m"
+                    .as_bytes()
+                    .to_vec()
+                    .into(),
+                exit_status: 1,
+                traces,
+            })
+        };
+        let kill = "writing file \u{1b}[35;1m\"/sys/fs/cgroup/nixbuild/nix-daemon/\
+                    nix-build@mv5ywykr0p8kfr8d3xcq6v0s7ql1na2n-872415232/cgroup.kill\"\u{1b}[0m";
+        assert!(daemon_error_is_transient(&wire(vec![trace(kill)])));
+        // Control: the same message without the trace is not tied to a
+        // cgroup, so it stays a verdict.
+        assert!(!daemon_error_is_transient(&wire(vec![])));
+    }
+
     /// Negative control: without traces the text is exactly what it was.
     #[test]
     fn a_remote_error_without_traces_reads_as_before() {
@@ -4221,26 +4360,171 @@ mod daemon_error_text_tests {
 mod transient_error_tests {
     use super::transient_daemon_error;
 
+    /// A value as nix master's `HintFmt` colours it (`Magenta`).
+    fn magenta(v: &str) -> String {
+        format!("\u{1b}[35;1m{v}\u{1b}[0m")
+    }
+
+    /// A path as `PathFmt` writes it inside a `HintFmt`.
+    fn path(p: &str) -> String {
+        magenta(&format!("\"{p}\""))
+    }
+
+    /// A `SystemError` message as nix master composes it:
+    /// `HintFmt("%s: %s", Uncolored(hf.str()), errorDetails)`.
+    fn sys_error(hint: &str, errno: &str) -> String {
+        format!(
+            "BuildPathsWithResults: remote error: \u{1b}[0m{hint}: {}",
+            magenta(errno)
+        )
+    }
+
+    const CG: &str =
+        "/sys/fs/cgroup/nixbuild/nix-daemon/nix-build@mv5ywykr0p8kfr8d3xcq6v0s7ql1na2n-872415232";
+
+    /// The two texts recorded when the clauses were written (2026-08-23),
+    /// older nix with uncoloured paths.
     #[test]
-    fn the_two_named_races_are_transient_and_verdicts_are_not() {
+    fn the_recorded_cgroup_race_texts_are_transient() {
         assert!(transient_daemon_error(
             "opening file '/sys/fs/cgroup/nixbuild/nix-daemon/nix-build-uid-952/cgroup.kill': No such file or directory"
         ));
-        assert!(transient_daemon_error(
-            "BuildPathsWithResults: remote error: the Nix user should not be a member of 'nixbld'"
-        ));
-        // The create side of the same cgroup race (fftw, 2026-08-23).
+        // The create side (fftw).
         assert!(transient_daemon_error(
             "creating cgroup \"/sys/fs/cgroup/nixbuild/nix-daemon/nix-build-uid-939\": File exists"
         ));
-        // NAME-INDEPENDENT ON PURPOSE: from nix 48c45c9 the build cgroup is
-        // `nix-build@<drv hashPart>-<uid or pid>`, and the match is on the
-        // cgroupfs mount and the errno text, never the per-build name.
+    }
+
+    /// Every step of nix master's `destroyCgroup` and `prepareSandbox` that
+    /// can lose the race, rendered the way master renders it.
+    #[test]
+    fn every_step_nix_master_can_lose_the_cgroup_race_at_is_transient() {
+        let enoent = "No such file or directory";
+        let enodev = "No such device";
+        for errno in [enoent, enodev] {
+            for file in ["cgroup.kill", "cgroup.procs", "cpu.stat"] {
+                let hint = format!("opening file {}", path(&format!("{CG}/{file}")));
+                assert!(
+                    transient_daemon_error(&sys_error(&hint, errno)),
+                    "{file} {errno}"
+                );
+            }
+        }
+        let walk = format!("cannot read directory {}", path(CG));
+        assert!(transient_daemon_error(&sys_error(&walk, enoent)));
+        // `prepareSandbox` chowns the cgroup it made and two of its files.
+        for p in [
+            CG.to_string(),
+            format!("{CG}/cgroup.procs"),
+            format!("{CG}/cgroup.threads"),
+        ] {
+            let chown = format!("changing ownership of {}", path(&p));
+            assert!(transient_daemon_error(&sys_error(&chown, enoent)), "{p}");
+        }
+        let rmdir = format!("deleting cgroup {}", path(CG));
+        assert!(transient_daemon_error(&sys_error(&rmdir, enoent)));
+        let create = format!("creating cgroup {}", path(CG));
+        assert!(transient_daemon_error(&sys_error(&create, "File exists")));
+        assert!(transient_daemon_error(&format!(
+            "BuildPathsWithResults: remote error: {} is not a cgroup",
+            path(CG)
+        )));
+        // The `cgroup.kill` write: ENOENT through Linux 7.3.5, ENODEV from
+        // 7.3.6 (kernel 22098e3b6f72), the file named only in writeFile's
+        // trace, joined as `daemon_error_text` joins it.
+        for errno in [enoent, enodev] {
+            let msg = sys_error(&format!("write of {} bytes", magenta("1")), errno);
+            for file in ["cgroup.kill", "cgroup.procs"] {
+                let trace = format!("writing file {}", path(&format!("{CG}/{file}")));
+                assert!(
+                    transient_daemon_error(&format!("{msg} (trace: {trace})")),
+                    "{file} {errno}"
+                );
+            }
+        }
+    }
+
+    /// Each clause holds only for the errno the race produces, only after
+    /// nix's own words for the step, and only for a path under cgroupfs.
+    #[test]
+    fn a_cgroup_error_that_is_not_the_race_stays_a_verdict() {
+        let kill = path(&format!("{CG}/cgroup.kill"));
+        // A step's other errnos: a stray process keeps rmdir busy, and a
+        // permission failure is configuration.
+        let busy = sys_error(
+            &format!("deleting cgroup {}", path(CG)),
+            "Device or resource busy",
+        );
+        assert!(!transient_daemon_error(&busy));
+        let denied = sys_error(&format!("opening file {kill}"), "Permission denied");
+        assert!(!transient_daemon_error(&denied));
+        let create = sys_error(
+            &format!("creating cgroup {}", path(CG)),
+            "Permission denied",
+        );
+        assert!(!transient_daemon_error(&create));
+        let invalid = sys_error(
+            &format!("write of {} bytes", magenta("1")),
+            "Invalid argument",
+        );
+        assert!(!transient_daemon_error(&format!(
+            "{invalid} (trace: writing file {kill})"
+        )));
+        // The write errno with no trace names no cgroup at all.
+        let bare = sys_error(
+            &format!("write of {} bytes", magenta("1")),
+            "No such device",
+        );
+        assert!(!transient_daemon_error(&bare));
+        // The write side holds only for `cgroup.kill` and `cgroup.procs`,
+        // the two files nix writes under the cgroup.
+        let cpu_max = path(&format!("{CG}/cpu.max"));
+        assert!(!transient_daemon_error(&format!(
+            "{bare} (trace: writing file {cpu_max})"
+        )));
+        // Nix's exact words for a step, inside the log tail of a failed
+        // build, are the build's own output.
+        let tail = format!(
+            "BuildPathsWithResults: remote error: Cannot build 'x.drv'.\nReason: builder failed with exit code 1.\nLast 2 log lines:\n> running tests\n> opening file {kill}: No such file or directory\n"
+        );
+        assert!(!transient_daemon_error(&tail));
+        // The walk's pathless form names no cgroup.
+        assert!(!transient_daemon_error(&sys_error(
+            "cannot read directory",
+            "No such file or directory"
+        )));
+        // A quoted cgroup path after words that are not nix's step.
+        assert!(!transient_daemon_error(
+            "builder failed with exit code 1: error: '/sys/fs/cgroup/x/cgroup.kill': No such file or directory"
+        ));
+        // nix's step on a path outside cgroupfs.
+        assert!(!transient_daemon_error(
+            "opening file '/build/source/config.h': No such file or directory"
+        ));
+    }
+
+    #[test]
+    fn the_named_races_are_transient_and_verdicts_are_not() {
         assert!(transient_daemon_error(
-            "opening file '/sys/fs/cgroup/nixbuild/nix-daemon/nix-build@mv5ywykr0p8kfr8d3xcq6v0s7ql1na2n-872415232/cgroup.kill': No such file or directory"
+            "BuildPathsWithResults: remote error: the Nix user should not be a member of 'nixbld'"
         ));
         // Negative controls: real verdicts must stay terminal.
         assert!(!transient_daemon_error("builder failed with exit code 2"));
+        // A No such device outside the cgroup path is not the race.
+        assert!(!transient_daemon_error(
+            "builder failed with exit code 1: open /dev/kvm: No such device"
+        ));
+        // Nor is a build's own output naming a cgroup file beside an errno
+        // the race produces.
+        assert!(!transient_daemon_error(
+            "builder failed with exit code 1: cat /sys/fs/cgroup/cpu.max: No such device"
+        ));
+        assert!(!transient_daemon_error(
+            "builder failed with exit code 1: echo 1 > /sys/fs/cgroup/x/cgroup.kill: No such device"
+        ));
+        assert!(!transient_daemon_error(
+            "builder failed with exit code 1: rm: /sys/fs/cgroup/x: No such file or directory"
+        ));
         assert!(!transient_daemon_error(
             "cannot build '/nix/store/x.drv' in recursive Nix because path is unknown"
         ));
