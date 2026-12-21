@@ -11,9 +11,11 @@
     # that the pair still substitutes.
     nixpkgs-for-nix.url = "github:NixOS/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
     # The source example-nix builds per translation unit with this flake's
-    # own nixpkgs. Held at the previous nix input revision, so that package
-    # does not change: nix 2.37 needs boost >= 1.93, which that nixpkgs does
-    # not provide.
+    # own nixpkgs, held at a 2.36-era revision: nix 2.37 needs boost 1.93,
+    # which nix master builds from a beta in its own
+    # `packaging/dependencies.nix` because no nixpkgs carries it, and this
+    # nixpkgs has 1.91. DEFER(a nixpkgs this flake follows carries boost
+    # 1.93): move it to the `nix` input's revision.
     nix-example-src = {
       url = "github:NixOS/nix/4d4c7633ab23d614eda0cdca8d6196f0fcb8f565";
       flake = false;
