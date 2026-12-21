@@ -5746,9 +5746,11 @@ fi
 # is `python3 -c ''`, its inputs the first target's outputs. The no-op task
 # died "declared output tests/include/test-qapi-commands-sub-module.c was
 # not written by the command". Fixture: both edges as qemu's build.ninja
-# spells them. Readings: the producer declares the no-op edge's output (two
-# derivations declare it, not one), and the no-op edge carries the
-# producer's copy as a seed and copies it in. Control: eb85486^.
+# spells them. `-t drv` prints only the target's own derivation, so the
+# arm drives twice: the producer target, whose derivation must declare the
+# no-op edge's output beside its own (the floor), and the no-op target,
+# which must carry the producer's copy as a seed and copy it in. Control:
+# eb85486^.
 NO_REV=$(git -C "$REPO" rev-parse "${NN_NO_REV:-eb85486^}") || exit 2
 NO_DRV=${NN_NO_DRV:-$(b "git+file://$REPO?rev=$NO_REV#nix-ninja")}
 NO_TASK=${NN_NO_TASK:-$(b "git+file://$REPO?rev=$NO_REV#nix-ninja-task")}
@@ -5758,9 +5760,11 @@ printf '{}\n' > "$S94/source/tests/qapi-schema/qapi-schema-test.json"
 printf 'rule CUSTOM_COMMAND\n  command = $COMMAND\nbuild tests/test-qapi-types.c tests/test-qapi-types.h: CUSTOM_COMMAND ../tests/qapi-schema/qapi-schema-test.json\n  COMMAND = %s/bin/python3 %s/source/scripts/qapi-gen.py -o %s/source/build/tests -b -p test- ../tests/qapi-schema/qapi-schema-test.json --suppress-tracing\nbuild tests/include/test-qapi-types-sub-module.c tests/include/test-qapi-types-sub-module.h: CUSTOM_COMMAND tests/test-qapi-types.c tests/test-qapi-types.h\n  COMMAND = %s/bin/python3 -c %s\n' \
   "$PYREAL" "$S94" "$S94" "$PYREAL" "''" > "$S94/source/build/build.ninja"
 no_read() { # <driver> <task> <tag>: floor declared seed cp
+  drive "$1" "$2" "$S94/source/build" tests/test-qapi-types.c > "$D/noop-prod.$3.json" \
+    || { echo "NO ANSWER: the qapi-gen producer drive ($3) did not emit a derivation"; tail -3 "$S94/source/build/drive.err"; exit 2; }
   drive "$1" "$2" "$S94/source/build" tests/include/test-qapi-types-sub-module.c > "$D/noop.$3.json" \
     || { echo "NO ANSWER: the no-op edge drive ($3) did not emit a derivation"; tail -3 "$S94/source/build/drive.err"; exit 2; }
-  echo "$(carries_outputs "$D/noop.$3.json" 'tests/test-qapi-types.c') $(carries_outputs "$D/noop.$3.json" 'tests/include/test-qapi-types-sub-module.c') $(carries_inputs "$D/noop.$3.json" '.nn-configured/tests/include/test-qapi-types-sub-module.c') $(carries "$D/noop.$3.json" "test -e '[^']*tests/include/test-qapi-types-sub-module[.]c' || cp")"
+  echo "$(carries_outputs "$D/noop-prod.$3.json" 'tests/test-qapi-types.c') $(carries_outputs "$D/noop-prod.$3.json" 'tests/include/test-qapi-types-sub-module.c') $(carries_inputs "$D/noop.$3.json" '.nn-configured/tests/include/test-qapi-types-sub-module.c') $(carries "$D/noop.$3.json" "test -e '[^']*tests/include/test-qapi-types-sub-module[.]c' || cp")"
 }
 NO_HERE=$(no_read "$NN" "$TASK" here) || { echo "$NO_HERE"; exit 2; }
 NO_CTL=$(no_read "$NO_DRV" "$NO_TASK" ctl) || { echo "$NO_CTL"; exit 2; }
@@ -5772,12 +5776,12 @@ $NO_CTL
 EOT
 echo "no-op edge floor=$NO_FLOOR declared=$NO_DECL seed=$NO_SEED cp=$NO_CP; control($NO_REV) floor=$NOC_FLOOR declared=$NOC_DECL seed=$NOC_SEED cp=$NOC_CP"
 if [ "${NO_FLOOR:-0}" -lt 1 ] || [ "${NOC_FLOOR:-0}" -lt 1 ]; then
-  echo "NO ANSWER: a no-op edge drive does not emit the producer's own output, so its counts are not readings"; exit 2
+  echo "NO ANSWER: the producer drive does not emit the producer's own output, so its counts are not readings"; exit 2
 fi
-if [ "${NOC_DECL:-0}" -ge 2 ] || [ "$((NOC_SEED + NOC_CP))" -ge 1 ]; then
+if [ "${NOC_DECL:-0}" -ge 1 ] || [ "$((NOC_SEED + NOC_CP))" -ge 1 ]; then
   echo "NO ANSWER: $NO_REV already hands the no-op edge's outputs to their writer, so the fixture does not model the class"; exit 2
 fi
-if [ "${NO_DECL:-0}" -lt 2 ] || [ "${NO_SEED:-0}" -lt 1 ] || [ "${NO_CP:-0}" -lt 1 ]; then
+if [ "${NO_DECL:-0}" -lt 1 ] || [ "${NO_SEED:-0}" -lt 1 ] || [ "${NO_CP:-0}" -lt 1 ]; then
   echo "FAIL: a no-op edge's output is not declared by the edge that writes it and copied in - the no-op task's written-output check will fail"; exit 1
 fi
 
