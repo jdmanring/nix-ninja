@@ -5948,4 +5948,110 @@ if [ "${NP_DISK:-0}" -lt 1 ]; then
   echo "FAIL: a no-op edge over an output already on disk lost its task - a consumer no longer receives the configured file"; exit 1
 fi
 
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from, the preprocessor a pycparser script runs reaches the task with no preprocessor for a run without use_cpp, the public headers beside NetworkManager's property-info sources ride with the base class's and an absent header's staying off, the export list gen_dynamic_list.py writes is declared and a run naming no -o is refused, the header update_build_version.py writes is declared, a command whose quoted assignment holds spaces emits naming the program, the version header reaches a consumer of its stamp, a doxygen run behind env declares its man tree and hands it to a consumer of doc/html, the default of an environment lookup a python script runs is on the task's PATH, including behind gyp's cd, and a lookup with none carries nothing, the file a custom target's cmake script configures is declared and reaches a consumer of its stamp, a build-tree file a shell script tests by ./ path is carried, the in-tree interpreter a build-tree script names is carried, a module on a sys.path root composed from sys.argv[0] is carried, a no-op edge's outputs are declared by the edge that writes them and copied in, a cbindgen run carries the module files its crate root names, the qapi-features header qapi-gen writes is declared and reaches a consumer, and a no-op edge no producer covers is a phony while one over a configured file keeps its task"
+# ---- ARM 98: a build-tree script's interpreter behind meson's absolute env --
+# MEASURED on qemu 11.1.2 (B at ad9c4b4, docs.stamp, drv `kxy784rc`): meson
+# writes the docs edge as `<coreutils>/bin/env CONFDIR=/etc/qemu
+# <build>/pyvenv/bin/sphinx-build ...`. Only a bare `env` was stepped over, so
+# env was read as the program and the script's `#!` interpreter
+# `<build>/pyvenv/bin/python3` was not carried: exit 127. Fixed in 8d244d1.
+# Subject: the docs task carries `pyvenv/bin/python3`. Floor: it carries the
+# script. Fixture control: the same command running a script whose `#!` names
+# a store interpreter carries no venv interpreter. Control: df38bff, the
+# parent.
+AE_REV=$(git -C "$REPO" rev-parse "${NN_AE_REV:-df38bff}") || exit 2
+AE_DRV=${NN_AE_DRV:-$(b "git+file://$REPO?rev=$AE_REV#nix-ninja")}
+AE_TASK=${NN_AE_TASK:-$(b "git+file://$REPO?rev=$AE_REV#nix-ninja-task")}
+S98=$D/absenv; mkdir -p "$S98/build/pyvenv/bin" "$S98/docs"
+ln -sfn "$PYREAL/bin/python3" "$S98/build/pyvenv/bin/python3"
+printf '#!%s\nimport sys\n' "$S98/build/pyvenv/bin/python3" > "$S98/build/pyvenv/bin/sphinx-build"
+printf '#!%s\nimport sys\n' "$PYREAL/bin/python3" > "$S98/build/pyvenv/bin/storepy"
+chmod +x "$S98/build/pyvenv/bin/sphinx-build" "$S98/build/pyvenv/bin/storepy"
+: > "$S98/docs/index.rst"
+cat > "$S98/build/build.ninja" <<EOF
+rule docs
+  command = $CU/bin/env CONFDIR=/etc/qemu $S98/build/pyvenv/bin/sphinx-build -q -b html $S98/docs \$out
+rule storedocs
+  command = $CU/bin/env CONFDIR=/etc/qemu $S98/build/pyvenv/bin/storepy -q -b html $S98/docs \$out
+build docs.stamp: docs ../docs/index.rst | pyvenv/bin/sphinx-build
+build store.stamp: storedocs ../docs/index.rst | pyvenv/bin/storepy
+EOF
+ae_read() { # <driver> <task> <tag>: floor interp store-interp
+  drive "$1" "$2" "$S98/build" docs.stamp > "$D/absenv.$3.json" \
+    || { echo "NO ANSWER: the absolute-env docs drive ($3) did not emit a derivation"; tail -3 "$S98/build/drive.err"; exit 2; }
+  drive "$1" "$2" "$S98/build" store.stamp > "$D/absenv-store.$3.json" \
+    || { echo "NO ANSWER: the absolute-env store-interpreter drive ($3) did not emit a derivation"; tail -3 "$S98/build/drive.err"; exit 2; }
+  echo "$(input_entry "$D/absenv.$3.json" pyvenv/bin/sphinx-build) $(input_entry "$D/absenv.$3.json" pyvenv/bin/python3) $(input_entry "$D/absenv-store.$3.json" pyvenv/bin/python3)"
+}
+AE_HERE=$(ae_read "$NN" "$TASK" here) || { echo "$AE_HERE"; exit 2; }
+AE_CTL=$(ae_read "$AE_DRV" "$AE_TASK" ctl) || { echo "$AE_CTL"; exit 2; }
+read -r AE_FLOOR AE_PY AE_STORE <<EOT
+$AE_HERE
+EOT
+read -r AEC_FLOOR AEC_PY AEC_STORE <<EOT
+$AE_CTL
+EOT
+echo "absolute-env interpreter floor=$AE_FLOOR venv-python=$AE_PY store-script-python=$AE_STORE; control($AE_REV) floor=$AEC_FLOOR venv-python=$AEC_PY"
+if [ "${AE_FLOOR:-0}" -lt 1 ] || [ "${AEC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the docs drive does not carry its script, so its counts are not readings"; exit 2
+fi
+if [ "${AEC_PY:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $AE_REV already carries the venv interpreter behind an absolute env, so the fixture does not model the class"; exit 2
+fi
+if [ "${AE_PY:-0}" -lt 1 ]; then
+  echo "FAIL: behind an absolute env the in-tree interpreter a build-tree script names is not carried - qemu's docs edge exits 127"; exit 1
+fi
+if [ "${AE_STORE:-0}" -ge 1 ]; then
+  echo "FAIL: a script whose interpreter is a store path carried the venv interpreter behind env - its emission moved"; exit 1
+fi
+
+# ---- ARM 99: a macro include followed by a comment -------------------------
+# MEASURED on qemu 11.1.2 (B at ad9c4b4, tasks `79dcnxq6` kvm apic and
+# tdvf-hob): target/i386/kvm/tdx.h writes `#include CONFIG_DEVICES /*
+# CONFIG_TDX */`, the name given by `-DCONFIG_DEVICES=...`. The scan read the
+# comment into the token, called the use unresolvable and asked for the
+# preprocessor, which failed on a header another edge had not generated yet;
+# the scan's answer was kept and lacked the configure-made header. Fixed in
+# df38bff. Fixture: that shape, a configure-made conf.h on disk and a
+# generated gen.h declared but not written, so the control's fallback fails as
+# qemu's did. Subject: the compile carries conf.h. Floor: it carries tdx.h.
+# Control: dd64a2b, the parent.
+MC_REV=$(git -C "$REPO" rev-parse "${NN_MC_REV:-dd64a2b}") || exit 2
+MC_DRV=${NN_MC_DRV:-$(b "git+file://$REPO?rev=$MC_REV#nix-ninja")}
+MC_TASK=${NN_MC_TASK:-$(b "git+file://$REPO?rev=$MC_REV#nix-ninja-task")}
+S99=$D/macrocomment; mkdir -p "$S99/source/hw" "$S99/source/build"
+printf '#include "gen.h"\n#include "tdx.h"\nint x;\n' > "$S99/source/hw/apic.c"
+printf '#include CONF_DEVICES /* CONFIG_TDX */\n' > "$S99/source/hw/tdx.h"
+printf '#define CONFIG_TDX 1\n' > "$S99/source/build/conf-devices.h"
+cat > "$S99/source/build/build.ninja" <<EOF
+rule gen
+  command = $CU/bin/touch \$out
+rule cc
+  command = $CC/bin/gcc -I. -I../hw '-DCONF_DEVICES="conf-devices.h"' -c \$in -o \$out
+build gen.h: gen
+build apic.o: cc ../hw/apic.c || gen.h
+EOF
+mc_read() { # <driver> <task> <tag>: floor conf
+  drive "$1" "$2" "$S99/source/build" apic.o > "$D/macrocomment.$3.json" \
+    || { echo "NO ANSWER: the commented macro include drive ($3) did not emit a derivation"; tail -3 "$S99/source/build/drive.err"; exit 2; }
+  echo "$(carries_inputs "$D/macrocomment.$3.json" 'hw/tdx.h') $(input_entry "$D/macrocomment.$3.json" conf-devices.h)"
+}
+MC_HERE=$(mc_read "$NN" "$TASK" here) || { echo "$MC_HERE"; exit 2; }
+MC_CTL=$(mc_read "$MC_DRV" "$MC_TASK" ctl) || { echo "$MC_CTL"; exit 2; }
+read -r MC_FLOOR MC_CONF <<EOT
+$MC_HERE
+EOT
+read -r MCC_FLOOR MCC_CONF <<EOT
+$MC_CTL
+EOT
+echo "commented macro include floor=$MC_FLOOR conf=$MC_CONF; control($MC_REV) floor=$MCC_FLOOR conf=$MCC_CONF"
+if [ "${MC_FLOOR:-0}" -lt 1 ] || [ "${MCC_FLOOR:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the compile does not carry tdx.h, so its counts are not readings"; exit 2
+fi
+if [ "${MCC_CONF:-0}" -ge 1 ]; then
+  echo "NO ANSWER: $MC_REV already carries conf-devices.h, so the fixture does not model the class"; exit 2
+fi
+if [ "${MC_CONF:-0}" -lt 1 ]; then
+  echo "FAIL: a macro include followed by a comment is not resolved - qemu's tdx.h includers lack the config-devices header"; exit 1
+fi
+
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from, the preprocessor a pycparser script runs reaches the task with no preprocessor for a run without use_cpp, the public headers beside NetworkManager's property-info sources ride with the base class's and an absent header's staying off, the export list gen_dynamic_list.py writes is declared and a run naming no -o is refused, the header update_build_version.py writes is declared, a command whose quoted assignment holds spaces emits naming the program, the version header reaches a consumer of its stamp, a doxygen run behind env declares its man tree and hands it to a consumer of doc/html, the default of an environment lookup a python script runs is on the task's PATH, including behind gyp's cd, and a lookup with none carries nothing, the file a custom target's cmake script configures is declared and reaches a consumer of its stamp, a build-tree file a shell script tests by ./ path is carried, the in-tree interpreter a build-tree script names is carried, a module on a sys.path root composed from sys.argv[0] is carried, a no-op edge's outputs are declared by the edge that writes them and copied in, a cbindgen run carries the module files its crate root names, the qapi-features header qapi-gen writes is declared and reaches a consumer, a no-op edge no producer covers is a phony while one over a configured file keeps its task, the in-tree interpreter a build-tree script names is carried behind an absolute env, and a macro include followed by a comment resolves through the command line's -D"
