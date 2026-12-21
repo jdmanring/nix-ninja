@@ -4327,7 +4327,7 @@ impl Runner {
             let gir_positional = gir_positional_sources_invocation(scanner_args);
             let gir_filters = gir_filter_cmd_operands(scanner_args);
             let nm_headers = nm_property_infos_headers(&args);
-            let rustc_root = rustc_crate_root(&args);
+            let rust_root = rust_crate_root(&args);
             let gir_gdump = in_tree_scanner_gdump(scanner_args, &self.config.build_dir);
             let protoc = protoc_invocation(&args);
             // Import roots the protoc reader resolves through; never carried
@@ -5375,10 +5375,11 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            // A RUSTC RUN READS ITS CRATE'S MODULE TREE, which no edge declares
-            // (gstreamer's PTP helper). Spelled relative to the `cd` target,
-            // as the gir filter reader above spells its words.
-            if let Some(r) = &rustc_root {
+            // A RUSTC OR CBINDGEN RUN READS ITS CRATE'S MODULE TREE, which no
+            // edge declares (gstreamer's PTP helper, mesa's `nil.h`). Spelled
+            // relative to the `cd` target, as the gir filter reader above
+            // spells its words.
+            if let Some(r) = &rust_root {
                 let base = self.config.build_dir.join(&cd_dir);
                 // A PRODUCED FILE IS READ FROM ITS REALISED COPY and bound to
                 // its producer's output: nothing is placed mid-run, so a
@@ -21146,11 +21147,35 @@ fn gir_filter_cmd_operands(args: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The crate root a `rustc` run compiles: its positional `.rs`, past the
-/// values of the flags that take one. gstreamer 1.28.9's PTP helper is
-/// `rustc ... --crate-name gst_ptp_helper_test ... ../libs/gst/helpers/ptp/main.rs`.
-pub fn rustc_crate_root(args: &[String]) -> Option<String> {
-    const TAKES_VALUE: &[&str] = &[
+/// The crate root a `rustc` or `cbindgen` run reads: its positional `.rs`,
+/// past the values of the flags that take one. gstreamer 1.28.9's PTP helper
+/// is `rustc ... --crate-name gst_ptp_helper_test ... ../libs/gst/helpers/ptp/main.rs`.
+///
+/// cbindgen given a source file follows its `mod` declarations exactly as
+/// rustc does, and a module it cannot open is skipped, not reported. mesa
+/// 26.3.2's `nil.h` edge runs `cbindgen -q ... -- ../src/nouveau/nil/lib.rs`
+/// declaring only `lib.rs` and `cbindgen.toml`; in the sandbox it wrote a
+/// 15-line header holding no type, and the bindgen edge reading it died
+/// `field has incomplete type 'struct nil_descriptor'` (B at `93f5a32`,
+/// task `wnhw33n2`). A crate DIRECTORY argument has no root here.
+pub fn rust_crate_root(args: &[String]) -> Option<String> {
+    const CBINDGEN_TAKES_VALUE: &[&str] = &[
+        "-c",
+        "--config",
+        "-l",
+        "--lang",
+        "-s",
+        "--style",
+        "--crate",
+        "-o",
+        "--output",
+        "--lockfile",
+        "--metadata",
+        "--profile",
+        "--depfile",
+        "--symfile",
+    ];
+    const RUSTC_TAKES_VALUE: &[&str] = &[
         "-C",
         "--codegen",
         "--crate-type",
@@ -21179,15 +21204,19 @@ pub fn rustc_crate_root(args: &[String]) -> Option<String> {
         "--crate-attr",
         "-Z",
     ];
-    let at = args
-        .iter()
-        .position(|a| Path::new(a).file_name().and_then(|n| n.to_str()) == Some("rustc"))?;
+    let (at, takes_value) = args.iter().enumerate().find_map(|(i, a)| {
+        match Path::new(a).file_name().and_then(|n| n.to_str()) {
+            Some("rustc") => Some((i, RUSTC_TAKES_VALUE)),
+            Some("cbindgen") => Some((i, CBINDGEN_TAKES_VALUE)),
+            _ => None,
+        }
+    })?;
     let mut it = args[at + 1..].iter();
     let mut root = None;
     while let Some(a) = it.next() {
         match a.as_str() {
-            "&&" | ";" | "|" => break,
-            f if TAKES_VALUE.contains(&f) => {
+            "&&" | "||" | ";" | "|" => break,
+            f if takes_value.contains(&f) => {
                 it.next();
             }
             s if s.ends_with(".rs") && !s.starts_with('-') => root = Some(s.to_string()),
@@ -21205,8 +21234,8 @@ pub fn rustc_crate_root(args: &[String]) -> Option<String> {
 /// file beside the declaring one, and a `cfg_attr` one leaves the default
 /// files carried too, since its condition is not evaluated here;
 /// `include!`, `include_str!` and
-/// `include_bytes!` literals name files beside it. rustc reads every one and
-/// no edge declares them: the PTP helper's task died `file not found for
+/// `include_bytes!` literals name files beside it. rustc reads every one
+/// (cbindgen too, `rust_crate_root`) and no edge declares them: the PTP helper's task died `file not found for
 /// module` for `log`, `args` and `clock` (B, task `wc04xqpa`). Lexical, so a
 /// module behind a `cfg` is carried anyway, over-declaring as the include
 /// walk does; an attribute spanning lines is not read. The root itself is
@@ -50358,7 +50387,7 @@ mod compiler_assignment_tests {
 
 #[cfg(test)]
 mod rust_module_tests {
-    use super::rustc_crate_root;
+    use super::rust_crate_root;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -50523,14 +50552,40 @@ mod rust_module_tests {
                 .map(String::from)
                 .collect();
         assert_eq!(
-            rustc_crate_root(&argv).as_deref(),
+            rust_crate_root(&argv).as_deref(),
             Some("../libs/ptp/main.rs")
         );
         let gcc: Vec<String> = ["gcc", "-c", "a.rs"].map(String::from).to_vec();
         assert_eq!(
-            rustc_crate_root(&gcc),
+            rust_crate_root(&gcc),
             None,
-            "only a rustc run has a crate root"
+            "only a rustc or cbindgen run has a crate root"
+        );
+    }
+
+    /// mesa 26.3.2's `nil.h` edge (B, task `wnhw33n2`), argv verbatim: the
+    /// root is the positional `lib.rs` past `--`, and no flag value is read
+    /// as one. Controls: a crate directory argument has no root, and a
+    /// `.rs` that is a flag's value is not one.
+    #[test]
+    fn a_cbindgen_run_names_its_crate_root() {
+        let words = |s: &str| shell_words::split(s).unwrap();
+        let real = words(
+            "/nix/store/qiiy6rlqnwf56qm6dfjdqy971np9akfl-rust-cbindgen-0.29.4/bin/cbindgen -q --config ../src/nouveau/nil/cbindgen.toml --lang c --output src/nouveau/nil/nil.h --depfile src/nouveau/nil/nil.h.d -- ../src/nouveau/nil/lib.rs",
+        );
+        assert_eq!(
+            rust_crate_root(&real).as_deref(),
+            Some("../src/nouveau/nil/lib.rs")
+        );
+        assert_eq!(rust_crate_root(&words("cbindgen -o x.h ../crate")), None);
+        assert_eq!(
+            rust_crate_root(&words("cbindgen --metadata m.rs -o x.h")),
+            None
+        );
+        // What follows `||` is another command's arguments.
+        assert_eq!(
+            rust_crate_root(&words("cbindgen -o x.h || cp fallback.rs x.h")),
+            None
         );
     }
 }
