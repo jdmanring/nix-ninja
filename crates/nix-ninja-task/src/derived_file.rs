@@ -173,16 +173,40 @@ impl fmt::Display for DerivedFile {
 ///
 /// ONLY A TARGET CONFINED TO THE LINK'S OWN DIRECTORY. Each output is its own
 /// store object, so the text can only be recreated where the sibling exists,
-/// which is the build directory. A target carrying a separator could name
-/// something outside the build tree that nothing recreates, and is stored as
-/// content as before.
+/// which is the build directory. A relative target carrying a separator
+/// could name something outside the build tree that nothing recreates, and
+/// is stored as content as before.
+///
+/// AN ABSOLUTE TARGET IN THE LINK'S OWN DIRECTORY IS THE SAME SIBLING, and
+/// is stored as its bare name. mesa 26.3.2 links each dril driver name with
+/// `ln -sf <build>/src/gallium/targets/dril/libdril_dri.so <name>_dri.so`
+/// without declaring the library, so copying through the link found
+/// nothing and the task failed (B at `ad9c4b4`, `rcar-du_dri.so`). Only a
+/// target ABSENT from the task is respelled: a sibling the task has (an
+/// input placed beside the link) was copied through before and still is,
+/// so a consumer that carries the link alone keeps its bytes. Any other
+/// absolute target is stored as content.
 pub fn alias_link_target(build_path: &Path) -> Option<PathBuf> {
     if !fs::symlink_metadata(build_path).is_ok_and(|md| md.file_type().is_symlink()) {
         return None;
     }
     let target = fs::read_link(build_path).ok()?;
     // `parent()` of a bare name is `Some("")`; of `a/b` or `../b` it is not.
-    (target.parent() == Some(Path::new(""))).then_some(target)
+    if target.parent() == Some(Path::new("")) {
+        return Some(target);
+    }
+    if !target.is_absolute() || target.exists() {
+        return None;
+    }
+    let link_dir = build_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let same_dir = fs::canonicalize(target.parent()?).ok()? == fs::canonicalize(link_dir).ok()?;
+    if !same_dir {
+        return None;
+    }
+    Some(PathBuf::from(target.file_name()?))
 }
 
 /// WHAT COUNTS AS A HEADER, for every question in this workspace that needs

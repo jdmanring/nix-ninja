@@ -56,8 +56,56 @@ fn a_target_that_could_climb_out_is_not_treated_as_an_alias() {
     std::os::unix::fs::symlink("sub/deep", d.join("down")).unwrap();
     assert_eq!(alias_link_target(&d.join("down")), None);
 
-    std::os::unix::fs::symlink(d.join("real"), d.join("abs")).unwrap();
-    assert_eq!(alias_link_target(&d.join("abs")), None);
+    // An absolute target OUTSIDE the link's directory names something no
+    // placement recreates beside it.
+    std::os::unix::fs::symlink(d.join("real"), d.join("sub").join("abs")).unwrap();
+    assert_eq!(alias_link_target(&d.join("sub").join("abs")), None);
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// mesa 26.3.2's dril edge: `ln -sf <build>/.../libdril_dri.so
+/// rcar-du_dri.so`, the library neither declared nor present in the task.
+/// The absolute target is the link's own sibling, so it is stored as the
+/// sibling's name; copying through it failed `No such file or directory`.
+#[test]
+fn an_absolute_link_to_a_sibling_is_stored_as_its_name() {
+    let d = dir("abs-sibling");
+    let dril = d.join("build/src/gallium/targets/dril");
+    std::fs::create_dir_all(&dril).unwrap();
+    let link = dril.join("rcar-du_dri.so");
+    std::os::unix::fs::symlink(dril.join("libdril_dri.so"), &link).unwrap();
+    assert_eq!(
+        alias_link_target(&link),
+        Some(PathBuf::from("libdril_dri.so"))
+    );
+    // Through `store_output`, as the task stores it: a link, not an error.
+    let stored = d.join("store/rcar-du_dri.so");
+    std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
+    store_output(&link, &stored).unwrap();
+    assert_eq!(
+        std::fs::read_link(&stored).unwrap(),
+        PathBuf::from("libdril_dri.so")
+    );
+    // Spelled with a climb that comes back to the same directory.
+    let round = dril.join("round");
+    std::os::unix::fs::symlink(dril.join("../dril/libdril_dri.so"), &round).unwrap();
+    assert_eq!(
+        alias_link_target(&round),
+        Some(PathBuf::from("libdril_dri.so"))
+    );
+    // A sibling the task HAS is copied through, as before: a consumer that
+    // carries the link alone keeps its bytes.
+    std::fs::write(dril.join("input.dat"), "bytes").unwrap();
+    let present = dril.join("out.dat");
+    std::os::unix::fs::symlink(dril.join("input.dat"), &present).unwrap();
+    assert_eq!(alias_link_target(&present), None);
+    let copied = d.join("store/out.dat");
+    store_output(&present, &copied).unwrap();
+    assert!(!std::fs::symlink_metadata(&copied)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(std::fs::read_to_string(&copied).unwrap(), "bytes");
     std::fs::remove_dir_all(&d).ok();
 }
 
