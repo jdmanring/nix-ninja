@@ -56,6 +56,20 @@ static SUPPORTED_COMPILERS: &[&str] = &[
     "gcc", "g++", "clang", "clang++", "cc", "c++", "emcc", "em++",
 ];
 
+fn file_name(word: &str) -> &str {
+    let name = Path::new(word).file_name();
+    name.and_then(|name| name.to_str()).unwrap_or(word)
+}
+
+/// Whether `word` is one that can stand before the compiler: `env`, a
+/// compiler launcher, or a `NAME=value` assignment.
+fn before_compiler(word: &str) -> bool {
+    let assignment = word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    assignment || ["env", "ccache", "sccache", "distcc"].contains(&file_name(word))
+}
+
 /// Creates a command that will only generate dependencies from a compiler command
 pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command, DepsError> {
     // Parse the command using shellwords
@@ -64,16 +78,17 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
         Err(e) => return Err(DepsError::ParseError(e.to_string())),
     };
 
-    if args.is_empty() {
-        return Err(DepsError::ParseError("Empty command".to_string()));
-    }
+    // `ccache gcc ...`, `env CCACHE_DIR=/x ccache gcc ...`: the compiler is the
+    // first word that is not a launcher or an assignment. "ccache" would pass
+    // the test below, which only asks for a name holding "cc".
+    let Some(at) = args.iter().position(|arg| !before_compiler(arg)) else {
+        return Err(DepsError::ParseError("No compiler in command".to_string()));
+    };
+    let args = &args[at..];
 
     // Check if compiler is supported
     let compiler = &args[0];
-    let compiler_name = Path::new(compiler)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(compiler);
+    let compiler_name = file_name(compiler);
 
     if !SUPPORTED_COMPILERS
         .iter()

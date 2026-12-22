@@ -118,6 +118,28 @@ mod tests {
     }
 
     #[test]
+    fn a_launcher_before_the_compiler_is_stepped_over() {
+        let d = std::env::temp_dir().join(format!("nn-launcher-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("late.h"), "").unwrap();
+        fs::write(d.join("a.c"), "#include \"late.h\"\n").unwrap();
+        let dir = d.display();
+        for launcher in [
+            "ccache",
+            "/nix/store/x/bin/sccache",
+            "env CCACHE_DIR=/x ccache",
+        ] {
+            let got = retrieve_c_includes(&format!("{launcher} gcc -c {dir}/a.c -o {dir}/a.o"));
+            assert_eq!(
+                got.ok(),
+                Some(vec![d.join("a.c"), d.join("late.h")]),
+                "{launcher}"
+            );
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn a_run_that_cannot_finish_still_fails() {
         assert_eq!(
             listed(
