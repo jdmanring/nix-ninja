@@ -363,6 +363,13 @@
         name = "example-dotdot-source-include";
         src = ./examples/dotdot-source-include;
         target = "app";
+        # What a caller passes has to reach configure: the builder once set
+        # both attributes over the caller's.
+        cmakeFlags = [ "-DNN_CALLER_FLAG=1" ];
+        preConfigure = "nnCallerRan=1";
+        postConfigure = ''
+          [ "$nnCallerRan" = 1 ] && grep -q '^NN_CALLER_FLAG:' CMakeCache.txt
+        '';
         postInstall = ''
           $out/bin/app | grep -q "generic impl reached through dotdot"
         '';

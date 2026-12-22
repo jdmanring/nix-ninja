@@ -50,10 +50,11 @@ stdenv.mkDerivation (args' // {
   # difference between this helper and mkCMakePackage.
   requiredSystemFeatures = [ "recursive-nix" ];
 
+  # The caller's flags and preConfigure follow ours, as in mkCMakePackage.
   cmakeFlags = [
     "-GNinja"
     "-DCMAKE_MAKE_PROGRAM=${nix-ninja}/bin/nix-ninja"
-  ];
+  ] ++ args'.cmakeFlags or [ ];
 
   dontUseNinjaBuild = true;
   dontUseNinjaInstall = true;
@@ -62,7 +63,7 @@ stdenv.mkDerivation (args' // {
   preConfigure = ''
     export NINJA="${nix-ninja}/bin/nix-ninja"
     export NIX_CONFIG="extra-experimental-features = nix-command ca-derivations dynamic-derivations recursive-nix"
-  '';
+  '' + args'.preConfigure or "";
 
   buildPhase = ''
     runHook preBuild
