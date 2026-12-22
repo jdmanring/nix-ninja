@@ -17,6 +17,8 @@
 # WHAT IT CHECKS, derived from the page's own falsifiable claims:
 #   links       every relative link resolves to a file in this tree
 #   version     the bolded version equals Cargo.toml's
+#   other copy  no other 0.N.N on the page, and no "so N says" count, disagrees
+#               with it (the page once said 0.3.170 and, two sentences on, 166)
 #   tag         a referenced vX.Y.Z tag exists in this clone
 #   gates       every gates/<name>.sh the page names exists
 #   corpus size the count the page states for `gates/` equals the directory's
@@ -35,6 +37,9 @@
 #   NO ANSWER  the page or Cargo.toml is absent, or a version or the stated
 #              corpus count cannot be read (a check that read nothing refuses
 #              rather than passing over an empty population)
+#
+#   gates/status-contract.sh --self-test   break a copy of the page in the ways
+#              it has been wrong and require a FAIL naming each one
 set -uo pipefail
 # SELF-LOCATING, not depth-dependent, and it must follow the symlink: this gate
 # is invoked from the tracked `gates/` directory and symlinked into the private
@@ -46,6 +51,27 @@ ROOT=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do 
 cd "$ROOT" || exit 2
 
 PAGE=docs/STATUS.md
+if [ "${1:-}" = --self-test ]; then
+  T=$(mktemp -d) || exit 2
+  trap 'rm -rf "$T"' EXIT
+  bad=0
+  # On a page that fails already, an arm could be refused for the old reason.
+  "$0" >/dev/null 2>&1 || { echo "NO ANSWER: the page itself does not pass; fix that first"; exit 2; }
+  arm() {  # arm <what must be named> <sed program>
+    sed -E "$2" docs/STATUS.md > "$T/page.md"
+    if cmp -s docs/STATUS.md "$T/page.md"; then echo "NO ANSWER: the '$1' arm changed nothing"; bad=2; return; fi
+    out=$(NN_STATUS_PAGE="$T/page.md" "$0" 2>&1); rc=$?
+    if [ "$rc" -eq 1 ] && command grep -q "^FAIL $1" <<<"$out"; then echo "OK   refused: $1"
+    else echo "FAIL a page with a wrong '$1' was not refused (rc $rc)"; bad=1; fi
+  }
+  arm "version" 's/\*\*0\.([0-9]+)\.[0-9]+\*\*/**0.\1.1**/'
+  arm "other version" 's/^## Current direction$/&\n\nThe tree is at 0.3.2./'
+  arm "point count" 's/^## Current direction$/&\n\nA count, so 1 says how much is done./'
+  arm "corpus size" 's/(`gates\/` carries )[0-9]+/\11/'
+  [ "$bad" -eq 0 ] && echo "PASS: every broken page is refused"
+  exit "$bad"
+fi
+PAGE=${NN_STATUS_PAGE:-$PAGE}
 [ -f "$PAGE" ] || { echo "NO ANSWER: $PAGE is absent"; exit 2; }
 [ -f Cargo.toml ] || { echo "NO ANSWER: Cargo.toml is absent, so the version cannot be derived"; exit 2; }
 
@@ -64,6 +90,7 @@ while IFS= read -r l; do
     http://*|https://*) ext=$((ext + 1)); continue ;;
   esac
   rel=$((rel + 1))
+  l=${l%%#*}  # a heading in the page; the file is what this check reads
   # TRACKED, NOT MERELY PRESENT. `-e` asks the working tree, so a link to a
   # file that exists only because it is untracked passes here and 404s for a
   # reader who clones. `git ls-files` is the question a stranger's clone
@@ -102,6 +129,14 @@ elif [ "$claimed_list" != "$cargo" ]; then
 else
   ok "version" "$claimed_list matches Cargo.toml"
 fi
+
+# A SECOND COPY OF THE NUMBER. The page carried the version in bold and the
+# point release again in the next sentence, and only the first was read.
+others=$(command grep -oE '(^|[^v0-9.])0\.[0-9]+\.[0-9]+' "$PAGE" | command grep -oE '0\.[0-9]+\.[0-9]+' | sort -u | command grep -vxF "$cargo" | tr '\n' ' ' || true)
+if [ -n "$others" ]; then bad "other version" "the page also says $others, Cargo.toml says $cargo"; fi
+count=$(tr '\n' ' ' < "$PAGE" | command grep -oE 'so [0-9]+ says' | command grep -oE '[0-9]+' | sort -u | command grep -vxF "${cargo##*.}" | tr '\n' ' ' || true)
+if [ -n "$count" ]; then bad "point count" "the page counts $count, the point release is ${cargo##*.}"; fi
+[ -z "$others$count" ] && ok "one version" "no other copy disagrees"
 
 # A TAG THE PAGE NAMES MUST EXIST. The page's tag sentence is the one claim a
 # reader acts on directly, by checking it out.
