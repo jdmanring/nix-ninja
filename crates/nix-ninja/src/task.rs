@@ -8326,15 +8326,14 @@ fn build_task_derivation(
         .unwrap_or_default();
     // A configure-time copy of a declared output (`SEEDED_DIR`) is copied
     // into place when the command leaves that output absent.
-    let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
     let seeds: Vec<String> = task
         .inputs
         .iter()
         .filter_map(|i| {
             let out = i.build_path.strip_prefix(SEEDED_DIR).ok()?;
             let (src, dst) = (
-                quote(&task.build_dir.join(&i.build_path)),
-                quote(&task.build_dir.join(out)),
+                shell_quote(&task.build_dir.join(&i.build_path)),
+                shell_quote(&task.build_dir.join(out)),
             );
             Some(format!("{{ test -e {dst} || cp {src} {dst}; }}"))
         })
@@ -8344,27 +8343,7 @@ fn build_task_derivation(
     } else {
         format!("{cmdline} && {}", seeds.join(" && "))
     };
-    let cmdline = &if unwritten.is_empty() {
-        cmdline.clone()
-    } else {
-        // Spelled from the directory the command ends in: outside a package
-        // build the task's build directory is not at `build_dir`.
-        let words: Vec<&str> = cmdline.split_whitespace().collect();
-        let base = match (words.iter().filter(|w| **w == "cd").count(), &words[..]) {
-            (0, _) => Some(""),
-            (1, ["cd", d, "&&", ..]) if !d.starts_with(['/', '"', '\'', '$']) => Some(*d),
-            _ => None,
-        };
-        let stamps: Vec<String> = unwritten
-            .iter()
-            .map(|p| {
-                let abs = task.build_dir.join(p);
-                let from = base.map(|b| lexical_join(&task.build_dir, Path::new(b)));
-                quote(&from.and_then(|f| relative_from(&abs, &f)).unwrap_or(abs))
-            })
-            .collect();
-        format!("{cmdline} && touch {}", stamps.join(" "))
-    };
+    let cmdline = &with_touched_outputs(cmdline, &task.build_dir, &unwritten);
     drv.args.push(cmdline.to_string().into_bytes().into());
 
     if let Some(desc) = &task.desc {
@@ -12890,6 +12869,37 @@ struct BisonRun {
     /// Whether the command runs nothing else, a leading `cd` aside.
     alone: bool,
     text: String,
+}
+
+/// `cmdline` followed by a `touch` of each of `outputs`, spelled from the
+/// directory the command ends in: outside a package build the task's build
+/// directory is not at `build_dir`. A command that changes directory in a way
+/// not read here gets absolute names.
+pub fn with_touched_outputs(cmdline: &str, build_dir: &Path, outputs: &[PathBuf]) -> String {
+    if outputs.is_empty() {
+        return cmdline.to_string();
+    }
+    let words: Vec<&str> = cmdline.split_whitespace().collect();
+    let base = match (words.iter().filter(|w| **w == "cd").count(), &words[..]) {
+        (0, _) => Some(""),
+        (1, ["cd", d, "&&", ..]) if !d.starts_with(['/', '"', '\'', '$']) => Some(*d),
+        _ => None,
+    };
+    let from = base.map(|b| lexical_join(build_dir, Path::new(b)));
+    let touched: Vec<String> = outputs
+        .iter()
+        .map(|p| {
+            let abs = build_dir.join(p);
+            let rel = from.as_ref().and_then(|f| relative_from(&abs, f));
+            shell_quote(&rel.unwrap_or(abs))
+        })
+        .collect();
+    format!("{cmdline} && touch {}", touched.join(" "))
+}
+
+/// A path as one single-quoted shell word.
+fn shell_quote(p: &Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', "'\\''"))
 }
 
 /// The rest of the first grammar line that starts with directive `name`.

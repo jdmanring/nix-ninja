@@ -82,6 +82,39 @@ fn a_bison_run_carries_the_parser_and_header_its_edge_does_not_declare() {
         ),
         pair(&["src/p.c"], &[])
     );
+    // Outside the build directory, a file is no output of the task.
+    assert_eq!(run("-o ../../p.c ../../src/plain.y", &[]), pair(&[], &[]));
+    // Another command before it may write the name; a leading `cd` does not.
+    let tab = [PathBuf::from("p.tab.c")];
+    let unwritten = |c: &str| bison_unwritten_outputs(c, &b, &tab).len();
+    assert_eq!(unwritten("bison -o p.c ../src/plain.y"), 1);
+    assert_eq!(unwritten("cd . && bison -o p.c ../src/plain.y"), 1);
+    assert_eq!(unwritten("gen p.tab.c && bison -o p.c ../src/plain.y"), 0);
+    assert_eq!(unwritten("cd . ; bison -o p.c ../src/plain.y"), 0);
+    assert_eq!(unwritten("cd . && gen && bison -o p.c ../src/plain.y"), 0);
+}
+
+/// The names are spelled from where the command ends, or in full where that is
+/// not known.
+#[test]
+fn touched_outputs_are_spelled_from_the_directory_the_command_ends_in() {
+    let touch = |cmd: &str| {
+        let got = with_touched_outputs(cmd, Path::new("/w/b"), &["s/o'p".into(), "q".into()]);
+        got.strip_prefix(cmd).unwrap().to_string()
+    };
+    let full = " && touch '/w/b/s/o'\\''p' '/w/b/q'";
+    assert_eq!(touch("gen"), " && touch 's/o'\\''p' 'q'");
+    assert_eq!(touch("cd s && gen"), " && touch 'o'\\''p' '../q'");
+    for elsewhere in [
+        "cd /x && gen",
+        "cd \"s\" && gen",
+        "cd $D && gen",
+        "gen && cd s",
+        "cd s && cd t && gen",
+    ] {
+        assert_eq!(touch(elsewhere), full, "{elsewhere}");
+    }
+    assert_eq!(with_touched_outputs("gen", Path::new("/w/b"), &[]), "gen");
 }
 
 /// flex 2.6.4 takes the scanner's own header name before the flag's.
@@ -112,6 +145,10 @@ fn a_flex_run_carries_the_header_its_edge_does_not_declare() {
     );
     assert_eq!(run("-o l.t ../../src/plain.l", "src/l.t"), None);
     assert_eq!(run("-o l.t ../../src/own.l", "src/lx.h"), None);
+    // The scanner an earlier run left behind is not the source.
+    let left = "%option header-file=\"wrong.h\"\n";
+    std::fs::write(b.join("src/l.t"), left).unwrap();
+    assert_eq!(run("-o l.t ../../src/own.l", "src/l.t"), h("src/lx.h"));
 }
 
 /// kholidays 6.30.0's bison edge, with the grammar's own directives;
@@ -256,4 +293,21 @@ fn a_reached_header_climbing_through_an_empty_source_dir_adds_that_dir() {
     );
     assert!(held.is_empty(), "{held:?}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// CMake names one build file twice, relative and absolute, and a carried
+/// output must be found under both nodes.
+#[test]
+fn a_build_file_is_found_under_its_absolute_node_too() {
+    let mut files = graph::GraphFiles::default();
+    let rel = files.id_from_canonical("src/p.h".into());
+    let abs = files.id_from_canonical("/w/b/src/p.h".into());
+    files.id_from_canonical("/w/s/q.h".into());
+    let twin = |p: &str, fid| absolute_twin(&files, Path::new("/w/b"), Path::new(p), fid);
+    assert_eq!(twin("src/p.h", rel), Some(abs));
+    assert_eq!(twin("src/p.h", abs), None, "its own node");
+    assert_eq!(twin("src/other.h", rel), None);
+    // Not a file the build directory holds.
+    assert_eq!(twin("../s/q.h", rel), None);
+    assert_eq!(twin("/w/b/src/p.h", rel), None);
 }
