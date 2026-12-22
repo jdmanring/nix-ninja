@@ -1,4 +1,5 @@
 //! What scripts read beside themselves, and how text is read at all.
+//! `gates/reader-tool-conformance.sh` holds the same rules to the real tools.
 
 use super::{
     cmake_file_reads, compile_search_roots, py_computed_paths, read_text,
