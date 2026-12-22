@@ -36,8 +36,10 @@ follows it, so a tree that links to a private file puts a copy of that file in
 the store. The variables a task receives from your environment, such as
 `PYTHONPATH`, are stored there too. Each output is written where `build.ninja`
 names it, also when that is outside the build directory, and the state files in
-a build directory are trusted as ninja trusts its own. Build a tree you do not
-trust inside a derivation, where the driver sees only what the sandbox holds.
+a build directory are trusted as ninja trusts its own. A few commands, a cargo
+build among them, get no task: the driver runs them in the build directory, as
+ninja would, with your permissions. Build a tree you do not trust inside a
+derivation, where the driver sees only what the sandbox holds.
 
 ## Out of scope
 
