@@ -370,3 +370,51 @@ fn the_configure_steps_binary_dir_is_an_output() {
         );
     }
 }
+
+/// The generator decides which steps the driver runs itself. The first record
+/// is corrosion 0.6.1's, but for the store hash and the paths.
+#[test]
+fn a_step_of_a_ninja_project_is_known_by_its_record() {
+    let build = std::env::temp_dir().join(format!("nn-ep-ninja-{}", std::process::id()));
+    let tmp = build.join("rust_bin/tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let record = "cmd='/nix/store/x-cmake-4.5.0/bin/cmake;-DCMAKE_INSTALL_PREFIX=/b/rust_bin;\
+        -GNinja;-S;<SOURCE_DIR><SOURCE_SUBDIR>;-B;<BINARY_DIR>'\n";
+    let is = |text: &str, outs: &[&str]| {
+        std::fs::write(tmp.join("rust_bin-cfgcmd.txt"), text).unwrap();
+        external_project_on_ninja(outs.iter().copied(), &build)
+    };
+    let install = "rust_bin/src/rust_bin-stamp/rust_bin-install";
+    let absolute = build.join(install);
+    let got = [
+        is(record, &[install]),
+        is(record, &[absolute.to_str().unwrap()]),
+        // The last step declares its stamp second.
+        is(
+            record,
+            &[
+                "CMakeFiles/rust_bin-complete",
+                "rust_bin/src/rust_bin-stamp/rust_bin-done",
+            ],
+        ),
+        is(
+            &record.replace("-GNinja", "-GNinja Multi-Config"),
+            &[install],
+        ),
+        is(&record.replace("-GNinja", "-G;Ninja"), &[install]),
+        // Not Ninja, or not that project's stamp.
+        is(&record.replace("-GNinja", "-GUnix Makefiles"), &[install]),
+        is(
+            &record.replace("-GNinja", "-GNinja;-GUnix Makefiles"),
+            &[install],
+        ),
+        is("cmd='./configure;--with=-Ninja'", &[install]),
+        is(record, &["rust_bin/src/rust_bin-stamp/other"]),
+        is(record, &["other/src/other-stamp/other-install"]),
+    ];
+    std::fs::remove_dir_all(&build).unwrap();
+    assert_eq!(
+        got,
+        [true, true, true, true, true, false, false, false, false, false]
+    );
+}

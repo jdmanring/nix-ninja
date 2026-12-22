@@ -66,6 +66,45 @@ pub(super) fn external_project_step<'a>(mut outs: impl Iterator<Item = &'a str>)
     })
 }
 
+/// Whether an edge is a step of an ExternalProject that configures with a
+/// Ninja generator, read from the `<prefix>/tmp/<name>-cfgcmd.txt` CMake writes
+/// beside every project (`_ep_add_configure_command`). A project that moves
+/// its STAMP_DIR or TMP_DIR has no record there and reads as no.
+pub(super) fn external_project_on_ninja<'a>(
+    outs: impl Iterator<Item = &'a str>,
+    build_dir: &Path,
+) -> bool {
+    outs.filter(|o| external_project_step(std::iter::once(*o)))
+        .any(|o| {
+            let record = || {
+                let stamp_dir = Path::new(o).parent()?;
+                let name = stamp_dir.file_name()?.to_str()?.strip_suffix("-stamp")?;
+                let tmp = build_dir.join(stamp_dir.parent()?.parent()?).join("tmp");
+                read_text(tmp.join(format!("{name}-cfgcmd.txt"))).ok()
+            };
+            record().is_some_and(|text| cfgcmd_generator_is_ninja(&text))
+        })
+}
+
+/// `-GNinja`, `-GNinja Multi-Config` or `-G;Ninja` in a `cmd='a;b;c'` record.
+/// cmake takes the last `-G`.
+pub(super) fn cfgcmd_generator_is_ninja(text: &str) -> bool {
+    let args: Vec<&str> = text
+        .trim()
+        .trim_start_matches("cmd='")
+        .trim_end_matches('\'')
+        .split(';')
+        .collect();
+    args.iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, a)| match a.strip_prefix("-G")? {
+            "" => args.get(i + 1).copied(),
+            joined => Some(joined),
+        })
+        .is_some_and(|g| g.starts_with("Ninja"))
+}
+
 /// The destination an ExternalProject `extract-<name>.cmake` names on its own
 /// line, `get_filename_component(directory "<abs>" ABSOLUTE)`.
 pub(super) fn extract_destination(script_text: &str) -> Option<PathBuf> {

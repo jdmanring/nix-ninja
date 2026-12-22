@@ -2384,9 +2384,21 @@ impl Runner {
     }
 
     /// The local-edge member `build` is, if any (`local_edge`).
-    pub fn local_edge_member(&self, build: &Build) -> Option<crate::local_edge::Member> {
+    pub fn local_edge_member(
+        &self,
+        files: &graph::GraphFiles,
+        build: &Build,
+    ) -> Option<crate::local_edge::Member> {
         if self.local_edges_off {
             return None;
+        }
+        if self.drop_in_ninja.is_some()
+            && external_project_on_ninja(
+                build.outs().iter().map(|f| files.by_id[*f].name.as_str()),
+                &self.config.build_dir,
+            )
+        {
+            return Some(crate::local_edge::Member::ExternalProjectStep);
         }
         let cmdline = build.cmdline.as_deref()?;
         crate::local_edge::local_edge(
@@ -9800,13 +9812,11 @@ fn build_task_derivation(
         // a name. See that function for the three name rules that were each
         // wrong on a real path in this store.
         //
-        // THE SUB-BUILD IS OPAQUE: it runs real ninja, not nix-ninja, so its
-        // objects are not banked per-TU. That is the accepted bound - the
-        // OUTER task is banked and restored whole, and per-TU banking inside
-        // one vendored library's sub-build would need a task class carrying
-        // the recursive-nix grant, the daemon socket and the driver binary,
-        // none of which a plain task has. The upgrade trigger is that sub-build
-        // becoming repeated cost rather than once-per-outer-task.
+        // THE SUB-BUILD IS OPAQUE HERE: it runs real ninja, so the step is
+        // stored whole and not per translation unit. A task has no daemon to
+        // give a nested driver. Where the caller supplies a drop-in `ninja`
+        // the step is a local edge instead (`external_project_on_ninja`) and
+        // never reaches this.
         if external_project_step(task.outputs.iter().filter_map(|p| p.to_str())) {
             if let Some(ninja) = ninja_input(&task.store_dir, &task.input_srcs) {
                 let dir = format!("{}/bin", task.store_dir.display(&ninja));

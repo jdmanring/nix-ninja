@@ -16,10 +16,18 @@
 # declares the custom target's name, which no command ever writes, and the
 # target's post-build copy (CMake's `.util` edge) names it as an input.
 #
+# A second fixture is an ExternalProject as CMake's manual writes one, taken
+# from corrosion's install test: no compiler named, the prefix named after the
+# project, and an outer edge that runs the program it installs. A third arm
+# builds it with no drop-in and the compiler named, so its steps are tasks:
+# the program is then found only in the installed tree, which shares its graph
+# name with the project's target.
+#
 #   PASS   the outer build succeeds and its app runs, the inner driver
 #          derived its four tasks itself, it ran at width 3 over the
 #          command's -j1, exactly one `ran local edge` line per edge, AND
-#          the control (NIX_NINJA_NO_LOCAL_EDGES=1, same tree) fails
+#          the control (NIX_NINJA_NO_LOCAL_EDGES=1, same tree) fails; for the
+#          ExternalProject the same, its compile a task of the inner driver
 #          A second pass keeps each edge whose outputs are all there and
 #          re-derives nothing; the crate, whose declared name no command
 #          writes, runs again and the nested ninja behind it does too; the
@@ -96,13 +104,38 @@ EOF
     echo 0 > "$S/rc"; else echo 1 > "$S/rc"; fi
   cd "$NIX_BUILD_TOP"
 }
+ep() {
+  S=$1; mkdir -p "$S/tool"
+  printf '#include <stdio.h>\nint main(void){ return puts("int generated(void) { return 0; }") < 0; }\n' > "$S/tool/t.c"
+  printf 'cmake_minimum_required(VERSION 3.15)\nproject(t C)\nadd_executable(t t.c)\ninstall(TARGETS t)\n' > "$S/tool/CMakeLists.txt"
+  printf 'int generated(void); int main(void){ return generated(); }\n' > "$S/main.c"
+  cat > "$S/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.15)
+project(outer C)
+include(ExternalProject)
+ExternalProject_Add(tool PREFIX $S/build/tool SOURCE_DIR $S/tool
+  CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=$S/build/tool $EP_ARGS)
+add_custom_command(OUTPUT gen.c COMMAND $S/build/tool/bin/t > gen.c DEPENDS tool)
+add_executable(app main.c gen.c)
+EOF
+  export NN_INNER_LOG=$S/inner.log; : > "$NN_INNER_LOG"
+  if $CMAKE -GNinja -S "$S" -B "$S/build" > "$S/outer.log" 2>&1 && : > "$NN_INNER_LOG" && cd "$S/build" \
+     && nix-ninja -j 3 all >> "$S/outer.log" 2>&1 && ./app \
+     && NIX_NINJA_MATERIALIZE_ALL=1 nix-ninja -j 3 all > "$S/pass2.log" 2>&1 && ./app; then
+    echo 0 > "$S/rc"; else echo 1 > "$S/rc"; fi
+  cd "$NIX_BUILD_TOP"
+}
 mkdir -p "$NIX_BUILD_TOP/nn-bin"
-printf '#!%s\nNIX_NINJA_MATERIALIZE_ALL=1 "$NN_NIX_NINJA" "$@" 2>>"$NN_INNER_LOG"\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/ninja"
+# As the consumer's drop-in: `install` is a build of `all`, then CMake's own
+# install script.
+printf '#!%s\nnn() { NIX_NINJA_MATERIALIZE_ALL=1 "$NN_NIX_NINJA" "$@" 2>>"$NN_INNER_LOG"; }\nif [ "$*" = install ]; then nn all && exec "$CMAKE" -P cmake_install.cmake; fi\nnn "$@"\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/ninja"
 printf '#!%s\n[ "$RUSTFLAGS" = "-C strip=none" ] && gcc -c ../crate.c -o crate.o\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/cargo"
 chmod +x "$NIX_BUILD_TOP/nn-bin/ninja" "$NIX_BUILD_TOP/nn-bin/cargo"
 export PATH=$NIX_BUILD_TOP/nn-bin:$PATH
-( export NIX_NINJA_NO_LOCAL_EDGES=1; arm "$NIX_BUILD_TOP/control" )
+( export NIX_NINJA_NO_LOCAL_EDGES=1; arm "$NIX_BUILD_TOP/control"; ep "$NIX_BUILD_TOP/epcontrol" )
 arm "$NIX_BUILD_TOP/subject"
+ep "$NIX_BUILD_TOP/ep"
+( unset NN_NIX_NINJA; export PATH=$REAL_NINJA:$PATH EP_ARGS="-DCMAKE_C_COMPILER=$(command -v gcc)"; ep "$NIX_BUILD_TOP/eptask" )
 SH
 )
 SETUP_FILE=$(mktemp -t nn-localedge-setup-XXXXXX); printf '%s\n' "$SETUP" > "$SETUP_FILE"
@@ -113,7 +146,7 @@ let f = builtins.getFlake \"git+file://$FLAKE\"; sys = builtins.currentSystem; p
 in p.stdenv.mkDerivation {
   pname = \"nn-local-edge-b\"; version = \"0\";
   requiredSystemFeatures = [ \"recursive-nix\" ];
-  nativeBuildInputs = [ f.packages.\${sys}.nix-ninja f.packages.\${sys}.nix-ninja-task f.inputs.nix.packages.\${sys}.default p.patchelf p.cmake ];
+  nativeBuildInputs = [ f.packages.\${sys}.nix-ninja f.packages.\${sys}.nix-ninja-task f.inputs.nix.packages.\${sys}.default p.patchelf p.cmake p.ninja ];
   dontUnpack = true; dontFixup = true; dontUseCmakeConfigure = true;
   setup = builtins.path { path = $SETUP_FILE; name = \"local-edge-setup.sh\"; };
   buildPhase = ''
@@ -122,10 +155,11 @@ in p.stdenv.mkDerivation {
     export NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0
     export NN_NIX_NINJA=\$(command -v nix-ninja)
     export CMAKE=\$(command -v cmake)
+    export REAL_NINJA=\${p.ninja}/bin
     source \$setup
   '';
   installPhase = ''
-    for a in control subject; do mkdir -p \$out/\$a; cp \$NIX_BUILD_TOP/\$a/rc \$NIX_BUILD_TOP/\$a/*.log \$out/\$a/; done
+    for a in control subject epcontrol ep eptask; do mkdir -p \$out/\$a; cp \$NIX_BUILD_TOP/\$a/rc \$NIX_BUILD_TOP/\$a/*.log \$out/\$a/; done
   '';
 }"
 log=$(mktemp -t nn-localedge-XXXXXX)
@@ -148,6 +182,17 @@ ok=$(count '^local edge ok$' "$S/outer.log")
 cran=$(count '^nix-ninja: ran local edge ' "$C/outer.log")
 echo "subject: rc=$rc ran=$ran (gn $ran_gn, nested $ran_nn, cargo $ran_cargo) inner tasks=${inner_tasks:-none} ${width:-no width line} app=$ok"
 echo "control: rc=$crc ran=$cran ($(command grep -m1 -E 'ABORTED|FAILED' "$C/outer.log" | cut -c1-120))"
+E=$OUT/ep; erc=$(cat "$E/rc"); ecrc=$(cat "$OUT/epcontrol/rc")
+eran=$(count '^nix-ninja: ran local edge .* (ExternalProject step)$' "$E/outer.log")
+ecompile=$(command grep -o '^nix-ninja-stats {"tasks":[0-9]*' "$E/inner.log" | command grep -o '[0-9]*$' | sort -n | tail -1)
+echo "ExternalProject: rc=$erc steps run here=$eran, most tasks in one inner run=${ecompile:-none}; control: rc=$ecrc ($(command grep -m1 -E 'ABORTED|FAILED' "$OUT/epcontrol/outer.log" | cut -c1-120))"
+ekept=$(count '^nix-ninja: kept local edge .* (ExternalProject step)' "$E/pass2.log")
+eagain=$(count '^nix-ninja: ran local edge ' "$E/pass2.log")
+eclean=$(count '^nix-ninja: later-pass reused [1-9][0-9]* task(s), derived 0 fresh, 0 fallback, 0 stale: ;' "$E/pass2.log")
+echo "ExternalProject, second pass: kept=$ekept ran=$eagain clean=$eclean"
+if [ "$ekept" != "$eran" ] || [ "$eagain" != 0 ] || [ "$eclean" != 1 ]; then
+  echo "FAIL: ExternalProject, second pass (configuration B); log tail:"; tail -15 "$E/pass2.log" 2>/dev/null | sed 's/^/  /'; exit 1
+fi
 k2=$(count '^nix-ninja: kept local edge ' "$S/pass2.log"); r2=$(count '^nix-ninja: ran local edge ' "$S/pass2.log")
 r2c=$(count '^nix-ninja: ran local edge CMakeFiles/_cargo-build_crate ' "$S/pass2.log")
 r3=$(count '^nix-ninja: ran local edge ' "$S/pass3.log"); bad=$(cat "$S/pass2.log" "$S/pass3.log" | command grep -c '^pass failed')
@@ -155,9 +200,17 @@ echo "later passes: unchanged kept=$k2 ran=$r2 (crate $r2c); script edited ran=$
 if [ "$k2" != 1 ] || [ "$r2" != 2 ] || [ "$r2c" != 1 ] || [ "$r3" != 3 ] || [ "$bad" != 0 ]; then
   echo "FAIL: later passes (configuration B); log tails:"; tail -12 "$S/pass2.log" "$S/pass3.log" 2>/dev/null | sed 's/^/  /'; exit 1
 fi
+if [ "$erc" != 0 ] || [ "$eran" -lt 3 ] || [ "${ecompile:-0}" -lt 2 ] || [ "$ecrc" != 1 ]; then
+  echo "FAIL: ExternalProject (configuration B); outer log tail:"; tail -15 "$E/outer.log" | sed 's/^/  /'; exit 1
+fi
+T=$OUT/eptask; trc=$(cat "$T/rc"); tran=$(count '^nix-ninja: ran local edge ' "$T/outer.log")
+echo "ExternalProject as tasks: rc=$trc steps run here=$tran"
+if [ "$trc" != 0 ] || [ "$tran" != 0 ]; then
+  echo "FAIL: ExternalProject as tasks (configuration B); outer log tail:"; tail -15 "$T/outer.log" | sed 's/^/  /'; exit 1
+fi
 if [ "$rc" = 0 ] && [ "$ok" = 1 ] && [ "$ran" = 3 ] && [ "$ran_gn" = 1 ] && [ "$ran_nn" = 1 ] && [ "$ran_cargo" = 1 ] \
    && [ "${inner_tasks:-0}" = 4 ] && [ "$width" = "width 3" ] && [ "$crc" = 1 ] && [ "$cran" = 0 ]; then
-  echo "PASS: the three local edges ran in the build dir, the inner driver derived its four tasks at width 3 over -j1, the app linked the inner archive and the crate, and the control failed (configuration B)"; exit 0
+  echo "PASS: the three local edges ran in the build dir, the inner driver derived its four tasks at width 3 over -j1, the app linked the inner archive and the crate, the ExternalProject built through the inner driver and as tasks, and both controls failed (configuration B)"; exit 0
 fi
 echo "FAIL: local edge (configuration B); subject outer log tail:"; tail -12 "$S/outer.log" | sed 's/^/  /'
 echo "  inner log tail:"; tail -6 "$S/inner.log" | sed 's/^/  /'

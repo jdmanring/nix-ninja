@@ -24,9 +24,16 @@
 //! package sandbox already holds all of it. Corrosion, the CMake module that
 //! builds crates, writes the same run as `cmake -E env ... cargo rustc`.
 
+//! The last is every step of an ExternalProject that CMake configures for
+//! Ninja. Its configure step runs a whole second CMake project, which looks up
+//! compilers, tools and packages in the environment the outer one had, and a
+//! task has none of it (corrosion 0.6.1's install test: `No CMAKE_C_COMPILER
+//! could be found`). Its build step is a nested ninja, so run here each
+//! translation unit is its own derivation instead of one task for the project.
+
 use crate::task::command_argv;
 
-/// Disables both members, for a gate's negative control.
+/// Disables every member, for a gate's negative control.
 pub(crate) const DISABLE_VAR: &str = "NIX_NINJA_NO_LOCAL_EDGES";
 
 /// The width a nested driver runs at: the job permits the outer runner holds
@@ -46,6 +53,9 @@ pub(crate) enum Member {
     /// `cargo build` or `cargo rustc`, run by the command, by a script it
     /// runs or by the command meson pickled for it.
     CargoBuild,
+    /// A step of an ExternalProject configured for Ninja, known by its stamp
+    /// (`external_project_on_ninja`) and not by its command.
+    ExternalProjectStep,
 }
 
 impl std::fmt::Display for Member {
@@ -54,6 +64,7 @@ impl std::fmt::Display for Member {
             Member::NestedNinja => "nested ninja",
             Member::GnScript => "gn generator",
             Member::CargoBuild => "cargo build",
+            Member::ExternalProjectStep => "ExternalProject step",
         })
     }
 }

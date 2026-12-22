@@ -991,7 +991,7 @@ impl<'a> Scheduler<'a> {
                 self.build_states.set(bid, BuildState::Running);
                 // Ready means every ordering input is Done, order-only
                 // included; the runner realises them before the edge runs.
-                if let Some(member) = self.runner.local_edge_member(build) {
+                if let Some(member) = self.runner.local_edge_member(&self.graph.files, build) {
                     let closure = input_closure(self.graph, bid);
                     let dirtying = dirtying_files(self.graph, bid);
                     self.runner.start_local_edge(
