@@ -394,10 +394,43 @@ pub(super) fn rst_include_closure(root: &Path, docs: &[PathBuf], cap: usize) -> 
 
 /// A `sphinx-build` run's source dir and the directory holding its
 /// `conf.py` (`-c`, else the source dir), as the command spells them.
+pub(super) fn sphinx_invocation(args: &[String]) -> Option<(PathBuf, PathBuf)> {
+    let (src, conf, _) = sphinx_run(args)?;
+    Some((src, conf))
+}
+
+/// The tree a sphinx run writes, where the edge declares nothing inside it.
+/// qemu 11.1.2 declares `docs/docs.stamp` and writes the HTML manual to
+/// `docs/manual`; the tree stayed in the task's sandbox and the package
+/// installed without its 393 documentation files, reporting success (B at
+/// `ab4302f`). Its man-page edges declare their pages in the output directory
+/// and gain nothing. None for a directory outside the build tree.
+///
+/// ponytail: a stamp declared INSIDE the output directory gains nothing
+/// either, and the pages beside it are lost; declare each file when a package
+/// does that.
+pub(super) fn sphinx_output_tree(
+    declared: &[PathBuf],
+    cmdline: &str,
+    build_dir: &Path,
+) -> Option<PathBuf> {
+    let args = shell_words::split(cmdline).ok()?;
+    let out = sphinx_run(&args)?.2?;
+    let run_dir = build_dir.join(rewritten_cd_dir(&args));
+    let rel = in_tree_output_dir(&lexical_join(&run_dir, &out), build_dir)?;
+    let abs = lexical_join(build_dir, &rel);
+    (!declared.is_empty()
+        && !declared
+            .iter()
+            .any(|o| lexical_join(build_dir, o).starts_with(&abs)))
+    .then_some(rel)
+}
+
+/// A `sphinx-build` run's source dir, `conf.py` dir and output dir.
 ///
 /// ponytail: `python -m sphinx` is not recognised; add it when a package
 /// runs sphinx that way.
-pub(super) fn sphinx_invocation(args: &[String]) -> Option<(PathBuf, PathBuf)> {
+fn sphinx_run(args: &[String]) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
     const VALUED: [&str; 16] = [
         "-b",
         "-d",
@@ -419,7 +452,7 @@ pub(super) fn sphinx_invocation(args: &[String]) -> Option<(PathBuf, PathBuf)> {
     let at = args
         .iter()
         .position(|a| a.rsplit('/').next() == Some("sphinx-build"))?;
-    let (mut conf, mut src) = (None, None);
+    let (mut conf, mut src, mut out) = (None, None, None);
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -437,11 +470,12 @@ pub(super) fn sphinx_invocation(args: &[String]) -> Option<(PathBuf, PathBuf)> {
                 }
             }
             v if src.is_none() => src = Some(PathBuf::from(v)),
+            v if out.is_none() => out = Some(PathBuf::from(v)),
             _ => {}
         }
     }
     let src = src?;
-    Some((src.clone(), conf.unwrap_or(src)))
+    Some((src.clone(), conf.unwrap_or(src), out))
 }
 
 /// What a sphinx run reads past its source dir, as existing regular files:

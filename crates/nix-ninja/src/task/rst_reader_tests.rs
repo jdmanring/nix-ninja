@@ -216,3 +216,42 @@ fn a_sphinx_run_carries_what_conf_py_and_its_directives_read() {
     assert_eq!(capped.len(), 2, "{capped:?}");
     std::fs::remove_dir_all(&d).ok();
 }
+
+/// qemu 11.1.2's html edge declares a stamp and writes `docs/manual`; its man
+/// edge declares pages in its output directory. Argv from the task
+/// `0qp95xly` (B at `ab4302f`), which spells every path absolutely.
+#[test]
+fn a_sphinx_tree_no_output_declares_rides_its_stamp() {
+    let root = super::Scratch::new(format!("nn-sphinx-out-{}", std::process::id()));
+    let build = root.join("qemu-11.1.2/build");
+    std::fs::create_dir_all(&build).unwrap();
+    let b = build.display();
+    let run = |out: &str| {
+        format!(
+            "/nix/store/x-coreutils-9.12/bin/env CONFDIR=/etc/qemu {b}/pyvenv/bin/sphinx-build -q \
+             -Dversion=11.1.2 -Drelease= -Ddepfile=docs/docs.d -Ddepfile_stamp=docs/docs.stamp \
+             -b html -d {b}/docs/manual.p {b}/../docs {out}"
+        )
+    };
+    let stamp = [PathBuf::from("docs/docs.stamp")];
+    let tree = PathBuf::from("docs/manual");
+    for out in [format!("{b}/docs/manual"), "docs/manual".into()] {
+        let got = super::undeclared_outputs(&stamp, Some(&run(&out)), &build);
+        assert!(got.contains(&tree), "{out}: {got:?}");
+        assert!(super::riding_trees(&stamp, &run(&out), &build).contains(&tree));
+    }
+    // An edge that declares the tree, or a page in it, already carries it.
+    for declared in ["docs/manual", "docs/manual/index.html"] {
+        let got = super::undeclared_outputs(
+            &[PathBuf::from(declared)],
+            Some(&run("docs/manual")),
+            &build,
+        );
+        assert!(!got.contains(&tree), "{declared}: {got:?}");
+    }
+    // Neither a directory outside the build tree nor the tree itself.
+    for out in ["/nix/store/x-out/share/doc", ".", "../docs"] {
+        let got = super::sphinx_output_tree(&stamp, &run(out), &build);
+        assert_eq!(got, None, "{out}");
+    }
+}

@@ -13545,6 +13545,7 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .chain(katehighlightingindexer_trees(cmdline, build_dir))
         .chain(doxygen_xml_trees(declared))
         .chain(doxygen_man_output(declared, cmdline, build_dir))
+        .chain(sphinx_output_tree(declared, cmdline, build_dir))
         .chain(tar_source_trees(declared, cmdline, build_dir))
         .collect::<Vec<_>>();
     // Appended only where absent: a custom step running in SOURCE_DIR already
@@ -13906,6 +13907,7 @@ fn undeclared_outputs(
         for dir in doxygen_html_output(declared, c, build_dir)
             .into_iter()
             .chain(doxygen_man_output(declared, c, build_dir))
+            .chain(sphinx_output_tree(declared, c, build_dir))
         {
             if !v.contains(&dir) {
                 v.push(dir);
