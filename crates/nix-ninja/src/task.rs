@@ -20127,7 +20127,7 @@ fn py_path_expressions<'a>(line: &'a str, names: &HashMap<String, PathBuf>) -> V
                 ".joinpath",
             ]
             .iter()
-            .find(|m| rest.starts_with(**m) && end(stop + 1) == stop + m.len())
+            .find(|m| rest.starts_with(**m) && end(stop) == stop + m.len())
             {
                 stop += m.len();
             } else if let Some(q) = next.strip_prefix(['/', '+']).and_then(|n| {
@@ -24022,10 +24022,7 @@ fn command_script_text(
     runner: fn(&str) -> bool,
 ) -> Option<(String, Option<PathBuf>)> {
     let (script, cd) = command_script(cmdline, ext, runner)?;
-    let p = match &cd {
-        Some(d) if script.is_relative() => d.join(&script),
-        _ => script,
-    };
+    let p = cd.as_deref().unwrap_or(Path::new("")).join(script);
     Some((read_text(p).ok()?, cd))
 }
 

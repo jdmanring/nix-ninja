@@ -3,8 +3,10 @@
 
 use super::{
     assembler_file_names, assembler_referenced_paths, cmake_file_reads, compile_search_roots,
-    own_output_spellings, py_computed_paths, read_text, shell_script_relative_paths, Scratch,
+    own_output_spellings, py_computed_paths, py_path_expressions, python_computed_carries,
+    read_text, shell_script_relative_paths, Scratch,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 fn tree(name: &str, files: &[(&str, &str)]) -> Scratch {
@@ -43,6 +45,7 @@ fn a_shell_script_names_files_beside_itself() {
                  . \"$here/lib.sh\"\n\
                  cat ${here}/a.txt `dirname $0`/b.txt \\\n  \"${0%/*}/c.txt\" \"$here/absent\"\n\
                  tool --in=\"$here/d.txt\" $herefore/no.txt \"$(basename $0)/no.txt\"\n\
+                 cat $(dirname $(readlink -f $0))/i.txt $(cd $here && ls)/no.txt\n\
                  here=/elsewhere\n\
                  cat $here/no.txt\n",
             ),
@@ -69,6 +72,7 @@ fn a_shell_script_names_files_beside_itself() {
             ("s/sub/f.txt", ""),
             ("s/g.txt", ""),
             ("s/h.txt", ""),
+            ("s/i.txt", ""),
         ],
     );
     let names = |cmd: &str, build: &Path| {
@@ -84,6 +88,7 @@ fn a_shell_script_names_files_beside_itself() {
         "e.txt",
         "g.txt",
         "h.txt",
+        "i.txt",
         "lib.sh",
         "run.sh",
         "sub/f.txt",
@@ -116,6 +121,7 @@ fn a_python_script_composes_a_path_where_it_opens_it() {
         \x20   open(Path(HERE) / \"i/j\")\n\
         \x20   open(Path(HERE / 'k'))\n\
         \x20   x('l', D + '/m', '; D + \"/no\"')\n\
+        \x20   y = [HERE.parents, D + '/n']\n\
         \x20   # open(D + '/no')\n\
         \x20   print('D + \"/no\"', ','.join(['no']), HERE / name, D)\n";
     let got = py_computed_paths(Path::new("p/q/r/g.py"), body).0;
@@ -129,6 +135,7 @@ fn a_python_script_composes_a_path_where_it_opens_it() {
         "p/q/r/i/j",
         "p/q/r/k",
         "p/q/r/m",
+        "p/q/r/n",
     ] {
         assert!(got.contains(&PathBuf::from(want)), "{want}: {got:?}");
     }
@@ -139,6 +146,35 @@ fn a_python_script_composes_a_path_where_it_opens_it() {
         "D = os.path.dirname(__file__)\nx(D + '/c')\n",
     );
     assert!(got.0.contains(&PathBuf::from("c")), "{got:?}");
+    let names = HashMap::from([("D".to_string(), PathBuf::from("d"))]);
+    assert_eq!(py_path_expressions("f(D, D + '/a')", &names), ["D + '/a'"]);
+}
+
+#[test]
+fn a_directory_of_scripts_carries_the_files_they_compose() {
+    let s = tree(
+        "carries",
+        &[
+            (
+                "p/g.py",
+                "import os\nD = os.path.dirname(__file__)\n\
+                 open(D + '/../data/a.json')\nopen(D + '/g.py')\nopen(D + '/absent')\n",
+            ),
+            (
+                "p/h.py",
+                "from os import path\nopen(path.join(path.dirname(__file__), '../data/a.json'))\n",
+            ),
+            (
+                "p/notes.txt",
+                "open(os.path.join(os.path.dirname(__file__), '../data/no'))\n",
+            ),
+            ("data/a.json", ""),
+            ("data/no", ""),
+        ],
+    );
+    let got = python_computed_carries(&s.join("p")).unwrap();
+    assert_eq!(got, [s.join("data/a.json")]);
+    assert!(python_computed_carries(&s.join("absent")).is_err());
 }
 
 #[test]
