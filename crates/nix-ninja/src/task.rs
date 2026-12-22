@@ -16861,7 +16861,9 @@ fn gtkdoc_make_dirs(build_dir: &Path, cmdline: &str) -> Vec<String> {
 /// `xml` (gtkdoc-mkdb's default output, which the main file xi:includes), and
 /// the files gtkdochelper COPIES there: the `--mainfile`, the module's
 /// `-sections.txt` and `-overrides.txt` when the source doc dir has them, and
-/// each `--content-files` entry outside the build tree. flatpak's xmlto edge
+/// each `--content-files` entry outside the build tree. gtkdoc-mkdb always
+/// writes three reports there, which `gtkdoc-check` reads as a test
+/// (libnice 0.1.24's `libnice-doc-check`). flatpak's xmlto edge
 /// reads the copied `libflatpak-docs.xml` from the build dir and died
 /// `Input file ... not found`. Declared as outputs so they are stored and
 /// placed and ride the declared `-decl.txt` to consumers.
@@ -16896,10 +16898,13 @@ fn gtkdoc_written_outputs(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     if let Some(m) = value("--mainfile").filter(|m| !m.is_empty()) {
         names.push(m.to_string());
     }
-    if let (Some(module), Some(src)) = (value("--modulename"), &doc_src) {
+    if let Some(module) = value("--modulename") {
+        for report in ["undocumented", "undeclared", "unused"] {
+            names.push(format!("{module}-{report}.txt"));
+        }
         for suffix in ["-sections.txt", "-overrides.txt"] {
             let n = format!("{module}{suffix}");
-            if src.join(&n).is_file() {
+            if doc_src.as_ref().is_some_and(|src| src.join(&n).is_file()) {
                 names.push(n);
             }
         }

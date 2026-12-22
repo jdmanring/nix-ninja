@@ -1164,13 +1164,22 @@ fn a_gtkdoc_edge_carries_its_doc_dir_and_source_header_dirs() {
     );
     assert!(made_other.is_empty(), "{made_other:?}");
     // What gtkdochelper writes into the build doc dir: html (meson's
-    // install copies it), xml (mkdb), the copied main file, and the
+    // install copies it), xml and three reports (mkdb), the copied main
+    // file, and the
     // module's sections file the source dir has; read from either
     // spelling of the command, and nothing for another subcommand.
-    let want: Vec<PathBuf> = ["html", "xml", "libflatpak-docs.xml", "flatpak-sections.txt"]
-        .iter()
-        .map(|n| PathBuf::from("doc/reference").join(n))
-        .collect();
+    let want: Vec<PathBuf> = [
+        "html",
+        "xml",
+        "libflatpak-docs.xml",
+        "flatpak-undocumented.txt",
+        "flatpak-undeclared.txt",
+        "flatpak-unused.txt",
+        "flatpak-sections.txt",
+    ]
+    .iter()
+    .map(|n| PathBuf::from("doc/reference").join(n))
+    .collect();
     assert_eq!(written, want);
     assert_eq!(written_rw, want);
     for w in &want {
