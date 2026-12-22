@@ -7371,17 +7371,31 @@ pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
     if !command_is_compile(Some(cmdline)) {
         return Vec::new();
     }
-    let Ok(cmd) = create_deps_command(cmdline, &DepsConfig::default()) else {
+    // The compiler's own words: neither a leading `cd` nor the command after.
+    let compile: Vec<&str> = command_argv(cmdline)
+        .into_iter()
+        .flatten()
+        .take_while(|w| !ends_command(w))
+        .collect();
+    let Ok(cmd) = create_deps_command(&compile.join(" "), &DepsConfig::default()) else {
         return Vec::new();
     };
     let Some(source) = cmd.get_args().last().map(PathBuf::from) else {
         return Vec::new();
     };
+    // `-Wa,-I,a,-Ib` is the assembler's `-I a -Ib`.
     let words = shell_words::split(cmdline).unwrap_or_default();
-    dirs.extend(words.iter().filter_map(|w| {
-        w.strip_prefix("-Wa,-I")
-            .map(|d| d.trim_start_matches(',').into())
-    }));
+    let mut assembler = words
+        .iter()
+        .filter_map(|w| w.strip_prefix("-Wa,"))
+        .flat_map(|w| w.split(','));
+    while let Some(w) = assembler.next() {
+        match w.strip_prefix("-I") {
+            Some("") => dirs.extend(assembler.next().map(String::from)),
+            Some(d) => dirs.push(d.to_string()),
+            None => {}
+        }
+    }
     let mut out: Vec<String> = Vec::new();
     let mut todo = vec![source];
     while let Some(p) = todo.pop() {
@@ -7406,7 +7420,9 @@ pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
 
 /// The operands of `.include "f"` and `.incbin "f"`, also where a C string
 /// holds the directive and its quotes are escaped. A line that is a comment
-/// from its start is skipped.
+/// from its start is skipped. A directive after code on its line, in a plain
+/// string or under `#if 0` is not told from a live one: it can cost an input
+/// nobody needed, and a file missed fails the compile.
 pub fn assembler_file_names(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     // Most sources hold neither word, and this runs on every compile.
@@ -13149,8 +13165,10 @@ pub fn own_output_spellings<'a>(
 ) -> Vec<PathBuf> {
     inputs
         .filter(|p| {
+            // A plain relative path has no second spelling.
+            let plain = |c| matches!(c, std::path::Component::Normal(_));
             outputs.contains(*p)
-                || p.components().any(|c| c == std::path::Component::ParentDir)
+                || !p.components().all(plain)
                     && in_build_dir(&build_dir.join(p), build_dir)
                         .is_some_and(|p| outputs.contains(&p))
         })

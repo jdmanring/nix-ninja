@@ -214,6 +214,8 @@ fn an_output_is_known_by_any_spelling() {
         "gen.h",
         "../b/gen.h",
         "../s/../b/gen.h",
+        "./gen.h",
+        "/w/b/gen.h",
         "../s/side.h",
         "../s/gen.h",
         "other.h",
@@ -222,7 +224,7 @@ fn an_output_is_known_by_any_spelling() {
     .map(PathBuf::from);
     assert_eq!(
         own_output_spellings(ins.iter(), &outs, Path::new("/w/b")),
-        ins[..4]
+        ins[..6]
     );
 }
 
@@ -257,4 +259,17 @@ fn a_compile_carries_what_its_assembler_opens() {
         ["../s/inc/m.inc", "../s/more/blob"]
     );
     assert!(read("gcc -I ../s/inc x.o -o x").is_empty());
+    // gcc hands `as` each word between the commas, and another command may
+    // stand on either side.
+    assert_eq!(
+        read("gcc -Wa,--gdwarf-4,-I,../s/inc,-I,../s/more -c ../s/x.S -o x.o && touch x.stamp"),
+        ["../s/inc/m.inc", "../s/more/blob"]
+    );
+    assert_eq!(
+        assembler_referenced_paths(
+            "cd ../s && gcc -Iinc -Wa,-Imore -c x.S -o x.o",
+            &s.join("s")
+        ),
+        ["m.inc", "near", "wrong"]
+    );
 }

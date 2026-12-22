@@ -6254,8 +6254,8 @@ fi
 # its sphinx edge declaring only a stamp; and gobject-introspection's gir
 # recorded `gitypes.h` for `girepository/gitypes.h`, its scanner being named
 # only in meson's pickle, so its sources were placed as links. Negatives: a
-# compile gets neither the flags nor `dot`. Control: 771bbb8, the parent.
-QL_REV=$(git -C "$REPO" rev-parse "${NN_QL_REV:-771bbb8}") || exit 2
+# compile gets neither the flags nor `dot`. Control: d3f149f, the parent.
+QL_REV=$(git -C "$REPO" rev-parse "${NN_QL_REV:-d3f149f}") || exit 2
 QL_DRV=${NN_QL_DRV:-$(b "git+file://$REPO?rev=$QL_REV#nix-ninja")}
 QL_TASK=${NN_QL_TASK:-$(b "git+file://$REPO?rev=$QL_REV#nix-ninja-task")}
 S103=$D/quiet; QB=$S103/source/build; mkdir -p "$QB/tools" "$QB/meson-private" "$S103/source/src" "$S103/source/docs" "$S103/dot/bin"

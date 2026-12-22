@@ -419,11 +419,11 @@ pub(super) fn sphinx_output_tree(
     let run_dir = build_dir.join(rewritten_cd_dir(&args));
     let rel = in_tree_output_dir(&lexical_join(&run_dir, &out), build_dir)?;
     let abs = lexical_join(build_dir, &rel);
-    (!declared.is_empty()
-        && !declared
-            .iter()
-            .any(|o| lexical_join(build_dir, o).starts_with(&abs)))
-    .then_some(rel)
+    let covered = |o: &PathBuf| {
+        let o = lexical_join(build_dir, o);
+        o.starts_with(&abs) || abs.starts_with(&o)
+    };
+    (!declared.is_empty() && !declared.iter().any(covered)).then_some(rel)
 }
 
 /// Programs a documentation generator looks up on PATH itself: graphviz for
@@ -432,13 +432,20 @@ pub(super) fn sphinx_output_tree(
 /// wireplumber 0.5.21 lost 42 while both builds succeeded (B at `ab4302f`).
 /// A name the package does not provide resolves to nothing and is dropped by
 /// the caller.
+///
+/// A generator is known by any word of the command, since wrappers put it
+/// anywhere (`cmake -E env`, `meson --internal exe --`, an interpreter). A
+/// command that only mentions one gains tools it does not use; one missed
+/// loses pages without an error.
 pub(super) fn doc_generator_programs(cmdline: &str) -> Vec<String> {
     let runs_one = |p: &str| matches!(p, "doxygen" | "sphinx-build" | "gi-docgen");
-    let named = cmdline
-        .split_whitespace()
+    let words: Vec<&str> = cmdline.split_whitespace().collect();
+    let named = words
+        .iter()
         .filter(|t| !t.starts_with('-'))
-        .filter_map(token_program)
+        .filter_map(|t| token_program(t))
         .any(runs_one)
+        || words.windows(2).any(|w| w == ["-m", "sphinx"])
         || script_bare_programs(cmdline).iter().any(|p| runs_one(p));
     if !named {
         return Vec::new();
@@ -448,10 +455,8 @@ pub(super) fn doc_generator_programs(cmdline: &str) -> Vec<String> {
         .to_vec()
 }
 
-/// A `sphinx-build` run's source dir, `conf.py` dir and output dir.
-///
-/// ponytail: `python -m sphinx` is not recognised; add it when a package
-/// runs sphinx that way.
+/// A `sphinx-build` or `python -m sphinx` run's source dir, `conf.py` dir and
+/// output dir. `-M <builder>` writes in a directory of the builder's name.
 fn sphinx_run(args: &[String]) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
     const VALUED: [&str; 16] = [
         "-b",
@@ -471,10 +476,12 @@ fn sphinx_run(args: &[String]) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
         "--warning-file",
         "--conf-dir",
     ];
-    let at = args
-        .iter()
-        .position(|a| a.rsplit('/').next() == Some("sphinx-build"))?;
-    let (mut conf, mut src, mut out) = (None, None, None);
+    let at = (0..args.len()).find(|&i| {
+        args[i].rsplit('/').next() == Some("sphinx-build")
+            || args[i] == "sphinx" && i > 0 && args[i - 1] == "-m"
+    })?;
+    let (mut conf, mut src, mut out) = (None, None, None::<PathBuf>);
+    let mut make = None;
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -482,8 +489,10 @@ fn sphinx_run(args: &[String]) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
             "-c" => conf = it.next().map(PathBuf::from),
             v if VALUED.contains(&v) => {
                 let val = it.next();
-                if v == "--conf-dir" {
-                    conf = val.map(PathBuf::from);
+                match v {
+                    "--conf-dir" => conf = val.map(PathBuf::from),
+                    "-M" => make = val,
+                    _ => {}
                 }
             }
             v if v.starts_with('-') => {
@@ -497,6 +506,7 @@ fn sphinx_run(args: &[String]) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
         }
     }
     let src = src?;
+    let out = out.map(|o| make.map_or(o.clone(), |builder| o.join(builder)));
     Some((src.clone(), conf.unwrap_or(src), out))
 }
 

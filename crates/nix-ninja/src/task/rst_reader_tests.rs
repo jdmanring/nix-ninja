@@ -241,7 +241,7 @@ fn a_sphinx_tree_no_output_declares_rides_its_stamp() {
         assert!(super::riding_trees(&stamp, &run(&out), &build).contains(&tree));
     }
     // An edge that declares the tree, or a page in it, already carries it.
-    for declared in ["docs/manual", "docs/manual/index.html"] {
+    for declared in ["docs", "docs/manual", "docs/manual/index.html"] {
         let got = super::undeclared_outputs(
             &[PathBuf::from(declared)],
             Some(&run("docs/manual")),
@@ -254,6 +254,21 @@ fn a_sphinx_tree_no_output_declares_rides_its_stamp() {
         let got = super::sphinx_output_tree(&stamp, &run(out), &build);
         assert_eq!(got, None, "{out}");
     }
+    for (cmd, want) in [
+        ("python3 -m sphinx -b html docs docs/manual", "docs/manual"),
+        (
+            "sphinx-build -b html docs docs/manual index.rst",
+            "docs/manual",
+        ),
+        ("sphinx-build -M html docs docs/_build", "docs/_build/html"),
+    ] {
+        let got = super::sphinx_output_tree(&stamp, cmd, &build);
+        assert_eq!(got, Some(PathBuf::from(want)), "{cmd}");
+    }
+    assert_eq!(
+        super::sphinx_output_tree(&stamp, "python3 sphinx docs docs/manual", &build),
+        None
+    );
 }
 
 /// pipewire 1.6.12's doxygen edge and wireplumber 0.5.21's sphinx edge, from
@@ -272,6 +287,8 @@ fn a_documentation_generator_carries_the_programs_it_looks_up() {
     assert!(dot(
         "/nix/store/x-gi-docgen-2026.1/bin/gi-docgen generate a.gir"
     ));
+    assert!(dot("python3 -m sphinx -b html docs manual"));
+    assert!(!dot("python3 -m sphinx_gallery sphinx"));
     assert!(!dot("gcc -I../doxygen -c doxygen.c -o doxygen.o"));
     assert!(!dot("cp ../docs/doxygen.css docs/html/doxygen.css"));
 }
