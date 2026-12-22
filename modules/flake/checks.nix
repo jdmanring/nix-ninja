@@ -124,6 +124,27 @@
           # taploExtraArgs = "--config ./taplo.toml";
         };
 
+        # The gates decide what lands, so a script defect there is a wrong
+        # verdict: an unguarded cd tests another directory, an unread variable
+        # is a control nobody scores. SC2006 (a backtick substitution) is a
+        # style code, asked for by name: a backtick in quoted prose runs it.
+        nix-ninja-shellcheck = pkgs.runCommand "nix-ninja-shellcheck" {
+          nativeBuildInputs = [ pkgs.shellcheck ];
+          src = lib.fileset.toSource {
+            root = ../../.;
+            fileset = lib.fileset.difference
+              (inputs.globset.lib.globs ../../. [ "**/*.sh" ])
+              ../../vendor-n2;
+          };
+        } ''
+          cd "$src"
+          find . -name '*.sh' > "$TMPDIR/scripts"
+          [ "$(wc -l < "$TMPDIR/scripts")" -gt 0 ] || { echo "no scripts found" >&2; exit 1; }
+          xargs shellcheck -x -S warning < "$TMPDIR/scripts"
+          xargs shellcheck -x -i SC2006 < "$TMPDIR/scripts"
+          touch "$out"
+        '';
+
         # Audit dependencies
         nix-ninja-audit = craneLib.cargoAudit {
           inherit src;
