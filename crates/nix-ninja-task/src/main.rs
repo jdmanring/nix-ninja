@@ -2163,7 +2163,38 @@ mod optional_pass_as_file_tests {
 
 #[cfg(test)]
 mod cmake_archive_tests {
-    use super::{cmake_archives_something, cmake_call_bodies, cmake_d_definitions, cmake_p_script};
+    use super::{
+        archived_by_cmake_script, cmake_archives_something, cmake_call_bodies, cmake_d_definitions,
+        cmake_p_script, DerivedFile,
+    };
+    use std::path::{Path, PathBuf};
+
+    /// Only a script that archives gets its `-D` files as copies, and an odd
+    /// byte in a comment does not hide the call.
+    #[test]
+    fn an_archiving_script_gets_its_input_as_a_copy() {
+        let root = std::env::temp_dir().join(format!("nn-archive-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let store: crate::StoreDir = root.to_str().unwrap().parse().unwrap();
+        let file = |hash: char, build_path: &str, text: &[u8]| {
+            let path = root.join(format!("{}-x", hash.to_string().repeat(32)));
+            std::fs::write(&path, text).unwrap();
+            DerivedFile::from_encoded(&store, &format!("{}:{build_path}", path.display())).unwrap()
+        };
+        let archives = b"# J\xfcrgen\nfile(ARCHIVE_CREATE OUTPUT o PATHS ${IN})\n";
+        let inputs = [
+            file('0', "s/a.cmake", archives),
+            file('1', "s/r.cmake", b"file(READ ${IN} x)\n"),
+            file('2', "d/a.xml", b""),
+            file('3', "d/b.xml", b""),
+        ];
+        let copies = |cmd: &str| archived_by_cmake_script(cmd, &inputs, Path::new("/b"), &store);
+        let got = copies("cmake -DIN=/h/d/a.xml -DX= -P /h/s/a.cmake");
+        let read = copies("cmake -DIN=/h/d/a.xml -P /h/s/r.cmake");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(got, [PathBuf::from("d/a.xml")].into());
+        assert!(read.is_empty(), "{read:?}");
+    }
 
     /// THE REAL SCRIPT, verbatim from `QtCompressMimeDatabase.cmake` in qtbase
     /// 6.11.2: the archive call names its input through a variable the script
