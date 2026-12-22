@@ -115,9 +115,9 @@ impl<'text> Parser<'text> {
             self.scanner.expect('\n')?;
             return Ok(EvalString::new(Vec::new()));
         }
-        let result = self.read_eval(false);
+        let result = self.read_eval(false)?;
         self.scanner.expect('\n')?;
-        result
+        Ok(result)
     }
 
     /// Read a collection of `  foo = bar` variables, with leading indent.
@@ -462,6 +462,25 @@ mod tests {
                 ]
             );
         });
+    }
+
+    /// A binding cut off by the end of the file reports it, as ninja does. The
+    /// terminating nul is consumed by then, so reading on leaves the buffer.
+    #[test]
+    fn parse_binding_at_end_of_file() {
+        for text in ["x = y", "x = ", "rule r\n  command = c", "x = $", "x = ${y"] {
+            let buf = test_case_buffer(text);
+            let mut parser = Parser::new(&buf);
+            let err = loop {
+                match parser.read() {
+                    Ok(Some(_)) => {}
+                    Ok(None) => panic!("{text:?} parsed"),
+                    Err(err) => break err,
+                }
+            };
+            let msg = parser.format_parse_error(Path::new("f"), err);
+            assert!(msg.starts_with("parse error: "), "{text:?}: {msg}");
+        }
     }
 
     #[test]

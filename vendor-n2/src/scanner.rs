@@ -16,10 +16,13 @@ pub struct Scanner<'a> {
 }
 
 impl<'a> Scanner<'a> {
+    /// `buf` ends in a nul and is UTF-8 (`check_utf8` reports text that is
+    /// not); both are checked, because `slice` relies on them.
     pub fn new(buf: &'a [u8]) -> Self {
         if !buf.ends_with(b"\0") {
             panic!("Scanner requires nul-terminated buf");
         }
+        check_utf8(buf).expect("Scanner requires UTF-8");
         Scanner {
             buf,
             ofs: 0,
@@ -28,7 +31,9 @@ impl<'a> Scanner<'a> {
     }
 
     pub fn slice(&self, start: usize, end: usize) -> &'a str {
-        unsafe { std::str::from_utf8_unchecked(self.buf.get_unchecked(start..end)) }
+        // SAFETY: `new` checked the buffer, and every caller cuts it beside
+        // an ASCII byte the scanner stopped at, never inside a character.
+        unsafe { std::str::from_utf8_unchecked(&self.buf[start..end]) }
     }
 
     /// Assert the current position points at a \r\n pair.
@@ -42,7 +47,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn get(&self) -> char {
-        unsafe { *self.buf.get_unchecked(self.ofs) as char }
+        self.buf[self.ofs] as char
     }
 
     pub fn peek(&self) -> char {
@@ -131,16 +136,19 @@ impl<'a> Scanner<'a> {
                 let prefix = format!("{}:{}: ", filename.display(), line_number + 1);
                 msg.push_str(&prefix);
 
-                let mut context = unsafe { std::str::from_utf8_unchecked(line) };
-                let mut col = err.ofs - ofs;
-                if col > 40 {
+                let line = String::from_utf8_lossy(line);
+                let mut context = line.trim_end_matches('\0');
+                let at = context.floor_char_boundary(err.ofs - ofs);
+                let mut col = context[..at].chars().count();
+                if at > 40 {
                     // Trim beginning of line to fit it on screen.
                     msg.push_str("...");
-                    context = &context[col - 20..];
-                    col = 3 + 20;
+                    let start = context.floor_char_boundary(at - 20);
+                    col = 3 + context[start..at].chars().count();
+                    context = &context[start..];
                 }
                 if context.len() > 40 {
-                    context = &context[0..40];
+                    context = &context[..context.floor_char_boundary(40)];
                     msg.push_str(context);
                     msg.push_str("...");
                 } else {
@@ -156,6 +164,17 @@ impl<'a> Scanner<'a> {
         }
         panic!("invalid offset when formatting error")
     }
+}
+
+/// Whether `Scanner` can take `buf`: an error names the first byte that is not
+/// UTF-8.
+pub fn check_utf8(buf: &[u8]) -> std::io::Result<()> {
+    std::str::from_utf8(buf).map(drop).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("not UTF-8 at byte {}", e.valid_up_to()),
+        )
+    })
 }
 
 /// Scanner wants its input buffer to end in a trailing nul.
@@ -192,6 +211,7 @@ pub fn read_file_with_nul(path: &Path) -> std::io::Result<Vec<u8>> {
             ),
         ));
     }
+    check_utf8(&bytes)?;
     bytes.push(0);
     Ok(bytes)
 }
@@ -223,6 +243,32 @@ mod tests {
         // rather than asserted in prose: capacity is still exactly size + 1.
         let again = read_file_with_nul(&path).unwrap();
         assert_eq!(again.capacity(), again.len());
+    }
+
+    /// Slices of the buffer become `&str` unchecked, so text that is not UTF-8
+    /// is refused where it is read, naming the place.
+    #[test]
+    fn read_file_with_nul_refuses_text_that_is_not_utf8() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("latin1.ninja");
+        std::fs::write(&path, b"x = 1\nbuild caf\xe9: cc\n").unwrap();
+        let err = read_file_with_nul(&path).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), "not UTF-8 at byte 15");
+    }
+
+    /// The context line is cut to fit the screen, never through a character.
+    #[test]
+    fn parse_error_context_is_cut_between_characters() {
+        for lead in 0..4 {
+            let line = format!("{}{}\0", "a".repeat(lead), "\u{20ac}".repeat(40));
+            let mut scanner = Scanner::new(line.as_bytes());
+            for ofs in 0..line.len() {
+                scanner.ofs = ofs;
+                let err = scanner.parse_error::<(), _>("m").unwrap_err();
+                scanner.format_parse_error(Path::new("f"), err);
+            }
+        }
     }
 
     #[test]

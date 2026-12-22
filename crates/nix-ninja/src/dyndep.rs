@@ -95,6 +95,7 @@ fn version_is_supported(raw: &str) -> bool {
 /// ninja identifies the edge being amended.
 pub fn parse_dyndep(bytes: &[u8]) -> Result<HashMap<String, DyndepEntry>> {
     let buf = with_nul(bytes);
+    n2::scanner::check_utf8(&buf).map_err(|e| anyhow!("dyndep file: {e}"))?;
     let mut parser = Parser::new(&buf);
     let mut entries: HashMap<String, DyndepEntry> = HashMap::new();
     let mut saw_version = false;
