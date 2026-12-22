@@ -12961,14 +12961,14 @@ pub fn katehighlightingindexer_trees_checked(
 ) -> Result<Vec<PathBuf>> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let Some(at) = (0..toks.len()).find(|&i| {
-        (i == 0 || matches!(toks[i - 1], "&&" | ";"))
+        (i == 0 || ends_command(toks[i - 1]))
             && token_program(toks[i]) == Some("katehighlightingindexer")
     }) else {
         return Ok(Vec::new());
     };
     let args: Vec<&str> = toks[at + 1..]
         .iter()
-        .take_while(|t| !matches!(**t, "&&" | ";" | "|"))
+        .take_while(|t| !ends_command(t))
         .copied()
         .collect();
     let [_, _, _, dir] = args.as_slice() else {
@@ -13005,7 +13005,7 @@ fn meinproc_srcdir(args: &[String]) -> Option<String> {
     // In COMMAND position: the `cd` target before it can end in the same
     // name (`cd po/nl/docs/meinproc6 && ../../../../bin/meinproc6 ...`).
     let at = (0..args.len()).find(|&i| {
-        (i == 0 || matches!(args[i - 1].as_str(), "&&" | ";"))
+        (i == 0 || ends_command(&args[i - 1]))
             && Path::new(args[i].trim_matches('"'))
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -13014,7 +13014,7 @@ fn meinproc_srcdir(args: &[String]) -> Option<String> {
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "&&" | ";" | "|" => break,
+            t if ends_command(t) => break,
             "--srcdir" => return it.next().map(|v| v.trim_matches('"').to_string()),
             _ => {
                 if let Some(v) = a.strip_prefix("--srcdir=") {
@@ -13025,6 +13025,15 @@ fn meinproc_srcdir(args: &[String]) -> Option<String> {
     }
     None
 }
+
+/// Whether a command-line word ends the command before it. Every reader that
+/// takes one command's arguments asks this, so none reads the next command's.
+fn ends_command(word: &str) -> bool {
+    matches!(word, "&&" | "||" | ";" | "|")
+}
+
+#[cfg(test)]
+mod ends_command_tests;
 
 /// The file kdoctools' `docbookl10nhelper <docbook> <custom> <dest>` writes:
 /// `<dest>/all-l10n.xml` (`docbookl10nhelper.cpp`, `destDir +
@@ -13037,14 +13046,13 @@ pub fn docbookl10nhelper_writes_checked(cmdline: &str, build_dir: &Path) -> Resu
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     // In COMMAND position: the link before it names the same file as `-o`.
     let Some(at) = (0..toks.len()).find(|&i| {
-        (i == 0 || matches!(toks[i - 1], "&&" | ";"))
-            && token_program(toks[i]) == Some("docbookl10nhelper")
+        (i == 0 || ends_command(toks[i - 1])) && token_program(toks[i]) == Some("docbookl10nhelper")
     }) else {
         return Ok(Vec::new());
     };
     let args: Vec<&str> = toks[at + 1..]
         .iter()
-        .take_while(|t| !matches!(**t, "&&" | ";" | "|"))
+        .take_while(|t| !ends_command(t))
         .copied()
         .collect();
     // The tool itself refuses any other count (`arguments.count() != 4`).
@@ -13092,9 +13100,7 @@ pub fn gen_dynamic_list_writes_checked(cmdline: &str, build_dir: &Path) -> Resul
     else {
         return Ok(Vec::new());
     };
-    let mut args = toks[at + 1..]
-        .iter()
-        .take_while(|t| !matches!(**t, "&&" | ";" | "|" | "||"));
+    let mut args = toks[at + 1..].iter().take_while(|t| !ends_command(t));
     let mut out = None;
     while let Some(a) = args.next() {
         out = match *a {
@@ -13153,7 +13159,7 @@ pub fn update_build_version_writes(cmdline: &str, build_dir: &Path) -> Vec<PathB
     };
     match toks[at + 1..]
         .iter()
-        .take_while(|t| !matches!(**t, "&&" | ";" | "|" | "||"))
+        .take_while(|t| !ends_command(t))
         .last()
     {
         Some(out) => build_dir_write(&toks[..at], out, build_dir),
@@ -13172,7 +13178,7 @@ pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let Some(save) = toks.get(at + 2).map(|t| t.trim_matches('"')) else {
         return Vec::new();
     };
-    if matches!(save, "&&" | ";" | "|" | "||") {
+    if ends_command(save) {
         return Vec::new();
     }
     build_dir_write(&toks[..at], save, build_dir)
@@ -13188,7 +13194,7 @@ pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 pub fn ical_glib_generator_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let runs = (0..toks.len()).any(|i| {
-        (i == 0 || matches!(toks[i - 1], "&&" | ";"))
+        (i == 0 || ends_command(toks[i - 1]))
             && token_program(toks[i]).is_some_and(|n| {
                 n == "ical-glib-src-generator" || n == "native-ical-glib-src-generator"
             })
@@ -13226,7 +13232,7 @@ pub fn qrcalias_trees(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
         while let Some(a) = it.next() {
             let a = a.trim_matches('"');
             match a {
-                "&&" | ";" | "|" => break,
+                t if ends_command(t) => break,
                 "-o" => {
                     it.next();
                 }
@@ -13276,7 +13282,7 @@ pub fn particleshadergen_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf>
     let mut out = None;
     while let Some(t) = it.next() {
         match t.trim_matches('"') {
-            "&&" | ";" | "|" => break,
+            t if ends_command(t) => break,
             "-o" | "--output-dir" => out = it.next().map(|v| v.trim_matches('"')),
             _ => {}
         }
@@ -13501,7 +13507,7 @@ pub fn bison_side_headers(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     while let Some(t) = it.next() {
         let t = t.trim_matches('"');
         match t {
-            "&&" | ";" | "|" => break,
+            t if ends_command(t) => break,
             "-o" | "--output" => out = it.next().map(|v| v.trim_matches('"')),
             "-d" | "-H" | "--defines" | "--header" => header = true,
             "-L" | "--language" => {
@@ -13634,7 +13640,7 @@ pub fn vapigen_vapi(cmdline: &str, build_dir: &Path) -> Option<PathBuf> {
     let mut it = toks[at + 1..].iter();
     while let Some(t) = it.next() {
         match *t {
-            "&&" | ";" | "|" => break,
+            t if ends_command(t) => break,
             "--library" => lib = it.next().copied(),
             "--directory" | "-d" => dir = it.next().copied().unwrap_or("."),
             _ => {
@@ -13933,7 +13939,7 @@ fn gdbus_docbook_args(cmdline: &str) -> Option<(String, String, &'static str, Ve
     let mut it = toks.iter();
     while let Some(t) = it.next() {
         match *t {
-            "&&" | ";" | "|" => break,
+            t if ends_command(t) => break,
             "--output-directory" => {
                 out_dir = it.next().copied();
             }
@@ -14113,7 +14119,7 @@ pub fn gdbus_c_code_writes(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
     let mut it = toks.iter();
     while let Some(t) = it.next() {
         match *t {
-            "&&" | ";" | "|" => break,
+            t if ends_command(t) => break,
             "--output-directory" => out_dir = it.next().copied(),
             "--generate-c-code" => base = it.next().copied(),
             _ => {
@@ -14462,7 +14468,7 @@ fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, PathBuf)> {
             continue;
         }
         for t in toks {
-            if t == ";" {
+            if ends_command(t) {
                 break;
             }
             if t.starts_with('-') {
@@ -14570,7 +14576,7 @@ pub fn qapi_gen_feature_writes(
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         let a = a.as_str();
-        if matches!(a, "&&" | ";" | "|") {
+        if ends_command(a) {
             break;
         }
         if a.starts_with("-B") || a == "--backend" || a.starts_with("--backend=") {
@@ -17100,7 +17106,7 @@ fn sphinx_invocation(args: &[String]) -> Option<(PathBuf, PathBuf)> {
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "&&" | "||" | ";" | "|" => break,
+            t if ends_command(t) => break,
             "-c" => conf = it.next().map(PathBuf::from),
             v if VALUED.contains(&v) => {
                 let val = it.next();
@@ -18118,7 +18124,7 @@ pub fn vapigen_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)>
     let (mut dirs, mut girs) = (Vec::new(), Vec::new());
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
-        if a == "&&" || a == ";" || a == "|" {
+        if ends_command(a) {
             break;
         }
         if a == "--metadatadir" {
@@ -18177,7 +18183,7 @@ pub fn nasm_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     let (mut incs, mut srcs) = (Vec::new(), Vec::new());
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
-        if a == "&&" || a == ";" || a == "|" {
+        if ends_command(a) {
             break;
         }
         if a == "-I" || a == "-i" || a == "-o" {
@@ -18281,7 +18287,7 @@ pub fn kdwsdl2cpp_invocation(args: &[String]) -> Option<Vec<String>> {
     let mut dirs = Vec::new();
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
-        if a == "&&" || a == ";" || a == "|" {
+        if ends_command(a) {
             break;
         }
         if a == "-import-path" {
@@ -18393,7 +18399,7 @@ pub fn mojom_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     let at = args.iter().position(|a| a == "--mojoms")?;
     let mojoms: Vec<String> = args[at + 1..]
         .iter()
-        .take_while(|a| !a.starts_with("--") && !matches!(a.as_str(), "&&" | ";" | "|"))
+        .take_while(|a| !a.starts_with("--") && !ends_command(a))
         .filter(|a| a.ends_with(".mojom"))
         .cloned()
         .collect();
@@ -19881,7 +19887,7 @@ pub fn rust_crate_root(args: &[String]) -> Option<String> {
     let mut root = None;
     while let Some(a) = it.next() {
         match a.as_str() {
-            "&&" | "||" | ";" | "|" => break,
+            t if ends_command(t) => break,
             f if takes_value.contains(&f) => {
                 it.next();
             }
@@ -20654,7 +20660,7 @@ fn rcc_invocation(args: &[String]) -> Option<Vec<String>> {
     let mut found = false;
     let mut out = Vec::new();
     for (i, a) in args.iter().enumerate() {
-        if i == 0 || ["&&", ";", "|", "||"].contains(&args[i - 1].as_str()) {
+        if i == 0 || ends_command(&args[i - 1]) {
             at_program = true;
         }
         if at_program {
@@ -21455,7 +21461,7 @@ fn doxygen_invocation(args: &[String]) -> Option<(PathBuf, Vec<PathBuf>)> {
     let rest = &args[tool + 1..];
     let rest = rest
         .iter()
-        .position(|a| matches!(a.as_str(), "&&" | "||" | ";" | "|"))
+        .position(|a| ends_command(a))
         .map_or(rest, |k| &rest[..k]);
     if rest.iter().any(|a| a.starts_with('-')) {
         return None;
