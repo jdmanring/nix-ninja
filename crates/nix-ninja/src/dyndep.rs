@@ -503,9 +503,11 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // The directory's name must not hold "dyndep": an `include` line spells
+    // it, and then the root passes `mentions_dyndep` by its path.
     fn write_files(files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
-            "nn-dyndep-{}-{:?}-{}",
+            "nn-dd-{}-{:?}-{}",
             std::process::id(),
             std::thread::current().id(),
             std::time::SystemTime::now()
@@ -710,7 +712,7 @@ build a.o: cc a.c b.h || order.stamp
     #[test]
     fn a_binding_in_a_subninja_is_found() {
         let dir = std::env::temp_dir().join(format!(
-            "nn-dyndep-sub-{}-{:?}-{}",
+            "nn-dd-sub-{}-{:?}-{}",
             std::process::id(),
             std::thread::current().id(),
             std::time::SystemTime::now()
