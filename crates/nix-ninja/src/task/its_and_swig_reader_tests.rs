@@ -1357,7 +1357,7 @@ fn proto_imports_reads_every_qualifier() {
 fn proto_imports_reads_statements_not_lines() {
     let text = "syntax = \"proto3\"; import \"a.proto\"; import\n  'b.proto';\n\
                 // import \"no.proto\";\n/* import \"no.proto\"; */ message M { string import = 1; }\n\
-                option x = \"import\"; import \"c.proto\";";
+                option x = \"import\"; import \"\"; import \"c.proto\"; import \"no";
     assert_eq!(proto_imports(text), ["a.proto", "b.proto", "c.proto"]);
 }
 
