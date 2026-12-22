@@ -312,7 +312,17 @@ fn place_realised(
     }
     let mut symlink_files: Vec<DerivedFile> = Vec::new();
     let mut residue: Vec<(PathBuf, String)> = Vec::new();
-    for (df, store_path) in opaque_files.iter().zip(store_paths.iter()) {
+    let mut announced = std::time::Instant::now();
+    for (done, (df, store_path)) in opaque_files.iter().zip(store_paths.iter()).enumerate() {
+        // Every task has finished by now, so nothing else prints while this
+        // loop reads the products of a large build.
+        if announced.elapsed() >= std::time::Duration::from_secs(60) {
+            eprintln!(
+                "nix-ninja: still placing outputs, {done} of {} read",
+                opaque_files.len()
+            );
+            announced = std::time::Instant::now();
+        }
         let target = store_path.to_absolute_path(store_dir);
         let mut restored = false;
         // A derived file with a `rel_path` points INTO a store directory, so
