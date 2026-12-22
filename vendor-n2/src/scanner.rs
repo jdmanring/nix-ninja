@@ -211,9 +211,38 @@ pub fn read_file_with_nul(path: &Path) -> std::io::Result<Vec<u8>> {
             ),
         ));
     }
-    check_utf8(&bytes)?;
+    if check_utf8(&bytes).is_err() {
+        bytes = replace_in_display_text(&bytes)?;
+    }
     bytes.push(0);
     Ok(bytes)
+}
+
+/// `bytes` with what is not UTF-8 replaced where ninja only shows it: in a
+/// comment, and in a `description`, which CMake spells `DESC` and fills with a
+/// project's `COMMENT` as its author encoded it. Anywhere else the bytes name
+/// a file or reach a command, so they are an error, not a guess.
+fn replace_in_display_text(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut continued = false;
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        let text = line.trim_ascii_start();
+        let shown = text.starts_with(b"#")
+            || [b"description".as_slice(), b"DESC"].iter().any(|name| {
+                text.strip_prefix(*name)
+                    .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"="))
+            });
+        match std::str::from_utf8(line) {
+            Err(_) if shown && !continued => {
+                out.extend_from_slice(String::from_utf8_lossy(line).as_bytes())
+            }
+            // The whole buffer names the byte's place in the file.
+            Err(_) => return check_utf8(bytes).map(|()| out),
+            Ok(_) => out.extend_from_slice(line),
+        }
+        continued = line.trim_ascii_end().ends_with(b"$");
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -255,6 +284,33 @@ mod tests {
         let err = read_file_with_nul(&path).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(err.to_string(), "not UTF-8 at byte 15");
+    }
+
+    /// An old project's comment must not stop its build, as it does not stop
+    /// ninja's. A command keeps its bytes or is refused.
+    #[test]
+    fn read_file_with_nul_reads_display_text_in_any_encoding() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("build.ninja");
+        let read = |text: &[u8]| {
+            std::fs::write(&path, text).unwrap();
+            read_file_with_nul(&path)
+        };
+        for (text, want) in [
+            (&b"# caf\xe9\nx = 1\n"[..], "# caf\u{fffd}\nx = 1\n\0"),
+            (b"  DESC = caf\xe9\n", "  DESC = caf\u{fffd}\n\0"),
+            (b"  description=\xe9\n", "  description=\u{fffd}\n\0"),
+        ] {
+            assert_eq!(read(text).unwrap(), want.as_bytes());
+        }
+        for text in [
+            &b"  command = echo \xe9\n"[..],
+            b"  DESCRIBE = \xe9\n",
+            b"  command = echo $\n  # \xe9\n",
+            b"  DESC = \xe9\n  command = echo \xe9\n",
+        ] {
+            assert!(read(text).is_err(), "{text:?}");
+        }
     }
 
     /// The context line is cut to fit the screen, never through a character.

@@ -220,19 +220,18 @@ pub fn scan_bindings_from_file(root: &Path) -> Result<HashMap<String, String>> {
         if !seen.insert(path.clone()) {
             continue;
         }
-        let bytes = std::fs::read(&path)
+        let buf = n2::scanner::read_file_with_nul(&path)
             .with_context(|| format!("reading ninja file {}", path.display()))?;
 
         // The precheck is applied PER FILE rather than once at the root,
         // because the root of a GN build mentions neither and every real
         // build statement is in a subninja. A file that pulls in others
         // still has to be parsed even when it has no dyndep of its own.
-        let mentions_include = find_bytes(&bytes, b"include") || find_bytes(&bytes, b"subninja");
-        if !mentions_dyndep(&bytes) && !mentions_include {
+        let mentions_include = find_bytes(&buf, b"include") || find_bytes(&buf, b"subninja");
+        if !mentions_dyndep(&buf) && !mentions_include {
             continue;
         }
 
-        let buf = with_nul(&bytes);
         let mut parser = Parser::new(&buf);
         while let Some(stmt) = parser
             .read()
@@ -483,6 +482,25 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
         let got = scan_bindings_from_file(&dir.join(files[0].0));
         let _ = std::fs::remove_dir_all(dir);
         got.unwrap()
+    }
+
+    /// The parser stops the process on text that is not UTF-8, so every file
+    /// reaches it through the reader that checks.
+    #[test]
+    fn a_ninja_file_in_another_encoding_is_scanned_or_refused() {
+        let (dir, root) = write_files(&[("build.ninja", "include x.ninja\n")]);
+        let x = dir.join("x.ninja");
+        let scan = |text: &[u8]| {
+            std::fs::write(&x, text).unwrap();
+            std::fs::write(&root, format!("include {}\n", x.display())).unwrap();
+            scan_bindings_from_file(&root)
+        };
+        let edge = b"rule r\n  command = c\nbuild o: r\n  dyndep = d\n";
+        let got = scan(&[b"# caf\xe9\n", &edge[..]].concat()).unwrap();
+        assert_eq!(got["o"], "d");
+        let err = scan(&[&edge[..], b"  v = \xe9\n"].concat()).unwrap_err();
+        assert!(format!("{err:#}").contains("not UTF-8 at byte"), "{err:#}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn write_files(files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
