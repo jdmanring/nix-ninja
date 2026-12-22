@@ -140,9 +140,15 @@ fn daemon_error_text(e: &DaemonError) -> String {
 ///
 /// Capped, because a wide batch can fail widely; the count says what the cap
 /// hid, so a truncated list never reads as a complete one.
-fn co_failure_summary(failures: &[String], own: &str) -> String {
+fn co_failure_summary(
+    store_dir: &StoreDir,
+    failures: &[String],
+    own: &SingleDerivedPath,
+) -> String {
     const SHOWN: usize = 5;
-    let rest: Vec<&String> = failures.iter().filter(|f| !f.starts_with(own)).collect();
+    // A failure is listed under its derivation, without the output asked for.
+    let own = built_drv(store_dir, own).unwrap_or_else(|| store_dir.display(own).to_string());
+    let rest: Vec<&String> = failures.iter().filter(|f| !f.starts_with(&own)).collect();
     if rest.is_empty() {
         return String::new();
     }
@@ -158,28 +164,41 @@ fn co_failure_summary(failures: &[String], own: &str) -> String {
 
 #[cfg(test)]
 mod co_failure_summary_tests {
-    use super::co_failure_summary;
+    use super::{OutputName, SingleDerivedPath, StoreDir};
+    use std::str::FromStr;
+
+    const TARGET: &str = "/nix/store/00000000000000000000000000000000-target.drv";
+
+    /// The summary for a request of TARGET's output, as `build_paths` asks.
+    fn co_failure_summary(failures: &[String]) -> String {
+        let sd = StoreDir::default();
+        let own = SingleDerivedPath::Built {
+            drv_path: std::sync::Arc::new(SingleDerivedPath::Opaque(sd.parse(TARGET).unwrap())),
+            output: OutputName::from_str("out").unwrap(),
+        };
+        super::co_failure_summary(&sd, failures, &own)
+    }
 
     /// THE CASE IT EXISTS FOR. The target says only that a dependency failed;
     /// the dependency's own result is in the same reply and names itself.
     #[test]
     fn a_siblings_failure_is_named() {
         let f = vec![
-            "/nix/store/aaa-target.drv: 1 dependency failed".to_string(),
+            format!("{TARGET}: 1 dependency failed"),
             "/nix/store/bbb-dep.drv: builder failed with exit code 1".to_string(),
         ];
-        let s = co_failure_summary(&f, "/nix/store/aaa-target.drv");
+        let s = co_failure_summary(&f);
         assert!(s.contains("bbb-dep.drv"), "{s}");
-        assert!(!s.contains("aaa-target.drv"), "{s}");
+        assert!(!s.contains("target.drv"), "{s}");
     }
 
     /// A lone failure adds nothing, so a task that simply failed reads exactly
     /// as it did before.
     #[test]
     fn the_only_failure_produces_no_tail() {
-        let f = vec!["/nix/store/aaa-target.drv: boom".to_string()];
-        assert_eq!(co_failure_summary(&f, "/nix/store/aaa-target.drv"), "");
-        assert_eq!(co_failure_summary(&[], "/nix/store/aaa-target.drv"), "");
+        let f = vec![format!("{TARGET}: boom")];
+        assert_eq!(co_failure_summary(&f), "");
+        assert_eq!(co_failure_summary(&[]), "");
     }
 
     /// THE CAP MUST ANNOUNCE ITSELF. A truncated list that does not say it was
@@ -190,7 +209,7 @@ mod co_failure_summary_tests {
         let f: Vec<String> = (0..9)
             .map(|i| format!("/nix/store/d{i}.drv: boom"))
             .collect();
-        let s = co_failure_summary(&f, "/nix/store/none");
+        let s = co_failure_summary(&f);
         assert!(s.contains("and 4 more in the same batch"), "{s}");
         assert_eq!(s.matches(".drv").count(), 5, "{s}");
     }
@@ -3260,7 +3279,7 @@ impl BuilderRpcClient {
             };
             by_key.insert(key, r.result);
         }
-        let others = |own: &str| co_failure_summary(&failures, own);
+        let others = |own| co_failure_summary(store_dir, &failures, own);
 
         paths
             .iter()
@@ -3285,7 +3304,7 @@ impl BuilderRpcClient {
                                     ),
                                     _ => (String::new(), true),
                                 };
-                                let extra = others(&display);
+                                let extra = others(single);
                                 Err(Error::BuildFailed {
                                     path: display,
                                     error_msg: format!("{own}{extra}"),
@@ -3318,7 +3337,7 @@ impl BuilderRpcClient {
                                     ),
                                     _ => (String::new(), true),
                                 };
-                                let extra = others(&display);
+                                let extra = others(single);
                                 return Err(Error::BuildFailed {
                                     path: display,
                                     error_msg: format!("{own}{extra}"),
