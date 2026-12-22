@@ -956,21 +956,20 @@ fn build(cli: &Cli, build_dir: &Path, rpc_client: &Arc<BuilderRpcClient>) -> Res
         );
     }
 
-    build::build(
-        cli.build_filename
-            .to_str()
-            .context("Filename was not valid UTF-8")?,
-        cli.targets.clone(),
-        config,
-        rpc_client,
-    )
-    .with_context(|| {
+    build::build(manifest(cli)?, cli.targets.clone(), config, rpc_client).with_context(|| {
         format!(
             "building targets {:?} from {}",
             cli.targets,
             cli.build_filename.display()
         )
     })
+}
+
+/// The ninja file `-f` names.
+fn manifest(cli: &Cli) -> Result<&str> {
+    cli.build_filename
+        .to_str()
+        .context("Filename was not valid UTF-8")
 }
 
 fn subtool(
@@ -1067,7 +1066,7 @@ fn subtool(
         // compile_commands.json and an exit status of zero.
         "compdb" => {
             let cli = Cli::parse();
-            let loader = crate::build::load_file("build.ninja")?;
+            let loader = crate::build::load_file(manifest(&cli)?)?;
             compdb::run(&loader.graph, build_dir, &targets, cli.expand_rspfile)
         }
         // These four ARE no-ops here, and for one reason rather than four:

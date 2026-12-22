@@ -109,3 +109,32 @@ fn collect_and_install_are_refused_where_they_cannot_apply() {
     assert!(!ok && err.contains("choose one"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `-f` names the file for a subtool too, as it does for ninja: `-t compdb`
+/// read `build.ninja` whatever the flag said.
+#[test]
+fn compdb_reads_the_file_named_by_f() {
+    let dir = std::env::temp_dir().join(format!("nn-compdb-f-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ninja = |src: &str| {
+        format!("rule cc\n  command = cc -c $in -o $out\n  deps = gcc\nbuild a.o: cc {src}\n")
+    };
+    std::fs::write(dir.join("build.ninja"), ninja("default.c")).unwrap();
+    std::fs::write(dir.join("other.ninja"), ninja("named.c")).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nix-ninja"))
+        .args(["-f", "other.ninja", "-t", "compdb"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        text.contains("named.c") && !text.contains("default.c"),
+        "{text}"
+    );
+}
