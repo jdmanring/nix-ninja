@@ -86,8 +86,9 @@ preconditions, round logs and consumer details.
 
 ## Limits
 
-- The flake declares `x86_64-linux`; macOS and multi-architecture support are
-  outside the current scope.
+- The flake declares `x86_64-linux` and `aarch64-linux`. CI runs the tests and
+  the VM tests on both; every price, corpus run and real-package build recorded
+  here is from `x86_64-linux`. macOS is outside the current scope.
 - `example-nix` builds in DRV mode, but no flake check or VM test builds it, so
   only a release's own verification covers it.
 - Real-package and distribution-scale measurements remain limited. The roadmap

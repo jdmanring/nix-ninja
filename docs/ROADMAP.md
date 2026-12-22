@@ -6,7 +6,9 @@ driver is right, `0.6` whether a stranger can run it, `0.7` whether it is worth
 choosing, `0.8` whether it holds at scale and across machines, and `0.9` whether
 anything depends on it. Each has an exit criterion, the work that satisfies it,
 and the instrument that says whether it is met. No dates: a milestone ships when
-its criterion is met and the named gate says so on a clean tree.
+its criterion is met and the named gate says so on a clean tree. A gate prints
+its verdict and exits 0 for PASS, 1 for FAIL and 2 for NO ANSWER, meaning it
+could not reach its subject; only a PASS meets a criterion.
 
 `0.1` and `0.2` are upstream's; they came with the project and both are
 complete. From `0.3` on, the numbering is this project's own, and is written
@@ -22,7 +24,27 @@ the milestone before is met and a gate says so, never because time passed. So
 what is still open in it is listed below. The third number
 counts verified deliverables inside the milestone, so 168 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
-number as a claim that the milestone it names is finished.
+number as a claim that the milestone it names is finished. The full rule, with
+what a tag means and what is and is not a stable interface, is
+[the release policy](RELEASE_POLICY.md).
+
+## Milestones at a glance
+
+Each row's state carries the date it was read. The criteria under each
+milestone's heading are the contract; this table is the summary, and where the
+two disagree the heading is right and the table is stale.
+
+| version | milestone | the question it answers | the gate that decides it | state, 2026-12-21 |
+|---|---|---|---|---|
+| `0.1` | Correctness (upstream) | does a CMake project build end to end through the driver | the VM tests in `nix flake check` | met |
+| `0.2` | Performance (upstream) | is the store-add path off the critical path, and is configure cached | `bench/e2e.sh`, with its record in `bench/records/` | met |
+| `0.3` | Real-package resilience | does the driver build packages it was not written against | `run-all.sh` on configurations A and B (private, item 1), and one configuration B build of each package the consumer routes around the driver | open: no class is open; criterion 3 is read again at the revision to be tagged |
+| `0.4` | The cost of a change | does an edit that emits nothing new leave banked outputs alone | `emission-price.sh`, `emission-price-b.sh` and `emission-price-knob.sh` | evidence recorded, not declared: the stable-builder knob (`6dc5137`, `1f97de2`) and its pricer exist; a milestone is declared only after the one before it |
+| `0.5` | Verification | is a regression caught by something a reader of this repository can run | `nix flake check` on a clean clone, with the corpus published | open: item 1 |
+| `0.6` | The destination | can someone who is not this project adopt it from the repository alone | the `0.5` checks on a stranger's clone, every closed class an arm | open: one distribution builds through the driver, and only by its author |
+| `0.7` | The comparison | is it worth choosing, measured on four axes | a harness in `bench/` per axis | open: one axis read on one subject |
+| `0.8` | Scale | does it hold at distribution size and across machines | `0.7`'s axes on a real distribution over two machines | open: item 9 is its first measurement |
+| `0.9` | The ecosystem | does anyone else depend on it | an adopter outside this project, checkable by a third party | open |
 
 The state of the tree today, class by class, is a table of 284 rows. It remains
 in the private development repository, and the gate inventory beyond the published 104 is still
@@ -50,11 +72,14 @@ The milestones, in order, each with its claim and exit criterion:
 And the supporting sections:
 
 - [What does not work today](#what-does-not-work-today), the open list
+- [Open decisions](#open-decisions), each with what it blocks
 - [The order of work](#the-order-of-work), which items come next and why
 - [The next concrete work, item by item](#the-next-concrete-work-item-by-item),
-  15 items with a first action each
+  15 items with a first action each; the seven finished ones are a line each
+  here and a section in [the roadmap record](history/roadmap-record.md)
 - [What could stop this](#what-could-stop-this), the risks
 - [How a milestone ships](#how-a-milestone-ships)
+- [Changing this file](#changing-this-file)
 
 ## Where this file comes from
 
@@ -159,12 +184,30 @@ The trap that recurs is still worth stating: a reader emitting an absolute
 spelling is dropped in silence by the wiring filters, so a fix can look active
 and change nothing.
 
-EXIT CRITERION: the corpus passes on both configurations, and every class
-carries a gate arm, a named reason it cannot, or a witness on a real package.
-THE THIRD FORM IS NOT THE FIRST, and the rows in it are the conversion work
-still owed: a package witness is evidence about the package, while an arm is
-evidence about the revision before the fix, which is what survives the next
-change.
+EXIT CRITERION, all four:
+
+1. The corpus passes on both configurations, A and B, with the machine to
+   itself.
+2. Every class carries a gate arm, a named reason it cannot, or a witness on a
+   real package. THE THIRD FORM IS NOT THE FIRST, and the rows in it are the
+   conversion work still owed: a package witness is evidence about the
+   package, while an arm is evidence about the revision before the fix, which
+   is what survives the next change.
+3. Every package the consumer routes around the driver's ninja route builds on
+   configuration B at the revision to be tagged, or its entry names a reason
+   outside the driver (an autotools or cargo build with no ninja graph). This
+   criterion was missing until 2026-12-20, and its absence is how the class
+   count read zero while five such packages failed: a class table counts what
+   has been found, and a reroute is a failure the consumer stopped looking at.
+4. No class is open in item 2.
+
+Gate: `run-all.sh` for criteria 1 and 2, one `generator-edge-execution-b.sh`
+build per rerouted package for criterion 3, and `roadmap-numbers.sh`, which
+derives item 2's open count from the bullets not marked CLOSED, for
+criterion 4. All three are in the private development repository until item 1
+publishes them. Criterion 4 counts classes, not packages, because a class can
+be found outside criterion 3's sweep: the packed-source class of 0.3.167 came
+from a configuration C build.
 
 ## 0.4 THE COST OF A CHANGE
 
@@ -195,9 +238,23 @@ by mapping them to stable mount paths and keying on a declared generation
 instead, as nix maps `/bin/sh` through `sandbox-paths`. Unset, every emitted
 derivation is unchanged.
 
-EXIT CRITERION: a rebuild or rename of either binary costs the banked outputs
-nothing while its generation is unchanged, and a change that alters what a task
-WRITES moves the generation and pays once, deliberately.
+EXIT CRITERION, both:
+
+1. A rebuild or rename of either binary costs the banked outputs nothing while
+   its generation is unchanged.
+2. A change that alters what a task WRITES moves the generation and pays once,
+   deliberately.
+
+Gate: `emission-price-knob.sh` for both. Its subject reading answers criterion
+1, and its ABI-change control, which must move before the subject's reading
+counts, answers criterion 2.
+
+State, 2026-12-20: the knob's task half landed in `6dc5137` and its driver half
+in `1f97de2`, both on 2026-09-06, and the `0.3.107` bump priced free under it
+(the release policy gives the reading). That is evidence toward both criteria,
+not a declaration. `0.4` cannot be declared before `0.3`; whether it is
+declared at the same revision, by running these gates again there, is an open
+decision below.
 
 ## 0.5 VERIFICATION
 
@@ -224,7 +281,8 @@ unit-testable class had a test here, a universal form the count in `0.3` does
 not support.
 
 The counts, measured on a clean tree rather than stated: 25 checks, of which 16
-are VM tests, and 1156 Rust tests across the workspace, all passing. A reader who
+are VM tests (`roadmap-numbers.sh` derives both), and 1156 Rust tests across the
+workspace, all passing, a count read on 2026-12-18 that no gate derives. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
@@ -251,9 +309,15 @@ and the per-class gate records remain in the private `local/` repository while
 work item 1 publishes the corpus. The status page says so rather than implying
 that a reader can audit a class from this repository today.
 
-EXIT CRITERION: `nix flake check` passes on a clean clone, and the wider corpus
-is either in the repository or each unported class carries a dated reason it is
-not.
+EXIT CRITERION, both:
+
+1. `nix flake check` passes on a clean clone.
+2. The wider corpus is in the repository, or each class not ported carries a
+   dated reason it is not.
+
+Gate: `nix flake check` for criterion 1, run by CI on every push; for criterion
+2, `roadmap-numbers.sh`'s corpus triage, which derives the published, held-back
+and coupled counts in item 1 from the two trees.
 
 ## 0.6 THE DESTINATION
 
@@ -282,13 +346,20 @@ failure signatures, and the record of what is already known to break.
 The route is the 15 items below, which is where each one's first action lives.
 What belongs here is the criterion they add up to.
 
-EXIT CRITERION: a clone of this repository, with nothing installed but an
-experimental Nix, runs `nix flake check` green and runs the wider corpus green,
-and every closed class carries a gate arm rather than a package witness. Two
-things are deliberately outside it, each named with what blocks it rather than
-left to be assumed: multi-arch is blocked on hardware (item 5), and a second
-backend on whether the Nix data structures can come from `snix` at all, which is
-an open question, not scheduled work.
+EXIT CRITERION, all three, on a clone of this repository with nothing installed
+but an experimental Nix:
+
+1. `nix flake check` passes.
+2. The wider corpus passes.
+3. Every closed class carries a gate arm rather than a package witness.
+
+Gate: the `0.5` gates run on that clone, by someone other than this project's
+author, with the run recorded.
+
+Two things are deliberately outside it, each named with what blocks it rather
+than left to be assumed: real packages on `aarch64` wait on hardware (item 5), and a
+second backend on whether the Nix data structures can come from `snix` at all,
+which is an open question, not scheduled work.
 
 `1.0` is not a further milestone. It is the version this project takes once
 `0.6` has held across a release with no new class appearing, `0.7` has numbers on
@@ -344,12 +415,17 @@ because one number cannot answer "is it better".
   also the axis most likely to lose, because a derivation per translation unit
   adds driver and store overhead that a plain `ninja` does not pay.
 
-EXIT CRITERION: each of the four axes carries a recorded number against its
-named baseline, produced by a harness in this repository, with the machine,
-the package and the store state recorded beside it. Axes that lose are published
-as losses. THE THIRD FORM IS NOT THE FIRST, as in `0.3`: a number from a machine
-nobody else has is evidence about that machine, and the harness is what makes it
-evidence about the project.
+EXIT CRITERION, all three:
+
+1. Each of the four axes carries a recorded number against its named baseline.
+2. Each number was produced by a harness in this repository, with the machine,
+   the package and the store state recorded beside it. A number from a machine
+   nobody else has is evidence about that machine, and the harness is what makes
+   it evidence about the project.
+3. An axis that loses is published as a loss.
+
+Gate: one harness per axis under `bench/`, of which `compare-incremental.sh`
+exists, and a record per run in `bench/records/`.
 
 This milestone is deliberately placed before the two that follow, and it is the
 one most likely to change the others: a measured loss on total wall clock does
@@ -400,10 +476,16 @@ incremental builder:
   per-translation-unit builder can make without implementing `REAPI`, and if it
   does not, the reason is a defect worth finding.
 
-EXIT CRITERION: a real distribution builds through the driver with the machine's
-own resources never saturated by the driver, and the same build completes across
-two machines with objects substituted rather than recompiled. Recorded as
-numbers on the same axes `0.7` defines, not as a demonstration.
+EXIT CRITERION, both, recorded as numbers on the axes `0.7` defines rather than
+as a demonstration:
+
+1. A real distribution builds through the driver with the machine's own
+   resources never saturated by the driver.
+2. The same build completes across two machines, with objects substituted
+   rather than recompiled.
+
+Gate: the `0.7` harnesses run on the distribution, and for criterion 2 a count
+of objects the second machine substituted against those it built.
 
 This milestone is where the project stops being a faster local build and becomes
 infrastructure. It is deliberately after `0.7`: there is no point scaling a build
@@ -435,9 +517,15 @@ system in the world" means beyond this repository's own numbers.
   verification available, and the only one that tests the documents rather than
   the code, since a stranger has to follow them without the author present.
 
-EXIT CRITERION: at least one build system outside ninja, or one distribution
-outside the consumer's, depends on this project, and the corpus is public enough
-that a third party can run the check that says so.
+EXIT CRITERION, both:
+
+1. At least one build system outside ninja, or one distribution outside the
+   consumer's, depends on this project.
+2. The corpus is public enough that a third party can run the check that says
+   so.
+
+Gate: that third party's run of the `0.6` gates against the adopter's build,
+recorded where the adopter can cite it.
 
 There is no milestone after this one. A project that is correct, verified,
 competitive, scalable, distributed and adopted is finished in the sense that the
@@ -471,8 +559,23 @@ nothing is outstanding.
   are unmeasured. Until they are, the granularity is per translation unit by
   construction, which is a fact about the design, and no measurement here says
   what that is worth.
-- **No open class in `0.3`**: each class action item 2 below names is closed.
-  There are **three inherited items** carried with no diagnosis, in item 6.
+- **No open class in `0.3`, and `0.3` is not declared.** On 2026-12-20 the
+  packages the consumer routes around the driver were built on configuration B
+  against `0.3.166` and showed fifteen classes; `0.3.167` closed them. Until
+  that measurement this line read "no open class" as well, because the class
+  table counted what had been found and nothing counted the reroutes. `0.3`'s
+  third criterion now does, and it has to be read again, every rerouted
+  package built, at the revision to be tagged. There are **three inherited
+  items** carried with no diagnosis, in item 6.
+- **DRV mode cannot read a generated file while it resolves an edge.** Inside
+  `builder-rpc-v0` the driver may not build anything, so an input it could
+  learn only from the CONTENT of a generated file is not declared: a header
+  no edge ties to a compile whose source is generated, the headers a generated
+  gir header includes, the modules of a generated Rust crate root, the members
+  of a generated `.grd` or `.qrc`. The task then fails in its own sandbox,
+  naming the file. Configuration B builds the generated file first and reads
+  it. No package has met this in DRV mode; the dynamic task, which does see
+  the built content, is where a fix would go.
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
   repeatedly on the consumer's route (the logs are the consumer's and are not
@@ -482,7 +585,7 @@ nothing is outstanding.
   at 30,000; nothing here has tested that size.
 - **Nothing here has ever been built on more than one machine.** The capability
   is expected to come free from Nix, and an expectation is not a measurement.
-  Item 9 is one afternoon that settles it.
+  Item 9 is the one build that settles it.
 - **A qtwebengine retry starts cold. OPEN.** The resolve memo is off inside a
   build by design and the NAR stamp file sits in the build's temporary
   directory, which goes with the failed derivation, so a retry of the outer
@@ -508,11 +611,29 @@ nothing is outstanding.
   compiles with no deterministic isolation, so a bounded round still met
   a cgroup kill. Item 12 serializes them, now landed.
 
+## Open decisions
+
+Each is the maintainer's unless it says otherwise, and each names what it
+blocks. A decision taken moves to the section it governs, with its date.
+
+| decision | blocks | where it stands, 2026-12-20 |
+|---|---|---|
+| tagging `v0.4.0` | the consumer's next full build | waits on `0.3`'s four criteria |
+| whether `0.4` is declared at the same revision as `0.3`, by running its gates again there | the version after `0.4.0` | open |
+| turning header narrowing (`NIX_NINJA_NARROW_COMPILE_INPUTS`, item 10) on by default | the input-count term in item 10's follow-ons | it re-keys every banked compile, so it is taken at a boundary; the consumer holds no banked compiles at this date |
+| moving the consumer's two drop-in shims into this repository | the coupled gates of item 1 that read them | open |
+| whether a local drive is worth a derivation cache (item 6) | nothing scheduled | open; the consumer's route never sees it |
+| a public binary cache, and whose it is | `0.9` | an open question before it is work |
+| a second frontend for a build system that emits no ninja (`cargo`, `go`) | `0.9` | an open question before it is work |
+| a second architecture | item 5 | tested in CI; real packages wait on hardware, not on a decision |
+| a minimum supported Rust version | the release policy's toolchain statement | not measured for the workspace; CI builds with the nixpkgs toolchain the flake locks, and `vendor-n2` declares n2's own `1.81.0` |
+
 ## The order of work
 
 The items below are numbered in the order they were written, which is not the
-order to do them. Seven are finished: 3, 4, and 11 to 15. Their sections stay
-as the record of how each was done and measured. Item 10's goal, an install
+order to do them. Seven are finished: 3, 4, and 11 to 15. Each keeps its
+number here as a short entry; its full section moved to
+[the roadmap record](history/roadmap-record.md). Item 10's goal, an install
 pass that reuses the build pass, is met, and its section lists the follow-ons
 that measurement opened. The rest, in the order that unblocks the most:
 
@@ -522,15 +643,15 @@ that measurement opened. The rest, in the order that unblocks the most:
    pricers of item 4 before it lands, and the corpus passes on both
    configurations, with the machine to itself, before the consumer is told the
    boundary is ready. This is the standing rhythm the rest happens inside.
-2. **Item 2's remaining classes** are not scheduled: both wait on a round
-   that fails in their shape. The encoded entry, the one whose next step
-   needed no new failure, closed with a `sassc` `@import` reader and a gtk+3
-   build with its examples enabled.
+2. **`0.3`'s exit.** It comes first because the consumer's next full build
+   waits on that declaration. The rerouted packages are built on B again at the
+   head to be tagged, and a class one of them shows is closed in item 2 before
+   the tag, with a gate arm that fails on the revision before its fix.
 3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
    witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
    also retires the risk that only the author can check a claim here.
-4. **Item 9, a remote builder.** One afternoon, and the second machine it
-   needs is the one `0.7`'s cross-machine axis needs too.
+4. **Item 9, a remote builder.** One build on two machines, and the second
+   machine it needs is the one `0.7`'s cross-machine axis needs too.
 5. **Item 7's remaining axes**, resume first, because resuming a killed build
    is the claim the consumer depends on most; then cross-machine substitution,
    on item 9's machine; then total wall clock, last as `0.7` says.
@@ -661,184 +782,38 @@ original environment before the second depends on it.
 
 ### 2. Close the open classes (none open)
 
-- **A macro arm.** CLOSED, and it took four axes rather than the one this item
-  named. The reader now accepts the delimiter a body is spelled with
-  (angle-bracket as well as double-quoted), keeps a single-arm macro when that
-  arm is an angle include, resolves an arm against the directories the command
-  names even when they sit above the build directory, and reads a define that
-  lives in the translation unit's own text rather than only in its includes.
-  Each axis was unmasked by the previous one closing, so the first three were
-  landed before the package stopped failing: fixing one leaves the next fatal.
-  The fixture that hid the third axis is the lesson worth carrying - it built
-  two arms because its author reasoned "one arm is the ordinary case", which is
-  the shape that passes rather than the shape production has. A control written
-  to the passing shape asserts nothing.
-- **An alias output read at its store path.** CLOSED as NOT A DRIVER DEFECT.
-  All three named packages were driven on configuration B on 2026-11-06 and the
-  edge never runs: libdatachannel built 81 of 81, libvpl built, and the alias
-  dump was header-only, so the include scanner never made the read the row
-  described. editorconfig-core-c compiles and fails on an unrelated install
-  defect. A class whose only evidence is an error text, with no package that
-  reaches the code, is a hypothesis rather than an open defect, and it is closed
-  here rather than carried. Reopening it needs one concrete thing: a failing
-  round whose kept build directory shows an edge consuming the alias.
-- **An encoded entry that is not an absolute store path.** CLOSED on
-  configuration B. Two mechanisms print the same text and the derivation name
-  cannot tell them apart, and the raw value that would separate them is in no
-  retained log, so the mechanism was read from the source: the failing task is
-  gtk+3's `bloatpad` example, whose meson resource target yields a build path
-  containing a space, the same shape as an earlier split already fixed, below
-  the pin floor and so in every pin the consumer may take. The consumer builds
-  gtk+3 with its examples disabled, which masks the edge, so the closing
-  reading was a build with them enabled. The first such build reached the edge
-  that produces the spaced path and stopped short of the compile that reads it,
-  on a `sassc` `@import` the driver did not read. With that reader, gtk+3
-  3.24.52 with examples built on B: the theme edge's derivation carries one
-  input more than the failing one, the partial it imports, and the store holds
-  the object compiled from bloatpad's generated resources and the linked
-  example. That reading is
-  about B: the consumer's route builds gtk+3 through the compiler drop-in, and
-  dropping its examples override is the consumer's decision.
-- **A generator that execs a tool by bare name.** CLOSED on configuration B
-  for every member found. `a343cbf` carries `gcc-ar`, `gcc-nm` and
-  `gcc-ranlib`; `495b77d` carries a name read from an inline `sh -c` string
-  (zziplib's `tar`) or from a Python script's `subprocess` list (wayland's
-  `doxygen`). Each lands on the PATH of the edge that names it and nowhere
-  else, so the emitted PATH of every other task is unchanged; widening it for
-  all tasks keeps its measured re-key bill and stays a batching decision.
-  Driven on B from the fix, both failing edges ran. Members are found by
-  driving real packages, and a new one reopens this class.
-- **A generator reading data by its own location.** CLOSED on configuration
-  B; the last paragraph below has the reading. The design question is
-  ANSWERED, and the answer is in the code already: a symlinked input stays a
-  link by design (`copy_not_link` is `!source_path.is_symlink()` first, in
-  `derived_file.rs`), so a generator seeing a link where it expects a file is
-  the placement rule working as written rather than a defect to route around.
-  The precedence for changing that is the same class one step over: Qt's icon
-  handling calls `QFileInfo::isSymLink` and treated every `.svg` placed as a
-  link as an alias, so the copy rule grew a `.svg` arm rather than the
-  generator being declared at fault. What remains is therefore a narrow
-  decision with a precedent, not an open question: whether xkeyboard-config's
-  keyboard data belongs in that list.
+A class is named by what the driver has to learn, then by the package that
+showed it. Real ninja builds each of these packages, because it reads and
+writes one shared tree; that is what puts the fix in the driver rather than the
+package. Every class found so far is closed, and
+[the roadmap record](history/roadmap-record.md#2-closed-classes) has each with
+its evidence. Members are found by building real packages, so a new one is
+added here and reopens the item.
 
-  MEASURED 2026-11-18, and it removes the precedent: the `.svg` arm works
-  because that data carries an extension, and this data carries none. Of the
-  295 files under `share/xkeyboard-config-2` in xkeyboard-config 2.49, 288 have
-  no dot in the filename at all; only the rules XML does (4 `.xml`, 2 `.lst`,
-  1 `.dtd`). So an extension arm cannot express this case, and adding one is
-  not the change the precedent suggests. The rule's other arms are the shapes
-  that could reach it: `header_like`, a `node_modules` component,
-  `copy_required`, and `origin_relative_executable`. What is still NOT
-  measured is the generator's own read: whether it opens the file by a path it
-  resolved itself, or by a name it was handed. That is the reading that decides
-  course, and it needs the failing round's build directory rather than the
-  package. Until then the class is package-side, and the driver is behaving as
-  designed.
-
-  READ 2026-12-06 from the generator's source, and it reverses both readings
-  above: `rules/generator/options.py` asks `is_symlink()` of every entry and
-  reopens a link under its resolved name, so each placed store link misreads,
-  in all five data sections, and the class is driver-side. An offline run of
-  the real 2.48 generator found one layout that matches the plain tree byte
-  for byte: regular files as copies, the eight upstream aliases as link text.
-  Aliases uploaded as content exit 0 with 192 lines of different rules.
-  `c9b06d1` places the data that way (0.3.131). The class stays open until
-  xkeyboard-config is driven on configuration B and a gate arm carries an
-  alias, a regular file in a second section and a file in a `*_vndr`
-  subdirectory.
-
-  DRIVEN 2026-12-10 on configuration B, and closed. The drive found two more
-  members in 2.47, which has no `rules.generator`:
-  `rules/compat/map-variants.py` reads `symbols/` from its own location
-  (`2357c11`), and `rules/generate-options-symbols.py` reads every section
-  and `rules/*.part` under `--xkb-config-root`, reopening links by their
-  resolved name (`97985a6`, which also moves the copy decision into the
-  driver as `NIX_NINJA_COPY_INPUTS`); 2.49 opens two compat lists 2.48 did
-  not (`b4abd73`). With all three, 2.47 builds and its 293 installed data files
-  equal the plain nixpkgs build's, and 2.49's generated `base` and `evdev`
-  rules equal the unrestricted generator's byte for byte. Arms 37 and 38 of
-  `reader-wiring-drv-repro.sh` carry the alias as link text, a second section
-  and a `*_vndr` file on both tools that reopen links.
-
-- **A command that renames the output inside its own path.** CLOSED on
-  configuration B (0.3.143). zziplib 0.13.80 makes `zzipmmapped.pc` with
-  `sed -e 's/zziplib/zzipmmapped/' zziplib.pc`, which also renames the
-  output inside its `prefix=` line, so the whole-path restore left the
-  placeholder's hash behind and placement refused the file. The restore now
-  swaps each placeholder's whole 32-character hash after the whole paths; a
-  repair by path fragments was withdrawn once, after it matched compiler
-  output by chance, and a whole hash is not a fragment. zziplib now ships the
-  same `prefix` plain nixpkgs does: the real hash with the renamed tail, a
-  store path that does not exist, which is upstream's defect and not this
-  driver's.
-- **Undeclared writes that a later edge reads, silently.** CLOSED on
-  configuration B for every member found (0.3.144). wayland 1.25.0's
-  `xml-Client-doc` edge declares two outputs while doxygen writes every
-  per-struct XML file beside them, and the next edge's `xsltproc` reads those
-  through `document()`; the package built and its Client and Server API
-  appendices came out as headers alone. zziplib 0.13.80's man page edge makes
-  `man3` and declares only the `manpages.tar` it archives it into, and its
-  install step failed. Both directories are now declared tree outputs that
-  ride the declared files. Earlier members of this family (shaderc,
-  compiler-rt) failed loudly; wayland's passed, which is why a member is
-  closed by comparing the package with plain nixpkgs, not by its build
-  succeeding. The reader for each member is a shape, so the next undeclared
-  writer is found the same way, one package at a time.
-- **A tree output loses its dotfiles.** CLOSED on configuration B in 0.3.161
-  (`43373c9`).
-  wayland's `-doc` lacked `book/.nojekyll`: the task binary's tree copy
-  skipped every name that starts with a dot, though it was written to skip
-  tools' state DIRECTORIES (`.syncqt_staging` excepted). Only dot
-  directories are skipped now; on configuration B wayland's `-doc` carries
-  the file, 1 dot file in 86 files as plain nixpkgs has. The change alters
-  what a task writes, so the task ABI moves with the pin that takes it.
-
-Not a new class: the preprocessor fallback is now skipped when the TU is a
-declared-but-unwritten generated file (the confirming `gcc -M` would die on
-the absent TU itself, so the scan answer is kept without the spawn). That is
-a refinement of the fallback's polarity, not a new failure shape: the static
-scan still excludes Built inputs by design and the dynamic arm still covers
-the TU at build time, so the class count above stands.
+Two readings are owed, neither a class: the static musl set, witnessed by one
+build of the consumer's wired static package, and qemu with every target,
+whose `qemu_kvm` form builds.
 
 ### 3. Narrow the configure derivation's source
 
-LANDED. The configure cache was built and did not pay because `src` was an input, so any source edit rebuilt it.
-The fix introduces a content-addressed `*-configure-src` derivation (`modules/flake/pkgs/mkMesonPackage/default.nix`) that stubs non-build file contents as empty mode-preserving files while preserving build system files (`meson.build`, `meson_options.txt`, `CMakeLists.txt`, `configure.ac`, `Makefile.am`, `*.cmake`, `*.in`) verbatim, so source edits leave `meson setup` cached. A file `meson setup` reads that the stub tree empties (a version read with `fs.read`) would leave the cached configuration stale, so the configure derivation records a checksum of every source file meson lists as a build-system file and the ninja derivation refuses to build when one differs.
-Priced FREE by `emission-price.sh d7357cd`, verified by `run-all.sh`, and recorded in `CHANGELOG.md` (`dc3ec7c`).
+LANDED (`dc3ec7c`): the configure derivation takes a stub source, so a source
+edit leaves `meson setup` cached. The record of how it was built and priced is in
+[the roadmap record](history/roadmap-record.md#3-narrow-the-configure-derivations-source).
 
 ### 4. The cost-of-a-change instruments
 
-LANDED as instruments. The pricers are in the repository:
-`gates/emission-price.sh` (configuration A, with the fileset question),
-`gates/emission-price-b.sh` (configuration B, the consumer's route),
-`gates/emission-price-knob.sh` (a task-binary move under the stable-builder
-knob), `gates/emission-price-outer-write.sh` (an output declared inside the
-outer output) and `gates/forwarded-env-price.sh` (a newly forwarded
-variable). The first four run their controls before they print a price; the
-last reports what the variable adds to the emitted bytes and input paths
-against an emission with it unset, and asserts nothing.
-
-What remains is their blind spots, each a shape no priced fixture carries.
-The five pricers' fixtures run `gcc`, `printf`, and a `printf` generator
-under `sh -c`, so no price reaches an edge whose command a reader triggers on:
-swig, msgfmt, gir, nasm, flatc and sassc among them. For a reader change the
-pricers say only that the shapes they carry did not move. What it adds to its
-own edges is read from a gate that drives it, where one exists; a reader with
-none has what it adds ungated. The other blind spot is a tool the host
-resolves outside the store. The last one
-found was the merge:
-every shape was emitted without building, so a change to how discovery's
-findings are merged read identical while it re-keyed real compiles, until
-configuration B gained a shape it drives for real. A blind spot is closed by
-a fixture of the shape that production has, with a control that reads
-identical on the revision before.
+LANDED as instruments: the five pricers are in `gates/`. Their blind spots are
+the open part, and each is closed by a fixture of the shape production has. The
+record is in [the roadmap record](history/roadmap-record.md#4-the-cost-of-a-change-instruments).
 
 ### 5. Multi-arch
 
-Blocked on hardware, not on code. The emitted platform comes from the host, so
-the aarch64 path can be exercised without an aarch64 machine, but the VM tests
-would need a builder. Do not add a second system to the flake until the checks
-are per-system or a builder exists.
+The flake lists `aarch64-linux` since `78a34bd`, and on every push CI builds the
+driver, runs its tests and passes the same VM tests on an `aarch64` runner,
+which build the small examples there. What is left is real packages: no corpus
+run, price or nixpkgs build has been made on `aarch64`, and that needs a
+machine the project can use for hours. The first action is one configuration B
+build of dtc on such a machine.
 
 ### 6. Open in the inherited issue list
 
@@ -937,7 +912,7 @@ substitutes them through a binary cache; every task here is an ordinary
 derivation; so the capability is either already present or blocked by something
 specific. First action: run one real build with a `builders` line naming a second
 machine and read whether the tasks are scheduled there or refused. The failure
-mode is specific and worth one afternoon, and the answer decides whether `0.8`'s
+mode is specific, and the answer decides whether `0.8`'s
 third axis is a feature to build or a claim to verify.
 
 ### 10. Make an install pass reuse the build pass, then cut the re-check
@@ -1025,100 +1000,32 @@ After it, in order of measured saving, each measured before it is designed:
 
 ### 11. Cache discovery outputs across retries (qtwebengine priority)
 
-LANDED. Each retry of the outer qtwebengine derivation re-walked every
-compile edge in `discover_c_includes`, with `dyn_discover` the dominant term
-in the resolve breakdown. The resolve memo is off inside a build by design
-and the NAR stamps die with the failed derivation, so every retry started
-cold.
-
-The fix is a fingerprint-keyed disk cache of the `Discovered` set per edge
-(`crates/nix-ninja/src/discovery_cache.rs`, same `Fingerprint` family as
-`resolve_cache.rs`: dir mtime, count, size sum, max mtime), in an explicit
-directory (`NIX_NINJA_DISCOVERY_CACHE_DIR`) outside the walked build dir
-and outside the source tree, passed by the retry loop. Entries carry the
-driver stamp with whole-line equality, and a stale entry that adds or drops
-an input fails loudly through the discovery-cache gate
-(`discovery-cache-added-input.sh`: a hit emits the run-one derivation byte
-for byte, an added input re-keys, and the re-keyed run equals the
-cache-deleted run). Priced FREE by `emission-price.sh` (task `drvPath`
-unmoved, five shapes identical), price recorded in
-`local/pending/next-rekey-batch.md`. Passing the directory from the retry
-loop is consumer-side work.
+LANDED: a fingerprint-keyed discovery cache in `NIX_NINJA_DISCOVERY_CACHE_DIR`.
+Passing the directory from a retry loop is the consumer's side. Record:
+[the roadmap record](history/roadmap-record.md#11-cache-discovery-outputs-across-retries-qtwebengine-priority).
 
 ### 12. Serialize link-phase tasks (qtwebengine priority)
 
-LANDED. Heavy final links admitted alongside compiles and exhausted the box
-under a bounded floor. Admission already took the global weighted permit and
-then the edge's ninja pool permit in global-then-pool order, which cannot
-deadlock, but nothing isolated links deterministically.
-
-The fix is an `is_link_task` predicate from the existing
-`link_shaped_outputs` / `command_is_compile` /
-`wants_dependency_discovery` family, with the ambiguous cases pinned
-(krb5 `.so` compiles, meson `.so.p` objects, `.ol` / `.os`), giving link
-tasks exclusive global admission weight in the same order.
-Scheduling only, so emission-free by construction and proved by
-`emission-price.sh` (task `drvPath` unmoved, five shapes identical).
-Unit tests pin the predicate against `Readings` including every ambiguous
-case plus the no-outputs and no-`.so`-output halves; the negative control
-is the predicate reverted, which overlaps. Consumer wiring (governor
-bounds, retry-loop classification, the fixed driver rev) stays
-consumer-side. A parked exclusive waiter additionally latches light waiters
-behind it, so a small-task stream cannot starve the link past the bail;
-what the latch orders, the holder lines in item 15 name.
+LANDED: link tasks take exclusive admission weight (`is_link_task`). Record:
+[the roadmap record](history/roadmap-record.md#12-serialize-link-phase-tasks-qtwebengine-priority).
 
 ### 13. Make a signal-9 retry resume instead of restart (qtwebengine priority)
 
-LANDED. A cgroup kill of the outer derivation discarded the resolve and the
-realised task outputs with it, so the retry paid the full discovery walk
-and rebuilt what the killed attempt already banked. Items 11 and 12 are
-the two halves that make a retry cheap: the discovery map replays from
-cache and heavy links stop killing the box. The third half is the
-later-pass reuse record (`emitted.v1`, `files.v1`, `inputs.v1`) extended
-across retries through the same explicit directory as item 11: each pass
-journals every edge it derives there and merges on a clean exit, and a
-first pass with no local record loads the killed attempt's exactly like
-an earlier pass's, so reuse, fallback and the exit stale check answer
-about the attempt before. The measurement that drove it: qtwebengine
-iters 1-4 each carried exactly one signal-9 kill, and each retry re-paid
-~15 min of resolve plus ~25-32 GB of re-emitted derivation JSON.
+LANDED: a retry after a kill reuses the killed attempt's recorded derivations
+through the same directory as item 11. Record:
+[the roadmap record](history/roadmap-record.md#13-make-a-signal-9-retry-resume-instead-of-restart-qtwebengine-priority).
 
 ### 14. Build-phase progress heartbeat for consumer spin detection
 
-LANDED. A zero-completion spin (inner driver burning CPU with no finished
-builds and a frozen client log) was invisible to the consumer's retry loop,
-whose stall watch read driver CPU as progress. The fix is two process-global
-atomics (`COMPLETED_BUILDS`, `LAST_COMPLETED_MS`) beside the existing
-resolve-phase counters in `crates/nix-ninja/src/task.rs`, recorded on
-`Runner::wait`'s success path and emitted on stderr as
-`nix-ninja: progress completed=C total=T active=A idle_for_s=S` on the 1st
-and every 50th completion, plus unconditionally on the 300 s `recv_timeout`
-tick so a zero-completion spin prints with growing `idle_for_s`. Stderr-only
-by the `report_progress` precedent (a knob would be inert inside the
-sandbox); emission-free by construction and proved by `emission-price.sh
-d7357cd` (task `drvPath` unmoved, five shapes identical). Unit tests pin
-`progress_line` formatting and counter advancement; `logging-contract-repro.sh`
-confirms the stderr prefix and untouched stdout contract.
+LANDED: `nix-ninja: progress completed=C total=T active=A idle_for_s=S` on
+stderr. Record:
+[the roadmap record](history/roadmap-record.md#14-build-phase-progress-heartbeat-for-consumer-spin-detection).
 
 ### 15. Admit under the cgroup ceiling and name the kills (qtwebengine priority)
 
-LANDED. The admission governor and the heap default read host meminfo while
-the killer enforces the sandbox cgroup ceiling, so a cgrouped round admitted
-past its limit and failures never named the kills. `NIX_NINJA_MEMORY_CGROUP`
-carries the cgroup path; admission and the heap default take the min with its
-ceiling, and FAILED, permit-bail and stall lines name the `oom_kill` rise
-while an edge is in flight. A permit wait with zero drain re-announces every
-minute as a heartbeat and bails after thirty minutes naming held, budget,
-weight, the waiting edge, and the five longest-held holder edges with their
-weights and ages; the drain clock resets on a released permit and, for a
-local edge, on the cumulative CPU of the edge's child processes read as a
-subtree. A finished build does not reset it: the completions counter moves
-on the scheduler thread the waiter itself parks, so that read was dead and
-was removed in `9edebbb`. Unset keeps host-only behavior. Scheduling and
-stderr only, so emission-free by construction and proved by
-`emission-price.sh df404f1` (task `drvPath` `sgx22gc5` unmoved, five shapes
-identical). Unit tests pin the ceiling readers, the min, the bail and the
-drain reset; `logging-contract-repro.sh` holds the stderr contract.
+LANDED: admission and the heap default honor `NIX_NINJA_MEMORY_CGROUP`, and
+failures name the kills. Record:
+[the roadmap record](history/roadmap-record.md#15-admit-under-the-cgroup-ceiling-and-name-the-kills-qtwebengine-priority).
 
 ## What could stop this
 
@@ -1160,3 +1067,38 @@ might not, named so that a stall is visible as one rather than as slow progress.
 4. A row is added to `CHANGELOG.md` pinning the commit and naming the gate.
 5. The version moves only when its criterion is met, and never on its own while
    a re-key would land on a running build.
+6. A milestone's declaration is tagged (`v0.4.0` for `0.3` met), as
+   [the release policy](RELEASE_POLICY.md) says, and the row for that
+   milestone in [the table at the top](#milestones-at-a-glance) gains the
+   version and the date.
+
+## Changing this file
+
+A change to a milestone's criteria is a change to what "done" means. Make it in
+one commit, with the evidence that justifies it, and say in the criterion's own
+text when it was added and why, as `0.3`'s third criterion does. A decision
+taken moves out of [Open decisions](#open-decisions) into the section it
+governs. A finished work item keeps its number here as a short entry, and its
+section moves to [the roadmap record](history/roadmap-record.md), so that a
+number cited elsewhere still resolves.
+
+The numbers in this file that describe the tree (commits past the fork point,
+the work items, the open classes, the class table, the flake checks, the
+corpus split) are derived and compared by `roadmap-numbers.sh`, a private gate
+that `land-ready.sh` runs before anything lands; it reads this file and
+`docs/*.md`, not `docs/history/`. Any other number carries the date it was
+read.
+
+## How this file is organized
+
+The milestones run from whether the driver is right (`0.1` to `0.5`) to whether
+anyone else can use it (`0.6` to `0.9`). From `0.3` on, each states a claim,
+its exit criteria as a numbered list, and the gate that decides them; `0.1`
+and `0.2` are upstream's and keep upstream's prose criteria. The table at the top
+summarizes their state with a date; the open list, the decisions and the work
+items follow, then the risks and the shipping rule.
+
+It carries no dates promised for anything, no effort estimates in time, and no
+milestone marked met that a gate cannot show is met. The finished work and the
+closed classes live in [the roadmap record](history/roadmap-record.md), so this
+file describes what is open.

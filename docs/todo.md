@@ -204,21 +204,19 @@ issues that came with the project.
   - It stays a latent defect for the codegen-heavy packages that DO emit
     dynamic tasks, and it should be fixed when that path is next touched. It
     is not the cost anybody has measured.
-- [ ] #14 aarch64: the literal is fixed, the hardware is not
+- [ ] #14 aarch64: tested in CI, no real package built there
   - `build.rs` stamped `"x86_64-linux"` into `drv.platform` of every
     emitted derivation. It now comes from the host, with `NIX_NINJA_SYSTEM`
     overriding, so anybody can reproduce the aarch64 emission path without an
     aarch64 machine. Two tests, one of which asserts the value is UNCHANGED on
     x86_64 - a replacement for a literal is only free if it returns the same
     string.
-  - Still owed, and none of it is code in this crate: `systems` in `flake.nix`
-    is `[ "x86_64-linux" ]`, and adding `aarch64-linux` makes `nix flake
-    check` try to BUILD six NixOS VM tests for a platform with no builder
-    here. Do not add it until there is a builder or the checks are made
-    per-system.
-  - Also unverified: whether `nix-ninja-task`'s patchelf pass and the
-    `deps-infer` scanner behave on aarch64. Nothing suggests they do not, and
-    nothing has run there. Say that rather than implying the platform works.
+  - `flake.nix` lists `aarch64-linux` since `78a34bd`, and CI builds the driver,
+    runs its tests and passes every VM test on an `aarch64` runner. Those tests
+    link and run the examples, so the `deps-infer` scan and the task's patchelf
+    pass have run there on small projects.
+  - Still owed: a real package. None has been built on aarch64, and no price or
+    corpus run has been taken there.
 - [ ] #6 snix backend: not today, and the gap is specific
   - The requirement is the surface in `nix-builder-rpc-client`: 13 public
     entry points, of which the load-bearing ones are `add_drv_to_store`

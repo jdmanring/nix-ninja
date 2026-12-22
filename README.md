@@ -44,7 +44,7 @@ equivalent.*
 
 > [!WARNING]
 > macOS: there is no macOS attribute to build. This flake declares
-> `systems = [ "x86_64-linux" ]`, so `nix build .#example-hello` on a Mac fails
+> `systems = [ "x86_64-linux" "aarch64-linux" ]`, so `nix build .#example-hello` on a Mac fails
 > with `does not provide attribute 'packages.aarch64-darwin.example-hello'`, or
 > the `x86_64-darwin` form on an Intel Mac.
 > See [multi-arch support](docs/ROADMAP.md#the-next-concrete-work-item-by-item),
