@@ -3534,6 +3534,14 @@ impl Runner {
             // upload that reached its node first (output_supersedes).
             if output_supersedes(edited_tree, files.by_id[fid].input, result.bid) {
                 self.derived_files.insert(fid, derived_file.clone());
+                // And at its absolute spelling: raptor2's compiles name
+                // `turtle_parser.c` absolutely, and that node held the copy
+                // an earlier edge wrote before this one rewrote it.
+                if let Some(abs) =
+                    absolute_twin(files, &self.config.build_dir, &derived_file.build_path, fid)
+                {
+                    self.derived_files.insert(abs, derived_file.clone());
+                }
             }
             if rides {
                 tree_fids.push(fid);
@@ -3669,17 +3677,12 @@ impl Runner {
         // uploading a file that only ever existed in the producer's
         // sandbox (`canonicalize sub/x.c: No such file`). The absolute
         // node, where the graph has one, gets the same entry.
-        if !is_tree_path(&derived_file.build_path)
-            && derived_file.build_path.is_relative()
-            && !path_str.starts_with("../")
+        if let Some(abs) =
+            absolute_twin(files, &self.config.build_dir, &derived_file.build_path, fid)
         {
-            let mut abs = format!("{}/{}", self.config.build_dir.to_string_lossy(), path_str);
-            canon::canonicalize_path(&mut abs);
-            if let Some(abs_fid) = files.lookup(&abs).filter(|a| *a != fid) {
-                self.derived_files
-                    .entry(abs_fid)
-                    .or_insert_with(|| derived_file.clone());
-            }
+            self.derived_files
+                .entry(abs)
+                .or_insert_with(|| derived_file.clone());
         }
         self.derived_files.entry(fid).or_insert(derived_file);
 
@@ -5971,7 +5974,16 @@ impl Runner {
         // the half-dozen branches that can turn a cmdline token into an
         // input. Whatever route it arrived by, a path this edge DECLARES as
         // an output is removed before the task is built.
+        // One another edge built stays: this edge rewrites it in place, as
+        // raptor2's fix-bison.pl does to the parser an earlier edge's bison
+        // wrote without declaring it.
         for own in &self_outputs {
+            if input_set
+                .get(own)
+                .is_some_and(|i| matches!(i.derived_path, SingleDerivedPath::Built { .. }))
+            {
+                continue;
+            }
             if input_set.remove(own).is_some() {
                 eprintln!(
                     "nix-ninja: {} is an output of this edge and was also \
@@ -8273,7 +8285,17 @@ fn build_task_derivation(
     let unwritten: Vec<PathBuf> = task
         .cmdline
         .as_deref()
-        .map(|c| stamped_outputs(c, &task.build_dir, &task.outputs))
+        .map(|c| {
+            let mut v = stamped_outputs(c, &task.build_dir, &task.outputs);
+            // Not one a command reads: that command would take an empty file
+            // for a parser, so the task fails naming the output instead.
+            v.extend(
+                bison_unwritten_outputs(c, &task.build_dir, &task.outputs)
+                    .into_iter()
+                    .filter(|o| !task.read_outputs.contains(o)),
+            );
+            dedup_paths(&v)
+        })
         .unwrap_or_default();
     // A configure-time copy of a declared output (`SEEDED_DIR`) is copied
     // into place when the command leaves that output absent.
@@ -8298,11 +8320,20 @@ fn build_task_derivation(
     let cmdline = &if unwritten.is_empty() {
         cmdline.clone()
     } else {
+        // Spelled from the directory the command ends in: outside a package
+        // build the task's build directory is not at `build_dir`.
+        let words: Vec<&str> = cmdline.split_whitespace().collect();
+        let base = match (words.iter().filter(|w| **w == "cd").count(), &words[..]) {
+            (0, _) => Some(""),
+            (1, ["cd", d, "&&", ..]) if !d.starts_with(['/', '"', '\'', '$']) => Some(*d),
+            _ => None,
+        };
         let stamps: Vec<String> = unwritten
             .iter()
             .map(|p| {
-                let p = task.build_dir.join(p).display().to_string();
-                format!("'{}'", p.replace('\'', "'\\''"))
+                let abs = task.build_dir.join(p);
+                let from = base.map(|b| lexical_join(&task.build_dir, Path::new(b)));
+                quote(&from.and_then(|f| relative_from(&abs, &f)).unwrap_or(abs))
             })
             .collect();
         format!("{cmdline} && touch {}", stamps.join(" "))
@@ -12818,6 +12849,205 @@ fn token_program(t: &str) -> Option<&str> {
         .and_then(|n| n.to_str())
 }
 
+/// One `bison -o <out> <grammar>` run, as its command and grammar state it.
+struct BisonRun {
+    /// The `-o` file.
+    out: PathBuf,
+    /// Whether a header is requested, by a flag or by the grammar.
+    header: bool,
+    /// The header's own name, where one is given: the flag's before the
+    /// grammar's, as bison takes them.
+    header_name: Option<PathBuf>,
+    skeleton: Option<String>,
+    cpp_flag: bool,
+    /// Whether the command runs nothing else, a leading `cd` aside.
+    alone: bool,
+    text: String,
+}
+
+/// The rest of the first grammar line that starts with directive `name`.
+fn grammar_directive(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let rest = l.trim_start().strip_prefix(name)?;
+        (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim().to_string())
+    })
+}
+
+/// The directory a command's leading `cd` enters, or the build directory.
+/// Relative spellings resolve against it, as rcc and vapigen do.
+fn leading_cd(toks: &[&str], build_dir: &Path) -> PathBuf {
+    match toks {
+        ["cd", d, "&&", ..] => build_dir.join(d),
+        _ => build_dir.to_path_buf(),
+    }
+}
+
+fn bison_run(cmdline: &str, build_dir: &Path) -> Option<BisonRun> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let at = toks
+        .iter()
+        .position(|t| token_program(t) == Some("bison"))?;
+    let mut alone = at == 0 || (at == 3 && toks[0] == "cd" && toks[2] == "&&");
+    let (mut out, mut header, mut header_name) = (None, false, None);
+    let (mut cpp_flag, mut skel_flag, mut grammar) = (false, None, None);
+    let mut it = toks[at + 1..].iter();
+    while let Some(t) = it.next() {
+        let t = t.trim_matches('"');
+        match t {
+            t if ends_command(t) => {
+                alone = false;
+                break;
+            }
+            "-o" | "--output" => out = it.next().map(|v| v.trim_matches('"')),
+            "-d" | "-H" | "--defines" | "--header" => header = true,
+            "-L" | "--language" => {
+                cpp_flag |= it.next().is_some_and(|v| v.trim_matches('"') == "c++")
+            }
+            "-S" | "--skeleton" => skel_flag = it.next().map(|v| v.trim_matches('"')),
+            _ => {
+                if let Some(v) = t.strip_prefix("--output=") {
+                    out = Some(v);
+                } else if let Some(v) = t
+                    .strip_prefix("--defines=")
+                    .or_else(|| t.strip_prefix("--header="))
+                {
+                    header = true;
+                    header_name = Some(v.to_string());
+                } else if let Some(v) = t.strip_prefix("--language=") {
+                    cpp_flag |= v == "c++";
+                } else if let Some(v) = t.strip_prefix("--skeleton=") {
+                    skel_flag = Some(v);
+                } else if let Some(v) = t.strip_prefix("-o").filter(|v| !v.is_empty()) {
+                    out = Some(v);
+                } else if !t.starts_with('-') {
+                    grammar = Some(t);
+                }
+            }
+        }
+    }
+    let cwd = leading_cd(&toks, build_dir);
+    let text = std::fs::read_to_string(cwd.join(grammar?)).ok()?;
+    for name in ["%defines", "%header"] {
+        if let Some(rest) = grammar_directive(&text, name) {
+            header = true;
+            let own = rest.strip_prefix('"').and_then(|r| r.split_once('"'));
+            header_name = header_name.or(own.map(|(n, _)| n.to_string()));
+        }
+    }
+    Some(BisonRun {
+        out: cwd.join(out?),
+        header,
+        header_name: header_name.map(|n| cwd.join(n)),
+        skeleton: skel_flag.map(str::to_string),
+        cpp_flag,
+        alone,
+        text,
+    })
+}
+
+impl BisonRun {
+    /// The parser header: its given name, or the `-o` name with each `c` of
+    /// the extension turned to `h` (`.cc` to `.hh`, `.c++` to `.h++`). None
+    /// where no header is requested or the extension holds no `c`.
+    fn header_file(&self) -> Option<PathBuf> {
+        if !self.header {
+            return None;
+        }
+        self.header_name.clone().or_else(|| {
+            let ext = self.out.extension()?.to_str()?;
+            let h = ext.replace('c', "h").replace('C', "H");
+            (h != ext).then(|| self.out.with_extension(h))
+        })
+    }
+}
+
+/// `path` as the build directory names it; None for a path outside it.
+fn in_build_dir(path: &Path, build_dir: &Path) -> Option<PathBuf> {
+    relative_from(&normalize_build_path_lexical(path), build_dir)
+        .filter(|rel| rel.is_relative() && !rel.starts_with(".."))
+}
+
+/// The parser and header a `bison -o` run writes that its edge does not
+/// declare. raptor2 2.0.16 declares `turtle_parser.tab.c` for a rule that runs
+/// `bison -o turtle_parser.c`, and the next rule rewrites `turtle_parser.c`
+/// and `turtle_parser.h` in place; under ninja they are on disk by then.
+pub fn bison_undeclared_writes(
+    cmdline: &str,
+    build_dir: &Path,
+    declared: &[PathBuf],
+) -> Vec<PathBuf> {
+    let Some(run) = bison_run(cmdline, build_dir) else {
+        return Vec::new();
+    };
+    [Some(run.out.clone()), run.header_file()]
+        .into_iter()
+        .flatten()
+        .filter_map(|p| in_build_dir(&p, build_dir))
+        .filter(|p| !declared.contains(p))
+        .collect()
+}
+
+/// Declared outputs no `bison -o` run writes: an edge that runs bison alone
+/// and declares bison's default name for the parser (`<stem>.tab.<ext>`)
+/// beside or instead of the `-o` name. ninja does not check that an output
+/// exists after its command, so the build goes on. Any other absent output
+/// stays an error, since the command's writes are known only this far.
+pub fn bison_unwritten_outputs(
+    cmdline: &str,
+    build_dir: &Path,
+    declared: &[PathBuf],
+) -> Vec<PathBuf> {
+    let Some(run) = bison_run(cmdline, build_dir).filter(|r| r.alone) else {
+        return Vec::new();
+    };
+    let written: Vec<PathBuf> = [Some(run.out.clone()), run.header_file()]
+        .into_iter()
+        .flatten()
+        .filter_map(|p| in_build_dir(&p, build_dir))
+        .collect();
+    declared
+        .iter()
+        .filter(|d| {
+            Path::new(d.file_stem().unwrap_or_default()).extension() == Some("tab".as_ref())
+                && !written.contains(d)
+        })
+        .cloned()
+        .collect()
+}
+
+/// The header a `flex` run writes that its edge does not declare: the
+/// scanner's `%option header-file="..."`, which flex 2.6.4 takes before the
+/// command's `--header-file=<name>`. raptor2's `turtle_lexer.l` names
+/// `turtle_lexer.h` this way and its next rule rewrites that file.
+pub fn flex_undeclared_header(
+    cmdline: &str,
+    build_dir: &Path,
+    declared: &[PathBuf],
+) -> Option<PathBuf> {
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let at = toks.iter().position(|t| token_program(t) == Some("flex"))?;
+    let args = toks[at + 1..].iter().map(|t| t.trim_matches('"'));
+    let args: Vec<&str> = args.take_while(|t| !ends_command(t)).collect();
+    let cwd = leading_cd(&toks, build_dir);
+    let named = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with('-') && (*i == 0 || args[i - 1] != "-o"))
+        .find_map(|(_, a)| {
+            let text = std::fs::read_to_string(cwd.join(a)).ok()?;
+            text.lines()
+                .take_while(|l| !l.starts_with("%%"))
+                .filter(|l| l.starts_with("%option"))
+                .find_map(|l| {
+                    let (name, _) = l.split_once("header-file=\"")?.1.split_once('"')?;
+                    Some(name.to_string())
+                })
+        });
+    let flag = args.iter().find_map(|a| a.strip_prefix("--header-file="));
+    let header = named.or(flag.map(str::to_string))?;
+    in_build_dir(&cwd.join(header), build_dir).filter(|p| !declared.contains(p))
+}
+
 /// The headers a C++ `bison` run writes beside its `-o` output and no edge
 /// declares. kholidays 6.30.0's `bison -d -o <build>/src/holidayparserplan.cpp
 /// holidayparserplan.ypp` (lalr1.cc, `%locations`) declares the `.cpp` and
@@ -12834,75 +13064,25 @@ fn token_program(t: &str) -> Option<&str> {
 // ponytail: lalr1.cc only (the measured skeleton); glr.cc and glr2.cc
 // declare nothing until a package carries one.
 pub fn bison_side_headers(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    let Some(at) = toks.iter().position(|t| token_program(t) == Some("bison")) else {
+    let Some(run) = bison_run(cmdline, build_dir) else {
         return Vec::new();
     };
-    let (mut out, mut header, mut cpp_flag, mut skel_flag, mut grammar) =
-        (None, false, false, None, None);
-    let mut it = toks[at + 1..].iter();
-    while let Some(t) = it.next() {
-        let t = t.trim_matches('"');
-        match t {
-            t if ends_command(t) => break,
-            "-o" | "--output" => out = it.next().map(|v| v.trim_matches('"')),
-            "-d" | "-H" | "--defines" | "--header" => header = true,
-            "-L" | "--language" => {
-                cpp_flag |= it.next().is_some_and(|v| v.trim_matches('"') == "c++")
-            }
-            "-S" | "--skeleton" => skel_flag = it.next().map(|v| v.trim_matches('"')),
-            _ => {
-                if let Some(v) = t.strip_prefix("--output=") {
-                    out = Some(v);
-                } else if t.starts_with("--defines=") || t.starts_with("--header=") {
-                    header = true;
-                } else if let Some(v) = t.strip_prefix("--language=") {
-                    cpp_flag |= v == "c++";
-                } else if let Some(v) = t.strip_prefix("--skeleton=") {
-                    skel_flag = Some(v);
-                } else if let Some(v) = t.strip_prefix("-o").filter(|v| !v.is_empty()) {
-                    out = Some(v);
-                } else if !t.starts_with('-') {
-                    grammar = Some(t);
-                }
-            }
-        }
-    }
-    let (Some(out), Some(grammar)) = (out, grammar) else {
-        return Vec::new();
-    };
-    // Relative spellings resolve against the leading `cd`, as rcc and
-    // vapigen do.
-    let cwd = match toks.as_slice() {
-        ["cd", d, "&&", ..] if d.starts_with('/') => PathBuf::from(d),
-        ["cd", d, "&&", ..] => build_dir.join(d),
-        _ => build_dir.to_path_buf(),
-    };
-    let Ok(text) = std::fs::read_to_string(cwd.join(grammar)) else {
-        return Vec::new();
-    };
-    let directive = |name: &str| -> Option<String> {
-        text.lines().find_map(|l| {
-            let l = l.trim_start();
-            let rest = l.strip_prefix(name)?;
-            (rest.is_empty() || rest.starts_with(char::is_whitespace))
-                .then(|| rest.trim().to_string())
-        })
-    };
-    let skeleton = skel_flag
-        .map(str::to_string)
+    let directive = |name: &str| grammar_directive(&run.text, name);
+    let text = &run.text;
+    let skeleton = run
+        .skeleton
+        .clone()
         .or_else(|| directive("%skeleton").map(|v| v.trim_matches('"').to_string()));
     let cpp = match skeleton.as_deref() {
         Some("lalr1.cc") => true,
         Some(_) => false,
         None => {
-            cpp_flag
+            run.cpp_flag
                 || directive("%language")
                     .is_some_and(|v| v.trim_matches('"').eq_ignore_ascii_case("c++"))
         }
     };
-    header |= directive("%defines").is_some() || directive("%header").is_some();
-    if !cpp || !header {
+    if !cpp || !run.header {
         return Vec::new();
     }
     let modern = directive("%require").is_some_and(|v| {
@@ -12948,8 +13128,7 @@ pub fn bison_side_headers(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    let out = cwd.join(out);
-    let Some(dir) = out.parent() else {
+    let Some(dir) = run.out.parent() else {
         return Vec::new();
     };
     names
@@ -13224,6 +13403,8 @@ fn riding_files(
         .into_iter()
         .chain(vapigen_vapi(cmdline, build_dir))
         .chain(bison_side_headers(cmdline, build_dir))
+        .chain(bison_undeclared_writes(cmdline, build_dir, declared))
+        .chain(flex_undeclared_header(cmdline, build_dir, declared))
         .chain(shiboken_written_headers(cmdline, declared))
         .chain(codegen_undeclared_writes(cmdline, build_dir, declared))
         .chain(particleshadergen_writes(cmdline, build_dir))
@@ -13515,6 +13696,8 @@ fn undeclared_outputs(
         }
         for h in bison_side_headers(c, build_dir)
             .into_iter()
+            .chain(bison_undeclared_writes(c, build_dir, declared))
+            .chain(flex_undeclared_header(c, build_dir, declared))
             .chain(particleshadergen_writes(c, build_dir))
             .chain(docbookl10nhelper_writes(c, build_dir))
             .chain(ical_glib_generator_writes(c, build_dir))
@@ -13971,6 +14154,22 @@ pub fn apply_moc_walk(
             discovered.push(df);
         }
     }
+}
+
+/// The graph's absolute node for a build-tree file registered at `fid` by its
+/// relative name, where the graph has a second node for it.
+fn absolute_twin(
+    files: &graph::GraphFiles,
+    build_dir: &Path,
+    build_path: &Path,
+    fid: FileId,
+) -> Option<FileId> {
+    if is_tree_path(build_path) || build_path.is_absolute() || build_path.starts_with("..") {
+        return None;
+    }
+    let mut abs = build_dir.join(build_path).to_string_lossy().into_owned();
+    canon::canonicalize_path(&mut abs);
+    files.lookup(&abs).filter(|a| *a != fid)
 }
 
 /// Whether a finished edge's output replaces whatever is registered for its

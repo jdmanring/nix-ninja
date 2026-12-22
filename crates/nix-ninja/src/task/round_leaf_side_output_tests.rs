@@ -8,6 +8,107 @@ fn scratch(tag: &str) -> PathBuf {
     root
 }
 
+/// What bison 3.8.2 wrote for each spelling, measured. raptor2's edge is the
+/// first: it declares `turtle_parser.tab.c` and bison writes neither that
+/// name nor anything the edge declares.
+#[test]
+fn a_bison_run_carries_the_parser_and_header_its_edge_does_not_declare() {
+    let root = scratch("bison-undeclared");
+    let b = root.join("build");
+    let src = root.join("src");
+    std::fs::write(src.join("plain.y"), "%%\n").unwrap();
+    std::fs::write(src.join("defs.y"), "%defines\n%%\n").unwrap();
+    std::fs::write(src.join("named.y"), "%header \"own.h\"\n%%\n").unwrap();
+    let run = |args: &str, declared: &[&str]| {
+        let cmd = format!("cd {}/src && /bin/bison {args}", b.display());
+        let declared: Vec<PathBuf> = declared.iter().map(PathBuf::from).collect();
+        let names = |v: Vec<PathBuf>| {
+            v.iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        (
+            names(bison_undeclared_writes(&cmd, &b, &declared)),
+            names(bison_unwritten_outputs(&cmd, &b, &declared)),
+        )
+    };
+    let pair = |a: &[&str], u: &[&str]| {
+        let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        (own(a), own(u))
+    };
+    assert_eq!(
+        run("-o p.c ../../src/defs.y", &["src/p.tab.c"]),
+        pair(&["src/p.c", "src/p.h"], &["src/p.tab.c"])
+    );
+    // Declared: nothing to carry and nothing to stamp.
+    assert_eq!(
+        run(
+            "-d -o p.tab.c ../../src/plain.y",
+            &["src/p.tab.c", "src/p.tab.h"]
+        ),
+        pair(&[], &[])
+    );
+    assert_eq!(
+        run("-o p.c ../../src/plain.y", &["src/p.c"]),
+        pair(&[], &[])
+    );
+    for (args, header) in [
+        ("-d -o p.cc ../../src/plain.y", "src/p.hh"),
+        ("-d -o p.c++ ../../src/plain.y", "src/p.h++"),
+        ("-o p.c ../../src/named.y", "src/own.h"),
+        ("--defines=flag.h -o p.c ../../src/named.y", "src/flag.h"),
+    ] {
+        let out = format!(
+            "src/{}",
+            args.split(' ').find(|w| w.starts_with("p.")).unwrap()
+        );
+        assert_eq!(run(args, &[&out]), pair(&[header], &[]), "{args}");
+    }
+    // An absent output that is not bison's default name, and one beside
+    // another command that may write it, stay the task's error.
+    assert_eq!(
+        run("-o p.c ../../src/plain.y", &["src/p.c", "src/q.c"]),
+        pair(&[], &[])
+    );
+    assert_eq!(
+        run(
+            "-o p.c ../../src/plain.y && cp p.c p.tab.c",
+            &["src/p.tab.c"]
+        ),
+        pair(&["src/p.c"], &[])
+    );
+}
+
+/// flex 2.6.4 takes the scanner's own header name before the flag's.
+#[test]
+fn a_flex_run_carries_the_header_its_edge_does_not_declare() {
+    let root = scratch("flex-header");
+    let b = root.join("build");
+    let own = "%option reentrant\n%option header-file=\"lx.h\"\n%%\n";
+    std::fs::write(root.join("src/own.l"), own).unwrap();
+    std::fs::write(
+        root.join("src/plain.l"),
+        "%%\n%option header-file=\"no.h\"\n",
+    )
+    .unwrap();
+    let run = |args: &str, declared: &str| {
+        let cmd = format!("cd {}/src && /bin/flex {args}", b.display());
+        flex_undeclared_header(&cmd, &b, &[PathBuf::from(declared)])
+    };
+    let h = |n: &str| Some(PathBuf::from(n));
+    assert_eq!(run("-o l.t ../../src/own.l", "src/l.t"), h("src/lx.h"));
+    assert_eq!(
+        run("--header-file=z.h -o l.t ../../src/own.l", "src/l.t"),
+        h("src/lx.h")
+    );
+    assert_eq!(
+        run("--header-file=z.h -o l.t ../../src/plain.l", "src/l.t"),
+        h("src/z.h")
+    );
+    assert_eq!(run("-o l.t ../../src/plain.l", "src/l.t"), None);
+    assert_eq!(run("-o l.t ../../src/own.l", "src/lx.h"), None);
+}
+
 /// kholidays 6.30.0's bison edge, with the grammar's own directives;
 /// the expected files are what bison 3.8.2 wrote for them, measured.
 #[test]
