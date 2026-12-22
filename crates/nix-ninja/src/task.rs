@@ -11348,6 +11348,10 @@ pub(crate) fn is_elf64_le(data: &[u8]) -> bool {
 /// anything else, which the caller has already scanned raw. Parsed by hand:
 /// the ELF header, one section-header walk and the `Elf64_Chdr` are all it
 /// needs, and the file is already in memory.
+///
+/// DEFER(a package that ships an unstripped static archive): the members of
+/// an archive are not opened. stdenv's fixup strips them; none of the 6,653
+/// members in 85 packages built on B held a compressed section.
 pub(crate) fn compressed_sections(data: &[u8]) -> Vec<Option<Vec<u8>>> {
     let u16le = |o: usize| {
         data.get(o..o + 2)
