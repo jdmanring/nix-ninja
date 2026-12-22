@@ -77,6 +77,19 @@ pub(crate) fn local_edge(
     }
     let raw: Vec<&str> = command_argv(cmdline)?.collect();
     let words = shell_words::split(&raw.join(" ")).ok()?;
+    // CMake joins a rule's COMMANDs with `&&`, and any of them can be the one:
+    // qtwebengine builds gn by `python gen.py ... && ninja -C <dir> gn`.
+    words
+        .split(|w| w == "&&")
+        .find_map(|command| member(command, drop_in_set, &is_drop_in))
+}
+
+/// Which member one command is, its words already split.
+fn member(
+    words: &[String],
+    drop_in_set: bool,
+    is_drop_in: impl Fn(&str) -> bool,
+) -> Option<Member> {
     let (program, args) = words.split_first()?;
     let mut program = program.as_str();
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -174,6 +187,24 @@ mod tests {
             local_edge(&credits, false, is_drop_in, false),
             Some(Member::GnScript)
         );
+    }
+
+    /// qtwebengine 6.140.0's gn, verbatim but for the store hashes and the
+    /// compiler flags: the generator first, then the ninja over its tree.
+    #[test]
+    fn a_member_behind_another_command_is_a_member() {
+        let gn = format!(
+            "cd /build/source/build/src/gn && /nix/store/x-python3-3.14.10-env/bin/python3.14 \
+             /build/source/src/3rdparty/gn/build/gen.py --out-path /build/source/build/src/gn/Release \
+             --platform linux && {DROP_IN} -j8 -C /build/source/build/src/gn/Release gn"
+        );
+        assert_eq!(
+            local_edge(&gn, true, is_drop_in, false),
+            Some(Member::NestedNinja)
+        );
+        // The `-C` belongs to the command it is written in.
+        let split = format!("{DROP_IN} all && make -C sub");
+        assert_eq!(local_edge(&split, true, is_drop_in, false), None);
     }
 
     /// A real ninja is not the consumer's drop-in, whatever its argv.
