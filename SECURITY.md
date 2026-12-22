@@ -33,8 +33,11 @@ Run outside a Nix build, nix-ninja reads with your own permissions, and the
 files a task reads are copied into `/nix/store`, where every local user can
 read them. A symbolic link in the source tree is followed, as the compiler
 follows it, so a tree that links to a private file puts a copy of that file in
-the store. Build a tree you do not trust inside a derivation, where the driver
-sees only what the sandbox holds.
+the store. The variables a task receives from your environment, such as
+`PYTHONPATH`, are stored there too. Each output is written where `build.ninja`
+names it, also when that is outside the build directory, and the state files in
+a build directory are trusted as ninja trusts its own. Build a tree you do not
+trust inside a derivation, where the driver sees only what the sandbox holds.
 
 ## Out of scope
 
