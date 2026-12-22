@@ -39,15 +39,6 @@
 # SECONDS AND NO DAEMON: `-t drv` RESOLVES, it does not build. Safe on a
 # loaded box.
 set -uo pipefail
-# NEVER GLOB /nix/store: zsh or bash expanding `/nix/store/*...` reads and
-# sorts every entry, and over 650k entries one expansion reached 77 GB RSS
-# and stalled a live round (2026-10-17). Stream it and stop at the first hit.
-store_find() {  # store_find NAME_PATTERN [SUBPATH]
-  find /nix/store -maxdepth 1 -name "$1" ! -name '*.drv' -print 2>/dev/null |
-    while IFS= read -r d; do
-      [ -e "$d${2:-}" ] && { printf '%s\n' "$d${2:-}"; break; }
-    done
-}
 
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -59,14 +50,15 @@ b() { nice -n 10 nix build --extra-experimental-features "$F" \
 NN=$(b "$SRC#nix-ninja")      || { echo "NO ANSWER: the driver did not build"; exit 2; }
 TASK=$(b "$SRC#nix-ninja-task") || { echo "NO ANSWER: the task binary did not build"; exit 2; }
 
-CU=$(store_find '*coreutils-9*' /bin)
-BASHB=$(store_find '*bash-5.3' /bin)
-PE=$(store_find '*patchelf*' /bin)
-CCW=$(store_find '*gcc-wrapper-16*' /bin)
-GR=$(store_find '*gnugrep-3*' /bin)
-NIXB=$(store_find '*nix-2*' /bin)
+# The flake's own inputs, never whichever build of a tool the store lists
+# first.
+px() { b --impure --expr "(builtins.getFlake \"$REPO\").inputs.$1" | tail -1; }
+NP='nixpkgs.legacyPackages.${builtins.currentSystem}'
+CU=$(px "$NP.coreutils")/bin; BASHB=$(px "$NP.bash")/bin; PE=$(px "$NP.patchelf")/bin
+CCW=$(px "$NP.gcc")/bin; GR=$(px "$NP.gnugrep")/bin
+NIXB=$(px 'nix.packages.${builtins.currentSystem}.default')/bin
 for t in "$CU" "$BASHB" "$PE" "$CCW" "$GR" "$NIXB"; do
-  [ -n "$t" ] || { echo "NO ANSWER: a store tool did not resolve"; exit 2; }
+  [ "$t" != /bin ] || { echo "NO ANSWER: a store tool did not resolve"; exit 2; }
 done
 
 D=$(mktemp -d -t nn-oname-XXXXXX); S=$D/build; mkdir -p "$S" "$D/symbols"

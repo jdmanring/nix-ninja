@@ -33,15 +33,6 @@
 #   FAIL       a half is wrong on head, or the control already names it
 #   NO ANSWER  (exit 2) the fixture produced no make-dir list, or a drive failed
 set -u
-# NEVER GLOB /nix/store: zsh or bash expanding `/nix/store/*...` reads and
-# sorts every entry, and over 650k entries one expansion reached 77 GB RSS
-# and stalled a live round (2026-10-17). Stream it and stop at the first hit.
-store_find() {  # store_find NAME_PATTERN [SUBPATH]
-  find /nix/store -maxdepth 1 -name "$1" ! -name '*.drv' -print 2>/dev/null |
-    while IFS= read -r d; do
-      [ -e "$d${2:-}" ] && { printf '%s\n' "$d${2:-}"; break; }
-    done
-}
 
 FEAT='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -56,12 +47,8 @@ TASK=$(b "$SRC#nix-ninja-task") || { echo "NO ANSWER: the task binary did not bu
 CTL_NN=$(b "git+file://$REPO?rev=$CTL_REV#nix-ninja") || { echo "NO ANSWER: the control driver did not build"; exit 2; }
 CTL_TASK=$(b "git+file://$REPO?rev=$CTL_REV#nix-ninja-task") || { echo "NO ANSWER: the control task binary did not build"; exit 2; }
 CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); CC=$(px gcc); GR=$(px gnugrep)
-# Any resident nix satisfies `Tools::new`; see reader-wiring-drv-repro.sh.
-NIXP=$(store_find '*nix-2*' /bin)
-NIXP=${NIXP%/bin}
-if [ -z "$NIXP" ] || [ ! -x "$NIXP/bin/nix" ]; then
-  NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
-fi
+# The flake's own nix input, never whichever nix the store lists first.
+NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 for t in "$CU" "$BASH" "$PE" "$CC" "$GR" "$NIXP"; do
   [ -n "$t" ] || { echo "NO ANSWER: a tool did not resolve"; exit 2; }
 done

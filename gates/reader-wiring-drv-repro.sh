@@ -33,15 +33,6 @@
 #   FAIL       a target is not carried, or the pin carries it (fixture wrong)
 #   NO ANSWER  a drive failed for a reason other than the class
 set -u
-# NEVER GLOB /nix/store: zsh or bash expanding `/nix/store/*...` reads and
-# sorts every entry, and over 650k entries one expansion reached 77 GB RSS
-# and stalled a live round (2026-10-17). Stream it and stop at the first hit.
-store_find() {  # store_find NAME_PATTERN [SUBPATH]
-  find /nix/store -maxdepth 1 -name "$1" ! -name '*.drv' -print 2>/dev/null |
-    while IFS= read -r d; do
-      [ -e "$d${2:-}" ] && { printf '%s\n' "$d${2:-}"; break; }
-    done
-}
 
 FEAT='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -130,27 +121,13 @@ GR=$(px gnugrep); MESON=$(px meson); SWIG=$(px swig); PB=$(px protobuf)
 # glib-mkenums is a python script in glib's -dev output, so the PATH entry
 # is that output's bin, resolved from the package the fixture actually runs.
 # glib-mkenums lives in the -dev output, NOT the -bin one `px glib` returns
-# (that output holds the shared library). Resolved by asking the store.
-MKENUMS_BIN=$(store_find '*-glib-2.88.3-dev' /bin/glib-mkenums)
-[ -x "$MKENUMS_BIN" ] || { echo "NO ANSWER: glib-mkenums not in the store, so arm 6 cannot run"; exit 2; }
+# (that output holds the shared library).
+MKENUMS_BIN=$(px glib.dev)/bin/glib-mkenums
+[ -x "$MKENUMS_BIN" ] || { echo "NO ANSWER: glib's dev output holds no glib-mkenums, so arm 6 cannot run"; exit 2; }
 CM=$(px cmake); CMAKE_BIN="$CM/bin/cmake"; CMAKE_BIN_DIR="$CM/bin"
-# ANY STORE NIX SERVES, AND BUILDING ONE IS NOT THE GATE'S JOB. `Tools::new`
-# in the driver resolves `nix` from PATH and errors if it is absent, and any
-# resident nix satisfies it - the driver only needs a binary of that name.
-# This line used to be
-#
-#   NIXP=$(b --impure --expr "...inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
-#
-# which BUILT the nix package, so a gate whose header promises SECONDS was a
-# full package build - and on 2026-10-01 that build landed on a box already
-# two-thirds through a bootstrap, three times, because a reader believes the
-# header and not line 42. Prefer a resident one; fall back to the build only
-# where none is, so the gate still works on a store that holds no nix yet.
-NIXP=$(store_find '*nix-2*' /bin)
-NIXP=${NIXP%/bin}
-if [ -z "$NIXP" ] || [ ! -x "$NIXP/bin/nix" ]; then
-  NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
-fi
+# The flake's own nix input, never whichever nix the store lists first: that
+# was 2.35.2 beside a 2.37 input. `nix flake check` builds the same path.
+NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 for t in "$CU" "$BASH" "$PE" "$CC" "$MESON" "$SWIG" "$PB" "$NIXP"; do
   [ -n "$t" ] || { echo "NO ANSWER: a tool did not resolve"; exit 2; }
 done
@@ -473,9 +450,9 @@ printf 'rule cfg\n  command = cd . && %s -GNinja -S deps/src/dep -B deps/build/d
   > "$S4/build/build.ninja"
 mkdir -p "$S4/build/dep-prefix/src/dep-stamp"
 # Drive with ninja's share on XDG_DATA_DIRS, which is how the real drv carries it.
-NINJA_STORE=$(store_find '*-ninja-1.13.2')
+NINJA_STORE=$(px ninja)
 if [ -z "$NINJA_STORE" ]; then
-  echo "NO ANSWER: no ninja-1.13.2 in the store, so the PATH arm cannot be exercised"; exit 2
+  echo "NO ANSWER: nixpkgs' ninja did not resolve, so the PATH arm cannot be exercised"; exit 2
 fi
 ( cd "$S4/build"
   PATH="$NN/bin:$TASK/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin:$CMAKE_BIN_DIR" \
@@ -1330,12 +1307,12 @@ C_VARS=$(carries "$D/cmkinc.json" 'vars/EnableModeVars\.cmake')
 # MUTATION CHECK: delete the `for name in script_bare_programs(cmdline)` loop
 # in `build_task_derivation` and `S_XSLT_SRC` and `S_XSLT_PATH` read 0, so
 # the arm catches it.
-XS=$(store_find '*-libxslt-*-bin')
+XS=$(px libxslt.bin)
 XS_NAME=${XS##*/}
 # A missing tool is NO ANSWER for the whole gate, the way arm 4 answers when
 # its ninja is absent and arm 6 when its glib-mkenums is: the gate promises
 # this arm, and a PASS without it would be coverage nobody has.
-[ -n "$XS" ] && [ -x "$XS/bin/xsltproc" ] || { echo "NO ANSWER: libxslt's bin output is not in the store, so arm 20 cannot run"; exit 2; }
+[ -n "$XS" ] && [ -x "$XS/bin/xsltproc" ] || { echo "NO ANSWER: nixpkgs' libxslt.bin did not resolve, so arm 20 cannot run"; exit 2; }
 S20=$D/s2d; mkdir -p "$S20/build"
 printf '#!/bin/sh\nspec_to_docbook_xsl="$1"\ninput_file="$2"\noutput_file="$3"\n\n' > "$S20/build/spec-to-docbook.sh"
 printf 'xsltproc ${spec_to_docbook_xsl} ${input_file} | tail -n +2 >> ${output_file}\n' >> "$S20/build/spec-to-docbook.sh"

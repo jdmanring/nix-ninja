@@ -33,12 +33,6 @@
 #   FAIL       any other reading
 #   NO ANSWER  (exit 2) a drive failed or emitted no single derivation
 set -u
-store_find() {  # NEVER GLOB /nix/store; stream it and stop at the first hit
-  find /nix/store -maxdepth 1 -name "$1" ! -name '*.drv' -print 2>/dev/null |
-    while IFS= read -r d; do
-      [ -e "$d${2:-}" ] && { printf '%s\n' "$d${2:-}"; break; }
-    done
-}
 
 FEAT='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -59,11 +53,8 @@ TASK=$(b "$SRC#nix-ninja-task") || { echo "NO ANSWER: the task binary did not bu
 CTL_NN=$(b "git+file://$REPO?rev=$CTL_REV#nix-ninja") || { echo "NO ANSWER: the control driver did not build"; exit 2; }
 CTL_TASK=$(b "git+file://$REPO?rev=$CTL_REV#nix-ninja-task") || { echo "NO ANSWER: the control task binary did not build"; exit 2; }
 CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); CC=$(px gcc)
-NIXP=$(store_find '*nix-2*' /bin)
-NIXP=${NIXP%/bin}
-if [ -z "$NIXP" ] || [ ! -x "$NIXP/bin/nix" ]; then
-  NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
-fi
+# The flake's own nix input, never whichever nix the store lists first.
+NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 for t in "$CU" "$BASH" "$PE" "$CC" "$NIXP"; do
   [ -n "$t" ] || { echo "NO ANSWER: a tool did not resolve"; exit 2; }
 done
