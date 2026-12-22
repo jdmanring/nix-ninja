@@ -13172,16 +13172,6 @@ pub fn cmake_dotted_stamp_outputs(declared: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The XML tree doxygen writes when an edge declares only two of its files.
-/// wayland 1.25.0's `xml-Client-doc` declares `combine.xslt` and `index.xml`;
-/// doxygen writes one XML file per documented struct beside them, and the
-/// next edge's `xsltproc -o ClientAPI-combined.xml combine.xslt index.xml`
-/// reads those through `document()`. Undeclared, they stayed in the task's
-/// sandbox and the package built with its Client and Server API appendices
-/// reduced to headers (B, 2026-12-10). The pair is doxygen's XML signature,
-/// which no other generator writes together, so the directory holding both
-/// is declared as a tree and rides their co-outputs; an edge declaring one of
-/// them alone, or the pair at the build root or outside it, moves nothing.
 /// The undeclared trees that ride a task's co-outputs to its consumers. A
 /// tree `undeclared_outputs` names but this list omits is placed as a plain
 /// output, and a consumer of the declared files never receives it.
