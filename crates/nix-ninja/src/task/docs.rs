@@ -426,6 +426,28 @@ pub(super) fn sphinx_output_tree(
     .then_some(rel)
 }
 
+/// Programs a documentation generator looks up on PATH itself: graphviz for
+/// its diagrams, TeX for its formulas. Without `dot`, doxygen and sphinx warn
+/// and write the page without the diagram: pipewire 1.6.12 lost 8 images and
+/// wireplumber 0.5.21 lost 42 while both builds succeeded (B at `ab4302f`).
+/// A name the package does not provide resolves to nothing and is dropped by
+/// the caller.
+pub(super) fn doc_generator_programs(cmdline: &str) -> Vec<String> {
+    let runs_one = |p: &str| matches!(p, "doxygen" | "sphinx-build" | "gi-docgen");
+    let named = cmdline
+        .split_whitespace()
+        .filter(|t| !t.starts_with('-'))
+        .filter_map(token_program)
+        .any(runs_one)
+        || script_bare_programs(cmdline).iter().any(|p| runs_one(p));
+    if !named {
+        return Vec::new();
+    }
+    ["dot", "latex", "dvips", "dvipng", "dvisvgm", "gs", "bibtex"]
+        .map(String::from)
+        .to_vec()
+}
+
 /// A `sphinx-build` run's source dir, `conf.py` dir and output dir.
 ///
 /// ponytail: `python -m sphinx` is not recognised; add it when a package

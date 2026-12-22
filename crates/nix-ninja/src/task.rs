@@ -9587,6 +9587,7 @@ fn build_task_derivation(
             .chain(compiler_assignment_bare_programs(cmdline))
             .chain(gresource_preprocess_programs(cmdline))
             .chain(capnp_plugin_programs(cmdline))
+            .chain(doc_generator_programs(cmdline))
         {
             if let Ok(Some(sp)) = which_store_path_opt(&task.store_dir, &name) {
                 let entry = format!("{}/bin", task.store_dir.display(&sp));

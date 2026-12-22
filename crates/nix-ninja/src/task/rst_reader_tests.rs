@@ -255,3 +255,23 @@ fn a_sphinx_tree_no_output_declares_rides_its_stamp() {
         assert_eq!(got, None, "{out}");
     }
 }
+
+/// pipewire 1.6.12's doxygen edge and wireplumber 0.5.21's sphinx edge, from
+/// their tasks (B at `ab4302f`): each lost its diagrams for want of `dot`.
+#[test]
+fn a_documentation_generator_carries_the_programs_it_looks_up() {
+    let dot = |c: &str| super::doc_generator_programs(c).iter().any(|p| p == "dot");
+    assert!(dot(
+        "env PACKAGE_NAME=pipewire BUILD_DIR=doc 'MODULES=<ul><li>\\ref page_x</li></ul>' \
+         /nix/store/x-doxygen/bin/doxygen doc/Doxyfile"
+    ));
+    assert!(dot(
+        "/nix/store/x-python3-env/bin/sphinx-build -q -E -j auto \
+         -d docs/html.p -c docs ../docs/rst docs/html"
+    ));
+    assert!(dot(
+        "/nix/store/x-gi-docgen-2026.1/bin/gi-docgen generate a.gir"
+    ));
+    assert!(!dot("gcc -I../doxygen -c doxygen.c -o doxygen.o"));
+    assert!(!dot("cp ../docs/doxygen.css docs/html/doxygen.css"));
+}
