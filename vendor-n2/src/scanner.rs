@@ -140,7 +140,7 @@ impl<'a> Scanner<'a> {
                 let mut context = line.trim_end_matches('\0');
                 let at = context.floor_char_boundary(err.ofs - ofs);
                 let mut col = context[..at].chars().count();
-                if at > 40 {
+                if at >= 40 {
                     // Trim beginning of line to fit it on screen.
                     msg.push_str("...");
                     let start = context.floor_char_boundary(at - 20);
@@ -267,6 +267,31 @@ mod tests {
                 scanner.ofs = ofs;
                 let err = scanner.parse_error::<(), _>("m").unwrap_err();
                 scanner.format_parse_error(Path::new("f"), err);
+            }
+        }
+    }
+
+    /// The caret stands under the character the error names, wherever the line
+    /// was cut, and only a cut line ends in dots.
+    #[test]
+    fn parse_error_caret_stands_under_its_character() {
+        for len in [1, 39, 40, 41, 60, 61, 100] {
+            let line: String = ('0'..='z').cycle().take(len).collect();
+            let text = format!("first\n{line}\0");
+            let mut scanner = Scanner::new(text.as_bytes());
+            for at in 0..len {
+                scanner.ofs = 6 + at;
+                let err = scanner.parse_error::<(), _>("m").unwrap_err();
+                let msg = scanner.format_parse_error(Path::new("f"), err);
+                let shown: Vec<&str> = msg.lines().collect();
+                assert_eq!(shown[0], "parse error: m");
+                let caret = shown[2].find('^').unwrap();
+                assert_eq!(shown[1].as_bytes()[caret], line.as_bytes()[at], "{msg}");
+                let start = if at >= 40 { at - 20 } else { 0 };
+                let end = len.min(start + 40);
+                let dots = |cut: bool| if cut { "..." } else { "" };
+                let want = ["f:2: ", dots(start > 0), &line[start..end], dots(end < len)];
+                assert_eq!(shown[1], want.concat());
             }
         }
     }
