@@ -9,9 +9,10 @@ fn the_failing_argv_names_its_roots_and_source() {
         .split_whitespace()
         .map(String::from)
         .collect();
-    let (incs, srcs) = nasm_invocation(&argv).unwrap();
+    let (incs, srcs, defines) = nasm_invocation(&argv).unwrap();
     assert_eq!(incs, vec!["../gst/deinterlace", "../gst/deinterlace/x86/"]);
     assert_eq!(srcs, vec!["../gst/deinterlace/x86/yadif.asm"]);
+    assert_eq!(defines["ARCH_X86_64"], "1");
     let cc: Vec<String> = "gcc -c a.s -o a.o".split(' ').map(String::from).collect();
     assert_eq!(nasm_invocation(&cc), None);
 }
@@ -35,13 +36,42 @@ fn an_include_is_resolved_through_the_roots_and_an_absent_one_is_not() {
         Path::new(""),
         &["../gst/x86/".into()],
         &["../gst/x86/yadif.asm".into()],
+        &HashMap::new(),
     );
     assert_eq!(
         got,
         vec![x86.join("x86inc.asm").to_string_lossy().into_owned()]
     );
     // THE CONTROL: without the root the include is not reached.
-    let bare = nasm_referenced_paths(&build, Path::new(""), &[], &["../gst/x86/yadif.asm".into()]);
+    let bare = nasm_referenced_paths(
+        &build,
+        Path::new(""),
+        &[],
+        &["../gst/x86/yadif.asm".into()],
+        &HashMap::new(),
+    );
     assert!(bare.is_empty(), "{bare:?}");
     let _ = fs::remove_dir_all(&d);
+}
+
+/// Measured with nasm 3.02 by `reader-tool-conformance.sh`: a macro names an
+/// include, whether `-D`, this file or an included one defines it, and
+/// `incbin` reads a file through the same roots.
+#[test]
+fn a_macro_names_an_include_and_incbin_reads_a_file() {
+    let d = Scratch::new(format!("nn-nasm-mac-{}", std::process::id()));
+    let put = |n: &str, t: &str| fs::write(d.join(n), t).unwrap();
+    put("m.asm", "%include \"cfg.inc\"\n%include FROM_CFG\n%include DEF ; c\nl: INCBIN 'b.bin', 0\n; incbin \"no.bin\"\nxincbin \"no.bin\"\n%include UNKNOWN\n");
+    put("cfg.inc", "%define FROM_CFG \"late.inc\"\n");
+    for n in ["late.inc", "d.inc", "b.bin", "no.bin", "UNKNOWN"] {
+        put(n, "");
+    }
+    let args: Vec<String> = ["nasm", "-DDEF='\"d.inc\"'", "m.asm"]
+        .map(String::from)
+        .into();
+    let (incs, srcs, defines) = nasm_invocation(&args).unwrap();
+    let got = nasm_referenced_paths(&d, Path::new(""), &incs, &srcs, &defines);
+    let want =
+        ["cfg.inc", "late.inc", "d.inc", "b.bin"].map(|n| d.join(n).to_string_lossy().into_owned());
+    assert_eq!(got, want);
 }

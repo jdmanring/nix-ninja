@@ -120,7 +120,6 @@ fn no_text_reader_panics_on_damaged_text() {
         gresource_file_names,
         import_line_segments,
         its_rule_targets,
-        nasm_includes,
         proto_imports,
         py_logical_lines,
         py_split_top,

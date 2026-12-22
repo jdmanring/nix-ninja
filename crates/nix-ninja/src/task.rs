@@ -5244,8 +5244,9 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            if let Some((incs, srcs)) = &nasm {
-                for p in nasm_referenced_paths(&self.config.build_dir, &cd_dir, incs, srcs) {
+            if let Some((incs, srcs, defines)) = &nasm {
+                for p in nasm_referenced_paths(&self.config.build_dir, &cd_dir, incs, srcs, defines)
+                {
                     referenced.push(p);
                 }
             }
@@ -15837,7 +15838,7 @@ pub fn schema_bundle_impl_headers(build_dir: &Path, cd_dir: &Path, args: &[Strin
 /// and no edge declares the target: gst-plugins-good 1.28.7's `yadif.asm`
 /// includes `x86inc.asm` through `-I../gst/deinterlace/x86/` and the task
 /// died `unable to open include file`.
-pub fn nasm_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+pub fn nasm_invocation(args: &[String]) -> Option<NasmRun> {
     let at = args.iter().position(|a| {
         let b = Path::new(a)
             .file_name()
@@ -15845,13 +15846,17 @@ pub fn nasm_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
             .unwrap_or("");
         b == "nasm" || b == "yasm"
     })?;
-    let (mut incs, mut srcs) = (Vec::new(), Vec::new());
+    let (mut incs, mut srcs, mut defines) = (Vec::new(), Vec::new(), HashMap::new());
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         if ends_command(a) {
             break;
         }
-        if a == "-I" || a == "-i" || a == "-o" {
+        // `-DNAME='"file"'`, whose shell quotes may still be on the word.
+        if let Some((n, v)) = a.strip_prefix("-D").and_then(|d| d.split_once('=')) {
+            let v = v.trim_matches(['"', '\'']);
+            defines.insert(n.to_string(), v.to_string());
+        } else if a == "-I" || a == "-i" || a == "-o" {
             let v = it.next();
             if a != "-o" {
                 incs.extend(v.cloned());
@@ -15864,32 +15869,118 @@ pub fn nasm_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
             srcs.push(a.clone());
         }
     }
-    (!srcs.is_empty()).then_some((incs, srcs))
+    (!srcs.is_empty()).then_some((incs, srcs, defines))
 }
 
-/// The targets of `%include "x"` / `%include 'x'` lines, case-insensitive
-/// in the directive as nasm is.
-pub fn nasm_includes(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|l| {
-            let l = l.trim_start();
-            let rest = l.get(..8).filter(|d| d.eq_ignore_ascii_case("%include"))?;
-            let tail = l[rest.len()..].trim_start();
-            let q = tail.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-            let body = &tail[1..];
-            body.find(q).map(|e| body[..e].to_string())
-        })
-        .collect()
+/// An assembler run's `-I` roots, its sources and its `-D` values.
+pub type NasmRun = (Vec<String>, Vec<String>, HashMap<String, String>);
+
+/// One line of an assembler source that names a file or gives a name one.
+pub enum NasmLine {
+    /// `%define NAME "value"`.
+    Define(String, String),
+    /// `%include` (`source`: it may hold directives itself) or `incbin`. A
+    /// name with no quotes is a macro's.
+    Read {
+        name: String,
+        quoted: bool,
+        source: bool,
+    },
 }
 
-/// The `%include` closure of an assembler run, as absolute paths:
-/// the cwd first, then each `-I` root, the order nasm searches.
+/// The lines of an assembler source that reading its files needs. Directives
+/// are case-insensitive, as in nasm.
+pub fn nasm_lines(text: &str) -> Vec<NasmLine> {
+    fn quoted(s: &str) -> Option<String> {
+        let s = s.trim_start();
+        let q = s.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        s[1..].split_once(q).map(|(v, _)| v.to_string())
+    }
+    let line = |l: &str| {
+        let (word, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
+        match word.to_ascii_lowercase().as_str() {
+            "%include" => {
+                let bare = rest.split([';', ' ', '\t']).find(|w| !w.is_empty());
+                let (name, quoted) = match quoted(rest) {
+                    Some(name) => (name, true),
+                    None => (bare?.to_string(), false),
+                };
+                Some(NasmLine::Read {
+                    name,
+                    quoted,
+                    source: true,
+                })
+            }
+            "%define" | "%xdefine" | "%idefine" | "%ixdefine" => {
+                let (name, v) = rest.trim_start().split_once(char::is_whitespace)?;
+                Some(NasmLine::Define(name.to_string(), quoted(v)?))
+            }
+            _ => {
+                // `label: incbin "f"` too, and never one behind a `;`.
+                let code = l.split(';').next()?;
+                let at = code.to_ascii_lowercase().find("incbin")?;
+                let before = code[..at].chars().next_back();
+                if before.is_some_and(|c| !c.is_whitespace() && c != ':') {
+                    return None;
+                }
+                let name = quoted(&code[at + "incbin".len()..])?;
+                Some(NasmLine::Read {
+                    name,
+                    quoted: true,
+                    source: false,
+                })
+            }
+        }
+    };
+    text.lines().filter_map(|l| line(l.trim_start())).collect()
+}
+
+/// The `%include` and `incbin` closure of an assembler run, as absolute
+/// paths: the cwd first, then each `-I` root, the order nasm searches. Read
+/// depth first, as nasm reads it, so a name an included file defines serves
+/// the lines after its include.
 pub fn nasm_referenced_paths(
     build_dir: &Path,
     cd_dir: &Path,
     incs: &[String],
     srcs: &[String],
+    defines: &HashMap<String, String>,
 ) -> Vec<String> {
+    fn walk(
+        doc: &Path,
+        roots: &[PathBuf],
+        defines: &mut HashMap<String, String>,
+        out: &mut Vec<PathBuf>,
+    ) {
+        let Ok(text) = read_text(doc) else {
+            return;
+        };
+        for line in nasm_lines(&text) {
+            let (name, source) = match line {
+                NasmLine::Define(name, value) => {
+                    defines.insert(name, value);
+                    continue;
+                }
+                NasmLine::Read {
+                    name,
+                    quoted: true,
+                    source,
+                } => (name, source),
+                NasmLine::Read { name, source, .. } => match defines.get(&name) {
+                    Some(value) => (value.clone(), source),
+                    None => continue,
+                },
+            };
+            let hit = roots.iter().map(|r| r.join(&name)).find(|c| c.is_file());
+            let Some(hit) = hit.filter(|h| !out.contains(h)) else {
+                continue;
+            };
+            out.push(hit.clone());
+            if source {
+                walk(&hit, roots, defines, out);
+            }
+        }
+    }
     let root = build_dir.join(cd_dir);
     let abs = |p: &str| {
         if Path::new(p).is_absolute() {
@@ -15901,38 +15992,15 @@ pub fn nasm_referenced_paths(
     let roots: Vec<PathBuf> = std::iter::once(root.clone())
         .chain(incs.iter().map(|d| abs(d)))
         .collect();
-    let mut queue: Vec<PathBuf> = srcs
-        .iter()
-        .map(|s| abs(s))
-        .filter(|p| p.is_file())
-        .collect();
-    let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().cloned().collect();
     let mut out = Vec::new();
-    while let Some(doc) = queue.pop() {
-        let Ok(text) = std::fs::read_to_string(&doc) else {
-            continue;
-        };
-        for inc in nasm_includes(&text) {
-            let Some(hit) = roots.iter().find_map(|r| {
-                let c = r.join(&inc);
-                c.is_file().then_some(c)
-            }) else {
-                continue;
-            };
-            if !seen.insert(hit.clone()) {
-                continue;
-            }
-            queue.push(hit.clone());
-            // Absolute: the consumer keeps an in-tree absolute path and
-            // spells it from the build dir, so a `cd` prologue cannot rebase
-            // it twice.
-            let s = hit.to_string_lossy().into_owned();
-            if !out.contains(&s) {
-                out.push(s);
-            }
-        }
+    for src in srcs {
+        walk(&abs(src), &roots, &mut defines.clone(), &mut out);
     }
-    out
+    // Absolute: the consumer keeps an in-tree absolute path and spells it from
+    // the build dir, so a `cd` prologue cannot rebase it twice.
+    out.iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// A `kdwsdl2cpp` run: its `-import-path` values. kdwsdl2cpp maps each
