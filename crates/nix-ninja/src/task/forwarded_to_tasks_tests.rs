@@ -269,3 +269,44 @@ fn the_outer_derivations_own_variables_are_not() {
         assert!(!forwarded_to_tasks(k), "{k}");
     }
 }
+
+/// mesa 26.3.2's Rust edges (B at `ab4302f`): `separateDebugInfo` passes its
+/// flags through the rustc wrapper's variable. A compile, and a link of a
+/// Rust archive, key as they did.
+#[test]
+fn the_rust_flags_reach_a_rust_compile_alone() {
+    use std::path::Path;
+    let none = std::iter::empty::<&Path>;
+    let reaches = |k: &str, c: &str| super::scoped_key_reaches(k, Some(c), none());
+    let rustc = "rustc -C linker=gcc --crate-type staticlib --edition=2021 --crate-name nak_rs \
+                 --emit link=src/nouveau/compiler/libnak_rs.a ../src/nouveau/compiler/nak/lib.rs";
+    let stored = "/nix/store/x-rustc-wrapper-1.99.1/bin/rustc --crate-type rlib a.rs";
+    let rustdoc = "/nix/store/x-rustc-1.99.1/bin/rustdoc --crate-name nak_rs lib.rs";
+    let cc = "gcc -I/nix/store/x-rustc-1.99.1/include -c ../src/rustc.c -o rustc.o";
+    for k in ["NIX_RUSTFLAGS", "RUSTC_BOOTSTRAP"] {
+        assert!(forwarded_to_tasks(k), "{k}");
+        assert!(reaches(k, rustc) && reaches(k, stored), "{k}");
+        assert!(!reaches(k, cc), "{k}");
+    }
+    assert!(!reaches("NIX_RUSTFLAGS", rustdoc));
+    assert!(reaches("NIX_RUSTDOCFLAGS", rustdoc) && reaches("RUSTC_BOOTSTRAP", rustdoc));
+    assert!(!reaches("NIX_RUSTDOCFLAGS", rustc));
+}
+
+/// Every flag variable nixpkgs' cc and ld wrappers read and a package may set.
+#[test]
+fn the_language_flags_are_collected_for_the_compiler() {
+    for k in [
+        "NIX_CXXSTDLIB_COMPILE",
+        "NIX_FFLAGS_COMPILE",
+        "NIX_GNATFLAGS_COMPILE",
+        "NIX_GNATMAKE_CARGS",
+    ] {
+        for k in [k.to_string(), format!("{k}_x86_64_unknown_linux_gnu")] {
+            assert!(forwarded_to_tasks(&k) && super::cc_scoped(&k), "{k}");
+        }
+    }
+    for k in ["NIX_CXXSTDLIB_LINK", "NIX_DONT_SET_RPATH"] {
+        assert!(forwarded_to_tasks(k) && super::link_scoped(k), "{k}");
+    }
+}

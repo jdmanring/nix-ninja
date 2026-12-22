@@ -7879,8 +7879,15 @@ fn forwarded_to_tasks(key: &str) -> bool {
 /// also exports `NIX_ENFORCE_PURITY=1`, unsuffixed, and the ld wrapper then
 /// drops an `-rpath` outside the store and the build tree and refuses to link
 /// a library named by such a path; a task linked with the host `-rpath` kept.
+/// The other four are flags a package sets for one language: the C++ library
+/// (libedgetpu's `-std=c++17`), Fortran, and Ada's compiler and gnatmake.
 fn cc_scoped(key: &str) -> bool {
-    key.starts_with("NIX_ENFORCE_NO_NATIVE") || key == "NIX_ENFORCE_PURITY"
+    key.starts_with("NIX_ENFORCE_NO_NATIVE")
+        || key == "NIX_ENFORCE_PURITY"
+        || key.starts_with("NIX_CXXSTDLIB_COMPILE")
+        || key.starts_with("NIX_FFLAGS_COMPILE")
+        || key.starts_with("NIX_GNATFLAGS_COMPILE")
+        || key.starts_with("NIX_GNATMAKE_CARGS")
 }
 
 /// A variable the wrappers read only when they link, so it reaches only a
@@ -7893,9 +7900,12 @@ fn cc_scoped(key: &str) -> bool {
 /// there and stdenv adapters the linker (useMoldLinker's `-fuse-ld=mold`), so
 /// without it such a package's links ran with neither. Forwarded to compiles
 /// too, any of these would re-key every compile of every such package for a
-/// flag no compile reads.
+/// flag no compile reads. `NIX_DONT_SET_RPATH` and `NIX_CXXSTDLIB_LINK` are
+/// read on the same path.
 fn link_scoped(key: &str) -> bool {
     key.starts_with("NIX_SET_BUILD_ID")
+        || key.starts_with("NIX_DONT_SET_RPATH")
+        || key.starts_with("NIX_CXXSTDLIB_LINK")
         || key == "NIX_BUILD_ID_STYLE"
         || key.starts_with("NIX_CFLAGS_LINK")
 }
@@ -7940,7 +7950,12 @@ fn scoped_key_reaches<'a>(
 /// `-I<perl>/lib/perl5/.../CORE` of a compile that embeds perl, so a
 /// substring match would hand such a compile the key and re-key it. These
 /// match a whole command token whose file name is the program.
-const TOKEN_SCOPED: &[&str] = &["PERL5LIB"];
+const TOKEN_SCOPED: &[&str] = &[
+    "PERL5LIB",
+    "NIX_RUSTFLAGS",
+    "NIX_RUSTDOCFLAGS",
+    "RUSTC_BOOTSTRAP",
+];
 
 fn command_scoped(key: &str) -> Option<&'static [&'static str]> {
     match key {
@@ -7957,6 +7972,14 @@ fn command_scoped(key: &str) -> Option<&'static [&'static str]> {
         // manifest's `to-pixdata`, failed without it `Couldn't recognize the
         // image file format` on greybird's SVG assets (configuration B).
         "GDK_PIXBUF_MODULE_FILE" => Some(&["gdk-pixbuf-pixdata", "gdk-pixbuf-csource"]),
+        // nixpkgs' rustc wrapper appends these. `separateDebugInfo` exports
+        // `-g -C strip=none` there, and mesa 26.3.2's Rust libraries were
+        // built without it: no debug information and 500 KB less code in
+        // `libvulkan_nouveau.so` than plain nixpkgs' (B at `ab4302f`).
+        "NIX_RUSTFLAGS" => Some(&["rustc"]),
+        "NIX_RUSTDOCFLAGS" => Some(&["rustdoc"]),
+        // rustc's own switch for unstable features on a stable compiler.
+        "RUSTC_BOOTSTRAP" => Some(&["rustc", "rustdoc", "clippy-driver"]),
         _ => None,
     }
 }
