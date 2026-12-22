@@ -992,9 +992,15 @@ impl<'a> Scheduler<'a> {
             }
 
             // Nothing ready and nothing running: every remaining Want is
-            // downstream of a failure. Only reachable with failures
-            // recorded, since success always readies dependents.
+            // downstream of a failure, since success always readies
+            // dependents. Without a failure it is a scheduler defect, which
+            // must not end as a build that succeeded.
             if running == 0 {
+                anyhow::ensure!(
+                    failed > 0,
+                    "{} edge(s) were never built and none failed: a defect in the scheduler",
+                    self.build_states.total_pending
+                );
                 break;
             }
 
