@@ -34,3 +34,44 @@ fn absolute_programs_and_cd_less_commands_keep_the_old_reading() {
         PathBuf::from("gcc")
     );
 }
+
+fn input(at: &str, built: bool) -> DerivedFile {
+    let store = "ffffffffffffffffffffffffffffffff-x";
+    DerivedFile {
+        derived_path: if built {
+            SingleDerivedPath::Built {
+                drv_path: std::sync::Arc::new(SingleDerivedPath::Opaque(
+                    format!("{store}.drv").parse().unwrap(),
+                )),
+                output: "out".parse().unwrap(),
+            }
+        } else {
+            SingleDerivedPath::Opaque(store.parse().unwrap())
+        },
+        build_path: PathBuf::from(at),
+        rel_path: None,
+    }
+}
+
+/// Corrosion's install test runs `<binary dir>/rust_bin/bin/my_rust_bin`,
+/// where `rust_bin` is the prefix an ExternalProject installs into.
+#[test]
+fn a_program_inside_a_tree_another_task_writes_is_an_input() {
+    let prog = Path::new("rust_bin/bin/my_rust_bin");
+    let abs = "/b/rust_bin/bin/my_rust_bin";
+    assert!(program_among_inputs(&[input("rust_bin", true)], prog, abs));
+    // An uploaded directory was on disk, so a program missing there is missing.
+    assert!(!program_among_inputs(
+        &[input("rust_bin", false)],
+        prog,
+        abs
+    ));
+    // A sibling whose name only begins the same way holds nothing of it.
+    assert!(!program_among_inputs(&[input("rust_b", true)], prog, abs));
+    assert!(!program_among_inputs(&[input("", true)], prog, abs));
+    assert!(program_among_inputs(
+        &[input("rust_bin/bin/my_rust_bin", false)],
+        prog,
+        abs
+    ));
+}

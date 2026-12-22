@@ -229,6 +229,22 @@ fn phony_of_phony_resolves_transitively() {
     assert_eq!(got[0].build_path, PathBuf::from("a.o"));
 }
 
+// An ExternalProject named after the prefix it installs into: node 9 is both
+// the target and the installed tree, and asking for it gives both.
+#[test]
+fn a_target_that_is_also_a_tree_resolves_to_both() {
+    let mut outs = HashMap::new();
+    outs.insert(FileId::from(1), df("tool-install"));
+    outs.insert(FileId::from(9), df("tool"));
+    let mut phony = HashMap::new();
+    phony.insert(FileId::from(9), vec![FileId::from(1)]);
+    let got = resolve_target_in(&outs, &phony, &HashMap::new(), FileId::from(9));
+    assert_eq!(
+        got.iter().map(|d| d.build_path.clone()).collect::<Vec<_>>(),
+        vec![PathBuf::from("tool"), PathBuf::from("tool-install")]
+    );
+}
+
 // ninja lets a build file declare an alias cycle, so this is reachable
 // input rather than a defensive flourish. Without the seen-set it hangs,
 // and a hang is the one failure mode that writes no error to read.

@@ -4043,7 +4043,17 @@ impl Runner {
             }
             if let Some(alias_ins) = self.phony_aliases.get(&fid) {
                 worklist.extend(alias_ins.iter().map(|f| (*f, true)));
-                continue;
+                // A phony can share its name with a tree a step writes:
+                // `ExternalProject_Add(rust_bin PREFIX <build>/rust_bin)`
+                // that also installs there (corrosion). ninja's shared
+                // directory gives a reader of the target both.
+                if !self
+                    .derived_files
+                    .get(&fid)
+                    .is_some_and(|d| matches!(d.derived_path, SingleDerivedPath::Built { .. }))
+                {
+                    continue;
+                }
             }
             // A stamp file certifies its edge's inputs EXIST; it carries no
             // content. On a shared filesystem depending on the stamp is
@@ -9546,11 +9556,7 @@ fn build_task_derivation(
                 // resolves identically; only an Err can become a tolerate,
                 // never an input or a PATH entry.
                 let rel = program_build_path(cmdline, &task.build_dir, cmdline_binary);
-                let is_task_input = task
-                    .inputs
-                    .iter()
-                    .any(|i| i.build_path == rel || i.build_path == Path::new(cmdline_binary));
-                if !is_task_input {
+                if !program_among_inputs(&task.inputs, &rel, cmdline_binary) {
                     return Err(e);
                 }
             }
@@ -25063,6 +25069,21 @@ fn program_build_path(cmdline: &str, build_dir: &Path, program: &str) -> PathBuf
     rebase_post_cd(&cd, program)
 }
 
+/// Whether a task's inputs carry the program its command names: as an input of
+/// its own, or inside a tree another task writes. An ExternalProject's install
+/// step declares its prefix, not the files under it, so a command that runs
+/// `<prefix>/bin/tool` finds the tool nowhere on disk while tasks are emitted.
+/// An uploaded directory is no answer: its files were there to be found.
+fn program_among_inputs(inputs: &[DerivedFile], rel: &Path, program: &str) -> bool {
+    inputs.iter().any(|i| {
+        i.build_path == rel
+            || i.build_path == Path::new(program)
+            || (matches!(i.derived_path, SingleDerivedPath::Built { .. })
+                && !i.build_path.as_os_str().is_empty()
+                && rel.starts_with(&i.build_path))
+    })
+}
+
 #[cfg(test)]
 mod program_build_path_tests;
 
@@ -25352,9 +25373,8 @@ fn resolve_target_in(
         if !seen.insert(next) {
             continue;
         }
-        // A concrete output ends the walk. Checked FIRST because a fid can be
-        // both an alias target and a real output, and the real output is the
-        // thing a caller asked for.
+        // A fid can be both an alias and a real output (an ExternalProject
+        // named after the prefix it installs into), and a caller gets both.
         if let Some(df) = derived_files.get(&next) {
             out.push(df.clone());
             // AN EDGE'S OTHER DECLARED OUTPUTS COME WITH IT. Each output of
@@ -25372,7 +25392,6 @@ fn resolve_target_in(
             if let Some(sibs) = co_outputs.get(&next) {
                 worklist.extend(sibs.iter().copied());
             }
-            continue;
         }
         if let Some(alias_ins) = phony_aliases.get(&next) {
             worklist.extend(alias_ins.iter().copied());
