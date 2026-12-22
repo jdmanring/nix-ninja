@@ -1,0 +1,133 @@
+# Packaging with nix-ninja
+
+Three functions build a package through the driver. They are in the flake's
+overlay, `overlays.internal`, and every example in this repository is built with
+them. This page says which one to use, what each takes, and what a failure
+looks like. How the driver works is in [the design notes](design.md).
+
+## The host
+
+On NixOS, import the module this flake exports:
+
+```nix
+{
+  imports = [ nix-ninja.nixosModules.default ];
+  nix-ninja.enable = true;
+}
+```
+
+It sets the features below and takes the Nix revision this flake pins. The VM
+tests boot a machine configured with it and nothing else. A machine that is not
+NixOS needs the same lines in the daemon's own `nix.conf`, and the daemon
+restarted; a client that passes the features on its command line does not
+supply them.
+
+```
+experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
+extra-system-features = builder-rpc-v0 recursive-nix
+```
+
+[The status page](STATUS.md#what-is-supported) says which Nix versions have
+been tested.
+
+## Which builder
+
+| | `mkMesonPackage` | `mkCMakePackage` | `mkRecursivePackage` |
+|---|---|---|---|
+| build system | meson | CMake | CMake |
+| needs | `builder-rpc-v0` | `builder-rpc-v0` | `recursive-nix` |
+| the package derivation | writes the build graph and ends; Nix builds the tasks after it | the same | stays open while its tasks build, then installs |
+| result | the `target` attribute | the `target` attribute | the package itself |
+| evaluating the result needs | `dynamic-derivations` | `dynamic-derivations` | nothing beyond a stock Nix |
+| Fortran modules, C++20 modules | refused | refused | built |
+| installing | `install = true` | `install = true` | a shell snippet you write |
+
+Start with the builder for your build system. Use `mkRecursivePackage` when the
+project generates a file that ninja has to read before it can order the build
+(`dyndep`, which Fortran and C++ modules use): the first two may not build
+anything while they write the graph, so they fail there with
+`Operation 46 not allowed`.
+
+A package that wants neither can set `NINJA` or `CMAKE_MAKE_PROGRAM` to
+`nix-ninja` in its own derivation with `requiredSystemFeatures =
+[ "recursive-nix" ]`. `mkRecursivePackage` is that and little more.
+
+## A package
+
+```nix
+{
+  inputs.nix-ninja.url = "github:jdmanring/nix-ninja";
+  outputs = { self, nix-ninja }:
+    let
+      pkgs = import nix-ninja.inputs.nixpkgs {
+        system = "x86_64-linux";
+        overlays = [ nix-ninja.overlays.internal ];
+      };
+    in {
+      legacyPackages.x86_64-linux.hello = (pkgs.mkCMakePackage {
+        name = "hello";
+        src = ./.;
+        install = true;
+      }).target;
+    };
+}
+```
+
+    nix build .#legacyPackages.x86_64-linux.hello
+
+The attribute goes under `legacyPackages` because it is an output of a
+derivation that does not exist until the build runs, which `nix flake check`
+does not accept under `packages`. A `mkRecursivePackage` result is an ordinary
+derivation and can go under either.
+
+## Arguments
+
+All three pass what they do not use on to `stdenv.mkDerivation`, so
+`buildInputs`, `patches`, `postPatch` and the rest work as usual.
+
+`mkMesonPackage` and `mkCMakePackage`:
+
+| argument | meaning |
+|---|---|
+| `name`, or `pname` and `version` | the package's name |
+| `src` | the source, a path or an archive |
+| `target` | one ninja target that makes one file. The result is a directory holding that file at its build path |
+| `targets` | a list of targets, phony ones included. The result holds their files, each at its build path |
+| `install` | `true` builds `all` and runs the project's own install into the result |
+| `nativeBuildInputs` | added to the tools the builder supplies |
+| `preConfigure` | runs after the builder's own, so it can override what that exports |
+| `useConfigureCache` | `true` configures in a derivation of its own, so a source edit does not run configure again. Default `false` |
+| `configureSourceFilter` | with the cache: a function from `src` to the source configure sees. The default keeps every file name and empties the files that are not build-system files; a package whose configure reads another file needs this |
+| `cmakeFlags`, `mesonFlags` | as in nixpkgs. For CMake they follow the builder's own, and a later `-D` wins |
+
+Set exactly one of `target`, `targets` and `install`; anything else is refused
+at evaluation. The configure cache is refused, with the reason, for a package
+that sets its own `configurePhase` or moves its source or build directory.
+
+`mkRecursivePackage` takes `name`, `src`, `target`, `nativeBuildInputs`,
+`preConfigure` and `cmakeFlags` with the same meaning, and `install`, which
+here is the shell text of the install phase (default: copy `target` into
+`$out/bin`).
+
+Settings the driver reads from the environment are derivation attributes here:
+`NIX_NINJA_PASS_ENV = "MY_VAR"` on the package reaches the driver that builds
+it. [The design notes](design.md#environment-variables-the-driver-reads) list
+them.
+
+## When it fails
+
+- **`does not provide attribute`** for a name under `legacyPackages`: the
+  evaluating Nix lacks `dynamic-derivations`.
+- **`experimental Nix feature '...' is disabled`** although the client passes
+  it: the daemon's own `nix.conf` lacks it.
+- **A required system feature is missing**, with `builder-rpc-v0` in the
+  message: the daemon does not list it, or is a Nix without the protocol.
+- **`nix-ninja: ABORTED`** names the task derivation that failed. Read that
+  one's log, `nix log <drv>`; the package's own log says only that a dependency
+  failed.
+- **A file not found inside a task** that exists in the source tree: the build
+  file does not declare it. Ninja finds such a file because it shares one
+  directory; a task sees only its inputs. If the project builds with ninja, the
+  driver is expected to find it, and a report is welcome.
+- **`the cached configuration is stale`**: configure read a file the cache had
+  emptied. Name it in `configureSourceFilter`.

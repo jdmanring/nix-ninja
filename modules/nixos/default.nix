@@ -1,4 +1,7 @@
+{ self, ... }:
 {
+  flake.nixosModules.default = import ./host.nix { nixInput = self.inputs.nix; };
+
   perSystem = {
     nixosTests.nix-build-hello = import ./tests/nix-build-hello.nix;
     nixosTests.nix-build-header = import ./tests/nix-build-header.nix;

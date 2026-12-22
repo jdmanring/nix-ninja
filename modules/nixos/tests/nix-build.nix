@@ -107,12 +107,10 @@ in {
       patchelf
     ];
 
-    nix.package = self.inputs.nix.packages.${pkgs.stdenv.hostPlatform.system}.nix;
-
-    nix.extraOptions = ''
-      experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
-      extra-system-features = builder-rpc-v0
-    '';
+    # The module this flake exports, so what an adopter enables is what these
+    # tests build on.
+    imports = [ self.nixosModules.default ];
+    nix-ninja.enable = true;
   };
 
   testScript = ''
