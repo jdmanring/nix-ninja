@@ -58,7 +58,9 @@ static SUPPORTED_COMPILERS: &[&str] = &[
 
 /// The flag that forces a header into a compile, `-include` or `-imacros`,
 /// with the name when it is attached (`-includeconfig.h`) and None when the
-/// next word holds it. clang's `-include-pch` names no header.
+/// next word holds it. clang's `-include-pch` names no header. CMake writes
+/// `-Xclang -include -Xclang <name>` for clang, so a caller drops the
+/// `-Xclang` words first.
 pub fn forced_header_flag(word: &str) -> Option<(&'static str, Option<&str>)> {
     if word == "-include-pch" {
         return None;
@@ -90,6 +92,7 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
         Ok(args) => args,
         Err(e) => return Err(DepsError::ParseError(e.to_string())),
     };
+    let args: Vec<String> = args.into_iter().filter(|a| a != "-Xclang").collect();
 
     // `ccache gcc ...`, `env CCACHE_DIR=/x ccache gcc ...`: the compiler is the
     // first word that is not a launcher or an assignment. "ccache" would pass
@@ -182,8 +185,10 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
         else if !arg.starts_with("-") && arg.contains(".") {
             input_file = Some(arg.clone());
         }
-        // Skip output file specification
-        else if ["-o", "-MF", "-MQ", "-MT"].contains(&arg.as_str()) && i + 1 < args.len() {
+        // Skip a file that is neither read as source nor searched for
+        else if ["-o", "-MF", "-MQ", "-MT", "-include-pch"].contains(&arg.as_str())
+            && i + 1 < args.len()
+        {
             i += 1; // Skip the argument too
         }
 
@@ -309,6 +314,18 @@ mod tests {
                 input: "gcc -DA -U B -UA -DA=2 -c a.c -imacros m.h -MT x.y -include cfg.h",
                 config: DepsConfig::default(),
                 expected: Ok("gcc -imacros m.h -include cfg.h -DA -UB -UA -DA=2 -MM -MG -MF deps.d a.c"),
+            },
+            TestCase {
+                name: "attached forced headers, and a flag with no name",
+                input: "clang -includecfg.h -c a.c -imacrosm.h -include-pch p.pch -include",
+                config: DepsConfig::default(),
+                expected: Ok("clang -include cfg.h -imacros m.h -MM -MG -MF deps.d a.c"),
+            },
+            TestCase {
+                name: "CMake's precompiled header for clang",
+                input: "clang++ -Xclang -include-pch -Xclang p.hxx.pch -Xclang -include -Xclang p.hxx -c a.cc",
+                config: DepsConfig::default(),
+                expected: Ok("clang++ -include p.hxx -MM -MG -MF deps.d a.cc"),
             },
             TestCase {
                 name: "MQ MF flags removal",

@@ -20692,7 +20692,7 @@ fn depfile_read_back(
 pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let words = shell_words::split(cmdline).unwrap_or_default();
     let mut names: Vec<&str> = Vec::new();
-    let mut words = words.iter();
+    let mut words = words.iter().filter(|w| *w != "-Xclang");
     while let Some(w) = words.next() {
         if let Some((_, attached)) = forced_header_flag(w) {
             names.extend(attached.or_else(|| words.next().map(String::as_str)));
