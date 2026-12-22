@@ -24983,3 +24983,6 @@ mod noop_edge_adoption_tests;
 
 #[cfg(test)]
 mod qapi_gen_feature_tests;
+
+#[cfg(test)]
+mod parser_robustness_tests;
