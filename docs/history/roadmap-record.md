@@ -210,6 +210,22 @@ together at `2e048f6`, after every fix.
   a precompiled header's flags that way. The preprocessor run took the header's
   name to be `-Xclang` and failed on any macro the header defines. Found by the
   test for the item above.
+- **A generator that writes another name than its rule declares.** CLOSED,
+  `58b1bec`. raptor2's rule declares `turtle_parser.tab.c` and runs `bison -o
+  turtle_parser.c`; flex writes `turtle_lexer.h` beside the scanner its rule
+  declares; the next rules rewrite those files in place. The task failed on the
+  output that was not there and kept the ones that were. Plain ninja refuses the
+  released source as well, because its targets name headers no rule makes; with
+  that corrected, as a distribution has to, it builds, and now so does this.
+- **A cargo build meson wrapped.** CLOSED, `7f20d9e`. librsvg's meson rules run
+  cargo-c through a pickled command, so the edge became a task that held neither
+  `cargo-cbuild` nor the crates. It runs in the package sandbox like every other
+  cargo build.
+- **Four readers that read less than their tools.** CLOSED, `975d1c3`. swig
+  searches the working directory first and follows nested interface files and
+  `%import`; meson joins msgfmt's data directories with a colon; protoc takes
+  `--proto_path=<dir>`; a document may name a prefixed XInclude before a plain
+  one. Found by reading; no package is known to have failed on one.
 
 ### 3. Narrow the configure derivation's source
 
