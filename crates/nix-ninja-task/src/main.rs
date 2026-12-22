@@ -1783,7 +1783,7 @@ fn spawn_process(dir: &Path, cmdline: &str, prelude: Option<&str>) -> Result<i32
     }
 
     let output = cmd.status()?;
-    Ok(output.code().unwrap_or(1))
+    Ok(exit_code(output))
 }
 
 /// Run the command with its output copied to `log_path` as well as to this
@@ -1846,7 +1846,18 @@ fn spawn_process_teed(
     let _ = std::io::stdout().flush();
     fs::write(log_path, &text)
         .map_err(|e| anyhow::anyhow!("write({}) for the transcript: {e}", log_path.display()))?;
-    Ok(status.code().unwrap_or(1))
+    Ok(exit_code(status))
+}
+
+/// The status to exit with, a death by signal as the shell reports it: 128
+/// and the signal, so a command the kernel killed for memory reads as 137.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status.code().unwrap_or_else(|| {
+        let signal = status.signal().unwrap_or(0);
+        eprintln!("nix-ninja-task: the command was killed by signal {signal}");
+        128 + signal
+    })
 }
 
 #[cfg(test)]
@@ -1868,6 +1879,13 @@ mod cd_prologue_tests {
         // A `cd` with no `&&` is not a prologue - it is the whole command,
         // and it changes nothing for the process that follows it.
         assert_eq!(cd_prologue_dir("cd src/svg"), None);
+    }
+
+    #[test]
+    fn a_death_by_signal_keeps_its_number() {
+        let run = |c| super::spawn_process(std::path::Path::new("."), c, None).unwrap();
+        assert_eq!(run("kill -9 $$"), 137);
+        assert_eq!(run("exit 3"), 3);
     }
 
     /// A prelude is composed in FRONT of the command, so a prologue read from
