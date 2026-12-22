@@ -20,6 +20,10 @@
 #          derived its four tasks itself, it ran at width 3 over the
 #          command's -j1, exactly one `ran local edge` line per edge, AND
 #          the control (NIX_NINJA_NO_LOCAL_EDGES=1, same tree) fails
+#          A second pass keeps each edge whose outputs are all there and
+#          re-derives nothing; the crate, whose declared name no command
+#          writes, runs again and the nested ninja behind it does too; the
+#          generator runs again only once its script is edited
 #   FAIL   otherwise
 #   NO ANSWER (exit 2)  the derivation did not build
 #   NN_GATE_SRC=<dir>   take driver and task binary from that tree
@@ -70,7 +74,7 @@ rule link
   command = gcc -o \$out \$in @sub/archives.rsp
 build sub/archives.rsp: CUSTOM_COMMAND $S/cmake/QtGnGen.cmake
   COMMAND = cd $S/build && $CMAKE -DBUILD_DIR=$S/build/sub -DSRC=$S -P $S/cmake/QtGnGen.cmake
-build sub/T.stamp: CUSTOM_COMMAND || sub/archives.rsp
+build sub/T.stamp: CUSTOM_COMMAND | _cargo-build_crate || sub/archives.rsp
   COMMAND = cd $S/build && $CMAKE -E env NN_FIXTURE=1 $NIX_BUILD_TOP/nn-bin/ninja -j1 -C $S/build/sub T.stamp
   pool = console
 build CMakeFiles/_cargo-build_crate | crate.o: CUSTOM_COMMAND ../crate.c
@@ -84,6 +88,11 @@ EOF
   cd "$S/build"
   export NN_INNER_LOG=$S/inner.log; : > "$NN_INNER_LOG"
   if nix-ninja -j 3 app > "$S/outer.log" 2>&1 && ./app >> "$S/outer.log" 2>&1; then
+    # The install phase's pass, then one after a declared input was edited.
+    export NN_INNER_LOG=$S/inner-later.log
+    nix-ninja -j 3 app > "$S/pass2.log" 2>&1 || echo "pass failed" >> "$S/pass2.log"
+    echo "# edited" >> "$S/cmake/QtGnGen.cmake"
+    nix-ninja -j 3 app > "$S/pass3.log" 2>&1 || echo "pass failed" >> "$S/pass3.log"
     echo 0 > "$S/rc"; else echo 1 > "$S/rc"; fi
   cd "$NIX_BUILD_TOP"
 }
@@ -116,7 +125,7 @@ in p.stdenv.mkDerivation {
     source \$setup
   '';
   installPhase = ''
-    for a in control subject; do mkdir -p \$out/\$a; cp \$NIX_BUILD_TOP/\$a/rc \$NIX_BUILD_TOP/\$a/outer.log \$NIX_BUILD_TOP/\$a/inner.log \$out/\$a/; done
+    for a in control subject; do mkdir -p \$out/\$a; cp \$NIX_BUILD_TOP/\$a/rc \$NIX_BUILD_TOP/\$a/*.log \$out/\$a/; done
   '';
 }"
 log=$(mktemp -t nn-localedge-XXXXXX)
@@ -139,6 +148,13 @@ ok=$(count '^local edge ok$' "$S/outer.log")
 cran=$(count '^nix-ninja: ran local edge ' "$C/outer.log")
 echo "subject: rc=$rc ran=$ran (gn $ran_gn, nested $ran_nn, cargo $ran_cargo) inner tasks=${inner_tasks:-none} ${width:-no width line} app=$ok"
 echo "control: rc=$crc ran=$cran ($(command grep -m1 -E 'ABORTED|FAILED' "$C/outer.log" | cut -c1-120))"
+k2=$(count '^nix-ninja: kept local edge ' "$S/pass2.log"); r2=$(count '^nix-ninja: ran local edge ' "$S/pass2.log")
+r2c=$(count '^nix-ninja: ran local edge CMakeFiles/_cargo-build_crate ' "$S/pass2.log")
+r3=$(count '^nix-ninja: ran local edge ' "$S/pass3.log"); bad=$(cat "$S/pass2.log" "$S/pass3.log" | command grep -c '^pass failed')
+echo "later passes: unchanged kept=$k2 ran=$r2 (crate $r2c); script edited ran=$r3; failed=$bad"
+if [ "$k2" != 1 ] || [ "$r2" != 2 ] || [ "$r2c" != 1 ] || [ "$r3" != 3 ] || [ "$bad" != 0 ]; then
+  echo "FAIL: later passes (configuration B); log tails:"; tail -12 "$S/pass2.log" "$S/pass3.log" 2>/dev/null | sed 's/^/  /'; exit 1
+fi
 if [ "$rc" = 0 ] && [ "$ok" = 1 ] && [ "$ran" = 3 ] && [ "$ran_gn" = 1 ] && [ "$ran_nn" = 1 ] && [ "$ran_cargo" = 1 ] \
    && [ "${inner_tasks:-0}" = 4 ] && [ "$width" = "width 3" ] && [ "$crc" = 1 ] && [ "$cran" = 0 ]; then
   echo "PASS: the three local edges ran in the build dir, the inner driver derived its four tasks at width 3 over -j1, the app linked the inner archive and the crate, and the control failed (configuration B)"; exit 0

@@ -1583,6 +1583,26 @@ fn write_lines(
     res
 }
 
+/// What the local edge producing `out` read when it last ran in this build
+/// dir (`note_local`), or None.
+pub fn local_read(build_dir: &Path, out: &str) -> std::io::Result<Option<String>> {
+    let lines = read_lines(&state_dir(build_dir).join("local.v1"), build_dir)?;
+    Ok(lines.unwrap_or_default().iter().find_map(|l| {
+        let (key, name) = l.split_once(' ')?;
+        (name == out).then(|| key.to_string())
+    }))
+}
+
+/// Records that the local edge producing `out` ran over inputs `key` names.
+/// One line an edge: an older key would vouch for outputs since rewritten.
+pub fn note_local(build_dir: &Path, out: &str, key: &str) -> std::io::Result<()> {
+    let path = state_dir(build_dir).join("local.v1");
+    let mut lines = read_lines(&path, build_dir)?.unwrap_or_default();
+    lines.retain(|l| l.split_once(' ').is_none_or(|(_, name)| name != out));
+    lines.push(format!("{key} {out}"));
+    write_lines(&path, build_dir, &lines, false)
+}
+
 /// `contents` at `path` through a name of its own and a rename, so a run
 /// killed meanwhile leaves the old file or the new one, never a part.
 fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {

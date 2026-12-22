@@ -2030,10 +2030,12 @@ pub struct Runner {
     /// consumer's drop-in (`local_edge`); `None` turns the nested-ninja
     /// member off.
     drop_in_ninja: Option<PathBuf>,
-    /// `NIX_NINJA_NO_LOCAL_EDGES`: both members off.
+    /// `NIX_NINJA_NO_LOCAL_EDGES`: every member off.
     local_edges_off: bool,
-    /// The edges this run ran itself, whose failure ends the run.
+    /// The local edges this run reached. A failure of one ends the run.
     local_edges: HashSet<BuildId>,
+    /// Those whose command ran, and was not kept from an earlier pass.
+    local_edges_run: HashSet<BuildId>,
 }
 
 impl Runner {
@@ -2163,6 +2165,7 @@ impl Runner {
                 .and_then(|p| fs::canonicalize(p).ok()),
             local_edges_off: std::env::var_os(crate::local_edge::DISABLE_VAR).is_some(),
             local_edges: HashSet::new(),
+            local_edges_run: HashSet::new(),
             tx,
             rx,
             in_flight: Vec::new(),
@@ -2404,6 +2407,38 @@ impl Runner {
         )
     }
 
+    /// What a local edge reads (`dirtying`), as one value: its command, the
+    /// derivation of every task output and the time and size of every file no
+    /// edge makes. Another local edge's output adds nothing here: the caller
+    /// asks `local_edges_run` whether that one is new.
+    fn local_edge_reads(
+        &self,
+        files: &graph::GraphFiles,
+        cmdline: &str,
+        dirtying: &[FileId],
+    ) -> String {
+        let mut parts = Vec::with_capacity(dirtying.len() + 1);
+        for fid in dirtying {
+            let file = &files.by_id[*fid];
+            match (file.input, self.derived_files.get(fid)) {
+                (Some(b), _) if self.local_edges.contains(&b) => {}
+                (Some(_), Some(df)) => parts.push(df.to_encoded(&self.config.store_dir)),
+                // An output its task never wrote.
+                (Some(_), None) => {}
+                (None, _) => {
+                    let path = self.config.build_dir.join(&file.name);
+                    let len = fs::metadata(&path).map(|m| m.len()).ok();
+                    let mtime = crate::ninja_state::mtime_ns(&path);
+                    parts.push(format!("{} {len:?} {mtime:?}", file.name));
+                }
+            }
+        }
+        parts.sort();
+        parts.push(cmdline.to_string());
+        let hash = crate::ninja_state::rapidhash(parts.join("\n").as_bytes());
+        format!("{hash:016x}")
+    }
+
     /// Run a local edge here, in the build dir, instead of emitting a task
     /// derivation for it.
     ///
@@ -2414,6 +2449,13 @@ impl Runner {
     /// nested driver's tasks counted, and that driver is told the width
     /// through `local_edge::JOBS_VAR`. Each declared output it leaves is
     /// uploaded and registered as the edge's own, so consumers bind to it.
+    ///
+    /// A LATER PASS KEEPS WHAT AN EARLIER ONE RAN, by ninja's rule: every
+    /// declared output is there and no input but an order-only one changed. An
+    /// ExternalProject's configure step run again writes another build.ninja
+    /// over the tree its first build recorded, which the nested driver
+    /// refuses, and every install phase is a later pass. An edge that never
+    /// writes one of its outputs runs each time, as under ninja.
     pub fn start_local_edge(
         &mut self,
         files: &mut graph::GraphFiles,
@@ -2421,6 +2463,7 @@ impl Runner {
         build: &Build,
         member: crate::local_edge::Member,
         closure: &[FileId],
+        dirtying: &[FileId],
     ) -> Result<()> {
         let label = build
             .outs()
@@ -2469,6 +2512,30 @@ impl Runner {
             .collect();
         let cmdline = build.cmdline.clone().unwrap_or_default();
         self.local_edges.insert(bid);
+        let reads = self.local_edge_reads(files, &cmdline, dirtying);
+        let upstream_ran = dirtying.iter().any(|fid| {
+            files.by_id[*fid]
+                .input
+                .is_some_and(|b| self.local_edges_run.contains(&b))
+        });
+        if !upstream_ran
+            && outs.iter().all(|o| self.config.build_dir.join(o).exists())
+            && crate::configure_state::local_read(&self.config.build_dir, &label)?.as_ref()
+                == Some(&reads)
+        {
+            eprintln!("nix-ninja: kept local edge {label} ({member}): nothing it reads changed");
+            let derived_files = outs
+                .into_iter()
+                .map(|out| new_opaque_file(&self.rpc_client, &self.config.build_dir, out))
+                .collect::<Result<_>>()?;
+            let _ = self.tx.send(BuildResult {
+                derived_files,
+                phony: false,
+                ..BuildResult::phony(bid, label)
+            });
+            return Ok(());
+        }
+        self.local_edges_run.insert(bid);
         // The thread prints only on COMPLETION; a nested command that never
         // returns used to leave no line naming it. Print the start too.
         eprintln!("nix-ninja: running local edge {label} ({member})");
@@ -2481,6 +2548,7 @@ impl Runner {
 
         let width = self.permits.cap;
         let local_label = format!("local edge {label} ({member})");
+        let name = label.clone();
         let (permit, child_pid) = self
             .permits
             .acquire_local_edge(width, &local_label)
@@ -2542,6 +2610,8 @@ impl Runner {
                 if !status.status.success() {
                     anyhow::bail!("the command exited with {}", status.status);
                 }
+                crate::configure_state::note_local(&config.build_dir, &name, &reads)
+                    .context("recording that the edge ran")?;
                 // A declared output the command did not write is skipped, as
                 // ninja does: qtwebengine declares the nested target's NAME
                 // as an output. A consumer runs without it, as under ninja.

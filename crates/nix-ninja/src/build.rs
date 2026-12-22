@@ -550,6 +550,26 @@ fn input_closure(graph: &Graph, bid: BuildId) -> Vec<FileId> {
     out
 }
 
+/// The files whose change makes an edge run again: its inputs without the
+/// order-only ones, a phony standing for its own.
+fn dirtying_files(graph: &Graph, bid: BuildId) -> Vec<FileId> {
+    let mut seen: HashSet<FileId> = HashSet::new();
+    let mut out = Vec::new();
+    let mut queue = vec![bid];
+    while let Some(b) = queue.pop() {
+        for &fid in graph.builds[b].dirtying_ins() {
+            if !seen.insert(fid) {
+                continue;
+            }
+            match graph.files.by_id[fid].input {
+                Some(p) if graph.builds[p].cmdline.is_none() => queue.push(p),
+                _ => out.push(fid),
+            }
+        }
+    }
+    out
+}
+
 /// Build steps go through this sequence of states.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BuildState {
@@ -973,12 +993,14 @@ impl<'a> Scheduler<'a> {
                 // included; the runner realises them before the edge runs.
                 if let Some(member) = self.runner.local_edge_member(build) {
                     let closure = input_closure(self.graph, bid);
+                    let dirtying = dirtying_files(self.graph, bid);
                     self.runner.start_local_edge(
                         &mut self.graph.files,
                         bid,
                         build,
                         member,
                         &closure,
+                        &dirtying,
                     )?;
                 } else {
                     self.runner.start(&mut self.graph.files, bid, build)?;
@@ -1357,5 +1379,35 @@ mod placement_depth_tests {
              build g: r s\nbuild h: r g\nbuild x: r s || h\n",
         );
         assert_eq!(d[&PathBuf::from("x")], 3);
+    }
+}
+
+#[cfg(test)]
+mod dirtying_files_tests {
+    use super::dirtying_files;
+    use std::path::PathBuf;
+
+    /// ninja's rule: an explicit or implicit input makes an edge run again,
+    /// an order-only one does not, and a phony counts as what it names.
+    #[test]
+    fn order_only_inputs_do_not_count_and_a_phony_is_what_it_names() {
+        let mut l = n2::load::Loader::new();
+        l.parse(
+            PathBuf::from("build.ninja"),
+            b"rule r\n  command = r $out\n\
+              build made: r deep.in\n\
+              build inner: phony named.in || later.in\n\
+              build outer: phony inner\n\
+              build x: r a.in made | b.in outer || c.in\n\0",
+        )
+        .unwrap();
+        let x = l.graph.files.lookup("x").unwrap();
+        let bid = l.graph.files.by_id[x].input.unwrap();
+        let mut got: Vec<String> = dirtying_files(&l.graph, bid)
+            .iter()
+            .map(|f| l.graph.files.by_id[*f].name.clone())
+            .collect();
+        got.sort();
+        assert_eq!(got, ["a.in", "b.in", "made", "named.in"]);
     }
 }

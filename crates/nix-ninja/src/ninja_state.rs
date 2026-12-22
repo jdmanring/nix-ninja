@@ -143,7 +143,7 @@ fn depfile_inputs(path: &Path) -> Option<Vec<String>> {
     )
 }
 
-fn mtime_ns(path: &Path) -> Option<i64> {
+pub fn mtime_ns(path: &Path) -> Option<i64> {
     let m = std::fs::metadata(path).ok()?.modified().ok()?;
     let d = m.duration_since(std::time::UNIX_EPOCH).ok()?;
     i64::try_from(d.as_nanos()).ok()
