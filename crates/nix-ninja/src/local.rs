@@ -1312,7 +1312,7 @@ pub fn copy_derived_files(
 /// which REPLACES the extension rather than appending, so `a.o` and `a.c`
 /// both produced `a.nn-restore-tmp` and two writes into one directory raced
 /// on a single file. The name is kept whole and the discriminator appended.
-fn unique_sibling(dest: &Path) -> PathBuf {
+pub(crate) fn unique_sibling(dest: &Path) -> PathBuf {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = dest

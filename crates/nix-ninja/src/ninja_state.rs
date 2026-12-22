@@ -48,7 +48,7 @@ static COLLECTED: Mutex<Vec<Edge>> = Mutex::new(Vec::new());
 /// own mtime, not `SystemTime::now()`, because the kernel stamps files with a
 /// coarse clock that can lag the precise one.
 pub fn mark_start(build_dir: &Path) -> Option<std::time::SystemTime> {
-    let probe = build_dir.join(".ninja_state_start.nn-tmp");
+    let probe = crate::local::unique_sibling(&build_dir.join("ninja_state_start"));
     let t = std::fs::File::create(&probe)
         .and_then(|f| f.metadata())
         .and_then(|m| m.modified())
@@ -150,7 +150,7 @@ fn mtime_ns(path: &Path) -> Option<i64> {
 }
 
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("nn-tmp");
+    let tmp = crate::local::unique_sibling(path);
     let mut f = std::fs::File::create(&tmp)?;
     f.write_all(bytes)?;
     f.sync_all()?;
