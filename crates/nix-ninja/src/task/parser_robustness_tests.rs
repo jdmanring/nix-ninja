@@ -130,8 +130,8 @@ fn no_text_reader_panics_on_damaged_text() {
         sassc_split_commas,
         shiboken_scan,
         tablegen_include_names,
-        xinclude_href_of,
-        xinclude_hrefs,
+        xml_href_of,
+        xml_references(true),
         child_cpu_ticks_from_stat,
         normalize_output,
         remove_frandom_seed,
@@ -316,7 +316,7 @@ fn no_command_reader_panics_on_a_damaged_command() {
         ts_library_dep_tsconfigs,
         valac_invocation,
         vapigen_invocation,
-        xinclude_invocation,
+        xml_invocation,
     ]);
     let inputs: Vec<String> = COMMANDS.iter().flat_map(|c| damaged(c)).collect();
     let found = panics(&readers, &inputs);

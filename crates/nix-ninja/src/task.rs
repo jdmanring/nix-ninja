@@ -4355,7 +4355,7 @@ impl Runner {
                 &args,
             );
             let tablegen = tablegen_invocation(&args);
-            let xinclude_docs = xinclude_invocation(&args);
+            let xml = xml_invocation(&args);
             let rst_docs = rst_invocation(&args);
             let sphinx = sphinx_invocation(&args);
             let gresource = gresource_invocation(&args);
@@ -5050,9 +5050,9 @@ impl Runner {
             // AN XInclude HREF NAMES A DOCUMENT PART FROM INSIDE THE
             // DOCUMENT, so nothing on the command line declares it. Same
             // family and same reader placement as the two around it.
-            if let Some(docs) = &xinclude_docs {
+            if let Some(run) = &xml {
                 let root = self.config.build_dir.join(&cd_dir);
-                for p in xinclude_closure(&root, docs, 4096) {
+                for p in xml_closure(&root, run, 4096) {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
             }
@@ -16812,6 +16812,7 @@ fn referenced_file_rel(
     build_dir.join(&rel).is_file().then_some(rel)
 }
 
+/// The script named by `-P`, which is the one CMake will EXECUTE.
 fn cmake_script_arg(args: &[String]) -> Option<&str> {
     args.iter()
         .position(|a| a == "-P")

@@ -1,4 +1,12 @@
-use super::{xinclude_closure, xinclude_invocation};
+use super::{xml_closure, xml_invocation, xml_references, XmlRun};
+
+fn xincludes(doc: &str) -> XmlRun {
+    XmlRun {
+        docs: vec![doc.into()],
+        xinclude: true,
+        ..Default::default()
+    }
+}
 
 fn scratch(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!(
@@ -36,7 +44,7 @@ fn the_xinclude_closure_is_transitive_and_per_document() {
     .unwrap();
     std::fs::write(d.join("doc/man/desc.xml"), "<para/>\n").unwrap();
 
-    let got = xinclude_closure(&d, &[std::path::PathBuf::from("doc/adg/main.xml")], 4096);
+    let got = xml_closure(&d, &xincludes("doc/adg/main.xml"), 4096);
     let names: Vec<String> = got
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -52,17 +60,36 @@ fn the_xinclude_closure_is_transitive_and_per_document() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// The key is `--xinclude`. Without it xsltproc reads the one document
-/// and its parts are not inputs, so uploading them would be work for a
-/// run that never opens them.
+/// `xi:include` parts load only under `--xinclude`; a stylesheet's own
+/// imports load always. The output named by `-o` is not a document.
 #[test]
-fn only_an_xinclude_command_is_read() {
-    let mk = |s: &str| shell_words::split(s).unwrap();
-    assert!(xinclude_invocation(&mk("xsltproc --nonet style.xsl doc.xml")).is_none());
-    assert!(xinclude_invocation(&mk("cp a.xml b.xml")).is_none());
-    let got = xinclude_invocation(&mk("xsltproc --nonet --xinclude style.xsl doc.xml"))
-        .expect("an xinclude run must be recognized");
-    assert_eq!(got, vec![std::path::PathBuf::from("doc.xml")]);
+fn an_xml_run_names_its_documents_and_whether_parts_load() {
+    let mk = |s: &str| xml_invocation(&shell_words::split(s).unwrap());
+    assert_eq!(mk("cp a.xml b.xml"), None);
+    assert_eq!(mk("xsltproc --version"), None);
+    let run = mk("/n/bin/xsltproc --nonet --path 'p q' -o out.xml style.xsl doc.xml").unwrap();
+    assert_eq!(
+        run.docs,
+        ["style.xsl", "doc.xml"].map(std::path::PathBuf::from)
+    );
+    assert_eq!(run.path, ["p", "q"].map(std::path::PathBuf::from));
+    assert!(!run.xinclude);
+    assert!(mk("xmllint --xinclude doc.xml").unwrap().xinclude);
+}
+
+/// Measured with xsltproc by `reader-tool-conformance.sh`: a stylesheet's
+/// imports, external entities and the DTD load without a flag, and nothing in
+/// a comment or a CDATA section does.
+#[test]
+fn a_document_names_stylesheets_entities_and_its_dtd() {
+    let text = "<!DOCTYPE a SYSTEM 'a.dtd' [ <!ENTITY v SYSTEM \"v.xml\"> \
+        <!ENTITY % p PUBLIC \"-//x//y\" 'p.ent'> <!ENTITY i \"plain\"> ]>\
+        <!-- <xsl:import href=\"no.xsl\"/> --><![CDATA[<xsl:import href=\"no.xsl\"/>]]>\
+        <xsl:import href=\"i.xsl\"/><xsl:include\n href='c.xsl'/><xi:include href=\"part.xml\"/>";
+    let always = ["a.dtd", "v.xml", "p.ent", "i.xsl", "c.xsl"];
+    assert_eq!(xml_references(text, false), always);
+    assert_eq!(xml_references(text, true)[..5], always);
+    assert_eq!(xml_references(text, true)[5..], ["part.xml"]);
 }
 
 /// THE REFUSALS ARE TESTED AT THE PARSER, BECAUSE AT THE CLOSURE THEY
@@ -75,12 +102,12 @@ fn only_an_xinclude_command_is_read() {
 /// covered it.
 #[test]
 fn a_fragment_a_url_and_an_absolute_path_are_refused() {
-    use super::xinclude_hrefs;
-    let got = xinclude_hrefs(
+    let got = xml_references(
         "<book>\n<xi:include href=\"#frag\"/>\n\
              <xi:include href=\"https://example.invalid/x.xml\"/>\n\
              <xi:include href=\"/etc/passwd\"/>\n\
              <xi:include href=\"real.xml\"/>\n</book>\n",
+        true,
     );
     assert_eq!(
         got,
@@ -94,13 +121,14 @@ fn a_fragment_a_url_and_an_absolute_path_are_refused() {
 /// whichever fallback tag comes first.
 #[test]
 fn both_include_spellings_are_kept_in_either_order() {
-    use super::xinclude_hrefs;
-    let got = xinclude_hrefs(
+    let got = xml_references(
         "<book>\n<include href=\"first.xml\"/>\n<xi:include href=\"second.xml\"/>\n</book>\n",
+        true,
     );
     assert_eq!(got, vec!["first.xml".to_string(), "second.xml".to_string()]);
-    let got = xinclude_hrefs(
+    let got = xml_references(
         "<book>\n<xi:include href=\"first.xml\"/>\n<include href=\"second.xml\"/>\n</book>\n",
+        true,
     );
     assert_eq!(got, vec!["first.xml".to_string(), "second.xml".to_string()]);
 }
@@ -109,10 +137,9 @@ fn both_include_spellings_are_kept_in_either_order() {
 /// element, and a single-quoted href is valid XML.
 #[test]
 fn the_element_name_must_end_and_single_quotes_count() {
-    use super::xinclude_hrefs;
-    assert!(xinclude_hrefs("<includes href=\"x.xml\"/>").is_empty());
+    assert!(xml_references("<includes href=\"x.xml\"/>", true).is_empty());
     assert_eq!(
-        xinclude_hrefs("<xi:include href='y.xml'/>"),
+        xml_references("<xi:include href='y.xml'/>", true),
         vec!["y.xml".to_string()]
     );
 }
@@ -128,7 +155,7 @@ fn a_fragment_or_a_url_is_not_a_file() {
              <xi:include href=\"https://example.invalid/x.xml\"/>\n</book>\n",
     )
     .unwrap();
-    let got = xinclude_closure(&d, &[std::path::PathBuf::from("main.xml")], 4096);
+    let got = xml_closure(&d, &xincludes("main.xml"), 4096);
     assert!(got.is_empty(), "expected nothing to upload, got {got:?}");
     let _ = std::fs::remove_dir_all(&d);
 }

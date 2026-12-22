@@ -786,7 +786,12 @@ fn a_climbing_cycle_is_walked_once_by_every_spelling_keyed_walk() {
         "x/b.xml",
         "<x xmlns:xi=\"http://www.w3.org/2001/XInclude\"><xi:include href=\"../x/a.xml\"/></x>\n",
     );
-    let xi = super::xinclude_closure(&d, &[PathBuf::from("x/a.xml")], 100);
+    let run = super::XmlRun {
+        docs: vec!["x/a.xml".into()],
+        xinclude: true,
+        ..Default::default()
+    };
+    let xi = super::xml_closure(&d, &run, 100);
     assert_eq!(xi, vec![d.join("x/b.xml")], "xinclude");
     w("x/a.rst", ".. include:: b.rst\n");
     w("x/b.rst", ".. include:: ../x/a.rst\n");

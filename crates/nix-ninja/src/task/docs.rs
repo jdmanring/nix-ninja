@@ -195,34 +195,26 @@ pub(super) fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, P
     doxyfile
 }
 
-/// The script named by `-P`, which is the one CMake will EXECUTE.
-/// Every document an XInclude-processing command pulls in, to fixpoint.
+/// Every document an XML command pulls in, to fixpoint.
 ///
-/// `xsltproc --nonet --xinclude` is handed one document and reads the ones
-/// its `xi:include` elements name. Nothing declares those: they are named
-/// inside the document rather than on the command line, so a task sandbox
-/// holds the document and none of its parts and the run dies on
-/// `failed to load external entity "../doc/adg/pam_start.xml"`. linux-pam
-/// pulls about twenty that way, and it owns fourteen of one round's
-/// cascade failures - the login path, the privilege-escalation path and a
-/// greeter's PAM stack.
+/// xsltproc is handed a stylesheet and a document and reads what they name:
+/// the parts `xi:include` elements name (with `--xinclude`), the stylesheets
+/// `xsl:import` and `xsl:include` name, external entities and the DTD.
+/// Nothing declares those: they are named inside a document rather than on the
+/// command line, so a task sandbox holds the document and none of its parts and
+/// the run dies on `failed to load external entity
+/// "../doc/adg/pam_start.xml"`. linux-pam pulls about twenty that way.
 ///
-/// STATICALLY REACHABLE, which is what makes a reader the right answer here
-/// rather than a design change: `--xinclude` on the command line is an
-/// announcement that the document pulls in others, and the hrefs sit inside
-/// a document the command NAMES. Stronger than the `cmake -P` case, where
-/// the script's worth had to be inferred.
-///
-/// An href is relative to the DOCUMENT THAT CARRIES IT, which is XML's base
+/// A name is relative to the DOCUMENT THAT CARRIES IT, which is XML's base
 /// URI rule and is why this walks from each document's own directory rather
-/// than from one root. Transitive, because an included part may include
-/// more; a part that cannot be resolved is dropped and the walk continues.
-/// Fragment-only and absolute-URI hrefs are skipped - neither names a file
-/// to upload.
-pub(super) fn xinclude_closure(root: &Path, seeds: &[PathBuf], cap: usize) -> Vec<PathBuf> {
+/// than from one root; one absent there is looked up by its last component in
+/// each `--path` directory, as xsltproc does. Transitive, because a part may
+/// include more; a part that cannot be resolved is dropped and the walk
+/// continues.
+pub(super) fn xml_closure(root: &Path, run: &XmlRun, cap: usize) -> Vec<PathBuf> {
     // Marked at push, for the reason `tablegen_include_closure` records.
     let mut found: Vec<PathBuf> = Vec::new();
-    let mut queue: Vec<PathBuf> = seeds.iter().map(|p| root.join(p)).collect();
+    let mut queue: Vec<PathBuf> = run.docs.iter().map(|p| root.join(p)).collect();
     // Keyed by the lexically resolved path: a cycle spelled through a climb
     // (`../x/a.xml` from `x/b.xml`) is one file.
     let mut seen: HashSet<PathBuf> = queue.iter().map(|p| resolved_lexical(p)).collect();
@@ -234,11 +226,15 @@ pub(super) fn xinclude_closure(root: &Path, seeds: &[PathBuf], cap: usize) -> Ve
             continue;
         };
         let Some(dir) = path.parent() else { continue };
-        for href in xinclude_hrefs(&text) {
-            let cand = dir.join(&href);
-            if !cand.is_file() {
+        for name in xml_references(&text, run.xinclude) {
+            let last = Path::new(&name).file_name().unwrap_or_default();
+            let on_path = run.path.iter().map(|d| root.join(d).join(last));
+            let Some(cand) = std::iter::once(dir.join(&name))
+                .chain(on_path)
+                .find(|c| c.is_file())
+            else {
                 continue;
-            }
+            };
             // One entry per file: see the same guard in
             // `tablegen_include_closure` for what a per-occurrence push
             // costs in the task's mount namespace.
@@ -251,78 +247,85 @@ pub(super) fn xinclude_closure(root: &Path, seeds: &[PathBuf], cap: usize) -> Ve
     found
 }
 
-/// The `href` of every `xi:include` element in a document.
+/// The files one XML document names, in document order: the `href` of each
+/// `xsl:import`, `xsl:include` and, under `xinclude`, `xi:include`, and the
+/// system identifier of the DTD and of each external entity.
 ///
-/// Deliberately not an XML parser. The element name is matched with its
-/// namespace prefix or without one, and the first `href="..."` after it is
-/// taken. A wrong answer costs an input nobody needed; the caller uploads
-/// only what exists on disk.
-pub(super) fn xinclude_hrefs(text: &str) -> Vec<String> {
-    // One scan in document order, taking whichever spelling comes first.
-    // Asking for one spelling and falling back to the other skips every
-    // fallback tag that precedes the last preferred one, and a mixed
-    // document under-declares.
+/// Not an XML parser, and it knows elements by their usual prefixes. A
+/// comment or a CDATA section names nothing. A wrong answer costs an input
+/// nobody needed; the caller uploads only what exists on disk.
+pub(super) fn xml_references(text: &str, xinclude: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = text;
-    while let Some(i) = [rest.find("<include"), rest.find("<xi:include")]
-        .into_iter()
-        .flatten()
-        .min()
-    {
-        // Both spellings end in `include`, so anchoring on that and then
-        // checking what precedes it finds them in one pass. `<includes>`
-        // and `<includeme` are other elements: the name must END here.
-        let (i, tag_start) = match rest[i..].starts_with("<include") {
-            true => (i, i + "<include".len()),
-            false => (i, i + "<xi:include".len()),
-        };
-        let after_name = rest[tag_start..].chars().next();
-        let end = rest[i..].find('>').map(|e| i + e).unwrap_or(rest.len());
-        if matches!(after_name, Some(c) if c.is_whitespace() || c == '/' || c == '>') {
-            if let Some(href) = xinclude_href_of(&rest[i..end]) {
-                out.push(href);
-            }
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i + 1..];
+        if let Some((open, close)) = [("!--", "-->"), ("![CDATA[", "]]>")]
+            .into_iter()
+            .find(|(open, _)| rest.starts_with(open))
+        {
+            rest = rest[open.len()..].split_once(close).map_or("", |(_, r)| r);
+            continue;
         }
-        rest = &rest[end.min(rest.len())..];
-        if rest.is_empty() {
-            break;
-        }
-        rest = &rest[1.min(rest.len())..];
+        let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
+        let end = tag
+            .find(|c: char| c.is_whitespace() || c == '/')
+            .unwrap_or(tag.len());
+        let (prefix, local) = tag[..end].rsplit_once(':').unwrap_or(("", &tag[..end]));
+        let xsl = !matches!(prefix, "" | "xi");
+        out.extend(match local {
+            "import" if xsl => xml_href_of(tag),
+            "include" if xsl || xinclude => xml_href_of(tag),
+            "!ENTITY" | "!DOCTYPE" => xml_system_id(tag),
+            _ => None,
+        });
     }
     out
 }
 
-/// The `href` of one `xi:include` tag, or None when it names nothing this
-/// caller can upload.
-///
-/// Single quotes are accepted because XML permits them and a document using
-/// them would otherwise be silently under-declared. A fragment, an absolute
-/// URI and an absolute path are each refused HERE rather than left to the
-/// caller's `is_file` check: the first two would join to a nonsense path
-/// that happens not to exist, so relying on the caller makes the refusal
-/// untestable, and an ABSOLUTE href joins to a real file and would be
-/// uploaded.
-pub(super) fn xinclude_href_of(tag: &str) -> Option<String> {
-    let h = tag.find("href=")?;
-    let after = &tag[h + 5..];
-    let quote = after.chars().next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
-    }
-    let inner = &after[1..];
-    let end = inner.find(quote)?;
-    let href = &inner[..end];
-    let refused =
-        href.is_empty() || href.starts_with('#') || href.contains("://") || href.starts_with('/');
-    (!refused).then(|| href.to_string())
+/// The system identifier of an `<!ENTITY` or `<!DOCTYPE` declaration:
+/// `SYSTEM "file"`, or the second literal of `PUBLIC "id" "file"`.
+fn xml_system_id(decl: &str) -> Option<String> {
+    let decl = decl.split('[').next()?;
+    let literal = |s: &str, nth: usize| {
+        let mut rest = s;
+        for left in (0..=nth).rev() {
+            let at = rest.find(['"', '\''])?;
+            let (value, after) = rest[at + 1..].split_once(&rest[at..=at])?;
+            if left == 0 {
+                return Some(value.to_string());
+            }
+            rest = after;
+        }
+        None
+    };
+    let name = match (decl.find(" SYSTEM "), decl.find(" PUBLIC ")) {
+        (Some(i), None) => literal(&decl[i..], 0),
+        (_, Some(i)) => literal(&decl[i..], 1),
+        (None, None) => None,
+    };
+    name.filter(|n| xml_names_a_part(n))
 }
 
-/// The documents an XInclude-processing command names, or None when the
-/// command does not ask for XInclude processing at all.
-///
-/// KEYED ON `--xinclude`, which is the flag that makes the parts load.
-/// Without it xsltproc reads the one document and the parts are not inputs,
-/// so a broader key would upload files no run opens.
+/// Whether a name can be a file beside its document. A fragment, an absolute
+/// URI and an absolute path are each refused HERE rather than left to the
+/// caller's `is_file` check: the first two would join to a nonsense path that
+/// happens not to exist, so relying on the caller makes the refusal
+/// untestable, and an ABSOLUTE name joins to a real file and would be
+/// uploaded.
+fn xml_names_a_part(name: &str) -> bool {
+    !(name.is_empty() || name.starts_with(['#', '/']) || name.contains("://"))
+}
+
+/// The `href` of one include or import tag, or None when it names nothing
+/// this caller can upload. Single quotes are accepted because XML permits
+/// them.
+pub(super) fn xml_href_of(tag: &str) -> Option<String> {
+    let after = tag.split_once("href=")?.1;
+    let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let (href, _) = after[1..].split_once(quote)?;
+    xml_names_a_part(href).then(|| href.to_string())
+}
+
 /// A reStructuredText document handed to a docutils writer (`rst2man`,
 /// `rst2html`, rdma-core's `pandoc-prebuilt.py --rst`). Its `.. include::`
 /// directives name files the edge does not declare: rdma-core's man pages
@@ -364,7 +367,7 @@ pub(super) fn rst_include_closure(root: &Path, docs: &[PathBuf], cap: usize) -> 
         })
         .collect();
     while let Some(doc) = queue.pop() {
-        // Keyed by the lexically resolved path, as `xinclude_closure`'s.
+        // Keyed by the lexically resolved path, as `xml_closure`'s.
         if out.len() >= cap || !seen.insert(resolved_lexical(&doc)) {
             continue;
         }
@@ -920,15 +923,47 @@ pub(super) fn doxyfile_tag_values(text: &str) -> Vec<String> {
     out
 }
 
-pub(super) fn xinclude_invocation(args: &[String]) -> Option<Vec<PathBuf>> {
-    if !args.iter().any(|a| a == "--xinclude") {
+/// The documents an xsltproc or xmllint run reads, and how.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct XmlRun {
+    pub docs: Vec<PathBuf>,
+    /// `--xinclude`, the flag that makes `xi:include` parts load.
+    pub xinclude: bool,
+    /// The `--path` directories.
+    pub path: Vec<PathBuf>,
+}
+
+/// The XML run a command makes: xsltproc or xmllint, or any program given
+/// `--xinclude`.
+pub(super) fn xml_invocation(args: &[String]) -> Option<XmlRun> {
+    let xinclude = args.iter().any(|a| a == "--xinclude");
+    let named = |a: &String| matches!(a.rsplit('/').next(), Some("xsltproc" | "xmllint"));
+    if !xinclude && !args.iter().any(named) {
         return None;
     }
-    let docs: Vec<PathBuf> = args
-        .iter()
-        .skip(1)
-        .filter(|a| !a.starts_with('-') && a.ends_with(".xml"))
-        .map(PathBuf::from)
-        .collect();
-    (!docs.is_empty()).then_some(docs)
+    let mut run = XmlRun {
+        xinclude,
+        ..Default::default()
+    };
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--output" => {
+                it.next();
+            }
+            "--path" => {
+                let dirs = it.next().into_iter().flat_map(|d| d.split([' ', ':']));
+                run.path
+                    .extend(dirs.filter(|d| !d.is_empty()).map(PathBuf::from));
+            }
+            a if a.starts_with('-') => {}
+            a => {
+                let ext = Path::new(a).extension().and_then(|e| e.to_str());
+                if matches!(ext, Some("xml" | "xsl" | "xslt" | "docbook" | "dbk")) {
+                    run.docs.push(a.into());
+                }
+            }
+        }
+    }
+    (!run.docs.is_empty()).then_some(run)
 }
