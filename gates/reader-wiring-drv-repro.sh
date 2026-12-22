@@ -6189,4 +6189,83 @@ if [ "${MG_REAL:-0}" -lt 1 ]; then
   echo "FAIL: a computed include behind a header not generated yet is not carried - its compile fails on the missing file"; exit 1
 fi
 
-echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from, the preprocessor a pycparser script runs reaches the task with no preprocessor for a run without use_cpp, the public headers beside NetworkManager's property-info sources ride with the base class's and an absent header's staying off, the export list gen_dynamic_list.py writes is declared and a run naming no -o is refused, the header update_build_version.py writes is declared, a command whose quoted assignment holds spaces emits naming the program, the version header reaches a consumer of its stamp, a doxygen run behind env declares its man tree and hands it to a consumer of doc/html, the default of an environment lookup a python script runs is on the task's PATH, including behind gyp's cd, and a lookup with none carries nothing, the file a custom target's cmake script configures is declared and reaches a consumer of its stamp, a build-tree file a shell script tests by ./ path is carried, the in-tree interpreter a build-tree script names is carried, a module on a sys.path root composed from sys.argv[0] is carried, a no-op edge's outputs are declared by the edge that writes them and copied in, a cbindgen run carries the module files its crate root names, the qapi-features header qapi-gen writes is declared and reaches a consumer, a no-op edge no producer covers is a phony while one over a configured file keeps its task, the in-tree interpreter a build-tree script names is carried behind an absolute env, a macro include followed by a comment resolves through the command line's -D, a linker file named by -Xlinker in the rspfile is carried, a sphinx run carries what conf.py opens and its directives name, and a computed include behind a header not generated yet is carried"
+# ---- ARM 103: what a task lost while its package still built --------------
+# MEASURED 2026-12-22 by comparing 85 packages built on configuration B at
+# ab4302f with nixpkgs' own builds of them, file by file; none of the four had
+# failed anything. mesa's Rust libraries lacked the flags nixpkgs passes in
+# NIX_RUSTFLAGS; pipewire's and wireplumber's pages lacked every graphviz
+# image, `dot` not being on the task's PATH; qemu installed no HTML manual,
+# its sphinx edge declaring only a stamp; and gobject-introspection's gir
+# recorded `gitypes.h` for `girepository/gitypes.h`, its scanner being named
+# only in meson's pickle, so its sources were placed as links. Negatives: a
+# compile gets neither the flags nor `dot`. Control: 771bbb8, the parent.
+QL_REV=$(git -C "$REPO" rev-parse "${NN_QL_REV:-771bbb8}") || exit 2
+QL_DRV=${NN_QL_DRV:-$(b "git+file://$REPO?rev=$QL_REV#nix-ninja")}
+QL_TASK=${NN_QL_TASK:-$(b "git+file://$REPO?rev=$QL_REV#nix-ninja-task")}
+S103=$D/quiet; QB=$S103/source/build; mkdir -p "$QB/tools" "$QB/meson-private" "$S103/source/src" "$S103/source/docs" "$S103/dot/bin"
+printf '#!/bin/sh\nexit 0\n' > "$S103/dot/bin/dot"; chmod +x "$S103/dot/bin/dot"
+QL_DOT=$(nix --extra-experimental-features "$FEAT" store add --name dot-fixture "$S103/dot")
+[ -n "$QL_DOT" ] || { echo "NO ANSWER: nix store add produced no path for arm 103"; exit 2; }
+for t in rustc doxygen sphinx-build g-ir-scanner; do cp "$S103/dot/bin/dot" "$QB/tools/$t"; done
+printf 'pub fn f() {}\n' > "$S103/source/src/lib.rs"; printf 'int f(void){return 0;}\n' > "$S103/source/src/a.c"
+printf 'GENERATE_HTML = YES\n' > "$QB/Doxyfile"; : > "$S103/source/docs/conf.py"
+QL_DAT=$QB/meson-private/meson_exe_g-ir-scanner_$CL_SHA.dat
+"$PYREAL/bin/python3" - "$QL_DAT" "$QB/tools/g-ir-scanner" <<'PY' || { echo "NO ANSWER: the arm 103 pickle was not written"; exit 2; }
+import pickle, sys, types
+m = types.ModuleType("mesonbuild.utils.core")
+class ExecutableSerialisation: pass
+ExecutableSerialisation.__module__ = m.__name__
+m.ExecutableSerialisation = ExecutableSerialisation
+sys.modules[m.__name__] = m
+for parent in ("mesonbuild", "mesonbuild.utils"):
+    sys.modules.setdefault(parent, types.ModuleType(parent))
+e = ExecutableSerialisation()
+e.cmd_args = [sys.argv[2], "--namespace=Q", "--output", "Q-1.0.gir", "../src/a.c"]
+e.env = None
+open(sys.argv[1], "wb").write(pickle.dumps(e, protocol=4))
+PY
+cat > "$QB/build.ninja" <<NINJA
+rule rust
+  command = $QB/tools/rustc --crate-type rlib --emit link=\$out \$in
+rule cc
+  command = $CC/bin/gcc -c \$in -o \$out
+rule doxy
+  command = $QB/tools/doxygen Doxyfile
+rule sphinx
+  command = $QB/tools/sphinx-build -q -b html -d docs/manual.p ../docs docs/manual
+rule gir
+  command = $MESON/bin/meson --internal exe --unpickle $QL_DAT
+build libq.rlib: rust ../src/lib.rs
+build a.o: cc ../src/a.c
+build html: doxy Doxyfile
+build docs/docs.stamp: sphinx ../docs/conf.py
+build Q-1.0.gir: gir ../src/a.c
+NINJA
+ql_drive() { # <driver> <task> <tag> <target> <name>
+  NIX_RUSTFLAGS="-g -C strip=none" DRIVE_EXTRA_PATH="$QL_DOT/bin" drive "$1" "$2" "$QB" "$4" > "$D/quiet-$5.$3.json" \
+    || { echo "NO ANSWER: the $4 drive ($3) did not emit a derivation"; tail -3 "$QB/drive.err"; exit 2; }
+}
+ql_read() { # <driver> <task> <tag>: rust dot sphinx-dot tree gir | cc-rust cc-dot
+  ql_drive "$1" "$2" "$3" libq.rlib rust; ql_drive "$1" "$2" "$3" a.o cc; ql_drive "$1" "$2" "$3" html doxy
+  ql_drive "$1" "$2" "$3" docs/docs.stamp sphinx; ql_drive "$1" "$2" "$3" Q-1.0.gir gir
+  echo "$(carries "$D/quiet-rust.$3.json" '"NIX_RUSTFLAGS"') $(carries "$D/quiet-doxy.$3.json" "\"PATH\".*${QL_DOT##*/}") $(carries "$D/quiet-sphinx.$3.json" "\"PATH\".*${QL_DOT##*/}") $(carries_outputs "$D/quiet-sphinx.$3.json" ':docs/manual') $(env_is_one "$D/quiet-gir.$3.json" NIX_NINJA_COPY_INPUTS) $(carries "$D/quiet-cc.$3.json" "NIX_RUSTFLAGS\\|${QL_DOT##*/}")"
+}
+QL_HERE=$(ql_read "$NN" "$TASK" here) || { echo "$QL_HERE"; exit 2; }
+QL_CTL=$(ql_read "$QL_DRV" "$QL_TASK" ctl) || { echo "$QL_CTL"; exit 2; }
+echo "quiet losses rustflags doxygen-dot sphinx-dot manual gir-copies | compile: $QL_HERE; control($QL_REV): $QL_CTL"
+read -r Q1 Q2 Q3 Q4 Q5 Q_CC <<EOT
+$QL_HERE
+EOT
+case "$QL_CTL" in
+  "0 0 0 0 0 0") ;;
+  *) echo "NO ANSWER: $QL_REV already carries one of the five, so the fixture does not model the class"; exit 2 ;;
+esac
+for q in "$Q1:NIX_RUSTFLAGS does not reach rustc" "$Q2:doxygen has no dot on its PATH" "$Q3:sphinx has no dot on its PATH" \
+         "$Q4:the tree a sphinx run writes is not declared" "$Q5:a pickled g-ir-scanner places its sources as links"; do
+  [ "${q%%:*}" -ge 1 ] || { echo "FAIL: ${q#*:}, so the package builds without what ninja gives it"; exit 1; }
+done
+if [ "$Q_CC" -ge 1 ]; then
+  echo "FAIL: a compile carries the Rust flags or dot - its emission moved"; exit 1
+fi
+
+echo "PASS: every reader's targets reach the emitted derivation, both ExternalProject arms fire, no non-step edge declares a tree, the scanner carries its compiler, composed cmake includes ride the task, a script's tools land on PATH, the vapigen .vapi is declared, qrc climbs ride make_dirs and on-disk generated members defer-then-bind with no self-deferral, generated qrcs bind through deferral, the copy directory and the EP source_dir are carried, the doxygen html tree is declared, a Qt step2 edge declares its final .prl or is refused, a registration bundle declares its implementation headers, a directory argument is read from the directory the command runs in, the katehighlightingindexer tree is declared, doxygen's XML directory and a made-then-archived directory are declared, meinproc carries its customization tree and the store paths it names, protoc_wrapper's include roots are never carried whole, an archive command naming gcc-ar carries the package that ships it and its bin on PATH, an autogen plan dir over the data-dir cap carries its include closure and not the dir, and a link carries the quoted objects, every @file its response files name, an ABS_PATH-spelled object and an undeclared later @file, qtwebengine's gn ExternalProject carries its configure inputs, composed source tree, and install dir, TableGen's include closure rides to fixpoint, XInclude parts ride, each resolved against its own document, rst include directives ride transitively, a gresource manifest's files ride from its own directory and --sourcedir, the package a python -m module names rides, a gtkdoc edge carries its source doc dir and header dirs, valac resolves a package against its vapidir and carries the .vapi, kdwsdl2cpp's -import-path root rides with its imported schemas, the sources a g-ir-scanner run names positionally ride, bare-named inputs, protoc imports, absolute filelist entries and node requires ride under a cd into the build dir, a protoc import found in the store is not carried as a climb, valac resolves an absolute --vapidir under a cd into the build dir, an ExternalProject build step declares the dir its cmake --build names and a non-step edge does not, an install step declares the last prefix its configure record names, a custom ExternalProject step declares the SOURCE_DIR it writes into, a shiboken edge carries the source headers its parse reaches and outputs and stamps the headers it writes, a g-ir-scanner edge carries the script its filter command runs, a perl command carries the directory it glues to -I, a python program named without .py carries the modules beside it, a python codegen's never-opened declared name is stamped and its undeclared write declared, a declared output configure already wrote is carried and copied in, the header libical's source generator writes is declared, a compile command with no depfile carries the header its source includes and a non-compiler's -c does not, the compiler a CC assignment names by bare name is on the task's PATH, the program a python script's subprocess variable holds is on the task's PATH, a rustc run carries the module files its crate root names, PERL5LIB reaches a perl task and no compile, a namespace package a python script imports rides, a path a cmake -P script hands to its own function rides, the directories a pickled argument climbs through to a carried input are created, the man tree a doxygen run writes is declared, the tools a gresource manifest's preprocess options run are on the task's PATH with the pixbuf loaders cache, the report a libsize.py run writes is declared, an include directory belongs to syncqt's edge alone, the mojom files a pickled parser run imports ride, capnp imports resolve through the import roots, and an -include-pch compile carries the header its .pch was built from, the preprocessor a pycparser script runs reaches the task with no preprocessor for a run without use_cpp, the public headers beside NetworkManager's property-info sources ride with the base class's and an absent header's staying off, the export list gen_dynamic_list.py writes is declared and a run naming no -o is refused, the header update_build_version.py writes is declared, a command whose quoted assignment holds spaces emits naming the program, the version header reaches a consumer of its stamp, a doxygen run behind env declares its man tree and hands it to a consumer of doc/html, the default of an environment lookup a python script runs is on the task's PATH, including behind gyp's cd, and a lookup with none carries nothing, the file a custom target's cmake script configures is declared and reaches a consumer of its stamp, a build-tree file a shell script tests by ./ path is carried, the in-tree interpreter a build-tree script names is carried, a module on a sys.path root composed from sys.argv[0] is carried, a no-op edge's outputs are declared by the edge that writes them and copied in, a cbindgen run carries the module files its crate root names, the qapi-features header qapi-gen writes is declared and reaches a consumer, a no-op edge no producer covers is a phony while one over a configured file keeps its task, the in-tree interpreter a build-tree script names is carried behind an absolute env, a macro include followed by a comment resolves through the command line's -D, a linker file named by -Xlinker in the rspfile is carried, a sphinx run carries what conf.py opens and its directives name, a computed include behind a header not generated yet is carried, and what a build lost while it passed is kept: the Rust flags, graphviz for a page's diagrams, the manual a sphinx run writes, and copied sources for a pickled g-ir-scanner"
