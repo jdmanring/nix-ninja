@@ -1,6 +1,7 @@
 //! What scripts read beside themselves, and how text is read at all.
 
-use super::{cmake_file_reads, read_text, Scratch};
+use super::{cmake_file_reads, py_computed_paths, read_text, Scratch};
+use std::path::{Path, PathBuf};
 
 fn tree(name: &str, files: &[(&str, &str)]) -> Scratch {
     let s = Scratch::new(format!("nn-script-rel-{name}-{}", std::process::id()));
@@ -23,6 +24,31 @@ fn text_in_any_encoding_is_read_and_a_binary_is_not() {
     // Latin-1: the name after the byte is still there to be found.
     assert_eq!(at(b"\xe9 import").as_deref(), Some("\u{fffd} import"));
     assert_eq!(at(b"\x7fELF\0\xff"), None);
+}
+
+#[test]
+fn a_python_script_composes_a_path_where_it_opens_it() {
+    let body = "import os\nfrom pathlib import Path\n\
+        HERE = Path(__file__).resolve().parent\nD = os.path.dirname(__file__)\n\
+        def f(name):\n\
+        \x20   open(os.path.join(os.path.dirname(__file__), 'a'))\n\
+        \x20   (HERE / \"sub\" / 'b').read_text()\n\
+        \x20   open(D + '/c')\n\
+        \x20   Path(__file__).with_name(\"d\").open()\n\
+        \x20   HERE.parents[1].joinpath('e', 'f')\n\
+        \x20   # open(D + '/no')\n\
+        \x20   print('D + \"/no\"', ','.join(['no']), HERE / name, D)\n";
+    let got = py_computed_paths(Path::new("p/q/r/g.py"), body).0;
+    for want in ["p/q/r/a", "p/q/r/sub/b", "p/q/r/c", "p/q/r/d", "p/e/f"] {
+        assert!(got.contains(&PathBuf::from(want)), "{want}: {got:?}");
+    }
+    assert!(!got.iter().any(|p| p.ends_with("no")), "{got:?}");
+    // A script in the directory the command runs in.
+    let got = py_computed_paths(
+        Path::new("g.py"),
+        "D = os.path.dirname(__file__)\nx(D + '/c')\n",
+    );
+    assert!(got.0.contains(&PathBuf::from("c")), "{got:?}");
 }
 
 #[test]

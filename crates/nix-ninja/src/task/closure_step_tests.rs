@@ -60,7 +60,7 @@ fn computed_paths_follow_names_from_the_file() {
     );
 
     let ts = Path::new("d/src/scripts/build/typescript/ts_library.py");
-    let body = "from os import path\n_CURRENT_DIR = path.join(path.dirname(__file__))\nROOT_DIRECTORY_OF_REPOSITORY = path.join(_CURRENT_DIR, '..', '..', '..')\nNODE_MODULES_DIRECTORY = path.join(ROOT_DIRECTORY_OF_REPOSITORY,\n                                  'node_modules')\nTSC_LOCATION = path.join(NODE_MODULES_DIRECTORY, 'typescript', 'bin', 'tsc')\nRESOURCES_INSPECTOR_PATH = path.join(os.getcwd(), 'resources', 'inspector')\ndef f():\n    X = path.join(_CURRENT_DIR, 'local')\n";
+    let body = "from os import path\n_CURRENT_DIR = path.join(path.dirname(__file__))\nROOT_DIRECTORY_OF_REPOSITORY = path.join(_CURRENT_DIR, '..', '..', '..')\nNODE_MODULES_DIRECTORY = path.join(ROOT_DIRECTORY_OF_REPOSITORY,\n                                  'node_modules')\nTSC_LOCATION = path.join(NODE_MODULES_DIRECTORY, 'typescript', 'bin', 'tsc')\nRESOURCES_INSPECTOR_PATH = path.join(os.getcwd(), 'resources', 'inspector')\ndef f():\n    X = path.join(_CURRENT_DIR, 'local')\nY = path.join(X, 'under')\n";
     let (values, sys, _) = super::py_computed_paths(ts, body);
     assert!(sys.is_empty());
     assert!(
@@ -72,7 +72,7 @@ fn computed_paths_follow_names_from_the_file() {
         "getcwd is no answer"
     );
     assert!(
-        !values.iter().any(|v| v.ends_with("local")),
+        !values.iter().any(|v| v.ends_with("under")),
         "a block-local name is not module level"
     );
 }

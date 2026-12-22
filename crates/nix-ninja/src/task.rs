@@ -19294,6 +19294,36 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
     fn norm(p: &Path) -> PathBuf {
         lexical_join(Path::new(""), p)
     }
+    fn as_path(v: &V) -> PathBuf {
+        match v {
+            V::P(p) => p.clone(),
+            V::S(s) => PathBuf::from(s),
+        }
+    }
+    /// The directory holding `p`, climbing where `p` is spelled as a climb.
+    fn up(p: &Path) -> PathBuf {
+        let n = norm(p);
+        match n.components().next_back() {
+            None | Some(std::path::Component::ParentDir) => n.join(".."),
+            Some(_) => n.parent().unwrap_or(Path::new("")).to_path_buf(),
+        }
+    }
+    /// The operands of the last `/` outside quotes and brackets.
+    fn split_div(e: &str) -> Option<(&str, &str)> {
+        let (mut depth, mut quote, mut at) = (0i32, None::<char>, None);
+        for (i, c) in e.char_indices() {
+            match (quote, c) {
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '\'' | '"') => quote = Some(c),
+                (None, '(' | '[') => depth += 1,
+                (None, ')' | ']') => depth -= 1,
+                (None, '/') if depth == 0 => at = Some(i),
+                _ => {}
+            }
+        }
+        at.map(|i| (&e[..i], &e[i + 1..]))
+    }
     /// `[a, b] * N + [c]` and the like: list literals joined by `+`, each
     /// optionally repeated by an integer.
     fn splat(e: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Option<Vec<V>> {
@@ -19339,6 +19369,7 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
         let e = e.trim();
         if e.len() >= 2
             && (e.starts_with('\'') && e.ends_with('\'') || e.starts_with('"') && e.ends_with('"'))
+            && !e[1..e.len() - 1].contains(&e[..1])
         {
             return Some(V::S(e[1..e.len() - 1].to_string()));
         }
@@ -19359,9 +19390,60 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
         if let Some(p) = names.get(e) {
             return Some(V::P(p.clone()));
         }
+        // `DIR + "/x"` joins text, so an empty directory is spelled out.
+        if let [first, rest @ ..] = &split_plus(e)[..] {
+            if !rest.is_empty() {
+                let mut text = match eval(first, file, names)? {
+                    V::P(p) if p.as_os_str().is_empty() => ".".into(),
+                    v => as_path(&v).to_string_lossy().into_owned(),
+                };
+                for r in rest {
+                    text.push_str(&as_path(&eval(r, file, names)?).to_string_lossy());
+                }
+                return Some(V::P(text.into()));
+            }
+        }
+        // pathlib: `a / "b"`, then the attributes and methods that name a
+        // place, read from the right end.
+        if let Some((left, right)) = split_div(e) {
+            let (base, tail) = (eval(left, file, names)?, eval(right, file, names)?);
+            return Some(V::P(as_path(&base).join(as_path(&tail))));
+        }
+        if let Some(of) = e.strip_suffix(".parent") {
+            return Some(V::P(up(&as_path(&eval(of, file, names)?))));
+        }
+        for same in [".resolve()", ".absolute()"] {
+            if let Some(of) = e.strip_suffix(same) {
+                return Some(V::P(norm(&as_path(&eval(of, file, names)?))));
+            }
+        }
+        if let Some((of, n)) = e.strip_suffix(']').and_then(|e| e.rsplit_once(".parents[")) {
+            let mut p = as_path(&eval(of, file, names)?);
+            for _ in 0..=n.trim().parse::<u8>().ok()? {
+                p = up(&p);
+            }
+            return Some(V::P(p));
+        }
         let open = e.find('(')?;
         if !e.ends_with(')') {
             return None;
+        }
+        // `X.with_name("n")` and `X.joinpath("a", "b")`: the last call.
+        for (method, sibling) in [(".with_name(", true), (".joinpath(", false)] {
+            let Some((of, arg)) = e
+                .rsplit_once(method)
+                .filter(|(_, arg)| closing_paren(arg) == Some(arg.len() - 1))
+            else {
+                continue;
+            };
+            let mut p = as_path(&eval(of, file, names)?);
+            if sibling {
+                p = up(&p);
+            }
+            for a in split_top(&arg[..arg.len() - 1]) {
+                p.push(as_path(&eval(a, file, names)?));
+            }
+            return Some(V::P(p));
         }
         let callee = e[..open].trim();
         let func = callee
@@ -19378,11 +19460,12 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
                 None => args.push(eval(a, file, names)?),
             }
         }
-        let as_path = |v: &V| match v {
-            V::P(p) => p.clone(),
-            V::S(s) => PathBuf::from(s),
-        };
         match (func, args.as_slice()) {
+            ("Path" | "PurePath" | "pathlib.Path" | "pathlib.PurePath", [first, rest @ ..]) => {
+                let mut p = as_path(first);
+                rest.iter().for_each(|r| p.push(as_path(r)));
+                Some(V::P(p))
+            }
             ("join", [first, rest @ ..]) => {
                 let mut p = as_path(first);
                 for r in rest {
@@ -19399,13 +19482,7 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
                 .find(|a| a.file_name().is_some_and(|f| f == name.as_str()))
                 .and_then(Path::parent)
                 .map(|p| V::P(p.to_path_buf())),
-            ("dirname", [a]) => {
-                let n = norm(&as_path(a));
-                Some(V::P(match n.components().next_back() {
-                    None | Some(std::path::Component::ParentDir) => n.join(".."),
-                    Some(_) => n.parent().unwrap_or(Path::new("")).to_path_buf(),
-                }))
-            }
+            ("dirname", [a]) => Some(V::P(up(&as_path(a)))),
             _ => None,
         }
     }
@@ -19746,6 +19823,10 @@ fn py_computed_paths_uncached(
             }
             continue;
         }
+        // A path composed where it is used: `open(join(HERE, "t.in"))`.
+        for e in py_path_expressions(&line, &names) {
+            values.extend(py_path_eval(e, file, &names));
+        }
         // Module level only: an indented assignment is local to a block.
         if line.starts_with(|c: char| c.is_whitespace()) {
             continue;
@@ -19783,6 +19864,90 @@ fn py_computed_paths_uncached(
         values.extend(got);
     }
     (values, syspath, read_dirs)
+}
+
+/// The parts of a line that compose a path: each `join(...)`, `Path(...)` or
+/// name in `names`, with the attributes, calls and `/ "part"` or `+ "/part"`
+/// that follow it. A bare name composes nothing.
+fn py_path_expressions<'a>(line: &'a str, names: &HashMap<String, PathBuf>) -> Vec<&'a str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+    let mut out = Vec::new();
+    let (mut at, mut quote) = (0, None::<char>);
+    while let Some(c) = line[at..].chars().next() {
+        if quote.is_some() || matches!(c, '\'' | '"') {
+            quote = match quote {
+                Some(q) if q == c => None,
+                None => Some(c),
+                open => open,
+            };
+            at += c.len_utf8();
+            continue;
+        }
+        if c == '#' {
+            break;
+        }
+        if !word(c) {
+            at += c.len_utf8();
+            continue;
+        }
+        let start = at;
+        let end = |from: usize| from + line[from..].find(|c| !word(c)).unwrap_or(line.len() - from);
+        let mut stop = end(start);
+        let head = &line[start..stop];
+        // The name before an attribute: `HERE.parent`.
+        let base = head.split('.').next().unwrap_or("");
+        let call = line[stop..].starts_with('(')
+            && matches!(head.rsplit('.').next(), Some("join" | "Path" | "PurePath"));
+        if !call && !names.contains_key(base) {
+            at = stop;
+            continue;
+        }
+        loop {
+            let rest = &line[stop..];
+            let next = rest.trim_start();
+            let gap = rest.len() - next.len();
+            if let Some(args) = rest.strip_prefix('(') {
+                let Some(close) = closing_paren(args) else {
+                    break;
+                };
+                stop += close + 2;
+            } else if rest.starts_with(".parents[")
+                || rest.starts_with('[') && line[start..stop].ends_with(".parents")
+            {
+                let Some(close) = rest.find(']') else { break };
+                stop += close + 1;
+            } else if let Some(m) = [
+                ".parent",
+                ".resolve",
+                ".absolute",
+                ".with_name",
+                ".joinpath",
+            ]
+            .iter()
+            .find(|m| rest.starts_with(**m) && end(stop + 1) == stop + m.len())
+            {
+                stop += m.len();
+            } else if let Some(q) = next.strip_prefix(['/', '+']).and_then(|n| {
+                n.trim_start()
+                    .chars()
+                    .next()
+                    .filter(|c| matches!(c, '\'' | '"'))
+            }) {
+                let open = stop + gap + next.find(q).unwrap_or(0) + 1;
+                let Some(close) = line[open..].find(q) else {
+                    break;
+                };
+                stop = open + close + 1;
+            } else {
+                break;
+            }
+        }
+        if stop > start + head.len() || head.contains(".parent") {
+            out.push(&line[start..stop]);
+        }
+        at = stop;
+    }
+    out
 }
 
 /// The byte index of the `)` closing an argument list that starts at 0.
