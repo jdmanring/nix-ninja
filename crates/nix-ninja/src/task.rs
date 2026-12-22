@@ -12856,8 +12856,8 @@ struct BisonRun {
     out: PathBuf,
     /// Whether a header is requested, by a flag or by the grammar.
     header: bool,
-    /// The header's own name, where one is given: the flag's before the
-    /// grammar's, as bison takes them.
+    /// The header's own name, where one is given: the grammar's last before
+    /// the flag's, as bison takes them.
     header_name: Option<PathBuf>,
     skeleton: Option<String>,
     cpp_flag: bool,
@@ -12928,11 +12928,15 @@ fn bison_run(cmdline: &str, build_dir: &Path) -> Option<BisonRun> {
     }
     let cwd = leading_cd(&toks, build_dir);
     let text = std::fs::read_to_string(cwd.join(grammar?)).ok()?;
-    for name in ["%defines", "%header"] {
-        if let Some(rest) = grammar_directive(&text, name) {
-            header = true;
-            let own = rest.strip_prefix('"').and_then(|r| r.split_once('"'));
-            header_name = header_name.or(own.map(|(n, _)| n.to_string()));
+    for line in text.lines() {
+        let Some(rest) =
+            grammar_directive(line, "%defines").or_else(|| grammar_directive(line, "%header"))
+        else {
+            continue;
+        };
+        header = true;
+        if let Some((own, _)) = rest.strip_prefix('"').and_then(|r| r.split_once('"')) {
+            header_name = Some(own.to_string());
         }
     }
     Some(BisonRun {

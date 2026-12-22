@@ -19,6 +19,8 @@ fn a_bison_run_carries_the_parser_and_header_its_edge_does_not_declare() {
     std::fs::write(src.join("plain.y"), "%%\n").unwrap();
     std::fs::write(src.join("defs.y"), "%defines\n%%\n").unwrap();
     std::fs::write(src.join("named.y"), "%header \"own.h\"\n%%\n").unwrap();
+    let twice = "%header \"first.h\"\n%defines \"last.h\"\n%%\n";
+    std::fs::write(src.join("twice.y"), twice).unwrap();
     let run = |args: &str, declared: &[&str]| {
         let cmd = format!("cd {}/src && /bin/bison {args}", b.display());
         let declared: Vec<PathBuf> = declared.iter().map(PathBuf::from).collect();
@@ -56,7 +58,10 @@ fn a_bison_run_carries_the_parser_and_header_its_edge_does_not_declare() {
         ("-d -o p.cc ../../src/plain.y", "src/p.hh"),
         ("-d -o p.c++ ../../src/plain.y", "src/p.h++"),
         ("-o p.c ../../src/named.y", "src/own.h"),
-        ("--defines=flag.h -o p.c ../../src/named.y", "src/flag.h"),
+        ("--defines=flag.h -o p.c ../../src/plain.y", "src/flag.h"),
+        ("--defines=flag.h -o p.c ../../src/defs.y", "src/flag.h"),
+        ("--defines=flag.h -o p.c ../../src/named.y", "src/own.h"),
+        ("-o p.c ../../src/twice.y", "src/last.h"),
     ] {
         let out = format!(
             "src/{}",
