@@ -8,6 +8,10 @@ on:
   # So a run can be started without a push.
   workflow_dispatch:
 
+# No job writes to the repository.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ${{ matrix.runner }}
