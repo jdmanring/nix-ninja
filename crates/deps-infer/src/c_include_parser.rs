@@ -1,7 +1,7 @@
 use crate::gcc_include_parser;
 use anyhow::{anyhow, Result};
 use regex::Regex;
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::fmt::Debug;
@@ -387,23 +387,29 @@ where
 // `#import` is Objective-C's include-once spelling (also a deprecated GCC
 // extension in C); it pulls in a file exactly as `#include` does.
 static INCLUDE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r##"^\s*#\s*(?:include|embed|import)\s*(["<])([^">]*)[">]"##).unwrap()
+    Regex::new(
+        r##"^\s*#\s*(include_next|include|embed|import)(?:\s|/\*.*?\*/)*(["<])([^">]*)[">]"##,
+    )
+    .unwrap()
 });
 
-/// nasm/yasm spell an include `%include "name"` - always quoted, resolved
-/// through the includer's directory and then -I dirs, same as a quoted C
-/// include. The C regex is anchored on `#`, so .asm sources scanned as
+/// nasm/yasm spell an include `%include "name"` - always quoted, with any of
+/// nasm's three quote characters, and resolved through the includer's
+/// directory and then -I dirs, same as a quoted C include. The C regex is anchored on `#`, so .asm sources scanned as
 /// zero includes and their x86inc.asm-style helpers were never uploaded:
 /// libvmaf's cpuid.asm died `unable to open include file` with the file
 /// sitting in the source tree (tenth class, 2026-08-23).
 static NASM_INCLUDE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^\s*%\s*include\s+"([^"]*)""#).unwrap());
+    LazyLock::new(|| Regex::new(r#"^\s*%\s*include\s+["'`]([^"'`]*)["'`]"#).unwrap());
 
 /// One `#include`/`#embed` directive as written, before resolution.
-/// `quoted` is true for `"name"`, false for `<name>`.
+/// `quoted` is true for `"name"`, false for `<name>`. `next` is
+/// `#include_next`, whose search goes on after the directory its own file was
+/// found in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Directive {
     pub quoted: bool,
+    pub next: bool,
     pub name: PathBuf,
 }
 
@@ -631,6 +637,29 @@ fn without_trailing_comment(rest: &str) -> &str {
     rest.trim_end()
 }
 
+/// `raw`, with the lines a trailing backslash joins to it when it opens a
+/// directive: `#include \` may name its file on the line below. Other lines
+/// are left alone, since only a directive is read.
+fn directive_line<'a>(raw: &'a [u8], rest: &mut impl Iterator<Item = &'a [u8]>) -> Cow<'a, [u8]> {
+    fn continued(l: &[u8]) -> Option<&[u8]> {
+        l.strip_suffix(b"\r").unwrap_or(l).strip_suffix(b"\\")
+    }
+    let Some(head) = continued(raw).filter(|h| h.trim_ascii_start().starts_with(b"#")) else {
+        return Cow::Borrowed(raw);
+    };
+    let mut line = head.to_vec();
+    for next in rest {
+        match continued(next) {
+            Some(part) => line.extend_from_slice(part),
+            None => {
+                line.extend_from_slice(next);
+                break;
+            }
+        }
+    }
+    Cow::Owned(line)
+}
+
 /// Parse a file's include directives, memoized across translation units.
 pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     use std::sync::atomic::Ordering::Relaxed;
@@ -673,19 +702,23 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     let mut macro_paths: std::collections::HashMap<String, Vec<String>> = Default::default();
     let mut macro_uses: Vec<String> = Vec::new();
     let mut computed_unresolvable: Vec<String> = Vec::new();
-    for raw in data.split(|&b| b == b'\n') {
-        let line = String::from_utf8_lossy(raw);
+    let mut lines = data.split(|&b| b == b'\n');
+    while let Some(raw) = lines.next() {
+        let spliced = directive_line(raw, &mut lines);
+        let line = String::from_utf8_lossy(&spliced);
         let line = line.as_ref();
         if let Some(captures) = INCLUDE_REGEX.captures(line) {
             directives.push(Directive {
-                quoted: captures.get(1).unwrap().as_str() == "\"",
-                name: PathBuf::from(captures.get(2).unwrap().as_str()),
+                quoted: &captures[2] == "\"",
+                next: &captures[1] == "include_next",
+                name: PathBuf::from(&captures[3]),
             });
             continue;
         }
         if let Some(captures) = NASM_INCLUDE_REGEX.captures(line) {
             directives.push(Directive {
                 quoted: true,
+                next: false,
                 name: PathBuf::from(captures.get(1).unwrap().as_str()),
             });
             continue;
@@ -725,6 +758,7 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
                 for path in paths {
                     directives.push(Directive {
                         quoted: true,
+                        next: false,
                         name: PathBuf::from(path),
                     });
                 }
@@ -965,6 +999,18 @@ pub fn extract_includes(
             result.push(canonical);
         };
         for d in scan.directives.iter() {
+            if d.next {
+                // The search goes on after the directory this file was found
+                // in, or starts over when it was found beside its includer.
+                // Which one happened is not known here, so every directory's
+                // copy is declared.
+                for i in include_dirs {
+                    if let Some(p) = try_resolve(i, &d.name, virtual_paths) {
+                        push_both(i, &d.name, p);
+                    }
+                }
+                continue;
+            }
             if d.quoted {
                 if let Some(p) = try_resolve(&parent_dir, &d.name, virtual_paths) {
                     push_both(&parent_dir, &d.name, p);
@@ -1987,6 +2033,78 @@ mod tests {
         );
     }
 
+    /// The directives gcc 16 and clang 21 read and a line-anchored pattern
+    /// does not: a comment before the name, and a splice inside the keyword
+    /// or before the name. A `#define` body ending the file in a splice must
+    /// not run past the end, and an ordinary line's backslash joins nothing.
+    #[test]
+    fn a_spliced_or_commented_directive_is_scanned() {
+        let _g = scan_lock();
+        let _scratch = Scratch::new("nn-spliced");
+        let d = _scratch.0.clone();
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("t.c");
+        std::fs::write(
+            &f,
+            "#include /*c*/ \"a.h\"\n#inc\\\nlude <b.h>\r\n#include \\\r\n  <c.h>\n\
+             // x \\\n#include \"d.h\"\n#define E \\\n  \"e.h\"\n#include E\n#define F \\",
+        )
+        .unwrap();
+        let names: Vec<_> = scan_directives(&f)
+            .unwrap()
+            .directives
+            .iter()
+            .map(|d| (d.quoted, d.name.to_str().unwrap().to_string()))
+            .collect();
+        let want = [
+            (true, "a.h"),
+            (false, "b.h"),
+            (false, "c.h"),
+            (true, "d.h"),
+            (true, "e.h"),
+        ];
+        assert_eq!(names, want.map(|(q, n)| (q, n.to_string())));
+    }
+
+    /// `#include_next` reaches the header its own file shadows, also through
+    /// a subdirectory name. `q/n.h` is found beside its includer although
+    /// `-I q` is last, and gcc then reads `a/n.h`: a search that went on after
+    /// `q` would miss it. A plain include still stops at the first.
+    #[test]
+    fn include_next_declares_the_header_it_shadows() {
+        let _g = scan_lock();
+        let _scratch = Scratch::new("nn-include-next");
+        let d = _scratch.0.clone();
+        std::fs::create_dir_all(&d).unwrap();
+        for s in ["a/sys", "b/sys", "q"] {
+            std::fs::create_dir_all(d.join(s)).unwrap();
+        }
+        let w = |p: &str, t: &str| std::fs::write(d.join(p), t).unwrap();
+        w("a/x.h", "#include_next <x.h>\n");
+        w("b/x.h", "int real;\n");
+        w("a/sys/s.h", "# include_next <sys/s.h>\n");
+        w("b/sys/s.h", "int s;\n");
+        w("q/n.h", "#include_next \"n.h\"\n");
+        w("a/n.h", "int n;\n");
+        w("a/p.h", "int p;\n");
+        w("b/p.h", "int never;\n");
+        w(
+            "t.c",
+            "#include <p.h>\n#include <x.h>\n#include <sys/s.h>\n#include \"q/n.h\"\n",
+        );
+        let root = std::fs::canonicalize(&d).unwrap();
+        let cmd = format!("gcc -I{0}/a -I{0}/b -I{0}/q -c {0}/t.c -o t.o", d.display());
+        let got = retrieve_c_includes(&cmd, vec![root.join("t.c")], None).unwrap();
+        let has = |p: &str| got.contains(&root.join(p));
+        for p in ["a/x.h", "b/x.h", "a/sys/s.h", "b/sys/s.h", "q/n.h", "a/n.h"] {
+            assert!(has(p), "{p} is read and not declared: {got:?}");
+        }
+        assert!(
+            !has("b/p.h"),
+            "a plain include went on past the header it found"
+        );
+    }
+
     #[test]
     fn nasm_percent_include_is_scanned() {
         // `scan_stats` is a pair of GLOBAL counters and the directive cache is
@@ -1998,14 +2116,16 @@ mod tests {
         let dir = _scratch.0.clone();
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("cpuid.asm");
-        std::fs::write(&src, b"; x86 helpers\n%include \"ext/x86/x86inc.asm\"\n%include\t\"config.asm\"\ncglobal cpu_cpuid\n").unwrap();
+        std::fs::write(&src, b"; x86 helpers\n%include \"ext/x86/x86inc.asm\"\n%include\t\"config.asm\"\n%include 'one.asm'\n%include `two.asm`\ncglobal cpu_cpuid\n").unwrap();
         let scan = scan_directives(&src).unwrap();
         let names: Vec<_> = scan.directives.iter().map(|d| d.name.clone()).collect();
         assert_eq!(
             names,
             vec![
                 PathBuf::from("ext/x86/x86inc.asm"),
-                PathBuf::from("config.asm")
+                PathBuf::from("config.asm"),
+                PathBuf::from("one.asm"),
+                PathBuf::from("two.asm"),
             ]
         );
         assert!(scan.directives.iter().all(|d| d.quoted));
@@ -2244,7 +2364,7 @@ mod tests {
         let captured = |line: &str| {
             INCLUDE_REGEX
                 .captures(line)
-                .map(|c| (c[1].to_string(), c[2].to_string()))
+                .map(|c| (c[2].to_string(), c[3].to_string()))
         };
 
         // C23 #embed, both spellings, and the whitespace forms the regex allows

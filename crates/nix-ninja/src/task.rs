@@ -3,6 +3,7 @@ use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use deps_infer::c_include_parser;
+use deps_infer::gcc_depfile_parser::forced_header_flag;
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -20689,13 +20690,12 @@ fn depfile_read_back(
 /// already a seed, since the graph declares it, so this adds nothing there
 /// and the dedup below is what keeps that true.
 pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    let words = shell_words::split(cmdline).unwrap_or_default();
     let mut names: Vec<&str> = Vec::new();
-    let mut toks = cmdline.split_whitespace().peekable();
-    while let Some(t) = toks.next() {
-        if t == "-include" || t == "-imacros" {
-            if let Some(n) = toks.next() {
-                names.push(n);
-            }
+    let mut words = words.iter();
+    while let Some(w) = words.next() {
+        if let Some((_, attached)) = forced_header_flag(w) {
+            names.extend(attached.or_else(|| words.next().map(String::as_str)));
         }
     }
     if names.is_empty() {
@@ -20748,7 +20748,9 @@ mod forced_include_seeds_tests;
 /// the behavior that stood before the read-back existed. Under-triggering
 /// ships a task missing headers, so the polarity is deliberate.
 fn uses_precompiled_header(cmdline: &str) -> bool {
-    cmdline.split_whitespace().any(|a| a == "-include")
+    cmdline
+        .split_whitespace()
+        .any(|a| forced_header_flag(a).is_some_and(|(flag, _)| flag == "-include"))
 }
 
 #[cfg(test)]
@@ -21454,7 +21456,7 @@ fn find_unresolved_miss(
                     .to_string_lossy()
                     .into_owned(),
             );
-            if !seen.insert(format!("{}:{key}", d.quoted)) {
+            if !seen.insert(format!("{}:{}:{key}", d.quoted, d.next)) {
                 continue;
             }
             // Quoted: the includer's own directory first, then the `-I`
@@ -21466,18 +21468,20 @@ fn find_unresolved_miss(
                 .chain(dirs.iter().map(Path::new));
             for base in bases {
                 let cand = base.join(name);
-                if held(&cand) {
-                    break;
-                }
-                if let Some(fid) = idx.hit_at(base, name, build_dir) {
-                    out.push(DeferMiss {
-                        fids: vec![fid],
-                        header: name.display().to_string(),
-                        at: rel_of(&cand),
-                    });
-                    break;
-                }
-                if on_disk(&cand) {
+                let found = held(&cand)
+                    || if let Some(fid) = idx.hit_at(base, name, build_dir) {
+                        out.push(DeferMiss {
+                            fids: vec![fid],
+                            header: name.display().to_string(),
+                            at: rel_of(&cand),
+                        });
+                        true
+                    } else {
+                        on_disk(&cand)
+                    };
+                // `#include_next` goes on past the copy that asks, and the
+                // scan declares every directory's.
+                if found && !d.next {
                     break;
                 }
             }

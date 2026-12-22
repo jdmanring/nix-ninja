@@ -120,3 +120,19 @@ fn a_flag_that_merely_starts_with_include_is_not_one() {
     assert!(forced_include_seeds("gcc --includedir=x.h -c a.c", &build).is_empty());
     assert!(forced_include_seeds("gcc -c a.c -o a.o", &build).is_empty());
 }
+
+/// Both compilers also take the name attached to the flag, and a quoted name
+/// is one word. clang's `-include-pch` names no header.
+#[test]
+fn an_attached_or_quoted_forced_name_is_a_seed() {
+    let d = Scratch::new(format!("nn-fi-attached-{}", std::process::id()));
+    fs::create_dir_all(&*d).unwrap();
+    for f in ["a.h", "b.h", "c d.h", "-pch"] {
+        fs::write(d.join(f), "\n").unwrap();
+    }
+    let cmd = "gcc -includea.h -imacrosb.h -include 'c d.h' -include-pch x.pch -c a.c -o a.o";
+    assert_eq!(
+        forced_include_seeds(cmd, &d),
+        ["a.h", "b.h", "c d.h"].map(|f| d.join(f))
+    );
+}

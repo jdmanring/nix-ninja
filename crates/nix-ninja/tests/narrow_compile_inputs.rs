@@ -448,9 +448,8 @@ fn unmodelled_directives_are_recognised() {
     }
 }
 
-/// `#include_next` THROUGH THE REAL CALL: the walk stops at the first `a.h`
-/// and reports itself complete, so without the text check the second copy
-/// would be dropped. The derivation must stay whole.
+/// `#include_next` THROUGH THE REAL CALL: a tree header that uses it keeps
+/// the derivation whole.
 #[test]
 fn a_compile_reaching_include_next_is_kept_whole() {
     let whole = KEPT_WHOLE.load(Ordering::Relaxed);
@@ -498,7 +497,8 @@ fn include_spellings_reads_every_include_form() {
 /// A STORE HEADER'S `#include_next` INTO THE TREE. The unit names only
 /// `<w.h>`; the store's `w.h` names `<a.h>`, which the walk resolves to the
 /// store copy first and stops at, complete; the compiler then opens the
-/// tree's `a.h` through that copy's `#include_next`. Only a store header
+/// tree's `a.h` through that copy's `#include_next`, which the scanner does
+/// not see behind the comment that opens the line. Only a store header
 /// spells `a.h`, so only reading store headers for spellings sees that the
 /// walk and the compiler parted, and the derivation stays whole.
 #[test]
@@ -513,7 +513,7 @@ fn a_tree_header_a_store_header_names_keeps_the_task_whole() {
                 .to_path()
                 .join("00000000000000000000000000000009-inc/include");
             write(&inc.join("w.h"), "#include <a.h>\n");
-            write(&inc.join("a.h"), "#include_next <a.h>\n");
+            write(&inc.join("a.h"), "/**/ #include_next <a.h>\n");
         },
         &[],
     );

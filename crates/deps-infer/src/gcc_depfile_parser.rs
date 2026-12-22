@@ -56,6 +56,19 @@ static SUPPORTED_COMPILERS: &[&str] = &[
     "gcc", "g++", "clang", "clang++", "cc", "c++", "emcc", "em++",
 ];
 
+/// The flag that forces a header into a compile, `-include` or `-imacros`,
+/// with the name when it is attached (`-includeconfig.h`) and None when the
+/// next word holds it. clang's `-include-pch` names no header.
+pub fn forced_header_flag(word: &str) -> Option<(&'static str, Option<&str>)> {
+    if word == "-include-pch" {
+        return None;
+    }
+    ["-include", "-imacros"].into_iter().find_map(|flag| {
+        let name = word.strip_prefix(flag)?;
+        Some((flag, (!name.is_empty()).then_some(name)))
+    })
+}
+
 fn file_name(word: &str) -> &str {
     let name = Path::new(word).file_name();
     name.and_then(|name| name.to_str()).unwrap_or(word)
@@ -142,10 +155,14 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
         // A forced header and an undefinition decide macros exactly as `-D`
         // does, and `#include HDR` may take its name from either. Their
         // values are consumed here so a header is never read as the source.
-        else if ["-include", "-imacros"].contains(&arg.as_str()) && i + 1 < args.len() {
-            include_flags.push(arg.clone());
-            include_flags.push(args[i + 1].clone());
-            i += 1;
+        else if let Some((flag, attached)) = forced_header_flag(arg) {
+            if attached.is_none() {
+                i += 1;
+            }
+            if let Some(name) = attached.or(args.get(i).map(String::as_str)) {
+                include_flags.push(flag.to_string());
+                include_flags.push(name.to_string());
+            }
         }
         // Handle language standard
         else if arg.starts_with("-std=") {

@@ -178,13 +178,11 @@ fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str>
 }
 
 /// Whether a file uses a directive the include walk does not model, so a
-/// header it reaches could be missing from the walk's answer:
-/// `#include_next`, `#import` (the scanner reads it as an include; kept
-/// whole here as before), a computed `#include`/`#embed` (a macro, whose
+/// header it reaches could be missing from the walk's answer: a computed `#include`/`#embed` (a macro, whose
 /// arms the walk reads only partly), any `__has_include`, or a C++ module
-/// declaration or import. Also any directive the scanner's line reader
-/// cannot see as the preprocessor does: an include line continued by a
-/// backslash, or a `#` preceded or followed by a comment.
+/// declaration or import, or a `#` preceded or followed by a comment. Also
+/// three forms the scanner does read and this check keeps whole all the same:
+/// `#include_next`, `#import`, and an include line a backslash continues.
 pub fn unmodelled_directive(text: &[u8]) -> bool {
     unmodelled_kind(text).is_some()
 }
@@ -393,8 +391,7 @@ fn inspect_reached(
     Ok(spelled.into_iter().collect())
 }
 
-/// A raw line the scanner reads as written although a backslash continues it
-/// onto the next: `#\`, a keyword split (`#inc\`), or an include, embed or
+/// A raw directive line a backslash continues onto the next: `#\`, a keyword split (`#inc\`), or an include, embed or
 /// import directive. A continued `#define` or `#if`, the common case, is not
 /// one.
 fn spliced_include(line: &[u8]) -> bool {

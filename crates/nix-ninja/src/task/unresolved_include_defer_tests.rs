@@ -441,6 +441,31 @@ fn an_unresolved_spelling_matching_a_produced_file_defers() {
     assert_eq!(miss.header, "secret-enum-types.h");
 }
 
+/// `#include_next` goes on past the copy that asks: the wrapper in `wrap/` is
+/// on disk and first on the path, and the generated header it wraps is the
+/// miss. A plain include of the same name stops at the wrapper.
+#[test]
+fn a_generated_header_behind_a_wrapper_defers() {
+    let d = super::Scratch::new(format!("nn-defer-next-{}", std::process::id()));
+    let build = d.join("build");
+    std::fs::create_dir_all(build.join("wrap")).unwrap();
+    let wrapper = build.join("wrap/conf.h");
+    std::fs::write(&wrapper, "#include_next <conf.h>\n").unwrap();
+    let tu = build.join("t.c");
+    std::fs::write(&tu, "#include <conf.h>\n").unwrap();
+    let cmd = format!("gcc -I{0}/wrap -I{0}/gen -c t.c -o t.o", build.display());
+    let g = graph_of("rule gen\n  command = gen $out\nbuild gen/conf.h: gen\n");
+    let fid = g.files.lookup("gen/conf.h").unwrap();
+    let mut idx = ProducerIndex {
+        files: Default::default(),
+        trees: Default::default(),
+    };
+    idx.files.insert("gen/conf.h".to_string(), fid);
+    let miss = |f: PathBuf| first_miss(&idx, &[f], &cmd, &build, None, &[]);
+    assert_eq!(miss(wrapper).map(|m| m.fids), Some(vec![fid]));
+    assert!(miss(tu).is_none(), "the wrapper answers a plain include");
+}
+
 /// VIRTUAL MAP: a spelling the task already carries through its
 /// identity virtual map is resolved, not a miss. This is the polarity
 /// the byte-identity guarantee rests on: declared inputs never defer.
