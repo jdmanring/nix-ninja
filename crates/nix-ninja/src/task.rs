@@ -2399,7 +2399,8 @@ impl Runner {
                 };
                 found.is_some_and(|p| self.drop_in_ninja.as_ref() == Some(&p))
             },
-            script_bare_programs(cmdline).iter().any(|p| p == "cargo"),
+            script_bare_programs(cmdline).iter().any(|p| p == "cargo")
+                || meson_exe_builds_with_cargo(cmdline, &self.config.build_dir),
         )
     }
 
@@ -23875,6 +23876,28 @@ fn meson_pickled_argv(cmdline: &str, build_dir: &Path) -> Option<Vec<String>> {
     std::fs::read(build_dir.join(dat))
         .ok()
         .and_then(|bytes| meson_pickle_cmd_args(&bytes))
+}
+
+/// Whether the command `meson --internal exe` runs drives a cargo build:
+/// its words name `cargo` and the subcommand `build` or cargo-c's `cbuild`,
+/// alone or as an option's value. librsvg 2.63.4 pickles `cargo_wrapper.py
+/// --cargo <store>/bin/cargo --command=cbuild ...`; as a task the edge found
+/// no `cargo-cbuild` on its PATH, and it held none of the crates it builds.
+fn meson_exe_builds_with_cargo(cmdline: &str, build_dir: &Path) -> bool {
+    let words = match meson_exe_wrapped(cmdline) {
+        Some((_, Some(_))) => meson_pickled_argv(cmdline, build_dir).unwrap_or_default(),
+        Some((_, None)) => shell_words::split(cmdline)
+            .unwrap_or_default()
+            .into_iter()
+            .skip_while(|w| w != "--")
+            .collect(),
+        None => return false,
+    };
+    let value = |w: &str| w.rsplit('=').next().map(str::to_string);
+    words.iter().any(|w| w.rsplit('/').next() == Some("cargo"))
+        && words
+            .iter()
+            .any(|w| matches!(value(w).as_deref(), Some("build" | "cbuild")))
 }
 
 /// The directories, build-relative, that an argument spelling a CARRIED

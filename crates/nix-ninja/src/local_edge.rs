@@ -42,7 +42,8 @@ pub(crate) enum Member {
     NestedNinja,
     /// `cmake -P <...>/cmake/QtGnGen.cmake` and its credits sibling.
     GnScript,
-    /// `cargo build`, run by the command or by a script it runs.
+    /// `cargo build`, run by the command, by a script it runs or by the
+    /// command meson pickled for it.
     CargoBuild,
 }
 
@@ -60,16 +61,17 @@ impl std::fmt::Display for Member {
 ///
 /// `drop_in_set` is whether `NN_NIX_NINJA` is set, the consumer's mark that
 /// `ninja` on PATH is its drop-in; `is_drop_in` answers whether a program
-/// word names the same file as that `ninja`; `script_runs_cargo` whether a
-/// script the command runs execs `cargo` (`script_bare_programs`). All are
+/// word names the same file as that `ninja`; `runs_cargo` whether a
+/// script the command runs, or the command meson wrapped, builds with `cargo`
+/// (`script_bare_programs`, `meson_exe_builds_with_cargo`). All are
 /// parameters so the predicate reads nothing from the process.
 pub(crate) fn local_edge(
     cmdline: &str,
     drop_in_set: bool,
     is_drop_in: impl Fn(&str) -> bool,
-    script_runs_cargo: bool,
+    runs_cargo: bool,
 ) -> Option<Member> {
-    if script_runs_cargo {
+    if runs_cargo {
         return Some(Member::CargoBuild);
     }
     let mut argv = command_argv(cmdline)?;

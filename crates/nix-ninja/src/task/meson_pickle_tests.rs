@@ -112,6 +112,51 @@ fn an_in_tree_scanner_reads_its_build_trees_gdump() {
     }
 }
 
+/// librsvg's pickled `cargo_wrapper.py` is a cargo build, and so is one meson
+/// spells after `--`. The same wrapper running `cargo test`, a build with no
+/// cargo, and an unreadable pickle are not.
+#[test]
+fn a_cargo_build_behind_mesons_exe_wrapper_is_seen() {
+    let d = std::env::temp_dir().join(format!("nn-cargo-pickle-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    let dat = d.join(format!("meson_exe_cargo_wrapper.py_{}.dat", "0".repeat(40)));
+    let cmdline = format!("/s/meson --internal exe --unpickle {}", dat.display());
+    let seen = |words: &[&str]| {
+        fs::write(&dat, pickle(&args(words))).unwrap();
+        meson_exe_builds_with_cargo(&cmdline, &d)
+    };
+    let wrapper = "/b/meson/cargo_wrapper.py";
+    let cargo = "/s/auditable-cargo-1.99.1/bin/cargo";
+    assert!(seen(&[
+        wrapper,
+        "--cargo",
+        cargo,
+        "--release",
+        "--command=cbuild"
+    ]));
+    assert!(seen(&[cargo, "build", "--release"]));
+    assert!(!seen(&[wrapper, "--cargo", cargo, "--command=test"]));
+    assert!(!seen(&[
+        wrapper,
+        "--cargo",
+        "/s/bin/cargo-lint",
+        "--command=build"
+    ]));
+    fs::write(&dat, b"not a pickle").unwrap();
+    assert!(!meson_exe_builds_with_cargo(&cmdline, &d));
+    let _ = fs::remove_dir_all(&d);
+    let inline = |c: &str| meson_exe_builds_with_cargo(c, &d);
+    assert!(inline("/s/meson --internal exe --capture o -- cargo build"));
+    assert!(!inline(
+        "/s/meson --internal exe --capture cargo -- echo build"
+    ));
+    assert!(
+        !inline("cargo build"),
+        "local_edge reads a bare cargo itself"
+    );
+}
+
 /// The failing shape end to end, on a tree of its own: the pickled
 /// scanner is handed `../girepository/gitypes.h`, which includes
 /// `<giversionmacros.h>` through the pickle's
