@@ -200,6 +200,14 @@ fn the_output_is_not_mistaken_for_the_tu() {
         &bd,
         Some(&vp)
     ));
+    // Nor is what CMake forces into a clang compile, or an include directory
+    // with a dot in its name.
+    assert!(fallback_tu_is_generated_absent(
+        "clang++ -c gen/jumbo_1.cc -Xclang -include-pch -Xclang p.hxx.pch \
+         -Xclang -include -Xclang p.hxx -I inc.d",
+        &bd,
+        Some(&vp)
+    ));
     // No TU at all: must not skip.
     assert!(!fallback_tu_is_generated_absent(
         "cc -o jumbo_1.o -MF jumbo_1.o.d",

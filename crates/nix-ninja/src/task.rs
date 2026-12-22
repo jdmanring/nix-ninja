@@ -3,7 +3,7 @@ use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use deps_infer::c_include_parser;
-use deps_infer::gcc_depfile_parser::forced_header_flag;
+use deps_infer::gcc_depfile_parser::{create_deps_command, forced_header_flag, DepsConfig};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -20830,19 +20830,6 @@ fn generated_not_yet_written(
     !abs.exists()
 }
 
-/// Whether the preprocessor fallback would die on the translation unit
-/// itself, before reaching any include. The fallback's `create_deps_command`
-/// takes the LAST non-flag dotted argv word as its input file (skipping the
-/// values of `-o`/`-MF`/`-MQ`/`-MT`/`-include`/`-imacros`); this mirrors that rule so the driver
-/// and the fallback agree on which file gcc would open. When that file is a
-/// declared-but-unwritten generated TU, the spawn cannot succeed: gcc exits
-/// on the missing TU and the scan's answer is kept anyway. Pure, so the
-/// rule is unit-tested without a daemon.
-///
-/// NOT factored into deps-infer's `gcc_depfile_parser`: that crate ships in
-/// the task binary's fileset, and any edit there re-keys every banked
-/// compile. The rule is duplicated deliberately, with this comment as the
-/// reason; `create_deps_command`'s own tests pin the shape it mirrors.
 /// Whether the preprocessor fallback should be skipped, and why, when the
 /// scan has already reported itself INCOMPLETE.
 ///
@@ -20917,33 +20904,20 @@ fn fallback_skip_reason(cmdline: &str, tu_generated_absent: bool) -> FallbackSki
         CompileTest::Yes | CompileTest::Ambiguous => FallbackSkip::Run,
     }
 }
+
+/// Whether the unit the preprocessor fallback would compile is declared and
+/// not yet written: gcc then exits on the missing unit and the scan's answer
+/// is kept anyway. The command the fallback runs ends in that unit.
 fn fallback_tu_is_generated_absent(
     cmdline: &str,
     build_dir: &Path,
     virtual_declared: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> bool {
-    let Ok(args) = shell_words::split(cmdline) else {
-        return false;
-    };
-    let mut input: Option<&str> = None;
-    let mut skip_next = false;
-    for arg in &args {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        if ["-o", "-MF", "-MQ", "-MT", "-include", "-imacros"].contains(&arg.as_str()) {
-            skip_next = true;
-            continue;
-        }
-        if !arg.starts_with('-') && arg.contains('.') {
-            input = Some(arg);
-        }
-    }
-    let Some(tu) = input else {
-        return false;
-    };
-    generated_not_yet_written(build_dir, Path::new(tu), virtual_declared)
+    create_deps_command(cmdline, &DepsConfig::default()).is_ok_and(|cmd| {
+        cmd.get_args()
+            .last()
+            .is_some_and(|tu| generated_not_yet_written(build_dir, Path::new(tu), virtual_declared))
+    })
 }
 
 /// What one task's dependency discovery produced.
