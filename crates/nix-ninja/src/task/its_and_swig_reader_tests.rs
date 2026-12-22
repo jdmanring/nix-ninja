@@ -1345,6 +1345,17 @@ fn proto_imports_reads_every_qualifier() {
     );
 }
 
+/// Measured with protoc by `reader-tool-conformance.sh`: a statement need not
+/// start its line, an import may span two, either quote opens a name, and a
+/// comment or a string is not an import.
+#[test]
+fn proto_imports_reads_statements_not_lines() {
+    let text = "syntax = \"proto3\"; import \"a.proto\"; import\n  'b.proto';\n\
+                // import \"no.proto\";\n/* import \"no.proto\"; */ message M { string import = 1; }\n\
+                option x = \"import\"; import \"c.proto\";";
+    assert_eq!(proto_imports(text), ["a.proto", "b.proto", "c.proto"]);
+}
+
 /// Only a protoc run triggers, and every include spelling is a root
 /// (joined `-Isrc`, separated `-I .`, `--proto_path .` and `--proto_path=.`); the first
 /// version handled only the joined one and the wiring gate caught it,

@@ -116,21 +116,35 @@ pub(super) fn protoc_wrapper_roots(args: &[String]) -> (Option<String>, Vec<Stri
 /// qualifier costs nothing; the old shape cost this defect.
 pub(super) fn proto_imports(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for line in text.lines() {
-        let t = line.trim_start();
-        let Some(after) = t.strip_prefix("import") else {
-            continue;
-        };
-        // `import` must be a whole word: `imports` is not an import.
-        if !after.starts_with([' ', '\t']) {
-            continue;
-        }
-        // Skip the qualifier (`option`, `public`, `weak`, ...) to the quote.
-        let Some(q) = after.find('"') else { continue };
-        let rest = &after[q + 1..];
-        let Some(j) = rest.find('"') else { continue };
-        if j > 0 {
-            out.push(rest[..j].to_string());
+    // A statement starts after `;`, `{` or `}`: a file may hold several on a
+    // line, and an import may span two.
+    let (mut starts, mut import) = (true, false);
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if let Some(t) = rest.strip_prefix("//") {
+            rest = t.split_once('\n').map_or("", |(_, t)| t);
+        } else if let Some(t) = rest.strip_prefix("/*") {
+            rest = t.split_once("*/").map_or("", |(_, t)| t);
+        } else if c == '"' || c == '\'' {
+            let end = rest[1..].find(c).map_or(rest.len(), |e| e + 1);
+            if import && end > 1 && end < rest.len() {
+                out.push(rest[1..end].to_string());
+            }
+            (starts, import) = (false, false);
+            rest = rest.get(end + 1..).unwrap_or("");
+        } else if c.is_alphanumeric() || c == '_' {
+            let end = rest
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            // The word after `import` is its qualifier, whatever it says.
+            import |= starts && &rest[..end] == "import";
+            starts = false;
+            rest = &rest[end..];
+        } else {
+            if matches!(c, ';' | '{' | '}') {
+                (starts, import) = (true, false);
+            }
+            rest = &rest[c.len_utf8()..];
         }
     }
     out
