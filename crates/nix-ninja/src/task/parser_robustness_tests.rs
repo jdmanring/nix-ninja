@@ -106,6 +106,7 @@ fn no_text_reader_panics_on_damaged_text() {
         cmake_call_bodies("set"),
         cmake_composed_first_args,
         cmake_script_foreach_paths(&none),
+        cmake_file_reads,
         cmake_script_referenced_paths(&none),
         cmake_set_calls,
         doxyfile_tag_value("INPUT"),

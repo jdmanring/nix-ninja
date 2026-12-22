@@ -17145,7 +17145,10 @@ fn included_paths_walk(
             }
         }
     }
-    for raw in cmake_composed_first_args(text) {
+    for raw in cmake_composed_first_args(text)
+        .into_iter()
+        .chain(cmake_file_reads(text))
+    {
         if let Some(path) = expand_cmake_vars(&raw, vars) {
             if path.contains('/') && !out.contains(&path) {
                 out.push(path);
@@ -17281,6 +17284,38 @@ pub fn cmake_composed_first_args(text: &str) -> Vec<String> {
         let first = first.trim_matches('"');
         if first.contains("${") && !out.iter().any(|o| o == first) {
             out.push(first.to_string());
+        }
+    }
+    out
+}
+
+/// What `file()` calls read, unexpanded and unquoted: the operand of the
+/// reading modes, and everything `COPY` and `INSTALL` list. Only those modes:
+/// for `WRITE` or `GENERATE` the same place names an output.
+pub fn cmake_file_reads(text: &str) -> Vec<String> {
+    const ONE: [&str; 12] = [
+        "READ",
+        "STRINGS",
+        "SIZE",
+        "RENAME",
+        "COPY_FILE",
+        "MD5",
+        "SHA1",
+        "SHA224",
+        "SHA256",
+        "SHA384",
+        "SHA512",
+        "TIMESTAMP",
+    ];
+    let mut out = Vec::new();
+    for body in cmake_call_bodies(text, "file") {
+        let mut toks = body.split_whitespace().map(|t| t.trim_matches('"'));
+        match toks.next() {
+            Some(mode) if ONE.contains(&mode) => out.extend(toks.next().map(String::from)),
+            Some("COPY" | "INSTALL") => {
+                out.extend(toks.take_while(|t| *t != "DESTINATION").map(String::from))
+            }
+            _ => {}
         }
     }
     out

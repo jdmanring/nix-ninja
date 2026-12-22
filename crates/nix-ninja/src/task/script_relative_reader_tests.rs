@@ -1,6 +1,6 @@
 //! What scripts read beside themselves, and how text is read at all.
 
-use super::{read_text, Scratch};
+use super::{cmake_file_reads, read_text, Scratch};
 
 fn tree(name: &str, files: &[(&str, &str)]) -> Scratch {
     let s = Scratch::new(format!("nn-script-rel-{name}-{}", std::process::id()));
@@ -23,4 +23,12 @@ fn text_in_any_encoding_is_read_and_a_binary_is_not() {
     // Latin-1: the name after the byte is still there to be found.
     assert_eq!(at(b"\xe9 import").as_deref(), Some("\u{fffd} import"));
     assert_eq!(at(b"\x7fELF\0\xff"), None);
+}
+
+#[test]
+fn cmake_file_calls_name_what_they_read() {
+    let text = "file(READ \"${D}/a\" X)\nfile(STRINGS b Y REGEX \"z\")\n# file(READ no X)\n\
+        file(SHA256 c H)\nfile(COPY \"d\" e DESTINATION no)\nfile(WRITE no \"READ\")\n\
+        file(GENERATE OUTPUT no CONTENT x)\nfile(COPY_FILE f no)\n";
+    assert_eq!(cmake_file_reads(text), ["${D}/a", "b", "c", "d", "e", "f"]);
 }
