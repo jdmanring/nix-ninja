@@ -392,7 +392,11 @@ binding rule; the long form is the detail file's mechanism notes.
   semantic index, plus `start`, `build_task_derivation` and
   `add_produced_qrc_members`, and a reader with no arm in
   `reader-wiring-drv-repro.sh` is ungated until a gate is shown to drive
-  it. Readers rebase with a
+  it. A reader's RULES are held to the real tool by
+  `reader-tool-conformance.sh` (strace against `-t drv`): a new rule gets a
+  case there before its unit test, and an entry in
+  `parser_robustness_tests.rs`. Source text is read with `read_text`,
+  never `read_to_string` (one Latin-1 byte hid every include). Readers rebase with a
   LEADING `cd` only and resolve against the directory the command RUNS in.
   A trigger handles every real flag spelling (a stripped flag can be
   empty: protoc's `-I .`) and parses to the delimiter; count the real
@@ -581,7 +585,10 @@ detail file. After editing this file run `local/gates/claude-md-citations.sh`
 (cite symbols, not lines); after editing `docs/ROADMAP.md`, `CHANGELOG.md`
 or the status table run `local/gates/roadmap-numbers.sh`. Nothing lands on
 `main` unless `local/gates/land-ready.sh VERIFY_DIR AUDIT_REPORT`, run from
-the tree that lands, PASSes.
+the tree that lands, PASSes. The tools for a
+series (`round-status.py`, `per-commit.sh`, `mutate-series.sh`,
+`compare-outputs.py`, `gate-links.sh`) are in the detail file, "Tools for a
+series".
 
 ## Commands
 
