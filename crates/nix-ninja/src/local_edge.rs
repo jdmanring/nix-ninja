@@ -21,9 +21,10 @@
 //! carried the two scripts and four crate files and died `failed to read
 //! /build/crosvm/rutabaga_gfx/Cargo.toml` (B). What cargo reads is open
 //! (every path dependency, every build script's own lookups), and the
-//! package sandbox already holds all of it.
+//! package sandbox already holds all of it. Corrosion, the CMake module that
+//! builds crates, writes the same run as `cmake -E env ... cargo rustc`.
 
-use crate::task::{command_argv, is_shell_assignment};
+use crate::task::command_argv;
 
 /// Disables both members, for a gate's negative control.
 pub(crate) const DISABLE_VAR: &str = "NIX_NINJA_NO_LOCAL_EDGES";
@@ -42,8 +43,8 @@ pub(crate) enum Member {
     NestedNinja,
     /// `cmake -P <...>/cmake/QtGnGen.cmake` and its credits sibling.
     GnScript,
-    /// `cargo build`, run by the command, by a script it runs or by the
-    /// command meson pickled for it.
+    /// `cargo build` or `cargo rustc`, run by the command, by a script it
+    /// runs or by the command meson pickled for it.
     CargoBuild,
 }
 
@@ -74,30 +75,25 @@ pub(crate) fn local_edge(
     if runs_cargo {
         return Some(Member::CargoBuild);
     }
-    let mut argv = command_argv(cmdline)?;
-    let mut program = unquote(argv.next()?);
-    let mut args: Vec<&str> = argv.collect();
-    // The subcommand is the first word that is no flag or `+toolchain`; a
-    // flag taking a value before it (`--manifest-path x build`) reads as no
-    // member, and the edge stays a task.
-    if basename(program) == "cargo"
-        && args.iter().find(|a| !a.starts_with(['-', '+'])) == Some(&"build")
-    {
-        return Some(Member::CargoBuild);
-    }
+    let raw: Vec<&str> = command_argv(cmdline)?.collect();
+    let words = shell_words::split(&raw.join(" ")).ok()?;
+    let (program, args) = words.split_first()?;
+    let mut program = program.as_str();
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
     if basename(program) == "cmake" {
         if args.get(..2) == Some(&["-E", "env"]) {
             // `cmake -E env [NAME=VALUE | --unset=NAME | --modify ...]... [--]
-            // command`: the program is the first word none of those.
+            // command`: the program is the first word none of those. A name
+            // need not be a shell's (`CC_x86_64-unknown-linux-gnu`).
             let mut rest = args[2..].iter();
             program = loop {
                 match *rest.next()? {
-                    "--" => break unquote(rest.next()?),
+                    "--" => break rest.next()?,
                     "--modify" => {
                         rest.next();
                     }
-                    w if w.starts_with("--unset=") || is_shell_assignment(w) => {}
-                    w => break unquote(w),
+                    w if w.contains('=') => {}
+                    w => break w,
                 }
             };
             args = rest.copied().collect();
@@ -108,18 +104,21 @@ pub(crate) fn local_edge(
                 .and_then(|i| args.get(i + 1))?;
             return GN_SCRIPTS
                 .iter()
-                .any(|s| unquote(script).ends_with(s))
+                .any(|s| script.ends_with(s))
                 .then_some(Member::GnScript);
         }
+    }
+    // The subcommand is the first word that is no flag or `+toolchain`; a
+    // flag taking a value before it (`--manifest-path x build`) reads as no
+    // member, and the edge stays a task.
+    if basename(program) == "cargo" {
+        let sub = args.iter().find(|a| !a.starts_with(['-', '+']));
+        return matches!(sub, Some(&"build" | &"rustc")).then_some(Member::CargoBuild);
     }
     let names_dir = args.iter().enumerate().any(|(i, a)| {
         (*a == "-C" && args.get(i + 1).is_some()) || a.len() > 2 && a.starts_with("-C")
     });
     (drop_in_set && names_dir && is_drop_in(program)).then_some(Member::NestedNinja)
-}
-
-fn unquote(w: &str) -> &str {
-    w.trim_matches(|c| c == '"' || c == '\'')
 }
 
 fn basename(p: &str) -> &str {
@@ -239,6 +238,19 @@ mod tests {
         // `build` as an argument of another subcommand is not a build.
         let run = "/nix/store/x-cargo-1.99.1/bin/cargo run -- build";
         assert_eq!(local_edge(run, false, is_drop_in, false), None);
+        // Corrosion 0.6.1, verbatim but for the store hashes and fewer names.
+        let corrosion = "cd /build/s/test/rustflags && /nix/store/x-cmake-4.5.0/bin/cmake -E env \
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/nix/store/x-gcc-wrapper-16.2.0/bin/gcc \
+            CC_x86_64-unknown-linux-gnu=/nix/store/x-gcc-wrapper-16.2.0/bin/gcc \
+            \"RUSTFLAGS=-C strip=none\" CARGO_BUILD_RUSTC=/nix/store/x-rustc-wrapper-1.99.1/bin/rustc \
+            /nix/store/x-cargo-1.99.1/bin/cargo rustc --lib --package rustflags \
+            --manifest-path /build/s/test/rustflags/Cargo.toml -- -Cdefault-linker-libraries=yes";
+        assert_eq!(
+            local_edge(corrosion, false, is_drop_in, false),
+            Some(Member::CargoBuild)
+        );
+        let clean = corrosion.replace("cargo rustc", "cargo clean");
+        assert_eq!(local_edge(&clean, false, is_drop_in, false), None);
         let tc = "cargo +nightly build -p ffi";
         assert_eq!(
             local_edge(tc, false, is_drop_in, false),

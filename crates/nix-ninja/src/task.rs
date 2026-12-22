@@ -2544,8 +2544,7 @@ impl Runner {
                 }
                 // A declared output the command did not write is skipped, as
                 // ninja does: qtwebengine declares the nested target's NAME
-                // as an output. A consumer of one fails at its own
-                // resolution, naming the file.
+                // as an output. A consumer runs without it, as under ninja.
                 outs.into_iter()
                     .filter(|out| config.build_dir.join(out).exists())
                     .map(|out| new_opaque_file(&rpc_client, &config.build_dir, out))
@@ -4184,6 +4183,15 @@ impl Runner {
                 None => {
                     let file = &files.by_id[fid];
                     if via_phony && phony_ordering_only(&self.config.build_dir, &file.name) {
+                        continue;
+                    }
+                    // A local edge that ended without writing this. ninja
+                    // starts the consumer all the same, and CMake counts on
+                    // it: a custom target's own name is never a file
+                    // (corrosion's `CMakeFiles/_cargo-build_<crate>`).
+                    if file.input.is_some_and(|b| self.local_edges.contains(&b))
+                        && !self.config.build_dir.join(&file.name).exists()
+                    {
                         continue;
                     }
                     if file.name.starts_with(&store_dir) {
@@ -25072,7 +25080,14 @@ pub(crate) fn command_argv(
             }
             "cd" => {
                 toks.next();
-                toks.next();
+                // CMake quotes a directory with a space in its name.
+                let mut dir = toks.next()?;
+                if let Some(q @ ('"' | '\'')) = dir.chars().next() {
+                    dir = &dir[1..];
+                    while !dir.ends_with(q) {
+                        dir = toks.next()?;
+                    }
+                }
             }
             // `env VAR=value prog`: env is coreutils and always on the
             // sandbox PATH; the program it execs is what needs resolving.

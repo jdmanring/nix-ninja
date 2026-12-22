@@ -11,6 +11,10 @@
 # the shape of the consumer's nn-ninja-shim.sh plain branch (sets
 # NIX_NINJA_MATERIALIZE_ALL, execs NN_NIX_NINJA); an outer link takes the
 # inner archive through `@sub/archives.rsp`. The outer driver runs at -j 3.
+# A third edge is the one Corrosion writes for a crate: `cmake -E env` with a
+# quoted assignment, then `cargo rustc` (a stub that compiles one file). It
+# declares the custom target's name, which no command ever writes, and the
+# target's post-build copy (CMake's `.util` edge) names it as an input.
 #
 #   PASS   the outer build succeeds and its app runs, the inner driver
 #          derived its four tasks itself, it ran at width 3 over the
@@ -39,7 +43,8 @@ arm() {
   S=$1; mkdir -p "$S/cmake" "$S/build"
   printf 'int a(void){return 1;}\n' > "$S/a.c"
   printf 'int b(void){return 2;}\n' > "$S/b.c"
-  printf '#include <stdio.h>\nint a(void); int b(void);\nint main(void){ if (a()+b()==3) puts("local edge ok"); return a()+b()-3; }\n' > "$S/main.c"
+  printf '#include <stdio.h>\nint a(void); int b(void); int crate(void);\nint main(void){ if (a()+b()==3) puts("local edge ok"); return a()+b()+crate(); }\n' > "$S/main.c"
+  printf 'int crate(void){return -3;}\n' > "$S/crate.c"
   cat > "$S/sub.ninja.in" <<'EOF'
 rule cc
   command = gcc -c $in -o $out
@@ -68,8 +73,13 @@ build sub/archives.rsp: CUSTOM_COMMAND $S/cmake/QtGnGen.cmake
 build sub/T.stamp: CUSTOM_COMMAND || sub/archives.rsp
   COMMAND = cd $S/build && $CMAKE -E env NN_FIXTURE=1 $NIX_BUILD_TOP/nn-bin/ninja -j1 -C $S/build/sub T.stamp
   pool = console
+build CMakeFiles/_cargo-build_crate | crate.o: CUSTOM_COMMAND ../crate.c
+  COMMAND = cd $S/build && $CMAKE -E env CC_x86_64-unknown-linux-gnu=gcc "RUSTFLAGS=-C strip=none" $NIX_BUILD_TOP/nn-bin/cargo rustc --lib
+build CMakeFiles/_cargo-build_crate.util | copied/crate.o: CUSTOM_COMMAND crate.o CMakeFiles/_cargo-build_crate
+  COMMAND = cd $S/build && $CMAKE -E make_directory copied && $CMAKE -E copy_if_different crate.o copied/crate.o
+build _cargo-build_crate: phony CMakeFiles/_cargo-build_crate CMakeFiles/_cargo-build_crate.util
 build main.o: cc ../main.c
-build app: link main.o | sub/archives.rsp sub/T.stamp
+build app: link main.o copied/crate.o | sub/archives.rsp sub/T.stamp _cargo-build_crate
 EOF
   cd "$S/build"
   export NN_INNER_LOG=$S/inner.log; : > "$NN_INNER_LOG"
@@ -79,7 +89,8 @@ EOF
 }
 mkdir -p "$NIX_BUILD_TOP/nn-bin"
 printf '#!%s\nNIX_NINJA_MATERIALIZE_ALL=1 "$NN_NIX_NINJA" "$@" 2>>"$NN_INNER_LOG"\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/ninja"
-chmod +x "$NIX_BUILD_TOP/nn-bin/ninja"
+printf '#!%s\n[ "$RUSTFLAGS" = "-C strip=none" ] && gcc -c ../crate.c -o crate.o\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/cargo"
+chmod +x "$NIX_BUILD_TOP/nn-bin/ninja" "$NIX_BUILD_TOP/nn-bin/cargo"
 export PATH=$NIX_BUILD_TOP/nn-bin:$PATH
 ( export NIX_NINJA_NO_LOCAL_EDGES=1; arm "$NIX_BUILD_TOP/control" )
 arm "$NIX_BUILD_TOP/subject"
@@ -121,15 +132,16 @@ count() { local n; n=$(command grep -c "$1" "$2"); echo "${n:-0}"; }
 ran=$(count '^nix-ninja: ran local edge ' "$S/outer.log")
 ran_gn=$(count '^nix-ninja: ran local edge sub/archives\.rsp (gn generator)$' "$S/outer.log")
 ran_nn=$(count '^nix-ninja: ran local edge sub/T\.stamp (nested ninja)$' "$S/outer.log")
+ran_cargo=$(count '^nix-ninja: ran local edge CMakeFiles/_cargo-build_crate (cargo build)$' "$S/outer.log")
 width=$(command grep -o '^nix-ninja: local edge width [0-9]* (-j 1 on the command line)$' "$S/inner.log" | command grep -o 'width [0-9]*')
 inner_tasks=$(command grep -o '^nix-ninja-stats {"tasks":[0-9]*' "$S/inner.log" | command grep -o '[0-9]*$')
 ok=$(count '^local edge ok$' "$S/outer.log")
 cran=$(count '^nix-ninja: ran local edge ' "$C/outer.log")
-echo "subject: rc=$rc ran=$ran (gn $ran_gn, nested $ran_nn) inner tasks=${inner_tasks:-none} ${width:-no width line} app=$ok"
+echo "subject: rc=$rc ran=$ran (gn $ran_gn, nested $ran_nn, cargo $ran_cargo) inner tasks=${inner_tasks:-none} ${width:-no width line} app=$ok"
 echo "control: rc=$crc ran=$cran ($(command grep -m1 -E 'ABORTED|FAILED' "$C/outer.log" | cut -c1-120))"
-if [ "$rc" = 0 ] && [ "$ok" = 1 ] && [ "$ran" = 2 ] && [ "$ran_gn" = 1 ] && [ "$ran_nn" = 1 ] \
+if [ "$rc" = 0 ] && [ "$ok" = 1 ] && [ "$ran" = 3 ] && [ "$ran_gn" = 1 ] && [ "$ran_nn" = 1 ] && [ "$ran_cargo" = 1 ] \
    && [ "${inner_tasks:-0}" = 4 ] && [ "$width" = "width 3" ] && [ "$crc" = 1 ] && [ "$cran" = 0 ]; then
-  echo "PASS: both local edges ran in the build dir, the inner driver derived its four tasks at width 3 over -j1, the app linked the inner archive, and the control failed (configuration B)"; exit 0
+  echo "PASS: the three local edges ran in the build dir, the inner driver derived its four tasks at width 3 over -j1, the app linked the inner archive and the crate, and the control failed (configuration B)"; exit 0
 fi
 echo "FAIL: local edge (configuration B); subject outer log tail:"; tail -12 "$S/outer.log" | sed 's/^/  /'
 echo "  inner log tail:"; tail -6 "$S/inner.log" | sed 's/^/  /'

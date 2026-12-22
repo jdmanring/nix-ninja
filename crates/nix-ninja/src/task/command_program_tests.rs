@@ -5,6 +5,8 @@ fn every_shape_the_pick_steps_over() {
     assert_eq!(command_program(": && gcc -c a.c && :"), Some("gcc"));
     assert_eq!(command_program("cd sub && python3 gen.py"), Some("python3"));
     assert_eq!(command_program("cd && ls"), Some("ls"));
+    assert_eq!(command_program("cd \"/b/a dir/x\" && ls"), Some("ls"));
+    assert_eq!(command_program("cd \"/b/dir\" && ls"), Some("ls"));
     assert_eq!(
         command_program("\"/nix/store/x/bin/python3.14\" gen.py"),
         Some("/nix/store/x/bin/python3.14")
