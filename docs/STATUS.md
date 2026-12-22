@@ -9,7 +9,7 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.168**, the one `Cargo.toml` carries and the
+The development version is **0.3.170**, the one `Cargo.toml` carries and the
 newest changelog row. `nix-ninja --version` does not print it: it answers
 `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
@@ -31,7 +31,7 @@ published at [github.com/jdmanring/nix-ninja](https://github.com/jdmanring/nix-n
 
 ## Public verification surface
 
-`gates/` carries 104 scripts. Most are per-class arms: each reproduces one
+`gates/` carries 105 scripts. Most are per-class arms: each reproduces one
 driver defect and fails on the revision before its fix, which is why they are
 the evidence a closed class carries rather than prose about it. They build
 what they need, so they take minutes and a working nix, and they are meant to
@@ -79,7 +79,7 @@ narrative level. The class-by-class table, its per-class gates and their round
 logs are not in this repository, so a reader cannot audit an individual closed
 class here yet. Nothing on this page should be read as a per-class verdict.
 
-The private ledger is currently 284 rows. It holds the failure classes the
+The private ledger is currently 299 rows. It holds the failure classes the
 driver has met, closed or open, and the inherited issues. It is not copied into this page
 because copying it would create a second live record with different test
 preconditions, round logs and consumer details.
