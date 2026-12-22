@@ -265,6 +265,7 @@ fn no_command_reader_panics_on_a_damaged_command() {
         run_with_pythonpath_roots,
         script_bare_programs,
         shell_script_dot_paths(b),
+        shell_script_relative_paths(b),
         shiboken_written_headers(&outs),
         stamped_outputs(b, &outs),
         tool_flag_bare_programs,
@@ -321,6 +322,25 @@ fn no_command_reader_panics_on_a_damaged_command() {
     ]);
     let inputs: Vec<String> = COMMANDS.iter().flat_map(|c| damaged(c)).collect();
     let found = panics(&readers, &inputs);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The script is read from disk, so this one is damaged there.
+#[test]
+fn no_damaged_shell_script_panics_the_reader() {
+    let s = Scratch::new(format!("nn-shell-damage-{}", std::process::id()));
+    let script = s.join("g.sh");
+    let sample = "d=$(cd \"$(dirname \"$0\")\" && pwd)\n. \"$d/é.sh\"\n\
+        cat `dirname $0`/a ${0%/*}/b ${BASH_SOURCE[0]} ${d}/c \\\n> $1\n";
+    fs::write(s.join("é.sh"), "").unwrap();
+    let read: Vec<Reader> = vec![(
+        "shell_script_relative_paths",
+        Box::new(|t| {
+            fs::write(&script, t).unwrap();
+            black_box(shell_script_relative_paths("sh ./g.sh", &s));
+        }),
+    )];
+    let found = panics(&read, &damaged(sample));
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 

@@ -1,6 +1,6 @@
 //! What scripts read beside themselves, and how text is read at all.
 
-use super::{cmake_file_reads, py_computed_paths, read_text, Scratch};
+use super::{cmake_file_reads, py_computed_paths, read_text, shell_script_relative_paths, Scratch};
 use std::path::{Path, PathBuf};
 
 fn tree(name: &str, files: &[(&str, &str)]) -> Scratch {
@@ -24,6 +24,78 @@ fn text_in_any_encoding_is_read_and_a_binary_is_not() {
     // Latin-1: the name after the byte is still there to be found.
     assert_eq!(at(b"\xe9 import").as_deref(), Some("\u{fffd} import"));
     assert_eq!(at(b"\x7fELF\0\xff"), None);
+}
+
+#[test]
+fn a_shell_script_names_files_beside_itself() {
+    let s = tree(
+        "shell",
+        &[
+            (
+                "s/g.sh",
+                "#!/bin/sh\n\
+                 # . \"$(dirname \"$0\")/no.txt\"\n\
+                 here=$(cd \"$(dirname \"$0\")\" >/dev/null && pwd -P) || exit 1\n\
+                 . \"$here/lib.sh\"\n\
+                 cat ${here}/a.txt `dirname $0`/b.txt \\\n  \"${0%/*}/c.txt\" \"$here/absent\"\n\
+                 tool --in=\"$here/d.txt\" $herefore/no.txt \"$(basename $0)/no.txt\"\n\
+                 here=/elsewhere\n\
+                 cat $here/no.txt\n",
+            ),
+            // Sourced: it sees the caller's variables, and `$0` is the caller.
+            (
+                "s/lib.sh",
+                "cat $here/e.txt\n. ${BASH_SOURCE[0]%/*}/sub/more.sh\n",
+            ),
+            (
+                "s/sub/more.sh",
+                "cat $(dirname $BASH_SOURCE)/f.txt $(dirname $0)/g.txt\nsh $here/run.sh\n",
+            ),
+            // Run: a shell of its own, without them. It runs its caller back.
+            (
+                "s/run.sh",
+                "cat $here/no.txt ${0%/*}/h.txt\nsh ${0%/*}/run.sh\n",
+            ),
+            ("s/no.txt", ""),
+            ("s/a.txt", ""),
+            ("s/b.txt", ""),
+            ("s/c.txt", ""),
+            ("s/d.txt", ""),
+            ("s/e.txt", ""),
+            ("s/sub/f.txt", ""),
+            ("s/g.txt", ""),
+            ("s/h.txt", ""),
+        ],
+    );
+    let names = |cmd: &str, build: &Path| {
+        let mut got = shell_script_relative_paths(cmd, build);
+        got.sort();
+        got
+    };
+    let want = [
+        "a.txt",
+        "b.txt",
+        "c.txt",
+        "d.txt",
+        "e.txt",
+        "g.txt",
+        "h.txt",
+        "lib.sh",
+        "run.sh",
+        "sub/f.txt",
+        "sub/more.sh",
+    ];
+    let under = |d: &str| want.map(|f| format!("{d}{f}")).to_vec();
+    let b = s.join("b");
+    assert_eq!(names("sh ../s/g.sh out", &b), under("../s/"));
+    // Spelled from the directory the command runs in, as the script is.
+    assert_eq!(names("cd ../s && ./g.sh out", &b), under(""));
+    let abs = s.join("s/g.sh").display().to_string();
+    assert_eq!(
+        names(&format!("bash {abs}"), &b),
+        under(abs.strip_suffix("g.sh").unwrap())
+    );
+    assert!(names("cat ../s/g.sh", &b).is_empty());
 }
 
 #[test]

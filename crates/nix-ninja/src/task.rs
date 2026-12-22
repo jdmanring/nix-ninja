@@ -5321,6 +5321,8 @@ impl Runner {
                     names,
                 ));
             }
+            // A shell script finds its data and its libraries beside itself.
+            referenced.extend(shell_script_relative_paths(cmdline, &self.config.build_dir));
             // A build-tree script whose interpreter is in the tree too.
             referenced.extend(in_tree_shebang_interpreter(
                 cmdline,
@@ -23818,6 +23820,21 @@ fn command_script_text(
     ext: &str,
     runner: fn(&str) -> bool,
 ) -> Option<(String, Option<PathBuf>)> {
+    let (script, cd) = command_script(cmdline, ext, runner)?;
+    let p = match &cd {
+        Some(d) if script.is_relative() => d.join(&script),
+        _ => script,
+    };
+    Some((read_text(p).ok()?, cd))
+}
+
+/// The script `command_script_text` reads, as the command spells it, and the
+/// command's leading `cd`.
+fn command_script(
+    cmdline: &str,
+    ext: &str,
+    runner: fn(&str) -> bool,
+) -> Option<(PathBuf, Option<PathBuf>)> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let script = toks.iter().enumerate().find_map(|(i, t)| {
         let runner_before = i > 0 && token_program(toks[i - 1]).is_some_and(runner);
@@ -23830,12 +23847,178 @@ fn command_script_text(
         }
         _ => None,
     };
-    let p = Path::new(script.trim_matches('"'));
-    let p = match &cd {
-        Some(d) if p.is_relative() => d.join(p),
-        _ => p.to_path_buf(),
+    Some((PathBuf::from(script.trim_matches('"')), cd))
+}
+
+/// The files a shell script an edge runs names relative to itself, spelled
+/// from the command's directory as the script is: `$(dirname "$0")/x`,
+/// `${0%/*}/x`, and `$d/x` where `d` was assigned such a place. A script it
+/// sources is read in the same shell, and one it runs in a shell of its own.
+///
+/// Only an existing file is named, so a branch the run does not take costs an
+/// input nobody needed.
+/// DEFER(a task that fails on a file its script globs beside itself): a glob
+/// or a directory under the script's own is not expanded.
+pub fn shell_script_relative_paths(cmdline: &str, build_dir: &Path) -> Vec<String> {
+    /// Stands before a path known to be spelled from the script.
+    const KNOWN: char = '\u{1}';
+    /// Stands for the output of a command that is not evaluated.
+    const OPAQUE: &str = "\u{2}";
+
+    struct Walk {
+        root: PathBuf,
+        seen: Vec<(String, String)>,
+        out: Vec<String>,
+    }
+
+    /// What `body`, a command substitution, prints where it names a place.
+    fn printed(body: &str) -> Option<String> {
+        let words: Vec<&str> = body
+            .split(|c: char| c.is_whitespace() || c == ';')
+            .filter(|w| !w.is_empty())
+            .collect();
+        let of = words.iter().find_map(|w| w.strip_prefix(KNOWN))?;
+        match *words.first()? {
+            "dirname" => {
+                let up = Path::new(of).parent()?.to_string_lossy().into_owned();
+                Some(if up.is_empty() { ".".into() } else { up })
+            }
+            "readlink" | "realpath" => Some(of.to_string()),
+            "cd" if words.contains(&"pwd") => Some(of.to_string()),
+            _ => None,
+        }
+    }
+
+    fn expand(line: &str, zero: &str, here: &str, vars: &HashMap<String, String>) -> String {
+        // Quotes only group words, and a path with a space in it is not read.
+        let mut s = line.replace('"', "");
+        for (name, file) in [("0", zero), ("BASH_SOURCE[0]", here), ("BASH_SOURCE", here)] {
+            let dir = printed(&format!("dirname {KNOWN}{file}")).unwrap_or_default();
+            s = s.replace(&format!("${{{name}%/*}}"), &format!("{KNOWN}{dir}"));
+            s = s.replace(&format!("${{{name}}}"), &format!("{KNOWN}{file}"));
+            if !name.ends_with(']') {
+                s = s.replace(&format!("${name}"), &format!("{KNOWN}{file}"));
+            }
+        }
+        let mut done = String::new();
+        let mut rest = s.as_str();
+        while let Some(i) = rest.find('$') {
+            let (before, after) = (&rest[..i], &rest[i + 1..]);
+            done.push_str(before);
+            let braced = after.strip_prefix('{');
+            let name = braced.unwrap_or(after);
+            let end = name
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(name.len());
+            let tail = match braced {
+                Some(_) => name[end..].strip_prefix('}'),
+                None => Some(&name[end..]),
+            };
+            match (vars.get(&name[..end]), tail) {
+                (Some(v), Some(tail)) => {
+                    done.push(KNOWN);
+                    done.push_str(v);
+                    rest = tail;
+                }
+                _ => {
+                    done.push('$');
+                    rest = after;
+                }
+            }
+        }
+        done.push_str(rest);
+        // The innermost substitution first; each pass removes one.
+        for (open, close) in [("$(", ')'), ("`", '`')] {
+            while let Some(i) = done.rfind(open) {
+                let (from, to) = if open == "`" {
+                    let Some(j) = done[..i].rfind(open) else {
+                        break;
+                    };
+                    (j, i)
+                } else {
+                    let Some(j) = done[i..].find(close) else {
+                        break;
+                    };
+                    (i, i + j)
+                };
+                let by = printed(&done[from + open.len()..to])
+                    .map_or(OPAQUE.to_string(), |p| format!("{KNOWN}{p}"));
+                done.replace_range(from..=to, &by);
+            }
+        }
+        done
+    }
+
+    fn walk(w: &mut Walk, zero: &str, here: &str, vars: &mut HashMap<String, String>) {
+        let key = (zero.to_string(), here.to_string());
+        if w.seen.contains(&key) {
+            return;
+        }
+        w.seen.push(key);
+        let Ok(text) = read_text(w.root.join(here)) else {
+            return;
+        };
+        for line in text.replace("\\\n", " ").lines().map(str::trim) {
+            if line.starts_with('#') {
+                continue;
+            }
+            let line = expand(line, zero, here, vars);
+            let assigned = ["export ", "readonly ", "local ", "declare "]
+                .iter()
+                .find_map(|p| line.strip_prefix(p))
+                .unwrap_or(&line);
+            if let Some((name, value)) = assigned.split_once('=').filter(|(n, _)| {
+                !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            }) {
+                let value = value
+                    .split(|c: char| c.is_whitespace() || c == ';')
+                    .next()
+                    .unwrap_or("");
+                match value.strip_prefix(KNOWN) {
+                    Some(v) if !v.contains([KNOWN, '\u{2}', '$']) => {
+                        vars.insert(name.to_string(), v.to_string())
+                    }
+                    _ => vars.remove(name),
+                };
+            }
+            let mut before = "";
+            for word in line
+                .split(|c: char| c.is_whitespace() || "';|&()<>=:,".contains(c))
+                .filter(|w| !w.is_empty())
+            {
+                let runs = std::mem::replace(&mut before, word);
+                let Some((_, p)) = word.split_once(KNOWN) else {
+                    continue;
+                };
+                let p = lexical_join(Path::new(""), Path::new(p));
+                if !w.root.join(&p).is_file() {
+                    continue;
+                }
+                let p = p.to_string_lossy().into_owned();
+                if !w.out.contains(&p) {
+                    w.out.push(p.clone());
+                }
+                if matches!(runs, "." | "source") {
+                    walk(w, zero, &p, vars);
+                } else if p.ends_with(".sh") {
+                    walk(w, &p, &p, &mut HashMap::new());
+                }
+            }
+        }
+    }
+
+    let Some((script, cd)) = command_script(cmdline, ".sh", |n| matches!(n, "sh" | "bash")) else {
+        return Vec::new();
     };
-    Some((fs::read_to_string(p).ok()?, cd))
+    let script = script.to_string_lossy().into_owned();
+    let mut w = Walk {
+        root: build_dir.join(cd.unwrap_or_default()),
+        seen: Vec::new(),
+        out: Vec::new(),
+    };
+    walk(&mut w, &script, &script, &mut HashMap::new());
+    w.out.retain(|p| *p != script);
+    w.out
 }
 
 /// The build-tree files a shell script an edge runs names with a `./`
