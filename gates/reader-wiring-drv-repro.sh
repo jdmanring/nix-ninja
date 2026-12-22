@@ -1127,7 +1127,11 @@ B_CFG=$(carries "$D/autogen2.json" 'src/core/cfg\.h')
 B_PLAN=$(carries "$D/autogen2.json" 'Q_autogen\.dir/AutogenInfo\.json')
 B_MOC=$(carries "$D/autogen2.json" 'Q_autogen/include/moc_q\.cpp')
 B_CACHE=$(carries "$D/autogen2.json" 'Q_autogen\.dir/ParseCache\.txt')
-echo "autogen pass 2 carries cfg.h(floor)=$B_CFG plan=$B_PLAN own-moc=$B_MOC own-cache=$B_CACHE"
+# No older driver can be the control: `-t drv` refused this edge until its
+# trees stopped counting as targets. The driver says what it dropped instead,
+# and nothing dropped means the walk never reached the placed files.
+B_DROP=$(command grep -c 'beneath this edge.s autogen trees dropped' "$S18B/build/drive.err")
+echo "autogen pass 2 carries cfg.h(floor)=$B_CFG plan=$B_PLAN own-moc=$B_MOC own-cache=$B_CACHE dropped-line=$B_DROP"
 
 # ---- ARM 18c: a syncqt edge's own earlier output, on a second pass -------
 # MEASURED 2026-10-17 on qtbase 6.11.2 (task `3i6i6j4p`, the shim's install
@@ -2549,8 +2553,6 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   XW_PIN=$(carries_inputs "$D/doxywrap.pin.json" 'test/modifiers.c')
   drive "$PIN_DRV" "$PIN_TASK" "$S18/build" src/tls/certonly/P_autogen/timestamp > "$D/autogen.pin.json" 2>/dev/null || true
   A_PIN=$(carries "$D/autogen.pin.json" 'tls/shared/asn_p\.h')
-  drive "$PIN_DRV" "$PIN_TASK" "$S18B/build" src/core/Q_autogen/timestamp > "$D/autogen2.pin.json" 2>/dev/null || true
-  B_PIN=$(carries "$D/autogen2.pin.json" 'Q_autogen/include/moc_q\.cpp')
   # ARM 19's control: the pin's driver must NOT carry the composed module or
   # the vars file; the helper is the floor both sides carry.
   drive "$PIN_DRV" "$PIN_TASK" "$S19/build" opencv4.pc > "$D/cmkinc.pin.json" 2>/dev/null || true
@@ -3254,8 +3256,8 @@ if [ "${A_PIN:-0}" -ge 1 ]; then
 fi
 # ARM 18b: cfg.h (the walk reached the dir) and the plan are the floor; the
 # placed moc file and ParseCache.txt beneath the edge's own trees are the
-# subject. A pin older than `62424cd` carries the moc file, which is the
-# control that the fixture models the class.
+# subject. The driver's own line that it dropped them is the control that the
+# fixture models the class.
 if [ "${B_CFG:-0}" -lt 1 ] || [ "${B_PLAN:-0}" -lt 1 ]; then
   echo "FAIL: the second-pass autogen task lost its configure file or its plan (cfg=$B_CFG plan=$B_PLAN)"
   exit 1
@@ -3264,8 +3266,8 @@ if [ "${B_MOC:-0}" -ge 1 ] || [ "${B_CACHE:-0}" -ge 1 ]; then
   echo "FAIL: an autogen edge carries its own earlier output as an input (moc=$B_MOC cache=$B_CACHE) - moc will die EACCES writing it"
   exit 1
 fi
-if [ -n "${B_PIN+set}" ] && [ "$B_PIN" -lt 1 ]; then
-  echo "NO ANSWER: the pin does not carry the placed moc file, so the fixture does not model the class"; exit 2
+if [ "${B_DROP:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the driver found no earlier output beneath the autogen trees, so the fixture does not model the class"; exit 2
 fi
 # ARM 19: the script and the helper are the floor; the module (composed
 # from the helper's `set`) and the vars file (`CMAKE_CURRENT_LIST_DIR`,
