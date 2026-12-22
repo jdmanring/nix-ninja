@@ -89,16 +89,18 @@ fn a_fragment_a_url_and_an_absolute_path_are_refused() {
     );
 }
 
-/// A PLAIN `<include>` BEFORE A PREFIXED ONE, which the first version of
-/// the scanner lost entirely: it asked for `<xi:include` and fell back
-/// to `<include` only when no prefixed tag remained ahead, so the plain
-/// one was skipped over. Under-declaration is the failure this reader
-/// exists to fix, so losing a spelling reproduces it.
+/// A plain and a prefixed include in one document, in both orders. A
+/// scanner that asks for one spelling and falls back to the other loses
+/// whichever fallback tag comes first.
 #[test]
-fn a_plain_include_before_a_prefixed_one_is_kept() {
+fn both_include_spellings_are_kept_in_either_order() {
     use super::xinclude_hrefs;
     let got = xinclude_hrefs(
         "<book>\n<include href=\"first.xml\"/>\n<xi:include href=\"second.xml\"/>\n</book>\n",
+    );
+    assert_eq!(got, vec!["first.xml".to_string(), "second.xml".to_string()]);
+    let got = xinclude_hrefs(
+        "<book>\n<xi:include href=\"first.xml\"/>\n<include href=\"second.xml\"/>\n</book>\n",
     );
     assert_eq!(got, vec!["first.xml".to_string(), "second.xml".to_string()]);
 }

@@ -258,14 +258,17 @@ pub(super) fn xinclude_closure(root: &Path, seeds: &[PathBuf], cap: usize) -> Ve
 /// taken. A wrong answer costs an input nobody needed; the caller uploads
 /// only what exists on disk.
 pub(super) fn xinclude_hrefs(text: &str) -> Vec<String> {
-    // ONE SCAN, IN DOCUMENT ORDER. Asking for `<xi:include` and falling
-    // back to `<include` skips every plain spelling that PRECEDES a
-    // prefixed one, because the fallback only fires when no prefixed tag
-    // remains anywhere ahead. A mixed document then under-declares, which
-    // is the failure this reader exists to fix.
+    // One scan in document order, taking whichever spelling comes first.
+    // Asking for one spelling and falling back to the other skips every
+    // fallback tag that precedes the last preferred one, and a mixed
+    // document under-declares.
     let mut out = Vec::new();
     let mut rest = text;
-    while let Some(i) = rest.find("<include").or_else(|| rest.find("<xi:include")) {
+    while let Some(i) = [rest.find("<include"), rest.find("<xi:include")]
+        .into_iter()
+        .flatten()
+        .min()
+    {
         // Both spellings end in `include`, so anchoring on that and then
         // checking what precedes it finds them in one pass. `<includes>`
         // and `<includeme` are other elements: the name must END here.

@@ -15824,17 +15824,19 @@ fn msgfmt_invocation(args: &[String]) -> Option<Vec<String>> {
     let mut out = Vec::new();
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
-        if let Some(v) = a.strip_prefix("--datadirs=") {
-            if !v.is_empty() {
-                out.push(v.to_string());
-            }
-        } else if a == "--datadirs" {
-            if let Some(v) = it.next() {
-                if !v.is_empty() {
-                    out.push(v.clone());
-                }
-            }
-        }
+        let value = match a.strip_prefix("--datadirs=") {
+            Some(v) => Some(v),
+            None if a == "--datadirs" => it.next().map(String::as_str),
+            None => None,
+        };
+        // meson joins its `data_dirs` list with `:`.
+        out.extend(
+            value
+                .unwrap_or("")
+                .split(':')
+                .filter(|v| !v.is_empty())
+                .map(str::to_string),
+        );
     }
     Some(out)
 }

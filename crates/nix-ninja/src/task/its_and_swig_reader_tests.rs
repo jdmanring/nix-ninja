@@ -353,6 +353,15 @@ fn msgfmt_datadirs_is_read_in_both_spellings() {
     assert_eq!(msgfmt_invocation(&joined), Some(vec!["/d/p".to_string()]));
     let sep = vec!["msgfmthelper".into(), "--datadirs".into(), "/d/p".into()];
     assert_eq!(msgfmt_invocation(&sep), Some(vec!["/d/p".to_string()]));
+    let two = Some(vec!["/d/p".to_string(), "/d/q".to_string()]);
+    let joined = vec!["msgfmthelper".into(), "--datadirs=/d/p:/d/q".into()];
+    assert_eq!(msgfmt_invocation(&joined), two);
+    let sep = vec![
+        "msgfmthelper".into(),
+        "--datadirs".into(),
+        "/d/p:/d/q".into(),
+    ];
+    assert_eq!(msgfmt_invocation(&sep), two);
 }
 
 /// THE TRIGGER IS THE PROGRAM, not a coincidental flag: a command that
@@ -409,7 +418,7 @@ fn swig_takes_every_include_spelling_in_order() {
 /// `referenced` and its fix lands in silence, which is a control whose arms
 /// cannot differ. So the spelling is part of the contract and is pinned
 /// here: libnvme's real geometry, an `.i` under `../libnvme/` naming
-/// `../src/nvme/types.h`, must come back as the RELATIVE join of the two.
+/// `../src/nvme/types.h`, which the working directory resolves first.
 #[test]
 fn a_swig_include_is_emitted_relative_to_the_build_dir() {
     use super::Scratch;
@@ -431,12 +440,86 @@ fn a_swig_include_is_emitted_relative_to_the_build_dir() {
     let got = swig_referenced_paths(&bd, Path::new(""), &["../libnvme/nvme.i".into()], &[]);
     assert_eq!(
         got,
-        vec!["../libnvme/../src/nvme/types.h".to_string()],
+        vec!["../src/nvme/types.h".to_string()],
         "the reader must emit a RELATIVE spelling or the wiring drops it"
     );
     assert!(
         !got.iter().any(|p| Path::new(p).is_absolute()),
         "an absolute candidate is dropped silently by starts_with(store_dir)"
+    );
+}
+
+/// swig's search order, read off `swig 4.5.1 -MM` over this tree: every
+/// directory holds `z.h`, the include stack and the root hold `y.h`, the
+/// outermost includer and the root hold `x.h`, the root alone holds `w.h`.
+/// The names sit two includes deep.
+#[test]
+fn swig_names_are_searched_in_swigs_order_through_nested_includes() {
+    use super::Scratch;
+    let d = Scratch::new(format!("nn-swig-order-{}", std::process::id()));
+    let bd = d.join("build");
+    for dir in ["build", "src/sub/deep", "root"] {
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+    }
+    for f in [
+        "build/z.h",
+        "src/z.h",
+        "src/sub/z.h",
+        "src/sub/deep/z.h",
+        "root/z.h",
+        "src/y.h",
+        "src/sub/y.h",
+        "root/y.h",
+        "src/x.h",
+        "root/x.h",
+        "root/w.h",
+    ] {
+        std::fs::write(d.join(f), "int i;\n").unwrap();
+    }
+    std::fs::write(d.join("src/m.i"), "%module m\n%include \"sub/one.i\"\n").unwrap();
+    std::fs::write(d.join("src/sub/one.i"), "%import \"deep/two.i\"\n").unwrap();
+    let read = |names: &str| {
+        std::fs::write(d.join("src/sub/deep/two.i"), names).unwrap();
+        let mut got = swig_referenced_paths(
+            &bd,
+            Path::new(""),
+            &["../src/m.i".into()],
+            &["../root".into()],
+        );
+        assert_eq!(got[..2], ["../src/sub/one.i", "../src/sub/deep/two.i"]);
+        got.split_off(2)
+    };
+    assert_eq!(
+        read("%include \"z.h\"\n%include \"y.h\"\n%include \"x.h\"\n%include \"w.h\"\n"),
+        ["z.h", "../src/sub/y.h", "../src/x.h", "../root/w.h"]
+    );
+    assert_eq!(
+        read("%include <z.h>\n%include <y.h>\n%include <x.h>\n%include <w.h>\n"),
+        ["z.h", "../root/y.h", "../root/x.h", "../root/w.h"]
+    );
+    // The bare name, the option list, and a directive that is not the first
+    // word of its line. `%includes` is another word.
+    assert_eq!(
+        read("%include y.h // c\n%include(maininput=\"q\") \"x.h\"\nint k; %import \"w.h\"\n%includes \"z.h\"\n"),
+        ["../src/sub/y.h", "../src/x.h", "../root/w.h"]
+    );
+    // A file that includes itself is read once.
+    assert!(read("%include \"two.i\"\n").is_empty());
+}
+
+/// An angle name with no root holding it is found beside the including file.
+#[test]
+fn a_swig_angle_name_falls_back_to_the_including_files_directory() {
+    use super::Scratch;
+    let d = Scratch::new(format!("nn-swig-angle-{}", std::process::id()));
+    let bd = d.join("build");
+    std::fs::create_dir_all(&bd).unwrap();
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    std::fs::write(d.join("src/ang.h"), "int a;\n").unwrap();
+    std::fs::write(d.join("src/a.i"), "%module a\n%include <ang.h>\n").unwrap();
+    assert_eq!(
+        swig_referenced_paths(&bd, Path::new(""), &["../src/a.i".into()], &[]),
+        ["../src/ang.h"]
     );
 }
 
@@ -1176,7 +1259,7 @@ fn a_swig_include_only_a_root_holds_is_carried_through_the_cd() {
 }
 
 /// A target the `.i`'s directory or the cwd already resolves is emitted
-/// byte for byte as it was, whatever the roots hold: libnvme's geometry
+/// the same whatever the roots hold: libnvme's geometry
 /// with a root that also carries the same relative name.
 #[test]
 fn a_swig_include_that_resolves_today_ignores_the_roots() {
@@ -1204,7 +1287,7 @@ fn a_swig_include_that_resolves_today_ignores_the_roots() {
         swig_referenced_paths(&bd, Path::new(""), &files, &roots),
         before
     );
-    assert_eq!(before, vec!["../libnvme/../src/nvme/types.h".to_string()]);
+    assert_eq!(before, vec!["../src/nvme/types.h".to_string()]);
 }
 
 /// The `.loc` and the `.its` it names, both relative to the build dir and
@@ -1262,8 +1345,8 @@ fn proto_imports_reads_every_qualifier() {
     );
 }
 
-/// Only a protoc run triggers, and ALL THREE include spellings are roots
-/// (joined `-Isrc`, separated `-I .`, and `--proto_path .`); the first
+/// Only a protoc run triggers, and every include spelling is a root
+/// (joined `-Isrc`, separated `-I .`, `--proto_path .` and `--proto_path=.`); the first
 /// version handled only the joined one and the wiring gate caught it,
 /// because upb's real edges carry the separated form.
 #[test]
@@ -1278,6 +1361,7 @@ fn protoc_invocation_takes_every_include_spelling() {
         ".",
         "--proto_path",
         ".",
+        "--proto_path=third_party",
         "upb/util/def_to_proto_test.proto",
     ]
     .iter()
@@ -1286,7 +1370,12 @@ fn protoc_invocation_takes_every_include_spelling() {
     let (incs, protos) = protoc_invocation(&args).expect("a protoc run");
     assert_eq!(
         incs,
-        vec!["src".to_string(), ".".to_string(), ".".to_string()]
+        vec![
+            "src".to_string(),
+            ".".to_string(),
+            ".".to_string(),
+            "third_party".to_string()
+        ]
     );
     assert_eq!(protos, vec!["upb/util/def_to_proto_test.proto".to_string()]);
     let not: Vec<String> = ["gcc".into(), "x.proto".into()].to_vec();

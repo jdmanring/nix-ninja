@@ -31,6 +31,10 @@ pub(super) fn protoc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Str
             if !v.is_empty() {
                 incs.push(v.to_string());
             }
+        } else if let Some(v) = a.strip_prefix("--proto_path=") {
+            if !v.is_empty() {
+                incs.push(v.to_string());
+            }
         } else if a == "--proto_path" {
             if let Some(v) = it.next() {
                 if !v.is_empty() {
@@ -284,107 +288,98 @@ pub(super) fn flatc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Stri
     Some((incs, files))
 }
 
-/// A SWIG RUN RESOLVES `%include` ITSELF, AND NOTHING ON THE COMMAND LINE
-/// NAMES THE RESULT. `nvme.i:1256` is `%include "../src/nvme/types.h"`, and the
-/// task carries `../libnvme/nvme.i` and nothing else, so the run dies with
-/// `Error: Unable to find '../src/nvme/types.h'`.
+/// The files a swig run opens through `%include` and `%import`, which its
+/// command line does not name: `nvme.i:1256` is `%include
+/// "../src/nvme/types.h"`, and a task carrying only `nvme.i` dies with
+/// `Unable to find '../src/nvme/types.h'`. An included interface file is
+/// read in turn.
 ///
-/// RESOLVED AGAINST THE CWD, NOT THE `.i`'s DIRECTORY, and the arms say so:
-/// with the header at `<cwd>/src/nvme/` the run passes, at `<cwd>/libnvme/
-/// src/nvme/` it fails, and absent it fails. It also COMPOSES WITH THE CLIMB -
-/// a deeper cwd naming `../libnvme/nvme.i` still passes - so the target is
-/// emitted relative to the build dir and the caller rebases it.
+/// The search order is swig's own (measured on 4.5.1 with `-MM`): the
+/// working directory, then the directories of the including files from the
+/// innermost out, then the `-I` roots in argv order. For an angle name the
+/// roots come before the including files' directories. `-I-` changes none of
+/// it.
 ///
-/// A `%{ %}` BLOCK IS COPIED VERBATIM BY SWIG AND IS NOT A REFERENCE, which is
-/// why only `%include` is read: an `#include` inside a preamble is text for
-/// whatever COMPILES the generated wrapper, a different edge with its own
-/// inputs, and reading it here would declare the wrong task's inputs.
-///
-/// THE `-I` ROOTS ARE A FALLBACK, tried in argv order only for a target that
-/// neither the `.i`'s directory nor the cwd holds. obs-studio's `obspython.i`
-/// names `%include "graphics/graphics.h"`, which exists only under
-/// `-I<src>/libobs`, and both of its wrapper tasks died `Unable to find
-/// 'graphics/graphics.h'`. A target the first two places resolve is emitted
-/// exactly as before. An angle `%include <x>` goes through the roots only:
-/// it was never carried before, and swig's own library sits in a store root
-/// the wiring drops.
+/// A name is emitted in the spelling the working directory resolves and the
+/// wiring rebases it. An absolute root stays absolute: the wiring drops a
+/// store or foreign one and relativizes one inside the tree. Only a file that
+/// exists is carried, so swig's own library, found nowhere here, is not.
 pub(super) fn swig_referenced_paths(
     build_dir: &Path,
     cd_dir: &Path,
     files: &[String],
     incs: &[String],
 ) -> Vec<String> {
-    // THE TRIGGER IS NOT REPEATED HERE. This function receives the FILES the
-    // trigger found, not the argv, so testing for the program name against
-    // them answered no for every real invocation and the reader returned
-    // empty while its own unit test passed - the test drove the trigger
-    // helper only. One predicate, in `swig_invocation`.
     let root = build_dir.join(cd_dir);
-    let mut out = Vec::new();
-    for a in files {
-        if !a.ends_with(".i") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(root.join(a)) else {
+    let key_of = |p: &Path| resolved_lexical(&root.join(p));
+    let mut queue: Vec<(PathBuf, Vec<PathBuf>)> = files
+        .iter()
+        .filter(|a| a.ends_with(".i"))
+        .map(|a| (PathBuf::from(a), Vec::new()))
+        .collect();
+    // ponytail: a file included from two places is read once, with the first
+    // one's directories; key on both if a package needs the second reading.
+    let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|(p, _)| key_of(p)).collect();
+    let mut out: Vec<String> = Vec::new();
+    while let Some((doc, outer)) = queue.pop() {
+        let Ok(text) = std::fs::read_to_string(root.join(&doc)) else {
             continue;
         };
-        // The `.i`'s own directory is where a RELATIVE `%include` is written
-        // from, so a target is joined there first; the arms above show swig
-        // resolves it against the cwd, and a target that only exists relative
-        // to the `.i` is still a file the run needs.
-        let i_dir = Path::new(a).parent().unwrap_or(Path::new(""));
-        for line in text.lines() {
-            let t = line.trim_start();
-            let Some(rest) = t.strip_prefix("%include") else {
-                continue;
-            };
-            let rest = rest.trim_start();
-            let quote = rest.chars().next().unwrap_or('"');
-            let close = match quote {
-                '"' | '\'' => quote,
-                '<' => '>',
-                _ => continue,
-            };
-            let rest = &rest[quote.len_utf8()..];
-            let Some(j) = rest.find(close) else { continue };
-            let target = &rest[..j];
-            if target.is_empty() {
-                continue;
-            }
-            // The relative spelling the command would resolve, emitted as the
-            // build dir sees it. Only what EXISTS is carried: an unresolvable
-            // reference is dropped, so the worst case is an input nobody
-            // needed and never a path that fails a read.
-            let candidate = i_dir.join(target);
-            let exists_here =
-                quote != '<' && (root.join(&candidate).is_file() || root.join(target).is_file());
-            let spelled = if exists_here {
-                Path::new(a)
-                    .parent()
-                    .map(|d| d.join(target))
-                    .unwrap_or_else(|| PathBuf::from(target))
+        let mut dirs = vec![doc.parent().unwrap_or(Path::new("")).to_path_buf()];
+        dirs.extend(outer);
+        for (target, angle) in swig_include_names(&text) {
+            let roots = incs.iter().map(PathBuf::from);
+            let places: Vec<PathBuf> = if angle {
+                roots.chain(dirs.iter().cloned()).collect()
             } else {
-                // The first root holding the target, as swig searches them.
-                // A relative root is spelled from the cwd like the arm above,
-                // and the wiring rebases it. An absolute one stays absolute:
-                // the wiring drops a store or foreign root and relativizes
-                // an in-tree one against the build dir, where a build-dir
-                // relative spelling would be rebased under the `cd` a second
-                // time.
-                let Some(p) = incs.iter().map(|d| Path::new(d).join(target)).find(|p| {
-                    if p.is_absolute() {
-                        p.is_file()
-                    } else {
-                        root.join(p).is_file()
-                    }
-                }) else {
+                dirs.iter().cloned().chain(roots).collect()
+            };
+            let Some(spelled) = std::iter::once(PathBuf::new())
+                .chain(places)
+                .map(|d| d.join(target))
+                .find(|p| root.join(p).is_file())
+            else {
+                continue;
+            };
+            if seen.insert(key_of(&spelled)) {
+                out.push(spelled.to_string_lossy().into_owned());
+                queue.push((spelled, dirs.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// The names `%include` and `%import` directives give, and whether each is
+/// an angle name. swig takes a quoted, an angle and a bare name, after an
+/// optional `(...)` option list, anywhere on a line. A directive in a comment
+/// or a `%{ %}` block is returned too: the caller carries only files that
+/// exist, so it costs at most an input the run does not read.
+fn swig_include_names(text: &str) -> Vec<(&str, bool)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        for (i, _) in line.match_indices('%') {
+            let rest = line[i + 1..].trim_start();
+            let Some(rest) = rest
+                .strip_prefix("include")
+                .or_else(|| rest.strip_prefix("import"))
+            else {
+                continue;
+            };
+            let mut rest = rest.trim_start();
+            if rest.starts_with('(') {
+                let Some((_, after)) = rest.split_once(')') else {
                     continue;
                 };
-                p
+                rest = after.trim_start();
+            }
+            let name = match rest.chars().next() {
+                Some(q @ ('"' | '\'')) => rest[1..].split_once(q).map(|(n, _)| n),
+                Some('<') => rest[1..].split_once('>').map(|(n, _)| n),
+                _ => rest.split_whitespace().next(),
             };
-            let s = spelled.to_string_lossy().into_owned();
-            if !out.contains(&s) {
-                out.push(s);
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                out.push((name, rest.starts_with('<')));
             }
         }
     }
