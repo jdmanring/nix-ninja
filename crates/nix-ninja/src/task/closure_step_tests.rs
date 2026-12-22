@@ -926,3 +926,21 @@ fn a_depfile_transform_source_root_too_large_to_carry_is_passed_over() {
     )
     .is_empty());
 }
+
+/// The joins of catapult's project files, and of no other script.
+#[test]
+fn a_project_file_names_the_paths_it_joins() {
+    let d = super::Scratch::new(format!("nn-join-segments-{}", std::process::id()));
+    std::fs::write(
+        d.join("tracing_project.py"),
+        "p = os.path.join(self.root, 'third_party', \"polymer\")\nq = 'no/join'\n\
+         p = os.path.join(self.root, 'third_party', \"polymer\")\nr = os.path.join(a, 'http://x')\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("other.py"), "os.path.join(a, 'no')\n").unwrap();
+    assert_eq!(
+        super::python_join_segments(&d).unwrap(),
+        [std::path::PathBuf::from("third_party/polymer")]
+    );
+    assert!(super::python_join_segments(&d.join("absent")).is_err());
+}

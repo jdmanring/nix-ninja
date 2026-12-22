@@ -112,10 +112,24 @@ fn a_python_script_composes_a_path_where_it_opens_it() {
         \x20   open(D + '/c')\n\
         \x20   Path(__file__).with_name(\"d\").open()\n\
         \x20   HERE.parents[1].joinpath('e', 'f')\n\
+        \x20   open(HERE.parents[0] / 'g/h')\n\
+        \x20   open(Path(HERE) / \"i/j\")\n\
+        \x20   open(Path(HERE / 'k'))\n\
+        \x20   x('l', D + '/m', '; D + \"/no\"')\n\
         \x20   # open(D + '/no')\n\
         \x20   print('D + \"/no\"', ','.join(['no']), HERE / name, D)\n";
     let got = py_computed_paths(Path::new("p/q/r/g.py"), body).0;
-    for want in ["p/q/r/a", "p/q/r/sub/b", "p/q/r/c", "p/q/r/d", "p/e/f"] {
+    for want in [
+        "p/q/r/a",
+        "p/q/r/sub/b",
+        "p/q/r/c",
+        "p/q/r/d",
+        "p/e/f",
+        "p/q/g/h",
+        "p/q/r/i/j",
+        "p/q/r/k",
+        "p/q/r/m",
+    ] {
         assert!(got.contains(&PathBuf::from(want)), "{want}: {got:?}");
     }
     assert!(!got.iter().any(|p| p.ends_with("no")), "{got:?}");

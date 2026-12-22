@@ -13,6 +13,17 @@ fn the_failing_argv_names_its_roots_and_source() {
     assert_eq!(incs, vec!["../gst/deinterlace", "../gst/deinterlace/x86/"]);
     assert_eq!(srcs, vec!["../gst/deinterlace/x86/yadif.asm"]);
     assert_eq!(defines["ARCH_X86_64"], "1");
+    // Each value of a flag written as two words, one of them named as a
+    // source is.
+    let argv: Vec<String> = "nasm -I inc -i inc2 -o out.s a.asm"
+        .split(' ')
+        .map(String::from)
+        .collect();
+    let (incs, srcs, _) = nasm_invocation(&argv).unwrap();
+    assert_eq!(
+        (incs, srcs),
+        (vec!["inc".into(), "inc2".into()], vec!["a.asm".into()])
+    );
     let cc: Vec<String> = "gcc -c a.s -o a.o".split(' ').map(String::from).collect();
     assert_eq!(nasm_invocation(&cc), None);
 }

@@ -313,6 +313,30 @@ fn a_module_included_by_bare_name_resolves_beside_the_script() {
     );
 }
 
+/// Includes are followed to a fixed depth: a path composed from the including
+/// file's directory can spell the same file anew each time around a cycle.
+#[test]
+fn an_include_chain_is_followed_four_files_deep() {
+    let d = super::Scratch::new(format!("nn-cmake-chain-{}", std::process::id()));
+    for n in 0..7 {
+        let next = format!(
+            "include(\"${{CMAKE_CURRENT_LIST_DIR}}/f{}.cmake\")\n",
+            n + 1
+        );
+        std::fs::write(d.join(format!("f{n}.cmake")), next).unwrap();
+    }
+    let got = cmake_script_included_paths(
+        &d.join("s.cmake"),
+        "include(\"${CMAKE_CURRENT_LIST_DIR}/f0.cmake\")\n",
+        &HashMap::new(),
+        &d,
+    );
+    let want: Vec<String> = (0..5)
+        .map(|n| d.join(format!("f{n}.cmake")).to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(got, want, "f3 is read and names f4, which is not");
+}
+
 /// opencv's `opencv4.pc` edge, lines as the 4.13.0 sources spell them:
 /// the helper the definition names sets `OpenCV_SOURCE_DIR`, the next
 /// include composes from it, and that module includes through
