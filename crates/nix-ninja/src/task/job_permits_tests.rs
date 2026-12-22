@@ -762,6 +762,9 @@ fn a_local_edge_childs_cpu_decides_the_bail() {
         .store(busy.0.id(), std::sync::atomic::Ordering::Relaxed);
     // The busy child must be admitted by the clock: park a lighter waiter
     // behind a full-budget holder for longer than the bail window.
+    // The child has to win one 10 ms tick inside the window: 300 ms was not
+    // enough at a load of three per core.
+    let window = Duration::from_millis(1500);
     let (tx, rx) = std::sync::mpsc::channel();
     let waiter = permits.clone();
     std::thread::spawn(move || {
@@ -771,13 +774,13 @@ fn a_local_edge_childs_cpu_decides_the_bail() {
                 "test",
                 Duration::from_millis(10),
                 Duration::from_millis(10),
-                Duration::from_millis(300),
+                window,
                 Duration::from_millis(5),
             )
             .map(|_| ());
         let _ = tx.send(res);
     });
-    std::thread::sleep(Duration::from_millis(600));
+    std::thread::sleep(window * 2);
     let early = rx.try_recv();
     assert!(
         early.is_err(),
