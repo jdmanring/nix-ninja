@@ -687,8 +687,8 @@ impl DeferMiss {
 
 /// Whether adding `producers` as the inputs of `consumer` would order the
 /// consumer after one of its own producers: a producer that transitively
-/// reaches the consumer through its ordering inputs. One DFS per
-/// deferral, cheap compared to the emission it answers.
+/// reaches the consumer through its ordering inputs. One DFS per producer
+/// a deferral names, cheap compared to the emission it answers.
 pub fn producer_cycle(graph: &Graph, consumer: BuildId, producers: &[BuildId]) -> Option<BuildId> {
     let mut visited: HashSet<BuildId> = HashSet::new();
     let mut stack: Vec<BuildId> = Vec::new();
@@ -713,6 +713,20 @@ pub fn producer_cycle(graph: &Graph, consumer: BuildId, producers: &[BuildId]) -
         }
     }
     None
+}
+
+/// `new` parted into the files `consumer` can wait for and those whose
+/// producer already waits for `consumer`.
+pub fn split_cyclic(
+    graph: &Graph,
+    consumer: BuildId,
+    new: &[FileId],
+) -> (Vec<FileId>, Vec<FileId>) {
+    new.iter().partition(|fid| {
+        graph.files.by_id[**fid]
+            .input
+            .is_none_or(|p| producer_cycle(graph, consumer, &[p]).is_none())
+    })
 }
 
 /// BuildResult is the output of a Task.
@@ -8591,6 +8605,7 @@ fn build_task_derivation(
                 &carried_module_trees(&task.inputs),
                 &EdgeView {
                     label: &edge,
+                    may_realise: task.local_mode,
                     task_view: &|| {
                         task.local_mode
                             .then(|| {
@@ -21232,7 +21247,17 @@ fn preprocessor_confirmed(
         // the edge without the index.
         return candidates;
     };
-    let root = view.unwrap_or(build_dir);
+    live_candidates(&deps, view.unwrap_or(build_dir), build_dir, candidates)
+}
+
+/// The candidates a completed preprocessor run lists, at the path the
+/// producer writes or, still missing, under their own spelling.
+fn live_candidates(
+    deps: &[PathBuf],
+    root: &Path,
+    build_dir: &Path,
+    candidates: Vec<DeferMiss>,
+) -> Vec<DeferMiss> {
     let rel = |p: &Path| {
         let p = lexical_join(Path::new(""), p);
         p.strip_prefix(root)
@@ -21247,6 +21272,28 @@ fn preprocessor_confirmed(
                 .any(|d| d == Path::new(&c.header) || rel(d) == c.at)
         })
         .collect()
+}
+
+/// `preprocessor_confirmed` for DRV mode, which may not realise an input and
+/// so has only its own tree to preprocess against. There a header another
+/// edge writes is absent by construction, and what it would have defined can
+/// decide an `#if` further down. A run therefore rules a candidate out only
+/// when every file it lists is on disk; short of that every candidate stays.
+/// One kept wrongly costs an input the compile does not read. Dropping them
+/// all, as this route did, left Lix's `build-remote.cc` to fail in its task
+/// on `lix/libstore/types.capnp.h`, whose edge its meson graph does not
+/// order the compile after.
+fn confirmed_on_the_tree(
+    cmdline: &str,
+    build_dir: &Path,
+    candidates: Vec<DeferMiss>,
+) -> Vec<DeferMiss> {
+    match preprocessor_deps(cmdline, build_dir, None) {
+        Ok(deps) if deps.iter().all(|d| build_dir.join(d).exists()) => {
+            live_candidates(&deps, build_dir, build_dir, candidates)
+        }
+        _ => candidates,
+    }
 }
 
 /// The compile command's own preprocessor dependencies, `-M -MG`, or its
@@ -21786,9 +21833,10 @@ fn edge_clause(edge: &str) -> String {
 
 /// What a caller knows about the edge it is resolving. `label` is printed
 /// on every line discovery emits; `task_view` resolves a realised path for a
-/// local-mode drive.
+/// local-mode drive, the one that `may_realise`.
 pub struct EdgeView<'a> {
     pub label: &'a str,
+    pub may_realise: bool,
     pub task_view: &'a dyn Fn() -> Option<PathBuf>,
 }
 
@@ -22250,15 +22298,15 @@ pub fn discover_c_includes(
         // preprocessor confirmed; off, nothing is printed.
         let debug = std::env::var_os("NIX_NINJA_DEBUG_DEFER").is_some();
         let names: Vec<String> = candidates.iter().map(|c| c.header.clone()).collect();
-        // No input view (DRV mode, or the realise failed): nothing is
-        // confirmed, the emission of before.
-        let Some(view) = (view.task_view)() else {
-            t_confirm.report();
-            return None;
+        let tree = (view.task_view)();
+        let live = match (&tree, view.may_realise) {
+            (Some(v), _) => preprocessor_confirmed(cmdline, build_dir, Some(v), candidates),
+            (None, false) => confirmed_on_the_tree(cmdline, build_dir, candidates),
+            // The realise failed, and the edge fails on the same inputs.
+            (None, true) => Vec::new(),
         };
-        let live = preprocessor_confirmed(cmdline, build_dir, Some(&view), candidates);
         if debug {
-            let why = match preprocessor_deps(cmdline, build_dir, Some(&view)) {
+            let why = match preprocessor_deps(cmdline, build_dir, tree.as_deref()) {
                 Ok(d) => format!(
                     "-M ok, {} deps, matching {:?}",
                     d.len(),
@@ -22280,7 +22328,9 @@ pub fn discover_c_includes(
                 cmdline.split_whitespace().last().unwrap_or("")
             );
         }
-        let _ = std::fs::remove_dir_all(&view);
+        if let Some(v) = tree {
+            let _ = std::fs::remove_dir_all(v);
+        }
         t_confirm.report();
         let (header, at) = live.first().map(|m| (m.header.clone(), m.at.clone()))?;
         let mut fids: Vec<FileId> = live.into_iter().flat_map(|m| m.fids).collect();

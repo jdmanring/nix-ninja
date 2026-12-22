@@ -874,16 +874,27 @@ impl<'a> Scheduler<'a> {
 
     /// The deferral graph edit: add the producer's fids as implicit inputs
     /// of the consumer, move the edge from Running back to Want, and make
-    /// it Ready at once if `recheck_ready` now passes. Returns an error
-    /// when the cycle guard fires: adding the producer would order the
-    /// consumer after one of its own producers, which is the shape a
-    /// producer that already depends on the consumer would create.
+    /// it Ready at once if `recheck_ready` now passes. A producer that
+    /// already depends on the consumer is left out and named: waiting for
+    /// it would never end.
     fn handle_deferred_input(
         &mut self,
         consumer: BuildId,
         defer: &task::DeferMiss,
         new: &[n2::graph::FileId],
     ) -> Result<()> {
+        // THE CYCLE GUARD, before any graph edit. A candidate can be a
+        // spelling in a branch the build never takes, kept because the
+        // confirming preprocessor run could not finish, so a cycle through
+        // its producer is no reason to stop a build real ninja completes. A
+        // header the compile does read fails its own task, by name.
+        let (new, cyclic) = task::split_cyclic(self.graph, consumer, new);
+        for fid in &cyclic {
+            eprintln!(
+                "nix-ninja: deferral refused: header {} names a producer that already depends on this edge ({}); building the edge without it",
+                defer.header, self.graph.files.by_id[*fid].name
+            );
+        }
         if new.is_empty() {
             // NOTHING NEW TO ADD: the re-run missed again with the producer's
             // output already an input, so that output does not supply the
@@ -894,42 +905,24 @@ impl<'a> Scheduler<'a> {
             self.runner.suppress_defer(consumer);
             self.build_states.set(consumer, BuildState::Want);
             self.build_states.set(consumer, BuildState::Ready);
-            eprintln!(
-                "nix-ninja: deferral on {} added nothing; building the edge without it",
-                defer.header
-            );
+            if cyclic.is_empty() {
+                eprintln!(
+                    "nix-ninja: deferral on {} added nothing; building the edge without it",
+                    defer.header
+                );
+            }
             return Ok(());
-        }
-        // The cycle guard answers the question before any graph edit: a
-        // producer that transitively reaches the consumer means the
-        // deferral would order the consumer after itself, which the
-        // scheduler would then wait on forever. Refuse it loudly rather
-        // than add the input.
-        let producers: Vec<n2::graph::BuildId> = new
-            .iter()
-            .filter_map(|fid| self.graph.files.by_id[*fid].input)
-            .collect();
-        if let Some(cycle) = task::producer_cycle(self.graph, consumer, &producers) {
-            let name = self.graph.builds[cycle]
-                .outs()
-                .first()
-                .map(|fid| self.graph.files.by_id[*fid].name.clone())
-                .unwrap_or_default();
-            anyhow::bail!(
-                "deferral refused: header {} names a producer that already depends on this edge ({name})",
-                defer.header
-            );
         }
         // Add the inputs using the same graph edit a dyndep entry makes,
         // so the implicit-input run and the counts stay in step.
-        for fid in new {
+        for fid in &new {
             dyndep::add_implicit_input(self.graph, consumer, *fid);
         }
         // WANT THE PRODUCER. A target-only run (`nix-ninja <one object>`)
         // never wanted an edge outside that object's closure, and an
         // Unneeded producer is never scheduled: the consumer would wait in
         // Want forever and the run would stop with it unbuilt.
-        for fid in new {
+        for fid in &new {
             let mut stack = Vec::new();
             self.build_states.want_file(self.graph, &mut stack, *fid)?;
         }
@@ -1018,8 +1011,8 @@ impl<'a> Scheduler<'a> {
                     // any declared one and co-output expansion carries the
                     // tree. `new_ids` is empty when the task already
                     // carries everything the miss answers, which is the
-                    // no-op case; the cycle guard refuses a deferral that
-                    // would order the edge after itself.
+                    // no-op case; the cycle guard leaves out a producer
+                    // that would order the edge after itself.
                     let build = &self.graph.builds[bid];
                     let new = defer.new_ids(build);
                     if let Err(e) = self.handle_deferred_input(bid, &defer, &new) {

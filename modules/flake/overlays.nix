@@ -169,6 +169,14 @@
         target = "main";
       };
 
+      # The same header, which the graph does not tie to the compile that
+      # reads it. Lix's build-remote.cc is this shape.
+      example-undeclared-generated-header = self.mkMesonPackage {
+        name = "example-undeclared-generated-header";
+        src = ./examples/generated-header;
+        target = "undeclared";
+      };
+
       example-header = self.mkMesonPackage {
         name = "example-header";
         src = ./examples/header;

@@ -260,6 +260,7 @@ pub(super) fn moc_walk(
         &[],
         &EdgeView {
             label: "moc",
+            may_realise: false,
             task_view: &|| None,
         },
     )?;

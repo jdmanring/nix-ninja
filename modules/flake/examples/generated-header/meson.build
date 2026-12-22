@@ -28,3 +28,10 @@ subdir('gen')
 executable('main',
   ['main.cpp', version_h],
   include_directories : include_directories('gen'))
+
+# The same program with the header left out of its sources, so no edge says
+# the compile needs it. Under ninja it builds only if the header's edge
+# happens to run first. The driver finds the miss in its scan and makes the
+# compile wait for that edge.
+executable('undeclared', 'main.cpp',
+  include_directories : include_directories('gen'))

@@ -1083,3 +1083,62 @@ fn a_climb_out_of_a_tree_in_the_view_lands_in_the_view() {
         "a `..` out of a tree must land beside it in the view"
     );
 }
+
+/// A producer that already waits for the consumer is parted from the one
+/// that does not, so one bad candidate costs neither the good one nor the
+/// run. The self-producer is the shortest cycle.
+#[test]
+fn a_cyclic_producer_is_parted_from_the_rest() {
+    let g = graph_of(
+        "rule cc\n  command = gcc -c $in -o $out\n\
+             build a.o: cc a.c\n\
+             build after.h: cc a.o\n\
+             build free.h: cc b.c\n",
+    );
+    let fid = |n: &str| g.files.lookup(n).unwrap();
+    let consumer = g.files.by_id[fid("a.o")].input.unwrap();
+    let (keep, cyclic) = super::split_cyclic(
+        &g,
+        consumer,
+        &[fid("after.h"), fid("free.h"), fid("a.o"), fid("b.c")],
+    );
+    assert_eq!(keep, vec![fid("free.h"), fid("b.c")]);
+    assert_eq!(cyclic, vec![fid("after.h"), fid("a.o")]);
+}
+
+/// DRV mode confirms against its own tree, where a header another edge
+/// writes is absent. `HAVE_NET` comes from one such header, so the run that
+/// cannot open it reads `net.h` as dead and must not be believed. With every
+/// listed file on disk the same run rules the dead branch out.
+#[test]
+fn a_tree_that_lacks_a_header_rules_nothing_out() {
+    if std::process::Command::new("gcc")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIP: no gcc on PATH");
+        return;
+    }
+    let d = super::Scratch::new(format!("nn-defer-tree-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("gen")).unwrap();
+    std::fs::write(
+        d.join("tu.c"),
+        "#include \"config.h\"\n#ifdef HAVE_NET\n#include \"net.h\"\n#endif\nint x;\n",
+    )
+    .unwrap();
+    let cmd = format!("gcc -I{0}/gen -c {0}/tu.c -o tu.o", d.display());
+    let ask = || {
+        let cand = DeferMiss {
+            fids: vec![],
+            header: "net.h".into(),
+            at: PathBuf::from("gen/net.h"),
+        };
+        super::confirmed_on_the_tree(&cmd, &d, vec![cand]).len()
+    };
+    assert_eq!(ask(), 1, "config.h is absent, so the run proves nothing");
+    std::fs::write(d.join("gen/config.h"), "").unwrap();
+    assert_eq!(ask(), 0, "the whole tree is there and the branch is dead");
+    std::fs::write(d.join("gen/config.h"), "#define HAVE_NET\n").unwrap();
+    assert_eq!(ask(), 1, "net.h is live and nobody has written it");
+}

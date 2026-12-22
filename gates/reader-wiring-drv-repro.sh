@@ -1575,10 +1575,9 @@ echo "qrc defer-line=$QB_DEFER undeclared-carry=$QB_MISS declared-carry=$QB_BIND
 # ---- ARM 22c: an edge's OWN qrc output is never its input ----------------
 # `rcc -project -o gen.qrc` names the file it writes. Absent at scan time,
 # so without the self-output guard the edge defers on itself and the
-# scheduler aborts on the cycle. WHAT THIS ASSERTS: the drive emits and
-# defers nothing. If the guard is ever removed the drive aborts and the
-# failure branch below scores FAIL on `deferral refused`, which is the
-# pin tripping, not a silent pass.
+# scheduler refuses the cycle by name. WHAT THIS ASSERTS: the drive emits
+# and refuses nothing. The refusal line is the reading: the driver goes on
+# without the producer, so the drive's status alone would pass.
 S22C=$D/qrcself; mkdir -p "$S22C/build"
 cat > "$S22C/build/build.ninja" <<EOF
 rule rcc
@@ -1591,7 +1590,10 @@ EOF
   NIX_CONFIG="experimental-features = $FEAT" \
   NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
   "$NN/bin/nix-ninja" -t drv gen.qrc > "$D/qrcself.json" 2>"$S22C/build/drive.err"
-) || { if command grep -q 'deferral refused' "$S22C/build/drive.err" 2>/dev/null; then echo "FAIL: the edge deferred on its own qrc output - the self-output guard is gone"; exit 1; fi; echo "NO ANSWER: the self-output qrc drive did not emit a derivation"; tail -3 "$S22C/build/drive.err"; exit 2; }
+) || { echo "NO ANSWER: the self-output qrc drive did not emit a derivation"; tail -3 "$S22C/build/drive.err"; exit 2; }
+if command grep -q 'deferral refused' "$S22C/build/drive.err"; then
+  echo "FAIL: the edge deferred on its own qrc output - the self-output guard is gone"; exit 1
+fi
 QS_OUT=$(carries "$D/qrcself.json" 'NIX_NINJA_OUTPUTS')
 QS_DEFER=$(command grep -c 'deferred .* until the producer of' "$S22C/build/drive.err" 2>/dev/null || true)
 echo "qrc self-output outputs-key=$QS_OUT defer-line=$QS_DEFER"

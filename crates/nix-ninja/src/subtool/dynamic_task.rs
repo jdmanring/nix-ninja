@@ -342,6 +342,7 @@ pub fn discover_dynamic_dependencies(
         // the edge identity here.
         &crate::task::EdgeView {
             label: &drv_name,
+            may_realise: true,
             task_view,
         },
     )?;
