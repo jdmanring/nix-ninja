@@ -46,6 +46,10 @@ fn a_shell_script_names_files_beside_itself() {
                  cat ${here}/a.txt `dirname $0`/b.txt \\\n  \"${0%/*}/c.txt\" \"$here/absent\"\n\
                  tool --in=\"$here/d.txt\" $herefore/no.txt \"$(basename $0)/no.txt\"\n\
                  cat $(dirname $(readlink -f $0))/i.txt $(cd $here && ls)/no.txt\n\
+                 in_dir=$here/sub\n\
+                 cat $in_dir/j.txt\n\
+                 two=$here/$here\n\
+                 cat $two/../../no.txt\n\
                  here=/elsewhere\n\
                  cat $here/no.txt\n",
             ),
@@ -70,6 +74,7 @@ fn a_shell_script_names_files_beside_itself() {
             ("s/d.txt", ""),
             ("s/e.txt", ""),
             ("s/sub/f.txt", ""),
+            ("s/sub/j.txt", ""),
             ("s/g.txt", ""),
             ("s/h.txt", ""),
             ("s/i.txt", ""),
@@ -92,6 +97,7 @@ fn a_shell_script_names_files_beside_itself() {
         "lib.sh",
         "run.sh",
         "sub/f.txt",
+        "sub/j.txt",
         "sub/more.sh",
     ];
     let under = |d: &str| want.map(|f| format!("{d}{f}")).to_vec();

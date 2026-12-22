@@ -24165,17 +24165,16 @@ pub fn shell_script_relative_paths(cmdline: &str, build_dir: &Path) -> Vec<Strin
                 .iter()
                 .find_map(|p| line.strip_prefix(p))
                 .unwrap_or(&line);
-            if let Some((name, value)) = assigned.split_once('=').filter(|(n, _)| {
-                !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            }) {
+            // Not every `=` assigns; what is no name is never looked up.
+            if let Some((name, value)) = assigned.split_once('=') {
                 let value = value
                     .split(|c: char| c.is_whitespace() || c == ';')
                     .next()
                     .unwrap_or("");
                 match value.strip_prefix(KNOWN) {
-                    Some(v) if !v.contains([KNOWN, '\u{2}', '$']) => {
-                        vars.insert(name.to_string(), v.to_string())
-                    }
+                    // Two places in one value are no path, and `x=$x$x` would
+                    // double it with every line.
+                    Some(v) if !v.contains(KNOWN) => vars.insert(name.to_string(), v.to_string()),
                     _ => vars.remove(name),
                 };
             }
