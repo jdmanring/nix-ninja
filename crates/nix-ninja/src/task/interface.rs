@@ -172,7 +172,7 @@ pub(super) fn protoc_referenced_paths(
     let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().cloned().collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
-        let Ok(text) = std::fs::read_to_string(&doc) else {
+        let Ok(text) = read_text(&doc) else {
             continue;
         };
         for imp in proto_imports(&text) {
@@ -322,7 +322,7 @@ pub(super) fn swig_referenced_paths(
     let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|(p, _)| key_of(p)).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some((doc, outer)) = queue.pop() {
-        let Ok(text) = std::fs::read_to_string(root.join(&doc)) else {
+        let Ok(text) = read_text(root.join(&doc)) else {
             continue;
         };
         let mut dirs = vec![doc.parent().unwrap_or(Path::new("")).to_path_buf()];
@@ -442,9 +442,9 @@ pub(super) fn flatc_referenced_paths(
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
         let text = if doc.is_absolute() {
-            std::fs::read_to_string(&doc)
+            read_text(&doc)
         } else {
-            std::fs::read_to_string(root.join(&doc))
+            read_text(root.join(&doc))
         };
         let Ok(text) = text else {
             continue;
@@ -572,7 +572,7 @@ pub(super) fn capnp_referenced_paths(
     let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|p| key_of(p)).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
-        let Ok(text) = std::fs::read_to_string(key_of(&doc)) else {
+        let Ok(text) = read_text(key_of(&doc)) else {
             continue;
         };
         let doc_dir = doc.parent().unwrap_or(Path::new("")).to_path_buf();

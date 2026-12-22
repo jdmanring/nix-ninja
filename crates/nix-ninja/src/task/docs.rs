@@ -81,7 +81,7 @@ pub(super) fn doxygen_html_output(
         return None;
     }
     let (doxyfile, _) = doxygen_run(cmdline, build_dir)?;
-    let text = std::fs::read_to_string(&doxyfile).ok()?;
+    let text = read_text(&doxyfile).ok()?;
     if text.is_empty() {
         return None;
     }
@@ -127,7 +127,7 @@ pub(super) fn doxygen_man_output(
         return None;
     }
     let (doxyfile, cwd) = doxygen_run(cmdline, build_dir)?;
-    let text = std::fs::read_to_string(&doxyfile).ok()?;
+    let text = read_text(&doxyfile).ok()?;
     if doxyfile_tag_value(&text, "GENERATE_MAN").is_none_or(|v| v != "YES") {
         return None;
     }
@@ -230,7 +230,7 @@ pub(super) fn xinclude_closure(root: &Path, seeds: &[PathBuf], cap: usize) -> Ve
         if seen.len() > cap {
             break;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = read_text(&path) else {
             continue;
         };
         let Some(dir) = path.parent() else { continue };
@@ -368,7 +368,7 @@ pub(super) fn rst_include_closure(root: &Path, docs: &[PathBuf], cap: usize) -> 
         if out.len() >= cap || !seen.insert(resolved_lexical(&doc)) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&doc) else {
+        let Ok(text) = read_text(&doc) else {
             continue;
         };
         let dir = doc.parent().unwrap_or(root);
@@ -488,7 +488,7 @@ pub(super) fn sphinx_referenced_files(
         !s.is_empty() && !s.starts_with('-') && !s.contains("://") && s.contains(['/', '.'])
     };
 
-    if let Ok(text) = std::fs::read_to_string(conf.join("conf.py")) {
+    if let Ok(text) = read_text(conf.join("conf.py")) {
         for lit in py_string_literals(&text) {
             if pathlike(lit) && !lit.contains(char::is_whitespace) {
                 if let Some(p) = regular(&conf.join(lit)) {
@@ -533,7 +533,7 @@ pub(super) fn sphinx_referenced_files(
     }
     docs.sort();
     for doc in docs.iter().take(cap) {
-        let Ok(text) = std::fs::read_to_string(doc) else {
+        let Ok(text) = read_text(doc) else {
             continue;
         };
         let here = doc.parent().unwrap_or(&src);
@@ -577,7 +577,7 @@ pub(super) fn sphinx_referenced_files(
         if out.len() >= cap {
             break;
         }
-        let Ok(text) = std::fs::read_to_string(&schema) else {
+        let Ok(text) = read_text(&schema) else {
             continue;
         };
         let dir = schema.parent().unwrap_or(&src);
@@ -681,7 +681,7 @@ pub(super) fn gi_docgen_referenced_files(
     } else {
         root.join(config)
     };
-    let Ok(text) = std::fs::read_to_string(&cfg) else {
+    let Ok(text) = read_text(&cfg) else {
         return Vec::new();
     };
     let bases: Vec<PathBuf> = if dirs.is_empty() {
@@ -829,7 +829,7 @@ pub(super) fn doxygen_referenced_paths(
     let path = [cwd.join(doxyfile), build_dir.join(doxyfile)]
         .into_iter()
         .find(|p| p.is_file());
-    let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else {
+    let Some(text) = path.and_then(|p| read_text(p).ok()) else {
         return Vec::new();
     };
     let mut bases = vec![cwd.to_path_buf()];

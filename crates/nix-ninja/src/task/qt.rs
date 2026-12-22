@@ -360,7 +360,7 @@ pub(super) fn qrc_referenced_paths(
         } else {
             build_dir.join(rebase_post_cd(cd_dir, q))
         };
-        let (qrc_abs, text) = match std::fs::read_to_string(&qrc_abs) {
+        let (qrc_abs, text) = match read_text(&qrc_abs) {
             Ok(text) => (qrc_abs, text),
             Err(_) => {
                 // Normalized fallback: the join is lexical, so a qrc
@@ -373,7 +373,7 @@ pub(super) fn qrc_referenced_paths(
                 if norm == qrc_abs {
                     continue;
                 }
-                match std::fs::read_to_string(&norm) {
+                match read_text(&norm) {
                     Ok(text) => (norm, text),
                     Err(_) => continue,
                 }

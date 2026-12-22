@@ -231,7 +231,7 @@ pub(super) fn gdbus_docbook_written(
         } else {
             build_dir.join(input)
         };
-        let text = fs::read_to_string(&path).ok()?;
+        let text = read_text(&path).ok()?;
         let mut body = String::with_capacity(text.len());
         let mut rest = text.as_str();
         while let Some(i) = rest.find("<!--") {
@@ -647,7 +647,7 @@ pub(super) fn gir_filelist_referenced_paths(
         } else {
             root.join(fl)
         };
-        let Ok(text) = std::fs::read_to_string(&fl_abs) else {
+        let Ok(text) = read_text(&fl_abs) else {
             continue;
         };
         for src in gir_filelist_sources(&text) {
@@ -1004,7 +1004,7 @@ pub(super) fn gresource_referenced_files(
         } else {
             root.join(doc)
         };
-        let Ok(text) = std::fs::read_to_string(&doc_path) else {
+        let Ok(text) = read_text(&doc_path) else {
             continue;
         };
         let mut bases: Vec<PathBuf> = dirs

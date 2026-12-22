@@ -58,7 +58,7 @@ pub fn copied_tsconfig_files(args: &[String], build_dir: &Path) -> Vec<(String, 
     };
     let mut out = Vec::new();
     for name in list.split(',').filter(|n| n.ends_with("tsconfig.json")) {
-        let Ok(body) = fs::read_to_string(build_dir.join(src).join(name)) else {
+        let Ok(body) = read_text(build_dir.join(src).join(name)) else {
             continue;
         };
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
@@ -300,7 +300,7 @@ pub fn ts_library_imports(build_dir: &Path, cd_dir: &Path, args: &[String]) -> V
         .position(|a| a == "--sources-list")
         .and_then(|i| args.get(i + 1))
     {
-        if let Ok(body) = fs::read_to_string(at(&rebase_post_cd(cd_dir, list))) {
+        if let Ok(body) = read_text(at(&rebase_post_cd(cd_dir, list))) {
             srcs.extend(
                 body.split_whitespace()
                     .filter(|t| t.ends_with(".ts"))
@@ -320,7 +320,7 @@ pub fn ts_library_imports(build_dir: &Path, cd_dir: &Path, args: &[String]) -> V
         if seen.len() > 5000 {
             break;
         }
-        let Ok(text) = fs::read_to_string(at(&f)) else {
+        let Ok(text) = read_text(at(&f)) else {
             continue;
         };
         let dir = f.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -463,7 +463,7 @@ pub fn node_script_requires(
         if seen.len() > 2000 {
             break;
         }
-        let Ok(text) = fs::read_to_string(at(&f)) else {
+        let Ok(text) = read_text(at(&f)) else {
             continue;
         };
         let dir = f.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -550,7 +550,7 @@ pub(super) fn node_package_dependencies(
     mut queue: Vec<PathBuf>,
 ) {
     while let Some(pkg) = queue.pop() {
-        let Ok(body) = fs::read_to_string(build_dir.join(pkg.join("package.json"))) else {
+        let Ok(body) = read_text(build_dir.join(pkg.join("package.json"))) else {
             continue;
         };
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {

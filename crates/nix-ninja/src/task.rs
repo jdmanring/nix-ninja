@@ -5464,7 +5464,7 @@ impl Runner {
                 let modules = rust_module_files(
                     &lexical_join(&base, Path::new(r)),
                     &mut |p| {
-                        if let Ok(t) = std::fs::read_to_string(p) {
+                        if let Ok(t) = read_text(p) {
                             return Some(t);
                         }
                         let df = produced(p).filter(|_| realise_ok)?;
@@ -5473,7 +5473,7 @@ impl Runner {
                             &self.config.store_dir,
                             std::slice::from_ref(&df),
                         ) {
-                            Ok(built) => std::fs::read_to_string(built.get(&df.build_path)?).ok(),
+                            Ok(built) => read_text(built.get(&df.build_path)?).ok(),
                             Err(e) => {
                                 realise_err.get_or_insert(e.context(format!(
                                     "realising produced rust module {}",
@@ -5632,7 +5632,7 @@ impl Runner {
                 // FindNinja.cmake). Same walk and filters as a `cmake -P`
                 // script's includes.
                 let lists = abs.join("CMakeLists.txt");
-                if let Ok(text) = std::fs::read_to_string(&lists) {
+                if let Ok(text) = read_text(&lists) {
                     let cwd = self.config.build_dir.join(&cd_dir);
                     referenced.extend(cmake_script_included_paths(
                         &lists,
@@ -5750,7 +5750,7 @@ impl Runner {
                     self.config.build_dir.join(rebase_post_cd(&cd_dir, info))
                 };
                 autogen_plan = normalize_build_path(&self.config.build_dir, info_path.clone()).ok();
-                if let Ok(text) = std::fs::read_to_string(&info_path) {
+                if let Ok(text) = read_text(&info_path) {
                     // Generated entries live in the build dir and arrive as
                     // derived inputs; only source files ride `referenced`.
                     for f in cmake_autogen_referenced_files(&text) {
@@ -6267,7 +6267,7 @@ impl Runner {
             .and_then(|c| c.split_whitespace().find(|t| t.ends_with(".py")));
         if !proto_dirs.is_empty()
             && !script.is_some_and(|s| {
-                fs::read_to_string(self.config.build_dir.join(s))
+                read_text(self.config.build_dir.join(s))
                     .is_ok_and(|b| b.contains("binary_proto_generator"))
             })
         {
@@ -6322,7 +6322,7 @@ impl Runner {
                 .collect();
             lists.sort();
             for list in lists {
-                let Ok(body) = fs::read_to_string(&list) else {
+                let Ok(body) = read_text(&list) else {
                     continue;
                 };
                 for line in body.lines().map(str::trim) {
@@ -10129,7 +10129,7 @@ fn add_produced_qrc_members(
         let Some(host) = realised.get(&q.build_path) else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(host) else {
+        let Ok(text) = read_text(host) else {
             continue;
         };
         let qrc_abs = normalize_build_path_lexical(&build_dir.join(&q.build_path));
@@ -10695,7 +10695,7 @@ fn store_paths_named_below(
         for p in entries {
             if p.is_dir() {
                 stack.push(p);
-            } else if let Ok(text) = fs::read_to_string(&p) {
+            } else if let Ok(text) = read_text(&p) {
                 for sp in extract_store_paths(store_dir, store_regex, &text)? {
                     if !found.contains(&sp) {
                         found.push(sp);
@@ -10794,7 +10794,7 @@ fn lto_needs_make(cmdline: &str, cc_dir: Option<&Path>) -> bool {
     // that was not in it.
     cc_dir
         .map(|d| d.join("nix-support/cc-cflags-before"))
-        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|f| read_text(f).ok())
         .is_some_and(|flags| {
             flags
                 .split_whitespace()
@@ -12785,7 +12785,7 @@ fn codegen_output_spec(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, Vec<
     if !has_python_shebang(&program) {
         return None;
     }
-    let text = fs::read_to_string(&program).ok()?;
+    let text = read_text(&program).ok()?;
     let mut exts: Vec<String> = Vec::new();
     for quote in ['"', '\''] {
         let needle = format!("opts.output + {quote}");
@@ -12927,7 +12927,7 @@ fn bison_run(cmdline: &str, build_dir: &Path) -> Option<BisonRun> {
         }
     }
     let cwd = leading_cd(&toks, build_dir);
-    let text = std::fs::read_to_string(cwd.join(grammar?)).ok()?;
+    let text = read_text(cwd.join(grammar?)).ok()?;
     for line in text.lines() {
         let Some(rest) =
             grammar_directive(line, "%defines").or_else(|| grammar_directive(line, "%header"))
@@ -13039,7 +13039,7 @@ pub fn flex_undeclared_header(
         .enumerate()
         .filter(|(i, a)| !a.starts_with('-') && (*i == 0 || args[i - 1] != "-o"))
         .find_map(|(_, a)| {
-            let text = std::fs::read_to_string(cwd.join(a)).ok()?;
+            let text = read_text(cwd.join(a)).ok()?;
             text.lines()
                 .take_while(|l| !l.starts_with("%%"))
                 .filter(|l| l.starts_with("%option"))
@@ -13193,7 +13193,7 @@ fn cmake_p_stamp_edge_writes(
     } else {
         build_dir.join(rebase_post_cd(&cd, script))
     };
-    let Ok(text) = fs::read_to_string(&script_path) else {
+    let Ok(text) = read_text(&script_path) else {
         return Vec::new();
     };
     let mut vars = cmake_definitions(&args);
@@ -13559,7 +13559,7 @@ pub fn qt_final_prl_paths(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf
         } else {
             build_dir.join(&meta)
         };
-        let text = fs::read_to_string(&meta_path)
+        let text = read_text(&meta_path)
             .with_context(|| format!("reading Qt prl meta file {}", meta_path.display()))?;
         finals.extend(
             text.lines()
@@ -15563,6 +15563,18 @@ fn leading_parent_components(p: &Path) -> usize {
         .count()
 }
 
+/// A source file's text for a reader that only looks for names in it. Bytes
+/// that are not UTF-8, such as an author's name in a Latin-1 comment, are
+/// replaced: refusing them hid every name in the file, and its tool reads it.
+/// A NUL among them marks a binary, which stays an error. Never for text that
+/// is written back.
+fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    String::from_utf8(fs::read(path)?).or_else(|e| match e.as_bytes().contains(&0) {
+        true => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+        false => Ok(String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    })
+}
+
 /// Join a relative path onto a base LEXICALLY: each `..` pops a base
 /// component instead of surviving into the result, so
 /// gen/ui/webui/resources/js + ../../../../../../../../../../src/x
@@ -15787,7 +15799,7 @@ pub fn schema_bundle_impl_headers(build_dir: &Path, cd_dir: &Path, args: &[Strin
         };
         let ns = stem.replace("experimental_", "");
         let mut headers = vec![format!("{impl_dir}/{ns}/{ns}_api.h")];
-        if let Ok(text) = fs::read_to_string(build_dir.join(&schema)) {
+        if let Ok(text) = read_text(build_dir.join(&schema)) {
             // `"implemented_in": "x"` (json) and `implemented_in="x"` (idl).
             for (at, _) in text.match_indices("implemented_in") {
                 let rest = text[at + "implemented_in".len()..]
@@ -16190,7 +16202,7 @@ fn msgfmt_its_referenced_paths(build_dir: &Path, cd_dir: &Path, dirs: &[String])
             // `pattern` matches is the `.its` beside it. Every target named in
             // the file is carried, which over-declares on purpose - an extra
             // input is harmless and a missing one kills the task.
-            let Ok(text) = std::fs::read_to_string(&p) else {
+            let Ok(text) = read_text(&p) else {
                 continue;
             };
             // The spelling the command resolves, relative to the build dir.
@@ -16348,7 +16360,7 @@ fn tablegen_include_closure(
         if seen.len() > cap {
             break;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = read_text(&path) else {
             continue;
         };
         for name in tablegen_include_names(&text) {
@@ -16688,7 +16700,7 @@ fn cmake_p_references(
     } else {
         build_dir.join(rebase_post_cd(cd_dir, script))
     };
-    let text = std::fs::read_to_string(&script_path).ok()?;
+    let text = read_text(&script_path).ok()?;
     let mut refs = vec![script.to_string()];
     refs.extend(cmake_script_referenced_paths(&text, definitions));
     refs.extend(cmake_script_included_modules(&script_path, &text));
@@ -17044,7 +17056,7 @@ fn included_paths_walk(
             cwd.join(&path)
         };
         if depth < 4 && on_disk.is_file() {
-            if let Ok(child) = std::fs::read_to_string(&on_disk) {
+            if let Ok(child) = read_text(&on_disk) {
                 included_paths_walk(&on_disk, &child, vars, out, depth + 1, cwd);
             }
         }
@@ -17321,7 +17333,7 @@ fn python_imported_segments(dir: &Path) -> HashSet<String> {
         if p.extension().is_none_or(|e| e != "py") {
             continue;
         }
-        let Ok(body) = fs::read_to_string(&p) else {
+        let Ok(body) = read_text(&p) else {
             continue;
         };
         out.extend(import_line_segments(&body));
@@ -17836,7 +17848,7 @@ pub fn python_dotted_import_dirs(dir: &Path, pkg: &Path) -> Result<Vec<PathBuf>>
         if p.extension().is_none_or(|e| e != "py") {
             continue;
         }
-        let Ok(body) = fs::read_to_string(&p) else {
+        let Ok(body) = read_text(&p) else {
             continue;
         };
         for line in body.lines() {
@@ -18191,7 +18203,7 @@ fn html_inline_closure(pages: &[PathBuf]) -> Vec<PathBuf> {
         if seen.len() > 4000 {
             break;
         }
-        let Ok(text) = fs::read_to_string(&f) else {
+        let Ok(text) = read_text(&f) else {
             continue;
         };
         let dir = f.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -18222,7 +18234,7 @@ fn html_inline_closure(pages: &[PathBuf]) -> Vec<PathBuf> {
 /// the candidates are graph names, so they join against the grd's tree
 /// place, never the store copy's.
 fn grd_reference_candidates_at(read_from: &Path, grd: &Path) -> Result<Vec<PathBuf>> {
-    let body = fs::read_to_string(read_from)
+    let body = read_text(read_from)
         .map_err(|e| anyhow!("read({}) for grd candidates: {e}", read_from.display()))?;
     let dir = grd.parent().unwrap_or(Path::new(""));
     let mut out = Vec::new();
@@ -18931,7 +18943,7 @@ fn python_join_segments(dir: &Path) -> Result<Vec<PathBuf>> {
         {
             continue;
         }
-        let Ok(body) = fs::read_to_string(&p) else {
+        let Ok(body) = read_text(&p) else {
             continue;
         };
         for line in body.lines() {
@@ -19091,7 +19103,7 @@ fn python_syspath_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
         if p.extension().is_none_or(|e| e != "py") {
             continue;
         }
-        let Ok(body) = fs::read_to_string(&p) else {
+        let Ok(body) = read_text(&p) else {
             continue;
         };
         // A sys.path entry COMPUTED from `__file__` through named values
@@ -19321,7 +19333,7 @@ fn python_self_spliced_names(dir: &Path, wanted: &[String]) -> Vec<String> {
         if p.extension().is_none_or(|x| x != "py") {
             continue;
         }
-        let Ok(body) = fs::read_to_string(&p) else {
+        let Ok(body) = read_text(&p) else {
             continue;
         };
         let placed = py_computed_paths(&p, &body).1;
@@ -19460,7 +19472,7 @@ pub fn grit_resource_ids_spec(cmdline: &str) -> Option<String> {
 /// on `IdRangeOverlap`. A generated (`<(...)`) entry is skipped, as the
 /// tool skips one that does not exist.
 pub fn resource_ids_spec_grds(spec: &Path) -> Vec<PathBuf> {
-    let Ok(body) = fs::read_to_string(spec) else {
+    let Ok(body) = read_text(spec) else {
         return Vec::new();
     };
     let mut srcdir = None;
@@ -19494,7 +19506,7 @@ fn root_src_dir_joins(py: &Path) -> Vec<PathBuf> {
         return hit.clone();
     }
     let mut out = Vec::new();
-    if let Ok(body) = fs::read_to_string(py) {
+    if let Ok(body) = read_text(py) {
         if body.contains("root_src_dir") {
             for line in py_logical_lines(&body) {
                 for (i, _) in line.match_indices("join(") {
@@ -19698,7 +19710,7 @@ fn python_computed_carries(dir: &Path) -> Result<Vec<PathBuf>> {
     entries.sort();
     let mut out = Vec::new();
     for p in entries {
-        let Ok(body) = fs::read_to_string(&p) else {
+        let Ok(body) = read_text(&p) else {
             continue;
         };
         let (values, _, read_dirs) = py_computed_paths(&p, &body);
@@ -20052,7 +20064,7 @@ fn grd_references(grd: &Path) -> Result<Vec<PathBuf>> {
 /// to parse. A generated grd is realised into the store, and its members live
 /// beside its tree path, not beside the store copy.
 fn grd_references_at(read_from: &Path, grd: &Path) -> Result<Vec<PathBuf>> {
-    let body = fs::read_to_string(read_from)
+    let body = read_text(read_from)
         .map_err(|e| anyhow!("read({}) for grd scan: {e}", read_from.display()))?;
     let dir = grd.parent().unwrap_or(Path::new(""));
     let mut contexts: Vec<String> = [
@@ -20136,8 +20148,8 @@ fn python_import_names_uncached(pkg: &Path) -> Result<Vec<String>> {
         if p.extension().is_none_or(|e| e != "py") {
             continue;
         }
-        let body = fs::read_to_string(&p)
-            .map_err(|e| anyhow!("read({}) for import scan: {e}", p.display()))?;
+        let body =
+            read_text(&p).map_err(|e| anyhow!("read({}) for import scan: {e}", p.display()))?;
         for line in body.lines() {
             let line = line.trim_start();
             let rest = if let Some(r) = line.strip_prefix("import ") {
@@ -23437,7 +23449,7 @@ pub fn gresource_preprocess_programs(cmdline: &str) -> Vec<String> {
             Some(d) if p.is_relative() => d.join(p),
             _ => p.to_path_buf(),
         };
-        let Ok(text) = fs::read_to_string(&p) else {
+        let Ok(text) = read_text(&p) else {
             continue;
         };
         for rest in text.split("preprocess=").skip(1) {
@@ -24756,6 +24768,8 @@ mod build_dir_disposition_tests;
 #[cfg(test)]
 mod tablegen_reader_tests;
 
+#[cfg(test)]
+mod script_relative_reader_tests;
 #[cfg(test)]
 mod xinclude_reader_tests;
 

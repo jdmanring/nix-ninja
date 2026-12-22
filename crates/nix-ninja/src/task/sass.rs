@@ -277,7 +277,7 @@ pub(super) fn sassc_referenced_paths(
         queue.iter().map(|p| resolved_lexical(&abs(p))).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
-        let Ok(text) = std::fs::read_to_string(abs(&doc)) else {
+        let Ok(text) = read_text(abs(&doc)) else {
             continue;
         };
         let doc_dir = doc.parent().unwrap_or(Path::new("")).to_path_buf();

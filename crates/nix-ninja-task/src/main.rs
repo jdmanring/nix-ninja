@@ -1711,9 +1711,11 @@ fn archived_by_cmake_script(
     let Some(src) = find_input_by_command_spelling(inputs, build_dir, &script) else {
         return out;
     };
-    let Ok(text) = std::fs::read_to_string(src.absolute_path(store_dir)) else {
+    let Ok(bytes) = std::fs::read(src.absolute_path(store_dir)) else {
         return out;
     };
+    // A comment in another encoding must not hide the archive call.
+    let text = String::from_utf8_lossy(&bytes);
     // A script that archives nothing needs no copy, whatever its `-D` values
     // name. This is what keeps the arm from copying a file a script merely
     // READS.

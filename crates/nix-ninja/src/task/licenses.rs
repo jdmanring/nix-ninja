@@ -374,8 +374,7 @@ pub(super) fn licenses_maybe_add_dir(
         return Ok(());
     }
     declared.push(json_path.clone());
-    let text = fs::read_to_string(&json_path)
-        .with_context(|| format!("reading {}", json_path.display()))?;
+    let text = read_text(&json_path).with_context(|| format!("reading {}", json_path.display()))?;
     let paths: Vec<String> =
         serde_json::from_str(&text).with_context(|| format!("parsing {}", json_path.display()))?;
     for p in paths {
@@ -481,7 +480,7 @@ pub(super) fn licenses_parse_readme(
     root: &Path,
     declared: &mut Vec<PathBuf>,
 ) -> Result<()> {
-    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let text = read_text(path).with_context(|| format!("reading {}", path.display()))?;
     let known = [
         "name",
         "url",
