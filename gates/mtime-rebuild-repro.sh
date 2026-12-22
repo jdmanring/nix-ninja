@@ -104,7 +104,7 @@ run_pass() {
   ( cd "$SRC" && env PATH="$(dirname "$NN"):$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin:$MAKE/bin:$SED/bin:$DIFF/bin" \
       NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
       NIX_CONFIG="extra-experimental-features = $F" \
-      "$MAKE/bin/make" CC="$BIN/gcc" "$@" ) >"$TOP/pass.log" 2>&1 || {
+      "$MAKE/bin/make" CC="$BIN/gcc" ) >"$TOP/pass.log" 2>&1 || {
         echo "make failed in pass; tail follows" >&2; tail -30 "$TOP/pass.log" >&2; exit 3; }
   sort "$TOP/compiles"
 }

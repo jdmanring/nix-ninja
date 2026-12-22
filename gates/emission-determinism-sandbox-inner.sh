@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # THE INNER HALF OF arm 15, kept as its own file so the nix expression can
 # read it verbatim. Embedding it in a nix string would need three layers of
 # escaping over a script that itself carries heredocs, and every `$` would
@@ -40,8 +41,8 @@ build main.o: cc ../src/main.c
 build grow.o: cc ../src/grow.c
 default main.o
 NJ
-cd build
-export NIX_NINJA_TASK="$(command -v nix-ninja-task)"
+cd build || exit 2
+NIX_NINJA_TASK=$(command -v nix-ninja-task); export NIX_NINJA_TASK
 ERR="$NIX_BUILD_TOP/emit.err"
 emit(){ nix-ninja -t drv main.o 2>>"$ERR"; }
 
@@ -68,7 +69,7 @@ for v in A B C; do
 done
 
 h(){ printf '%s' "$1" | sha256sum | cut -c1-16; }
-mkdir -p "$out"
+mkdir -p "${out:?}"
 {
   echo "NIX_BUILD_TOP  $NIX_BUILD_TOP"
   echo "NIX_REMOTE     $NIX_REMOTE"

@@ -89,7 +89,7 @@ build gen.inc: tblgen
 default gen.inc
 EOF
 
-cd "$D/build"
+cd "$D/build" || exit 2
 DRV=$(env -i HOME="$D" PATH="$NN/bin:$D/bin:$CC/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
   NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" NIX_CONFIG="experimental-features = $F" \
   "$NN/bin/nix-ninja" -t drv gen.inc 2>"$D/err")

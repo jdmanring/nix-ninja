@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The arms assign their result variables through eval, which shellcheck cannot
+# follow.
+# shellcheck disable=SC2154
 # THE MAKE-DIR LIST RIDES passAsFile WHEN, AND ONLY WHEN, A TASK CARRIES ONE.
 #
 # Class 30 (`731d908`): `NIX_NINJA_MAKE_DIRS` scales with the package, reached
@@ -85,7 +88,7 @@ NINJA
 
 # drive <driver> <taskbin> <target> <json out>; status is the driver's
 drive() {
-  ( cd "$D/${5:-build}"
+  ( cd "$D/${5:-build}" || exit 2
     PATH="$1/bin:$2/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin" \
     NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $FEAT" \

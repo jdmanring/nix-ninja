@@ -107,7 +107,7 @@ rule gen2
 build out.h: gen gen.py
 build out2.h: gen2 gen.py
 EOF
-cd "$D/build"
+cd "$D/build" || exit 2
 run() {
   env -i HOME="$D" PATH="$GATE_PATH" NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" NIX_CONFIG="experimental-features = $F" \

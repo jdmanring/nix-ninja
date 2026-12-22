@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Runs INSIDE the derivation, on configuration B. Two drivers, one fixture,
 # the shapes in SHAPES, whole-derivation compare. The verdict crosses as $out because
 # a task's stdout reaches no stream of the caller.
@@ -6,7 +7,7 @@
 # NIX_BUILD_TOP, which is what puts the driver on configuration B at all. An
 # arm that scrubs measures A while reporting B.
 set -uo pipefail
-mkdir -p "$out"
+mkdir -p "${out:?}"
 : "${NN_BASE:?base driver}" "${NN_HEAD:?head driver}"
 echo "NIX_BUILD_TOP=${NIX_BUILD_TOP:-unset}"  > "$out/env"
 echo "NIX_REMOTE=${NIX_REMOTE:-unset}"       >> "$out/env"

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The arms assign their result variables through eval, which shellcheck cannot
+# follow.
+# shellcheck disable=SC2154
 # A PLACEHOLDER THE COMPILER SPLIT MUST NOT BE PLACED.
 #
 # The driver restores the outer-output placeholder in a placed file by a

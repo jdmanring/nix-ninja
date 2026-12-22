@@ -100,7 +100,7 @@ cmake -S "$D/c-ares-1.34.8" -B "$D/c-ares-1.34.8/build" -GNinja \
   echo "NO ANSWER: cmake did not configure the fixture"; tail -3 "$D/cfg.log"; exit 2; }
 
 drive() { # drive <driver> <target> > json
-  ( cd "$D/c-ares-1.34.8/build"
+  ( cd "$D/c-ares-1.34.8/build" || exit 2
     PATH="$1/bin:$TASK/bin:$NIXB:$CCW:$CU:$BASHB:$PE:$GR:$D/ccbin" \
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $F" \

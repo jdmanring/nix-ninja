@@ -102,7 +102,7 @@ NINJA
 
 # drive <driver> <taskbin> <target> <json out>; status is the driver's
 drive() {
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     PATH="$1/bin:$2/bin:$D/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin" \
     NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $FEAT" \

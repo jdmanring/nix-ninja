@@ -28,7 +28,6 @@ F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 BUILD=0
 [ "${1:-}" = "--build" ] && BUILD=1
 D=$(mktemp -d -t nn-census-XXXXXX) || exit 2
-EXPR=$D/e.nix
 trap 'rm -rf "$D"' EXIT
 
 # The overlay route reaches BOTH attribute sets with one spelling. A

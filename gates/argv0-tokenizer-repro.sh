@@ -46,7 +46,7 @@ run_shape() {
   { [ -n "$preamble" ] && printf '%s\n' "$preamble"
     printf 'rule cc\n  command = %s\n' "$rule"
     printf 'build main.o: cc ../src/main.c\ndefault main.o\n'; } > "$D/build/build.ninja"
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     set +e
     env -i HOME="$D" PATH="$NN/bin:$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
       NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
@@ -86,7 +86,7 @@ run_subninja() {
   { printf 'cc = gcc\n'; printf 'subninja sub.ninja\n'; } > "$D/build/build.ninja"
   { printf 'rule compile\n  command = $cc -c $in -o $out\n'
     printf 'build main.o: compile ../src/main.c\ndefault main.o\n'; } > "$D/build/sub.ninja"
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     set +e
     env -i HOME="$D" PATH="$NN/bin:$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
       NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
@@ -112,7 +112,7 @@ run_include() {
   { printf 'cc = gcc\n'; printf 'include rules.ninja\n'
     printf 'build main.o: compile ../src/main.c\ndefault main.o\n'; } > "$D/build/build.ninja"
   printf 'rule compile\n  command = $cc -c $in -o $out\n' > "$D/build/rules.ninja"
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     set +e
     env -i HOME="$D" PATH="$NN/bin:$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
       NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
@@ -140,7 +140,7 @@ run_include_build() {
     > "$D/build/build.ninja"
   { printf 'rule compile\n  command = $cc -c $in -o $out\n'
     printf 'build main.o: compile ../src/main.c\n'; } > "$D/build/rules.ninja"
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     set +e
     env -i HOME="$D" PATH="$NN/bin:$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
       NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
@@ -171,7 +171,7 @@ run_reverse() {
     printf 'build main.o: compile ../src/main.c\ndefault main.o\n'; } > "$D/build/build.ninja"
   { printf 'cc = gcc\n'
     printf 'rule compile\n  command = $cc -c $in -o $out\n'; } > "$D/build/child.ninja"
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     set +e
     env -i HOME="$D" PATH="$NN/bin:$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
       NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \

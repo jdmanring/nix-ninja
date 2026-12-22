@@ -120,7 +120,7 @@ COMPILE_RULE='rule c_COMPILER
 # Runs one arm. Prints the TASK log on failure, since the driver aborts
 # naming a derivation and the compiler's own line lives one log down.
 run_arm() {
-  local name=$1 dir=$D/$1
+  local dir=$D/$1
   cd "$dir"
   set +e
   nix-ninja use.c.o > "$dir/build.log" 2>&1; ARM_RC=$?
@@ -283,12 +283,12 @@ cd "$D/arm6/src"
 set +e
 a6=$(g++ -std=c++17 -I"$D/arm6/src/glslang/.." -include "$D/arm6/src/build/wrap.hxx" \
        -o "$D/arm6/with.o" -c tu.cpp 2>&1); a6rc=$?
-a6n=$(g++ -std=c++17 -I"$D/arm6/src/glslang/.." -include "$D/arm6/src/build/wrap-nopragma.hxx" \
-       -o "$D/arm6/without.o" -c tu.cpp 2>&1); a6nrc=$?
+g++ -std=c++17 -I"$D/arm6/src/glslang/.." -include "$D/arm6/src/build/wrap-nopragma.hxx" \
+       -o "$D/arm6/without.o" -c tu.cpp >/dev/null 2>&1; a6nrc=$?
 set -e
 set +e
-a6d=$(g++ -std=c++17 -I"$D/arm6/src/glslang/.." -include "$D/arm6/src/build/wrap-direct.hxx" \
-       -o "$D/arm6/direct.o" -c tu-direct.cpp 2>&1); a6drc=$?
+g++ -std=c++17 -I"$D/arm6/src/glslang/.." -include "$D/arm6/src/build/wrap-direct.hxx" \
+       -o "$D/arm6/direct.o" -c tu-direct.cpp >/dev/null 2>&1; a6drc=$?
 set -e
 a6msg=$(printf '%s' "$a6" | grep -oE 'store/SymbolTable[.]h:[0-9]+' | head -1)
 if [ $a6rc -ne 0 ] && [ -n "$a6msg" ] && [ $a6nrc -eq 0 ] && [ $a6drc -eq 0 ]; then

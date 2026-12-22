@@ -62,7 +62,7 @@ rule cc
 build main.o: cc ../src/main.c
 default main.o
 EOF
-cd "$D/build"
+cd "$D/build" || exit 2
 emit(){ env -i HOME="$D" PATH="$GATE_PATH" \
   NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" NIX_CONFIG="experimental-features = $F" \
   "$NN/bin/nix-ninja" -t drv main.o 2>/dev/null; }

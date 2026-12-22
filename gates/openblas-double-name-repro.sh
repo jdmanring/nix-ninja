@@ -81,12 +81,12 @@ run() {
     NIX_CONFIG="extra-experimental-features = $F" \
     "$NN" -f "$1" "$2" 2>&1 )
 }
-out1=$(run one.ninja sgtts2.o); rc1=$?
+run one.ninja sgtts2.o >/dev/null; rc1=$?
 echo "run 1 exit $rc1"
 # What run 1 LEFT is the subject: a symlink is the defect's precondition and a
 # real file is the fix. Read it before run 2, because run 2's behaviour is
 # only interpretable against it.
-if [ -L "$D/sgtts2.o" ]; then placed=symlink; elif [ -f "$D/sgtts2.o" ]; then placed=file; else placed=absent; fi
+if [ -L "$D/sgtts2.o" ]; then placed=symlink; elif [ -f "$D/sgtts2.o" ]; then placed='file'; else placed=absent; fi
 echo "run 1 placed sgtts2.o as: $placed"
 out=$(run two.ninja packed.o)
 rc=$?

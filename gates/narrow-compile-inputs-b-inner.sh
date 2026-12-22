@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Runs INSIDE the derivation, on configuration B (see narrow-compile-inputs-b.sh).
 # One fixture, three drives of the compile `use.o`: head driver with the switch
 # off, head with it on, base with it on. Each reads the compile's derivation
@@ -5,7 +6,7 @@
 #
 # NO `env -i`: scrubbing NIX_BUILD_TOP would put the driver on configuration A.
 set -uo pipefail
-mkdir -p "$out"
+mkdir -p "${out:?}"
 : "${NN_BASE:?base driver}" "${NN_HEAD:?head driver}"
 [ -n "${NIX_BUILD_TOP:-}" ] || { echo "NO ANSWER: not inside a build, so this is not configuration B" > "$out/verdict"; exit 0; }
 

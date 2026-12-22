@@ -240,7 +240,7 @@ run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || { echo "  ninja: the stale
 read_pass
 case $l in
   *"; re-derived "[1-9]*": "*) ;;
-  *|"") echo "  ninja: an edited source re-derived no recorded edge: $l"; fails=$((fails + 1)) ;;
+  *) echo "  ninja: an edited source re-derived no recorded edge: $l"; fails=$((fails + 1)) ;;
 esac
 # A DECLARED SOURCE REMOVED BETWEEN PHASES is counted too: its edge no
 # longer resolves, and the derivation pass 1 wrote is placed and counted.

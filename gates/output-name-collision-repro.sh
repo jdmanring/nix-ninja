@@ -68,7 +68,7 @@ printf 'x\n' > "$D/symbols/a"
 # `run <ninja-file> <target> > json`. The blanket is OFF so the input set has
 # ONE route: the edge, which is what makes run two's drv differ from run one's.
 run() { # run <tree> <target>
-  ( cd "$S"
+  ( cd "$S" || exit 2
     PATH="$1/bin:$TASK/bin:$NIXB:$CCW:$CU:$BASHB:$PE:$GR" \
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $F" \
@@ -165,7 +165,7 @@ echo "control run1  $K1"
 echo "control run2  $K2"
 NK1=${K1#* }; NK2=${K2#* }
 case "$NK1 $NK2" in
-  *PARSE-FAIL*|*NO-DRV*|"")
+  *PARSE-FAIL*|*NO-DRV*|" "*|*" ")
     echo "NO ANSWER: the control did not emit two readable derivations"; exit 2 ;;
 esac
 if [ "$NK1" = "$NK2" ]; then

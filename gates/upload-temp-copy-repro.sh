@@ -47,9 +47,9 @@ env -i HOME="$D" TMPDIR="$D/tmp" outputs=out out="$OUT" PATH="$NN/bin:$CU/bin:$B
 echo "drive rc=$rc"; [ -s out.txt ] || { echo "FAIL: out.txt not generated; kept $D"; exit 1; }
 # The rewrite must have happened, or a clean temp dir proves nothing: the
 # task derivation's upload of gen.sh must carry a store-path shebang.
-g=$(env -i HOME="$D" TMPDIR="$D/tmp" outputs=out out="$OUT" PATH="$NN/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin:$CC/bin" \
+env -i HOME="$D" TMPDIR="$D/tmp" outputs=out out="$OUT" PATH="$NN/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin:$CC/bin" \
   NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" NIX_CONFIG="experimental-features = $F" \
-  "$NN/bin/nix-ninja" -t drv out.txt > "$D/drv.json" 2>>"$D/log")
+  "$NN/bin/nix-ninja" -t drv out.txt > "$D/drv.json" 2>>"$D/log"
 up() { command grep -o "/nix/store/[a-z0-9]*-$1" "$D/drv.json" | sort -u | head -1; }
 g=$(up 'gen\.sh'); c=$(up 'cfg\.txt'); t=$(up 'FortranDependInfo\.json')
 case $(head -1 "${g:-/dev/null}") in

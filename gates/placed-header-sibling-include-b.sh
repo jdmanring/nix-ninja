@@ -155,34 +155,34 @@ build CMakeFiles/g.dir/cmake_pch.hxx.gch: pch_COMPILER CMakeFiles/g.dir/cmake_pc
     # THE COPY LIST IS INCOMPLETE, AND THIS ARM MEASURES BY HOW MUCH.
     # The class is about a file being an INCLUDER while the task binary's
     # copy rule keys on SUFFIX and lists four. The driver already carries the
-    # canonical set in `header_like` (h H hh hp hpp hxx h++ inc ipp inl tcc),
+    # canonical set in 'header_like' (h H hh hp hpp hxx h++ inc ipp inl tcc),
     # so the two disagree inside one codebase.
     #
-    # `h` is in the list as the POSITIVE CONTROL: at the control revision
-    # every suffix fails, and at the fix `h` builds while the rest do not.
+    # 'h' is in the list as the POSITIVE CONTROL: at the control revision
+    # every suffix fails, and at the fix 'h' builds while the rest do not.
     # That pair is what makes the other four a gap rather than a fixture
     # artefact.
     #
     # A FOURTH CONJUNCT, MEASURED HERE AND NOWHERE ELSE: THE BUILD PATH MUST
-    # BE LONG ENOUGH. Renaming the directory `MachineIndependent` to `Mid`
+    # BE LONG ENOUGH. Renaming the directory 'MachineIndependent' to 'Mid'
     # and changing nothing else makes ARM 3 STOP REPRODUCING at the control,
     # and an arbitrary 18-character name in its place reproduces again. So
     # the term is LENGTH and not the spelling. This is very likely why every
     # short synthetic fixture in this project has failed to reproduce a class
     # the packages exhibit: real build paths are long, fixtures are not. The
-    # store object cpp names is a BARE `<hash>-Common.h`, holding that one
+    # store object cpp names is a BARE '<hash>-Common.h', holding that one
     # file with no sibling beside it, which is the same bare-versus-directory
     # distinction the dav1d and dtc collisions turned on.
     #
     # AN EARLIER VERSION OF THIS ARM REPRODUCED NOTHING, and the cause was
-    # its own names: with `Mid`, `Com`, `SymTab` and `x_pch.hxx` in place of
+    # its own names: with 'Mid', 'Com', 'SymTab' and 'x_pch.hxx' in place of
     # the package's spellings, every suffix built at both revisions and the
     # gap read as absent. Restoring arm 3's names made all five fail at the
     # control. Two readings were published off the inert version, that the
     # suffix is a term in cpp and that staging differs, and both were wrong.
     # DO NOT RENAME THIS FIXTURE.
     #
-    # IT SCORES. The copy rule adopted the driver's `header_like` set, every
+    # IT SCORES. The copy rule adopted the driver's 'header_like' set, every
     # suffix builds, and a failure here is the divergence returning.
     : > \$NIX_BUILD_TOP/suffixes
     for X in h inl inc ipp tcc; do

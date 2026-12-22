@@ -33,12 +33,12 @@ declare -A REFUSED=(
         statement. Implementing it is tracked as class 24.
         THE REFUSAL IS DELIBERATE AND IT COSTS A PACKAGE, which this entry did
         not say until the cost was measured. meson-python's editable path runs
-        `ninja -n`, CAPTURES STDOUT WITHOUT CHECKING THE STATUS, and treats
-        everything except the sentinel `ninja: no work to do.` as work to do.
+        'ninja -n', CAPTURES STDOUT WITHOUT CHECKING THE STATUS, and treats
+        everything except the sentinel 'ninja: no work to do.' as work to do.
         A driver that refuses the flag answers rc=2 with an empty stdout, which
         that code cannot tell from a dirty tree, so the wheel rebuilds on every
-        import. THE CONSUMER ROUTES AROUND IT: the shim hands `-n` to the real
-        ninja on the same arm as `-t` and `--version`, because a dry run is a
+        import. THE CONSUMER ROUTES AROUND IT: the shim hands '-n' to the real
+        ninja on the same arm as '-t' and '--version', because a dry run is a
         question about the GRAPH rather than a build.
         SO AN ENTRY HERE IS NOT SELF-CONTAINED: refusing a flag the consumer
         does not route around is a broken package. Add the routing arm in the

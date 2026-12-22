@@ -107,7 +107,7 @@ NINJA
 
 run_arm() { # $1 = arm name, $2 = 1 to enable the walk
   local name=$1 walk=$2
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     rm -f glapi/core.c.o glapi/core.c.o.d
     export PATH="$NN/bin:$TASK/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin"
     export NIX_NINJA_TASK=$TASK/bin/nix-ninja-task NIX_CONFIG="experimental-features = $F"

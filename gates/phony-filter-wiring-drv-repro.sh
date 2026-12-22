@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The arms assign their result variables through eval, which shellcheck cannot
+# follow.
+# shellcheck disable=SC2154
 # THE PHONY FILTER IS CALLED WHERE A COMPILE'S INPUTS ARE COLLECTED.
 #
 # `compile_filter_drops` decides, per file a phony expansion reaches, whether a
@@ -62,7 +65,7 @@ NINJA
 
 # drive <driver> <taskbin> <json out>; status is the driver's
 drive() {
-  ( cd "$D/build"
+  ( cd "$D/build" || exit 2
     PATH="$1/bin:$2/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin" \
     NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $FEAT" \

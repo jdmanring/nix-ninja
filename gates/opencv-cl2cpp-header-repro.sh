@@ -40,7 +40,7 @@ D=$(mktemp -d -t nn-cl2cpp-XXXXXX)
 
 # fixture <dir>: one source tree and one build dir, opencv's layout
 fixture() {
-  local R=$1 S=$1/source
+  local S=$1/source
   mkdir -p "$S/cmake" "$S/modules/core/src" "$S/build/modules/core"
   cat > "$S/cmake/cl2cpp.cmake" <<'CM'
 file(WRITE "${OUTPUT}" "int k(void) { return 1; }\n")
@@ -64,7 +64,7 @@ NINJA
 }
 # run <driver> <dir> <target>: rc of a local drive, log at <dir>/<target>.log
 run() {
-  ( cd "$2/source/build"
+  ( cd "$2/source/build" || exit 2
     PATH="$1/bin:$TASK/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin:$CM/bin" \
     NIX_NINJA_TASK=$TASK/bin/nix-ninja-task NIX_CONFIG="experimental-features = $F" \
     NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \

@@ -124,12 +124,12 @@ OUT="$D/out"; mkdir -p "$OUT"
 run_arm() { # $1 = arm name, $2 = the header's build_path spelling
   local name=$1 hdrbp=$2
   local bd="$D/$name/build"
-  rm -rf "$D/$name"; mkdir -p "$bd"
+  rm -rf "${D:?}/$name"; mkdir -p "$bd"
   # The generated .c's own build_path, relative to the build dir, exactly as
   # scipy's task carries it: under the module's .so.p directory.
   local cbp='scipy/optimize/cython_optimize/_zeros.cpython-314-x86_64-linux-gnu.so.p/_zeros.c'
   (
-    cd "$bd"
+    cd "$bd" || exit 2
     export PATH="$CC/bin:$CU/bin:$BASH/bin"
     NIX_NINJA_INPUTS="$HDR_STORE:$hdrbp:
 $C_STORE:$cbp:" \

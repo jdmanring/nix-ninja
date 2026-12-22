@@ -87,7 +87,7 @@ rule link
 build prog: link ../src/main.c lib/libouter.so.1.0.0
 default prog
 EOF
-cd "$D/build"
+cd "$D/build" || exit 2
 env -i HOME="$D" PATH="$GATE_PATH" NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
   NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" NIX_CONFIG="experimental-features = $F" \
   "$NN/bin/nix-ninja" prog >"$D/run.log" 2>&1

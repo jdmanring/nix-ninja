@@ -137,7 +137,7 @@ D=$(mktemp -d -t nn-readerwiring-XXXXXX)
 
 # drive <driver> <taskbin> <build dir> <target> > json
 drive() {
-  ( cd "$3"
+  ( cd "$3" || exit 2
     PATH="${DRIVE_EXTRA_PATH:+$DRIVE_EXTRA_PATH:}$1/bin:$2/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin:$MESON/bin:$SWIG/bin:$PB/bin" \
     NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $FEAT" \
@@ -2552,18 +2552,10 @@ print(int(any('$XS_NAME/bin' in p for v in d.values() for p in v['env'].get('PAT
   AV_PIN_OUTS=$(carries "$D/vapigen2.pin.json" 'ayatana-appindicator3-0.1\.vapi')
   AV_PIN_TOUCH=$(carries "$D/vapigen2.pin.json" "touch '[^']*AyatanaAppIndicator3-0[.]1[.]vala'")
   # ARM 22's control: the pin carries neither the climbed file nor the
-  # relative one; the no-climb control stays make-dir-free here too.
+  # relative one.
   drive "$PIN_DRV" "$PIN_TASK" "$S22/build" icons/qrc_app.cpp > "$D/qrc.pin.json" 2>/dev/null || true
   Q_PIN_CLIMB=$(carries "$D/qrc.pin.json" 'shared/img/back\.png')
   Q_PIN_REL=$(carries "$D/qrc.pin.json" 'icons/res\.dat')
-  ( cd "$S22/build"
-    PATH="$PIN_DRV/bin:$PIN_TASK/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin" \
-    NIX_NINJA_TASK="$PIN_TASK/bin/nix-ninja-task" \
-    NIX_CONFIG="experimental-features = $FEAT" \
-    NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
-    "$PIN_DRV/bin/nix-ninja" -f build2.ninja -t drv icons/qrc_plain.cpp > "$D/qrc.ctl.pin.json" 2>/dev/null
-  ) || true
-  Q_PIN_CTL_DIRS=$(carries "$D/qrc.ctl.pin.json" 'NIX_NINJA_MAKE_DIRS')
   # ARM 27's pin control: the pin carries no produced grd member either.
   drive "$PIN_DRV" "$PIN_TASK" "$S27/build" out.txt > "$D/grddefer.pin.json" 2>/dev/null || true
   GD_PIN=$(carries_inputs "$D/grddefer.pin.json" 'member.dat')
@@ -3234,6 +3226,9 @@ if [ "${B_MOC:-0}" -ge 1 ] || [ "${B_CACHE:-0}" -ge 1 ]; then
   echo "FAIL: an autogen edge carries its own earlier output as an input (moc=$B_MOC cache=$B_CACHE) - moc will die EACCES writing it"
   exit 1
 fi
+if [ -n "${B_PIN+set}" ] && [ "$B_PIN" -lt 1 ]; then
+  echo "NO ANSWER: the pin does not carry the placed moc file, so the fixture does not model the class"; exit 2
+fi
 # ARM 19: the script and the helper are the floor; the module (composed
 # from the helper's `set`) and the vars file (`CMAKE_CURRENT_LIST_DIR`,
 # third level) are the subjects, carried HERE and NOT at the pin.
@@ -3410,6 +3405,9 @@ fi
 if [ "${O_NOHTML:-1}" != 0 ]; then
   echo "FAIL: the GENERATE_HTML=NO edge gained an html output (got $O_NOHTML) - the reader does not answer the config"
   exit 1
+fi
+if [ -n "${O_PIN_STAMP+set}" ] && [ "$O_PIN_STAMP" -lt 1 ]; then
+  echo "NO ANSWER: the pin's doxygen drive does not carry its stamp, so its missing html tree is not a reading"; exit 2
 fi
 if [ "${O_PIN_HTML:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries the doxygen html tree, so the fixture does not model the class"
@@ -4743,7 +4741,7 @@ build theme.c: gr ../src/theme.gresource.xml
 build plain.c: gr ../src/plain.gresource.xml
 EOF
 gp_drive() { # <driver> <task> <target>
-  ( cd "$S76/build"
+  ( cd "$S76/build" || exit 2
     PATH="$1/bin:$2/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin:$GP_PIX/bin:$GP_XML/bin" \
     NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $FEAT" \
@@ -5440,7 +5438,7 @@ PE_CTL=$(pe_read "$PE_DRV" "$PE_TASK" ctl) || { echo "$PE_CTL"; exit 2; }
 read -r PE_FLOOR PE_PATH PE_SRCS PE_NDPATH PE_NDSRCS <<EOT
 $PE_HERE
 EOT
-read -r PEC_FLOOR PEC_PATH PEC_SRCS PEC_NDPATH PEC_NDSRCS <<EOT
+read -r PEC_FLOOR PEC_PATH PEC_SRCS _ _ <<EOT
 $PE_CTL
 EOT
 echo "certdata floor=$PE_FLOOR perl-path=$PE_PATH perl-srcs=$PE_SRCS no-default path=$PE_NDPATH srcs=$PE_NDSRCS; control($PE_REV) floor=$PEC_FLOOR path=$PEC_PATH srcs=$PEC_SRCS"
@@ -5534,7 +5532,7 @@ PC_CTL=$(pc_read "$PC_DRV" "$PC_TASK" ctl) || { echo "$PC_CTL"; exit 2; }
 read -r PC_FLOOR PC_DECL PC_CONS PC_REAL <<EOT
 $PC_HERE
 EOT
-read -r PCC_FLOOR PCC_DECL PCC_CONS PCC_REAL <<EOT
+read -r PCC_FLOOR PCC_DECL PCC_CONS _ <<EOT
 $PC_CTL
 EOT
 echo "configure_file stamp floor=$PC_FLOOR pc=$PC_DECL consumer-pc=$PC_CONS real-output-pc=$PC_REAL; control($PC_REV) floor=$PCC_FLOOR pc=$PCC_DECL consumer-pc=$PCC_CONS"
@@ -5595,7 +5593,7 @@ NM_CTL=$(nm_read "$NM_DRV" "$NM_TASK" ctl) || { echo "$NM_CTL"; exit 2; }
 read -r NM_FLOOR NM_AR NM_CAT <<EOT
 $NM_HERE
 EOT
-read -r NMC_FLOOR NMC_AR NMC_CAT <<EOT
+read -r NMC_FLOOR NMC_AR _ <<EOT
 $NM_CTL
 EOT
 echo "shell script ./ paths floor=$NM_FLOOR archive=$NM_AR cat-archive=$NM_CAT; control($NM_REV) floor=$NMC_FLOOR archive=$NMC_AR"
@@ -5651,7 +5649,7 @@ SB_CTL=$(sb_read "$SB_DRV" "$SB_TASK" ctl) || { echo "$SB_CTL"; exit 2; }
 read -r SB_FLOOR SB_PY SB_STORE <<EOT
 $SB_HERE
 EOT
-read -r SBC_FLOOR SBC_PY SBC_STORE <<EOT
+read -r SBC_FLOOR SBC_PY _ <<EOT
 $SB_CTL
 EOT
 echo "build-tree interpreter floor=$SB_FLOOR venv-python=$SB_PY store-script-python=$SB_STORE; control($SB_REV) floor=$SBC_FLOOR venv-python=$SBC_PY"
@@ -5966,7 +5964,7 @@ AE_CTL=$(ae_read "$AE_DRV" "$AE_TASK" ctl) || { echo "$AE_CTL"; exit 2; }
 read -r AE_FLOOR AE_PY AE_STORE <<EOT
 $AE_HERE
 EOT
-read -r AEC_FLOOR AEC_PY AEC_STORE <<EOT
+read -r AEC_FLOOR AEC_PY _ <<EOT
 $AE_CTL
 EOT
 echo "absolute-env interpreter floor=$AE_FLOOR venv-python=$AE_PY store-script-python=$AE_STORE; control($AE_REV) floor=$AEC_FLOOR venv-python=$AEC_PY"
@@ -6071,7 +6069,7 @@ XL_CTL=$(xl_read "$XL_DRV" "$XL_TASK" ctl) || { echo "$XL_CTL"; exit 2; }
 read -r XL_FLOOR XL_SYMS XL_MAP <<EOT
 $XL_HERE
 EOT
-read -r XLC_FLOOR XLC_SYMS XLC_MAP <<EOT
+read -r XLC_FLOOR XLC_SYMS _ <<EOT
 $XL_CTL
 EOT
 echo "xlinker rspfile floor=$XL_FLOOR syms=$XL_SYMS map=$XL_MAP; control($XL_REV) floor=$XLC_FLOOR syms=$XLC_SYMS"
@@ -6126,7 +6124,7 @@ SX_CTL=$(sx_read "$SX_DRV" "$SX_TASK" ctl) || { echo "$SX_CTL"; exit 2; }
 read -r SX_FLOOR SX_VER SX_HDR SX_CMT <<EOT
 $SX_HERE
 EOT
-read -r SXC_FLOOR SXC_VER SXC_HDR SXC_CMT <<EOT
+read -r SXC_FLOOR SXC_VER SXC_HDR _ <<EOT
 $SX_CTL
 EOT
 echo "sphinx reads floor=$SX_FLOOR version=$SX_VER header=$SX_HDR comment-only=$SX_CMT; control($SX_REV) floor=$SXC_FLOOR version=$SXC_VER header=$SXC_HDR"
