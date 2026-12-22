@@ -4343,11 +4343,6 @@ impl Runner {
             // at the end of it.
             let cmake_p_script = cmake_script_arg(&args).map(str::to_string);
             let cmake_p_defs = cmake_definitions(&args);
-            // g-ir-scanner records each source by `os.path.realpath` made
-            // relative to `--sources-top-dirs`; a source placed as a store
-            // link resolves out of the tree and lands in the `.gir` as its
-            // per-file store path, so its task places every input as a copy.
-            copy_inputs |= names_gir_scanner(&args);
             let gtkdoc_dirs = gtkdoc_dirs_to_carry(
                 &self.config.build_dir,
                 &self.config.store_dir,
@@ -4372,6 +4367,13 @@ impl Runner {
             // gir readers below read the pickle's argv instead.
             let gir_pickled = meson_pickled_scanner_argv(cmdline, &self.config.build_dir, true);
             let scanner_args = gir_pickled.as_deref().unwrap_or(&args);
+            // g-ir-scanner records each source by `os.path.realpath` made
+            // relative to `--sources-top-dirs`; a source placed as a store
+            // link resolves out of the tree and lands in the `.gir` as its
+            // per-file store path, so its task places every input as a copy.
+            // Read from the pickle too: gobject-introspection's own girs named
+            // `gitypes.h` where ninja's name `girepository/gitypes.h`.
+            copy_inputs |= names_gir_scanner(scanner_args);
             let gir_filelists = gir_filelist_invocation(scanner_args);
             // A `g-ir-scanner` RUN NAMES ITS SOURCES POSITIONALLY when the edge
             // carries no `--filelist`: meson emits them as bare names after the
