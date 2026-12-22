@@ -198,6 +198,7 @@ fn fix_rpaths_points_a_copied_library_at_its_store_directory() {
     cc(&[
         "-shared".as_ref(),
         "-fPIC".as_ref(),
+        "-nostdlib".as_ref(),
         "-o".as_ref(),
         store_lib.as_os_str(),
         d.join("foo.c").as_os_str(),
@@ -217,6 +218,10 @@ fn fix_rpaths_points_a_copied_library_at_its_store_directory() {
         build.join("lib").as_os_str(),
         "-lfoo".as_ref(),
         rpath.as_ref(),
+        // No libc here or in libfoo: a compiler outside the store puts no
+        // libc directory on the RPATH, and this test is about libfoo's.
+        "-nostdlib".as_ref(),
+        "-Wl,-e,main".as_ref(),
     ]);
     let out = DerivedFile::from_encoded(&store_dir, &format!("{sp}:{}:", app.display())).unwrap();
 
