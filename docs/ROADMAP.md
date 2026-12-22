@@ -13,18 +13,18 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.167** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.168** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 167 says how much of `0.3`
+counts verified deliverables inside the milestone, so 168 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished.
 
-The state of the tree today, class by class, is a table of 282 rows. It remains
+The state of the tree today, class by class, is a table of 284 rows. It remains
 in the private development repository, and the gate inventory beyond the published 104 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
@@ -150,7 +150,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-282-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+284-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -1138,7 +1138,7 @@ might not, named so that a stall is visible as one rather than as slow progress.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 282-row class table and the
+- **The verification apparatus is private.** The 284-row class table and the
   19 of the gate corpus's 120 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, a claim that rests
   on them is checkable only by its author.
