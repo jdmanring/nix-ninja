@@ -2,8 +2,8 @@
 //! `gates/reader-tool-conformance.sh` holds the same rules to the real tools.
 
 use super::{
-    cmake_file_reads, compile_search_roots, own_output_spellings, py_computed_paths, read_text,
-    shell_script_relative_paths, Scratch,
+    assembler_file_names, assembler_referenced_paths, cmake_file_reads, compile_search_roots,
+    own_output_spellings, py_computed_paths, read_text, shell_script_relative_paths, Scratch,
 };
 use std::path::{Path, PathBuf};
 
@@ -168,4 +168,34 @@ fn an_output_is_known_by_any_spelling() {
         own_output_spellings(ins.iter(), &outs, Path::new("/w/b")),
         ins[..4]
     );
+}
+
+/// Measured with gas 2.46 by `reader-tool-conformance.sh`.
+#[test]
+fn a_compile_carries_what_its_assembler_opens() {
+    assert_eq!(
+        assembler_file_names(
+            "x: .incbin \"a\", 4\n\t.include \"b\"\n# .include \"no\"\n/* .incbin \"no\" */\n\
+             __asm__(\".text\\n.incbin \\\"c\\\"\\n\");\nfoo.include \"no\"\n.incbin FILE\n.incbin \"\n"
+        ),
+        ["a", "b", "c"]
+    );
+    let s = tree(
+        "asm",
+        &[
+            ("s/x.S", ".include \"m.inc\"\n.incbin \"near\"\n"),
+            // Read through -I although a file of the name is beside the source.
+            ("s/m.inc", ".include \"wrong\"\n"),
+            ("s/wrong", ""),
+            ("s/near", ""),
+            ("s/inc/m.inc", ".incbin \"blob\"\n.include \"m.inc\"\n"),
+            ("s/more/blob", ""),
+        ],
+    );
+    let read = |c: &str| assembler_referenced_paths(c, &s.join("b"));
+    assert_eq!(
+        read("gcc -I ../s/inc -Wa,-I../s/more -c ../s/x.S -o x.o"),
+        ["../s/inc/m.inc", "../s/more/blob"]
+    );
+    assert!(read("gcc -I ../s/inc x.o -o x").is_empty());
 }

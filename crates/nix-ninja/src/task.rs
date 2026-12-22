@@ -5331,6 +5331,12 @@ impl Runner {
                     names,
                 ));
             }
+            // The assembler behind a compile opens files the scan of the C
+            // preprocessor's directives does not see.
+            referenced.extend(assembler_referenced_paths(
+                cmdline,
+                &self.config.build_dir.join(&cd_dir),
+            ));
             // A shell script finds its data and its libraries beside itself.
             referenced.extend(shell_script_relative_paths(cmdline, &self.config.build_dir));
             // A build-tree script whose interpreter is in the tree too.
@@ -7363,6 +7369,92 @@ pub fn compile_search_roots(cmdline: &str) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// The files the assembler opens for a compile: `.include` and `.incbin` in
+/// the source, or `.incbin` in the inline assembly of a C one, and what an
+/// included file names in turn. gas looks in the working directory, then in
+/// each `-I` (gcc hands it its own), and never beside the including file.
+///
+/// A name built by a macro is not read, nor one inside an `#include`d header:
+/// DEFER(a compile that fails on such a file).
+pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
+    let mut dirs = compile_search_roots(cmdline);
+    if !command_is_compile(Some(cmdline)) {
+        return Vec::new();
+    }
+    let Ok(cmd) = create_deps_command(cmdline, &DepsConfig::default()) else {
+        return Vec::new();
+    };
+    let Some(source) = cmd.get_args().last().map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let words = shell_words::split(cmdline).unwrap_or_default();
+    dirs.extend(words.iter().filter_map(|w| {
+        w.strip_prefix("-Wa,-I")
+            .map(|d| d.trim_start_matches(',').into())
+    }));
+    let mut out: Vec<String> = Vec::new();
+    let mut todo = vec![source];
+    while let Some(p) = todo.pop() {
+        let Ok(text) = read_text(cwd.join(&p)) else {
+            continue;
+        };
+        for name in assembler_file_names(&text) {
+            let found = std::iter::once("")
+                .chain(dirs.iter().map(String::as_str))
+                .map(|d| Path::new(d).join(&name))
+                .find(|p| cwd.join(p).is_file());
+            let Some(found) = found else { continue };
+            let spelled = found.to_string_lossy().into_owned();
+            if !out.contains(&spelled) {
+                out.push(spelled);
+                todo.push(found);
+            }
+        }
+    }
+    out
+}
+
+/// The operands of `.include "f"` and `.incbin "f"`, also where a C string
+/// holds the directive and its quotes are escaped. A line that is a comment
+/// from its start is skipped.
+pub fn assembler_file_names(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // Most sources hold neither word, and this runs on every compile.
+    if !text.contains(".incbin") && !text.contains(".include") {
+        return out;
+    }
+    for line in text.lines() {
+        let line = line.trim_start();
+        if ["#", "//", "/*", "*", "@", ";"]
+            .iter()
+            .any(|c| line.starts_with(c))
+        {
+            continue;
+        }
+        for word in [".include", ".incbin"] {
+            for (at, _) in line.match_indices(word) {
+                let before = &line[..at];
+                // `\n.incbin` in a C string: the letter ends an escape.
+                let escape = ["\\n", "\\t"].iter().any(|e| before.ends_with(e));
+                let before = before.chars().next_back().filter(|_| !escape);
+                if before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '$')) {
+                    continue;
+                }
+                let operand = line[at + word.len()..].trim_start();
+                let operand = operand.strip_prefix('\\').unwrap_or(operand);
+                let name = operand
+                    .strip_prefix('"')
+                    .and_then(|r| r.split_once('"'))
+                    .map(|(n, _)| n.trim_end_matches('\\'));
+                if let Some(n) = name.filter(|n| !n.is_empty()) {
+                    out.push(n.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The include directories in the order GCC searches them for a quoted name

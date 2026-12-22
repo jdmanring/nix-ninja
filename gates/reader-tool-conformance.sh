@@ -128,6 +128,12 @@ case("gcc", "gcc -I ../s/inc -iquote ../s/q -DCFG='\"cfg.h\"' -c $in -o m.o", {
              '#if __has_include("maybe.h")\n#include "maybe.h"\n#endif\n#include "q.h"\nint x;\n',
     "s/a.h": '// \xe9\n#include "sub/b.h"\n', "s/sub/b.h": '#include "near.h"\n', "s/sub/near.h": "", "s/inc/near.h": "#error wrong\n",
     "s/inc/unused.h": "", "s/inc/cfg.h": "", "s/inc/sys.h": "", "s/inc/maybe.h": "", "s/q/q.h": ""}, ["m.o"])
+case("assembler", "gcc -I ../s/inc -Wa,-I../s/more -c $in -o m.o", {
+    "s/x.S": '/* \xe9 */\n#include "c.h"\n.include "m.inc"\n# .include "no.inc"\nx: .incbin "blob.bin", 1\n',
+    "s/inc/c.h": "", "s/inc/m.inc": '.include "n.inc"\n', "s/m.inc": ".error \"wrong\"\n", "s/more/n.inc": ".set q,1\n",
+    "s/more/blob.bin": "ab\n", "s/inc/no.inc": ""}, ["m.o"])
+case("inline-asm", "gcc -I ../s/inc -c $in -o m.o", {
+    "s/x.c": '__asm__(".section .rodata\\n.incbin \\"blob.bin\\"\\n");\nint x;\n', "s/inc/blob.bin": "ab\n", "s/inc/no.bin": ""}, ["m.o"])
 case("python", "python3 -B $in o.txt", {
     "s/g.py": 'import os, sys, pathlib\nfrom pathlib import Path\nfrom pkg import a\nimport side\n# import no\n'
               'HERE = Path(__file__).resolve().parent\nD = os.path.dirname(os.path.abspath(__file__))\n'
