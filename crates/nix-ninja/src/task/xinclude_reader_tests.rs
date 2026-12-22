@@ -67,7 +67,10 @@ fn an_xml_run_names_its_documents_and_whether_parts_load() {
     let mk = |s: &str| xml_invocation(&shell_words::split(s).unwrap());
     assert_eq!(mk("cp a.xml b.xml"), None);
     assert_eq!(mk("xsltproc --version"), None);
-    let run = mk("/n/bin/xsltproc --nonet --path 'p q' -o out.xml style.xsl doc.xml").unwrap();
+    let run = mk(
+        "/n/bin/xsltproc --nonet --dumpextensions=no.xml --path 'p q' -o out.xml style.xsl doc.xml",
+    )
+    .unwrap();
     assert_eq!(
         run.docs,
         ["style.xsl", "doc.xml"].map(std::path::PathBuf::from)
