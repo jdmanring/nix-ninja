@@ -2,7 +2,7 @@
 //! `gates/reader-tool-conformance.sh` holds the same rules to the real tools.
 
 use super::{
-    cmake_file_reads, compile_search_roots, py_computed_paths, read_text,
+    cmake_file_reads, compile_search_roots, own_output_spellings, py_computed_paths, read_text,
     shell_script_relative_paths, Scratch,
 };
 use std::path::{Path, PathBuf};
@@ -146,4 +146,26 @@ fn only_a_compile_has_include_roots() {
     assert!(roots("gcc -I ../s a.o -o a").is_empty());
     assert!(roots("python3 gen.py -I ../s -c conf").is_empty());
     assert!(roots("sh -c 'x' -I ../s").is_empty());
+}
+
+/// A file from an earlier run at an output's place is not an input, however
+/// the reader that found it spells it: carried, it gave the edge another key
+/// on its second run.
+#[test]
+fn an_output_is_known_by_any_spelling() {
+    let outs = ["gen.h", "../s/side.h"].map(PathBuf::from).into();
+    let ins = [
+        "gen.h",
+        "../b/gen.h",
+        "../s/../b/gen.h",
+        "../s/side.h",
+        "../s/gen.h",
+        "other.h",
+        "../b/other.h",
+    ]
+    .map(PathBuf::from);
+    assert_eq!(
+        own_output_spellings(ins.iter(), &outs, Path::new("/w/b")),
+        ins[..4]
+    );
 }

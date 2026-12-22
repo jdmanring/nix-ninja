@@ -13,7 +13,8 @@
 #   PASS       every file each tool read is carried, and every file a
 #              generator wrote is an output of its task
 #   FAIL       a file the tool read or wrote is missing, or one it did not
-#              read is carried; the case and file are named
+#              read is carried, or the task has another key once its outputs
+#              are on disk; the case and file are named
 #   NO ANSWER  a tool, or the driver, did not run; or a tool read nothing
 #              beyond what its edge declares, so its case tests nothing
 #
@@ -144,15 +145,16 @@ case("cmake-script", "cmake -DS=../s -DO=o.h -P $in", {
     "s/g.cmake": '# \xe9\ninclude("${CMAKE_CURRENT_LIST_DIR}/f.cmake")\n# include("${CMAKE_CURRENT_LIST_DIR}/no.cmake")\n'
                  'file(READ "${CMAKE_CURRENT_LIST_DIR}/data.txt" X)\n'
                  'file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/lines.txt Y REGEX "a")\nset(D "${CMAKE_CURRENT_LIST_DIR}/sub")\n'
-                 'file(COPY "${D}/c1.txt" ${D}/c2.txt DESTINATION copied)\nfile(SHA256 "${D}/h.txt" H)\nconfigure_file("${CMAKE_CURRENT_LIST_DIR}/t.in" "${O}")\n',
+                 'file(COPY "${D}/c1.txt" ${D}/c2.txt DESTINATION copied)\nfile(SHA256 "${D}/h.txt" H)\nconfigure_file("${CMAKE_CURRENT_LIST_DIR}/t.in" "${O}")\n'
+                 'configure_file("${CMAKE_CURRENT_LIST_DIR}/t.in" "${CMAKE_CURRENT_LIST_DIR}/../b/side.h")\n',
     "s/f.cmake": "", "s/no.cmake": "", "s/data.txt": "d\n", "s/t.in": "t\n",
-    "s/lines.txt": "a\n", "s/sub/c1.txt": "1", "s/sub/c2.txt": "2", "s/sub/h.txt": "h"}, ["o.h"])
+    "s/lines.txt": "a\n", "s/sub/c1.txt": "1", "s/sub/c2.txt": "2", "s/sub/h.txt": "h"}, ["o.h", "side.h"])
 case("shell", "sh $in o.txt", {
     "s/g.sh": '# \xe9\nd=$(dirname "$0")\n. "$d/lib.sh"\n# . "$d/no.sh"\ncat "$d/data.txt" "$(dirname "$0")/e.txt" "${0%/*}/f.txt" > "$1"\n'
-              'top=$(cd "$(dirname "$0")/.." && pwd)\ncat "${top}/s/sub/g.txt" >> "$1"\nsh "$d/run.sh" >> "$1"\n',
+              'top=$(cd "$(dirname "$0")/.." && pwd)\ncat "${top}/s/sub/g.txt" >> "$1"\nsh "$d/run.sh" >> "$1"\n: > "$d/../b/side.txt"\n',
     "s/run.sh": 'cat "`dirname $0`/r.txt"\n', "s/r.txt": "r\n",
     "s/e.txt": "e\n", "s/f.txt": "f\n", "s/sub/g.txt": "g\n", "s/more.sh": ":\n",
-    "s/lib.sh": '. "$d/more.sh"\n', "s/no.sh": "", "s/data.txt": "d\n"}, ["o.txt"])
+    "s/lib.sh": '. "$d/more.sh"\n', "s/no.sh": "", "s/data.txt": "d\n"}, ["o.txt", "side.txt"])
 
 NN, TASK, TOOLS, FEAT = (os.environ[k] for k in ("NN", "TASK", "TOOLS", "F"))
 OPENED = re.compile(r"^\S*\s*(?:\[pid\s+\d+\] )?open(?:at|at2)?\(.*\) = \d+<([^>]+)>")
@@ -180,7 +182,8 @@ def run(name, root):
     (build / "build.ninja").write_text(f"rule r\n  command = {command}\nbuild {' '.join(outs)}: r {first}\n")
     env = {"PATH": f"{NN}/bin:{TASK}/bin:{TOOLS}/bin", "HOME": str(root), "NIX_NINJA_TASK": f"{TASK}/bin/nix-ninja-task",
            "NIX_CONFIG": f"experimental-features = {FEAT}", "NIX_NINJA_IMPLICIT_INPUTS_LIMIT": "0"}
-    drv = subprocess.run([f"{NN}/bin/nix-ninja", "-t", "drv", outs[0]], cwd=build, env=env, capture_output=True, text=True)
+    ask = lambda: subprocess.run([f"{NN}/bin/nix-ninja", "-t", "drv", outs[0]], cwd=build, env=env, capture_output=True, text=True)
+    drv = ask()
     if drv.returncode:
         return None, f"the driver did not emit: {drv.stderr.strip()[-300:]}"
     (denv,) = [d["env"] for d in json.loads(drv.stdout).values()]
@@ -206,6 +209,9 @@ def run(name, root):
     lost = {build / w for w in writes if not has(build / w, delivered)}
     extra = {root / p for p in files if str(root / p) in carried} - read - {root / next(iter(files))}
     bad = []
+    # The outputs are on disk now, as before any second run.
+    log.unlink()
+    if (again := ask()).stdout != drv.stdout: bad.append(f"another key once the outputs exist (rc={again.returncode})")
     if missing: bad.append(f"read, not carried: {rel(missing)}")
     if lost: bad.append(f"written, not delivered: {rel(lost)}")
     if extra and name not in LOOSE: bad.append("carries what the tool does not read")

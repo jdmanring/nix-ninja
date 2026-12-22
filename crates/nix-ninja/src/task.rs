@@ -5991,7 +5991,7 @@ impl Runner {
         // One another edge built stays: this edge rewrites it in place, as
         // raptor2's fix-bison.pl does to the parser an earlier edge's bison
         // wrote without declaring it.
-        for own in &self_outputs {
+        for own in &own_output_spellings(input_set.keys(), &self_outputs, &self.config.build_dir) {
             if input_set
                 .get(own)
                 .is_some_and(|i| matches!(i.derived_path, SingleDerivedPath::Built { .. }))
@@ -13000,6 +13000,25 @@ impl BisonRun {
             (h != ext).then(|| self.out.with_extension(h))
         })
     }
+}
+
+/// The `inputs` that are one of `outputs`, as the inputs spell them. A script
+/// in the source tree names its output from its own place, and `../b/gen.h`
+/// from inside `b` is `gen.h` to the graph.
+pub fn own_output_spellings<'a>(
+    inputs: impl Iterator<Item = &'a PathBuf>,
+    outputs: &HashSet<PathBuf>,
+    build_dir: &Path,
+) -> Vec<PathBuf> {
+    inputs
+        .filter(|p| {
+            outputs.contains(*p)
+                || p.components().any(|c| c == std::path::Component::ParentDir)
+                    && in_build_dir(&build_dir.join(p), build_dir)
+                        .is_some_and(|p| outputs.contains(&p))
+        })
+        .cloned()
+        .collect()
 }
 
 /// `path` as the build directory names it; None for a path outside it.
