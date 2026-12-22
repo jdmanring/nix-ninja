@@ -307,6 +307,13 @@ fn an_installed_copy_finds_its_libraries_in_the_installation() {
     std::fs::create_dir_all(out.join("lib")).unwrap();
     std::os::unix::fs::symlink(app.join("app"), out.join("bin/app")).unwrap();
     std::os::unix::fs::symlink(foo.join("libfoo.so"), out.join("lib/libfoo.so")).unwrap();
+    // Second copies: deeper, which no program outside their directory may
+    // take, and one of them beside a program of its own.
+    for dir in ["a/deep/er", "z/deep/er", "plugin"] {
+        std::fs::create_dir_all(out.join(dir)).unwrap();
+        std::fs::copy(foo.join("libfoo.so"), out.join(dir).join("libfoo.so")).unwrap();
+    }
+    std::fs::copy(app.join("app"), out.join("plugin/app")).unwrap();
     let store = std::fs::canonicalize(&store).unwrap();
     let out = std::fs::canonicalize(&out).unwrap();
 
@@ -330,7 +337,12 @@ fn an_installed_copy_finds_its_libraries_in_the_installation() {
     };
     let (got, meson) = (rpath("bin/app"), rpath("bin/app-meson"));
     let entries: Vec<&str> = got.split(':').collect();
+    let plugin = rpath("plugin/app");
     std::fs::remove_dir_all(&d).ok();
+    assert!(
+        plugin.starts_with("$ORIGIN/.:"),
+        "a program beside its own copy takes that one: {plugin}"
+    );
     assert_eq!(
         got, meson,
         "a link copy and an installer's copy get one rule"

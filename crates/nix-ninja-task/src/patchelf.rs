@@ -110,7 +110,7 @@ pub fn fix_installed_rpaths(
     root: &Path,
     step_outputs: &HashSet<OsString>,
 ) -> Result<usize> {
-    let mut libraries: HashMap<OsString, PathBuf> = HashMap::new();
+    let mut libraries: HashMap<OsString, Vec<PathBuf>> = HashMap::new();
     let mut files = Vec::new();
     let mut walk = vec![root.to_path_buf()];
     while let Some(dir) = walk.pop() {
@@ -125,7 +125,7 @@ pub fn fix_installed_rpaths(
                 files.push(path.clone());
             }
             if let Some(name) = path.file_name() {
-                libraries.entry(name.to_os_string()).or_insert(path);
+                libraries.entry(name.to_os_string()).or_default().push(path);
             }
         }
     }
@@ -149,7 +149,15 @@ pub fn fix_installed_rpaths(
         let mut entries: Vec<String> = Vec::new();
         let mut unresolved = Vec::new();
         for needed in get_needed_libs(path)? {
-            match libraries.get(OsString::from(&needed).as_os_str()) {
+            // Of two copies the installation holds, the one beside the file,
+            // then the one nearest the root: never the one the directory
+            // listing happened to give first.
+            let copies = libraries.get(OsString::from(&needed).as_os_str());
+            let library = copies.and_then(|c| {
+                c.iter()
+                    .min_by_key(|p| (p.parent() != Some(dir), p.components().count(), *p))
+            });
+            match library {
                 Some(library) => {
                     let lib_dir = library.parent().unwrap_or(root);
                     let entry = format!("$ORIGIN/{}", relative_dir(dir, lib_dir).display());
