@@ -201,6 +201,15 @@ together at `2e048f6`, after every fix.
   DRV mode found the producer and dropped it, because it may not realise the
   inputs the confirming preprocessor run wanted. It now confirms against its
   own tree. `example-undeclared-generated-header` builds the shape.
+- **Four include forms the scan did not read.** CLOSED, `f7196f4`. gcc and
+  clang take `#include_next`, a comment before the name, a directive continued
+  by a backslash, and a forced header attached to its flag
+  (`-includeconfig.h`). The scan passed each by, so the header was no input of
+  the compile. Found by reading; no package is known to have failed on one.
+- **A header clang is given behind `-Xclang`.** CLOSED, `a876cb3`. CMake writes
+  a precompiled header's flags that way. The preprocessor run took the header's
+  name to be `-Xclang` and failed on any macro the header defines. Found by the
+  test for the item above.
 
 ### 3. Narrow the configure derivation's source
 
