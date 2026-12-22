@@ -1,6 +1,9 @@
 //! What scripts read beside themselves, and how text is read at all.
 
-use super::{cmake_file_reads, py_computed_paths, read_text, shell_script_relative_paths, Scratch};
+use super::{
+    cmake_file_reads, compile_search_roots, py_computed_paths, read_text,
+    shell_script_relative_paths, Scratch,
+};
 use std::path::{Path, PathBuf};
 
 fn tree(name: &str, files: &[(&str, &str)]) -> Scratch {
@@ -129,4 +132,17 @@ fn cmake_file_calls_name_what_they_read() {
         file(SHA256 c H)\nfile(COPY \"d\" e DESTINATION no)\nfile(WRITE no \"READ\")\n\
         file(GENERATE OUTPUT no CONTENT x)\nfile(COPY_FILE f no)\n";
     assert_eq!(cmake_file_reads(text), ["${D}/a", "b", "c", "d", "e", "f"]);
+}
+
+#[test]
+fn only_a_compile_has_include_roots() {
+    let roots = |c: &str| compile_search_roots(c);
+    assert_eq!(
+        roots("gcc -I ../s -isystem ../t -I../u -c a.c -o a.o"),
+        ["../s", "../t", "../u"]
+    );
+    // A link, another program's `-I`, and a shell's `-c`.
+    assert!(roots("gcc -I ../s a.o -o a").is_empty());
+    assert!(roots("python3 gen.py -I ../s -c conf").is_empty());
+    assert!(roots("sh -c 'x' -I ../s").is_empty());
 }

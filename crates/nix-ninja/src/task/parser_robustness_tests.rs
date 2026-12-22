@@ -223,6 +223,7 @@ fn no_command_reader_panics_on_a_damaged_command() {
         doxygen_run(b),
         external_project_binary_dir(b),
         external_project_build_dir(b),
+        compile_search_roots,
         external_project_extract_dirs_checked(b),
         flex_undeclared_header(b, &outs),
         forced_include_seeds(b),

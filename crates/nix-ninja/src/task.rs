@@ -4386,13 +4386,23 @@ impl Runner {
             let rust_root = rust_crate_root(&args);
             let gir_gdump = in_tree_scanner_gdump(scanner_args, &self.config.build_dir);
             let protoc = protoc_invocation(&args);
-            // Import roots the protoc reader resolves through; never carried
-            // whole by the directory arm below.
-            let proto_roots = match protoc {
-                Some(_) => protoc_wrapper_roots(&args).1,
-                None => Vec::new(),
-            };
             let nasm = nasm_invocation(&args);
+            // The roots a reader below searches; never carried whole by the
+            // directory arm, which `-I ../s` in two words otherwise reached.
+            let search_roots: Vec<String> = [
+                protoc.as_ref().map(|(incs, _)| incs),
+                flatc.as_ref().map(|(incs, _)| incs),
+                capnp.as_ref().map(|(incs, _)| incs),
+                sassc.as_ref().map(|(incs, _)| incs),
+                nasm.as_ref().map(|(incs, ..)| incs),
+            ]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .cloned()
+            .chain(compile_search_roots(cmdline))
+            .chain(protoc.iter().flat_map(|_| protoc_wrapper_roots(&args).1))
+            .collect();
             let vapigen = vapigen_invocation(&args);
             let valac = valac_invocation(&args);
             let mkenums = glib_mkenums_invocation(&args);
@@ -4888,7 +4898,7 @@ impl Runner {
                             input_set.insert(input.build_path.clone(), input);
                         }
                     } else if let Some(dir) =
-                        source_dir_arg(&self.config.build_dir, &cd_dir, &arg, &proto_roots)
+                        source_dir_arg(&self.config.build_dir, &cd_dir, &arg, &search_roots)
                     {
                         // A relative arg naming a real SOURCE-TREE directory
                         // is the command asking for that directory's
@@ -7340,6 +7350,19 @@ fn include_dirs_as_given(cmdline: &str) -> Vec<String> {
         .into_iter()
         .map(|(_, d)| d)
         .collect()
+}
+
+/// The include directories of a command that is a compile, whose headers
+/// discovery finds; nothing for any other command, where a directory after
+/// `-I` may be data.
+pub fn compile_search_roots(cmdline: &str) -> Vec<String> {
+    let compiles = command_is_compile(Some(cmdline))
+        && command_program(cmdline).is_some_and(is_c_compiler_driver);
+    if compiles {
+        include_dirs_as_given(cmdline)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The include directories in the order GCC searches them for a quoted name
