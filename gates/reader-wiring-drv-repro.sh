@@ -1497,8 +1497,8 @@ echo "qrc control make-dirs-key=$Q_CTL_DIRS relative=$Q_CTL_RES"
 # control would not isolate the deferral. The climbing spelling is covered
 # by the `a_climbing_entry` unit test. A generated qrc binds through the
 # same deferral (arm 22d asserts the qrc-bind half), but its members stay
-# unread until it exists on disk: single-pass they are NOT carried. That
-# half of the shape stays open, not modeled.
+# unread until it exists on disk: `-t drv` does NOT carry them.
+# Arm 22e builds that half.
 # WHAT THIS ASSERTS: the undeclared-member drive EMITS a derivation carrying
 # the member (`icons/gen.dat`), reached THROUGH DEFERRAL, while the same
 # drive at aaefd48 emits WITHOUT it (the old silent drop: the reader is
@@ -1602,9 +1602,9 @@ echo "qrc self-output outputs-key=$QS_OUT defer-line=$QS_DEFER"
 # (generated, absent at scan), edge2 consumes it over an absolute path.
 # WHAT THIS ASSERTS: edge2's drive EMITS through deferral carrying the qrc
 # itself (`app.qrc` in NIX_NINJA_INPUTS). The source member the qrc lists
-# is NOT asserted: the qrc is unreadable at (re-)resolution, so it never
-# becomes a candidate single-pass (open shape). If the push is ever
-# removed, edge2 emits without the qrc and QD_QRC scores it.
+# is NOT asserted: it joins the task at submission, which `-t drv` never
+# reaches (arm 22e builds it). If the push is ever removed, edge2 emits
+# without the qrc and QD_QRC scores it.
 S22D=$D/qrcgen; mkdir -p "$S22D/build/icons" "$S22D/build/data"
 printf 'data\n' > "$S22D/build/data/lib.dat"
 cat > "$S22D/build/build.ninja" <<EOF
@@ -1625,6 +1625,44 @@ EOF
 QD_DEFER=$(command grep -c 'deferred .* until the producer of' "$S22D/build/drive.err" 2>/dev/null || true)
 QD_QRC=$(carries_inputs "$D/qrcgen.json" 'app.qrc')
 echo "qrc generated defer-line=$QD_DEFER qrc-carry=$QD_QRC"
+# ---- ARM 22e: the members a GENERATED qrc lists reach its rcc run ----------
+# breeze-icons 6.30.0: a script writes the qrc and rcc opens each file it
+# lists. Nothing can read the list until the writing edge has run, so
+# `add_produced_qrc_members` realises the qrc and adds them when the
+# consumer's task is submitted, which `-t drv` never does: this arm BUILDS.
+# The rcc here is a stand-in that copies the member and fails without it.
+# WHAT THIS ASSERTS: the build passes with the member's text HERE, and at
+# aaefd48, which binds the qrc but not its members, the rcc run fails on it.
+S22E=$D/qrcmem
+qrc_members() {  # DRV TASK DIR: build, the rcc output on stdout
+  mkdir -p "$3/build/data" "$3/build/tools" "$3/build/.qt/rcc" "$3/build/icons"
+  printf 'member text\n' > "$3/build/data/lib.dat"
+  # shellcheck disable=SC2016 # expanded by the stand-in when it runs
+  printf '#!/bin/sh\ncat "$(dirname "$5")/../../data/lib.dat" > "$2"\n' > "$3/build/tools/rcc"
+  chmod +x "$3/build/tools/rcc"
+  cat > "$3/build/build.ninja" <<EOF
+rule write
+  command = printf '<RCC><qresource prefix="/"><file>../../data/lib.dat</file></qresource></RCC>' > \$out
+rule rcc
+  command = cd $3/build && $3/build/tools/rcc --output \$out --name app $3/build/.qt/rcc/app.qrc
+build .qt/rcc/app.qrc: write
+build icons/qrc_app.cpp: rcc .qt/rcc/app.qrc
+EOF
+  ( cd "$3/build" || exit 2
+    PATH="$1/bin:$2/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin" \
+    NIX_NINJA_TASK="$2/bin/nix-ninja-task" \
+    NIX_CONFIG="experimental-features = $FEAT" \
+    NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
+    "$1/bin/nix-ninja" icons/qrc_app.cpp > "$3/build/drive.err" 2>&1 )
+  QM_RC=$?
+  cat "$3/build/icons/qrc_app.cpp" 2>/dev/null
+}
+QM_HERE=$(qrc_members "$NN" "$TASK" "$S22E/here"; exit "$QM_RC"); QM_HERE_RC=$?
+QM_OLD=$(qrc_members "$AAE_DRV" "$AAE_TASK" "$S22E/old"; exit "$QM_RC"); QM_OLD_RC=$?
+# The task's log says why; the driver names only its derivation.
+QM_DRV=$(command grep -oE '/nix/store/[a-z0-9]{32}-ninja-build[^^ ]*[.]drv' "$S22E/old/build/drive.err" | head -n 1)
+QM_WHY=$("$NIXP/bin/nix" log --extra-experimental-features "$FEAT" "$QM_DRV" 2>/dev/null | command grep -c 'data/lib.dat: No such file')
+echo "qrc member build here=[$QM_HERE] rc=$QM_HERE_RC control=[$QM_OLD] rc=$QM_OLD_RC names-it=$QM_WHY"
 
 # ---- ARM 27: a grd candidate produced late defers, not drops ---------------
 # MEASURED 2026-10-20 on qtwebengine 6.11.2 (task
@@ -3342,8 +3380,7 @@ if [ "${QS_DEFER:-1}" != 0 ]; then
   echo "FAIL: the edge deferred on its own qrc output - the self-output guard is gone"
   exit 1
 fi
-# ARM 22d: the generated qrc binds HERE through deferral; its source member
-# is not asserted (open shape, unreadable at scan time).
+# ARM 22d: the generated qrc binds HERE through deferral.
 if [ "${QD_DEFER:-0}" -lt 1 ]; then
   echo "FAIL: the generated qrc arrived without deferral - for this drive deferral is the only route"
   exit 1
@@ -3351,6 +3388,13 @@ fi
 if [ "${QD_QRC:-0}" -lt 1 ]; then
   echo "FAIL: the generated qrc did not reach the emitted derivation's inputs - the push half is broken"
   exit 1
+fi
+# ARM 22e: the control first, or a fixture that needs no member passes.
+if [ "$QM_OLD_RC" = 0 ] || [ "${QM_WHY:-0}" -lt 1 ]; then
+  echo "NO ANSWER: at aaefd48 the rcc run did not fail on the generated qrc's member, so arm 22e models nothing"; exit 2
+fi
+if [ "$QM_HERE_RC" != 0 ] || [ "$QM_HERE" != 'member text' ]; then
+  echo "FAIL: a generated qrc's member did not reach the rcc run"; tail -n 3 "$S22E/here/build/drive.err"; exit 1
 fi
 # ARM 23: the copy DIRECTORY rides HERE and not at the pin; the absolute
 # files and the declared input are the floor (they ride the generic
