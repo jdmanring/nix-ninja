@@ -220,15 +220,16 @@ let
     # same contents in the stub tree as in this source (see `configureSrc`).
     configurePhase = ''
       runHook preConfigure
-      cp -r "${configureDrv}" "''${mesonBuildDir:-build}"
-      chmod -R u+w "''${mesonBuildDir:-build}"
-      if ! sha256sum --check --quiet --strict \
-          < "''${mesonBuildDir:-build}/.nn-configure-reads"; then
+      bd="''${mesonBuildDir:-build}"
+      mkdir -p "$(dirname "$bd")"
+      cp -r "${configureDrv}" "$bd"
+      chmod -R u+w "$bd"
+      if ! sha256sum --check --quiet --strict < "$bd/.nn-configure-reads"; then
         echo "mkMesonPackage: meson setup read the files above from the configure tree, where their contents differ from the source, so the cached configuration is stale; keep them with configureSourceFilter" >&2
         exit 1
       fi
-      rm "''${mesonBuildDir:-build}/.nn-configure-reads"
-      cd "''${mesonBuildDir:-build}"
+      rm "$bd/.nn-configure-reads"
+      cd "$bd"
       runHook postConfigure
     '';
   } // {
