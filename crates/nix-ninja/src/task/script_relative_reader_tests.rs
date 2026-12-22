@@ -180,6 +180,9 @@ fn a_compile_carries_what_its_assembler_opens() {
         ),
         ["a", "b", "c"]
     );
+    // A text holding one of the two words only.
+    assert_eq!(assembler_file_names(".incbin \"a\"\n"), ["a"]);
+    assert_eq!(assembler_file_names(".include \"b\"\n"), ["b"]);
     let s = tree(
         "asm",
         &[

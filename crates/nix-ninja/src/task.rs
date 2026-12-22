@@ -6276,24 +6276,10 @@ impl Runner {
         // 'ssl_error_assistant_pb2'`, task scniddlz). Every `.py` the graph
         // produces directly in such a directory routes as a Built input with
         // its co-outputs.
-        // The flag first and the script's body only then: the script is the
-        // command's first `.py` token, read once, and only when it passed
-        // `-p`.
-        let mut proto_dirs = cmdline
+        let proto_dirs = cmdline
             .as_deref()
-            .map(binary_proto_paths)
+            .map(|c| binary_proto_paths(c, &self.config.build_dir))
             .unwrap_or_default();
-        let script = cmdline
-            .as_deref()
-            .and_then(|c| c.split_whitespace().find(|t| t.ends_with(".py")));
-        if !proto_dirs.is_empty()
-            && !script.is_some_and(|s| {
-                read_text(self.config.build_dir.join(s))
-                    .is_ok_and(|b| b.contains("binary_proto_generator"))
-            })
-        {
-            proto_dirs.clear();
-        }
         if !proto_dirs.is_empty() {
             // ponytail: one scan of every graph node per such edge (tens on
             // Chromium); index produced nodes by parent dir if that grows.
@@ -19817,8 +19803,10 @@ fn rollup_plugin_packages(build_dir: &Path, nm: &Path) -> Vec<PathBuf> {
 
 /// Every `-p`/`--path` value on a command line (binary_proto_generator's
 /// `add_option('-p', '--path', action="append")`), canonicalized so a
-/// trailing `/` names the same directory a graph node's parent does.
-pub fn binary_proto_paths(cmdline: &str) -> Vec<String> {
+/// trailing `/` names the same directory a graph node's parent does. None
+/// unless the command's first `.py` word is a script that names
+/// binary_proto_generator; it is read only when a value was passed.
+pub fn binary_proto_paths(cmdline: &str, build_dir: &Path) -> Vec<String> {
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
@@ -19832,6 +19820,14 @@ pub fn binary_proto_paths(cmdline: &str) -> Vec<String> {
             n2::canon::canonicalize_path(&mut c);
             out.push(c);
         }
+    }
+    let script = toks.iter().find(|t| t.ends_with(".py"));
+    if !out.is_empty()
+        && !script.is_some_and(|s| {
+            read_text(build_dir.join(s)).is_ok_and(|b| b.contains("binary_proto_generator"))
+        })
+    {
+        out.clear();
     }
     out
 }

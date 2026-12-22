@@ -106,8 +106,16 @@ fn a_join_onto_the_source_root_is_read() {
 /// spelling optparse accepts.
 #[test]
 fn binary_proto_paths_read_every_spelling() {
+    let dir = std::env::temp_dir().join(format!("nn-binary-proto-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("b")).unwrap();
+    std::fs::create_dir_all(dir.join("s")).unwrap();
+    let import = "from binary_proto_generator import BinaryProtoGenerator\n";
+    std::fs::write(dir.join("s/gen_ssl_error_assistant_proto.py"), import).unwrap();
+    std::fs::write(dir.join("b/g.py"), import).unwrap();
+    std::fs::write(dir.join("b/other.py"), "import sys\n").unwrap();
+    let read = |c: &str| super::binary_proto_paths(c, &dir.join("b"));
     assert_eq!(
-        super::binary_proto_paths(
+        read(
             "python3 ../s/gen_ssl_error_assistant_proto.py -w -i x.asciipb -d gen/c \
                  -o x.pb -p pyproto -p pyproto/components/security_interstitials/content/"
         ),
@@ -117,10 +125,14 @@ fn binary_proto_paths_read_every_spelling() {
         ]
     );
     assert_eq!(
-        super::binary_proto_paths("python3 g.py --path a/b --path=c -p -w"),
+        read("python3 g.py --path a/b --path=c -p -w"),
         vec!["a/b", "c"]
     );
-    assert!(super::binary_proto_paths("python3 g.py -o x").is_empty());
+    assert!(read("python3 g.py -o x").is_empty());
+    // Another tool's `-p` names nothing here, nor does one with no script.
+    assert!(read("python3 other.py -p a/b").is_empty());
+    assert!(read("mkdir -p a/b").is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The rollup bin the failing task carried alone gives its scoped
