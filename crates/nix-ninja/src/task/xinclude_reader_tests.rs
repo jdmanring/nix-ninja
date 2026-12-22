@@ -138,6 +138,8 @@ fn both_include_spellings_are_kept_in_either_order() {
 #[test]
 fn the_element_name_must_end_and_single_quotes_count() {
     assert!(xml_references("<includes href=\"x.xml\"/>", true).is_empty());
+    // An `import` of the document's own vocabulary is no stylesheet's.
+    assert!(xml_references("<import href='x.xml'/><xi:import href='y.xml'/>", true).is_empty());
     assert_eq!(
         xml_references("<xi:include href='y.xml'/>", true),
         vec!["y.xml".to_string()]
