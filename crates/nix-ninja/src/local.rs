@@ -324,7 +324,6 @@ fn place_realised(
         };
         if !restore.is_empty() && target.is_file() {
             let data = std::fs::read(&target)?;
-            let rewritten = crate::task::restore_outer_bytes(&data, &restore);
             // A PLACEHOLDER THE WHOLE-PATH AND WHOLE-HASH SWAPS COULD NOT
             // REACH IS REFUSED,
             // neither guessed at nor built again. The driver used to re-run
@@ -335,11 +334,13 @@ fn place_realised(
             // alone (a piece's edge matches its neighbor by chance). A file
             // still carrying it is NOT placed: it is wrong in a way nothing
             // downstream detects.
-            let after = rewritten.as_deref().unwrap_or(&data);
-            if let Some(p) = crate::task::placeholder_residue(after, &restore) {
-                residue.push((df.build_path.clone(), p));
-                continue;
-            }
+            let rewritten = match crate::task::restore_placed(&data, &restore) {
+                Ok(rewritten) => rewritten,
+                Err(p) => {
+                    residue.push((df.build_path.clone(), p));
+                    continue;
+                }
+            };
             if let Some(rewritten) = rewritten {
                 let dest = prefix.join(&df.build_path);
                 if let Some(parent) = dest.parent() {

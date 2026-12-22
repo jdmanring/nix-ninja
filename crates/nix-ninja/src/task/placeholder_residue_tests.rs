@@ -99,7 +99,9 @@ fn a_renamed_placeholder_path_is_restored_by_its_whole_hash() {
         rewrite_bytes(data, &restore()).is_none(),
         "control: the whole-path swap misses it"
     );
-    let restored = super::restore_outer_bytes(data, &restore()).expect("the hash is swapped");
+    let restored = super::restore_placed(data, &restore())
+        .unwrap()
+        .expect("the hash is swapped");
     assert_eq!(
         restored,
         b"prefix=/nix/store/krcfz8rs35zpkrbwhsgvhlnk7r4hgvdk-zzipmmapped-0.13.80\n"
@@ -117,8 +119,9 @@ fn a_file_with_a_whole_and_a_renamed_placeholder_restores_both() {
         rewrite_bytes(data.as_bytes(), &restore()).is_some(),
         "control: the whole path matches on the first line"
     );
-    let restored =
-        super::restore_outer_bytes(data.as_bytes(), &restore()).expect("both are swapped");
+    let restored = super::restore_placed(data.as_bytes(), &restore())
+        .unwrap()
+        .expect("both are swapped");
     let want = format!("prefix={REAL}/lib\nalias={}\n", renamed(REAL));
     assert_eq!(String::from_utf8(restored.clone()).unwrap(), want);
     assert_eq!(placeholder_residue(&restored, &restore()), None);
@@ -137,7 +140,9 @@ fn a_placeholder_inside_a_compressed_debug_section_is_restored() {
         rewrite_bytes(obj, &restore).is_none(),
         "control: a byte swap over the file misses it"
     );
-    let restored = super::restore_outer_bytes(obj, &restore).expect("the section is restored");
+    let restored = super::restore_placed(obj, &restore)
+        .unwrap()
+        .expect("the section is restored");
     assert_eq!(placeholder_residue(&restored, &restore), None);
     let secs = super::compressed_sections(&restored);
     assert_eq!(secs.len(), super::compressed_sections(obj).len());
@@ -288,4 +293,55 @@ mod copy_restoring_tests {
             0o444
         );
     }
+}
+
+/// The scan steps over bytes no placeholder can hold, so it is checked
+/// against the plain every-window search at each offset and at both ends,
+/// with neighbours inside and outside the hash alphabet.
+#[test]
+fn the_stepping_scan_finds_what_every_window_would() {
+    let restore = restore();
+    let hash = super::store_hash(FAKE).unwrap();
+    let pieces: Vec<&[u8]> = hash.windows(super::RESIDUE_WINDOW).collect();
+    let naive = |d: &[u8]| {
+        d.windows(super::RESIDUE_WINDOW)
+            .any(|w| pieces.contains(&w))
+    };
+    let mut found = 0;
+    for around in [&b"\0"[..], b"a", b"e", b"0a\0"] {
+        for at in 0..20 {
+            for len in [7, 8, 9, 32] {
+                for from in 0..=hash.len() - len {
+                    for after in [0, 1, 9] {
+                        let pad = |n: usize| around.iter().copied().cycle().take(n);
+                        let mut d: Vec<u8> = pad(at).collect();
+                        d.extend(&hash[from..from + len]);
+                        d.extend(pad(after));
+                        let got = placeholder_residue_plain(&d, &restore).is_some();
+                        assert_eq!(got, naive(&d), "{d:?}");
+                        found += got as usize;
+                    }
+                }
+            }
+        }
+    }
+    assert!(found > 0, "control: some of the inputs hold a piece");
+}
+
+/// The three answers for a placed file: untouched, restored, refused.
+#[test]
+fn a_placed_file_is_left_restored_or_refused() {
+    let restore = restore();
+    assert_eq!(super::restore_placed(b"nothing here", &restore), Ok(None));
+    assert_eq!(super::restore_placed(REAL.as_bytes(), &restore), Ok(None));
+    assert_eq!(
+        super::restore_placed(format!("a {FAKE} b {FAKE}").as_bytes(), &restore),
+        Ok(Some(format!("a {REAL} b {REAL}").into_bytes()))
+    );
+    let split = format!("{FAKE}\0hjbdq8s5j5dkn2a110sy8\0");
+    assert_eq!(
+        super::restore_placed(split.as_bytes(), &restore),
+        Err(FAKE.to_string()),
+        "a piece beside a whole path is still refused"
+    );
 }

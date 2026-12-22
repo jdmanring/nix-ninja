@@ -10673,13 +10673,10 @@ fn place_outer_stage_outputs(
 fn copy_restoring(src: &Path, dst: &Path, restore: &[(String, String)]) -> Result<()> {
     if !restore.is_empty() {
         let data = std::fs::read(src)?;
-        let rewritten = restore_outer_bytes(&data, restore);
         // Residue is refused rather than copied: a file carrying a placeholder
         // into the outer output is wrong in a way nothing downstream detects.
-        let after = rewritten.as_deref().unwrap_or(&data);
-        if let Some(p) = placeholder_residue(after, restore) {
-            return Err(crate::local::PlaceholderResidue(vec![(dst.to_path_buf(), p)]).into());
-        }
+        let rewritten = restore_placed(&data, restore)
+            .map_err(|p| crate::local::PlaceholderResidue(vec![(dst.to_path_buf(), p)]))?;
         if let Some(rewritten) = rewritten {
             std::fs::write(dst, &rewritten)?;
             std::fs::set_permissions(dst, std::fs::metadata(src)?.permissions())?;
@@ -11084,23 +11081,20 @@ mod outer_rewrite_boundary_tests;
 
 /// Byte-wise form for file contents, which may be binary.
 pub fn rewrite_bytes(data: &[u8], map: &[(String, String)]) -> Option<Vec<u8>> {
-    let mut out = data.to_vec();
-    let mut changed = false;
+    let mut out: Option<Vec<u8>> = None;
     for (from, to) in map {
-        let (f, t) = (from.as_bytes(), to.as_bytes());
-        debug_assert_eq!(f.len(), t.len());
-        let mut i = 0;
-        while i + f.len() <= out.len() {
-            if &out[i..i + f.len()] == f {
-                out[i..i + f.len()].copy_from_slice(t);
-                changed = true;
-                i += f.len();
-            } else {
-                i += 1;
-            }
+        debug_assert_eq!(from.len(), to.len());
+        let find = regex::bytes::Regex::new(&regex::escape(from)).expect("an escaped literal");
+        let at: Vec<usize> = find
+            .find_iter(out.as_deref().unwrap_or(data))
+            .map(|m| m.start())
+            .collect();
+        for i in at {
+            out.get_or_insert_with(|| data.to_vec())[i..i + to.len()]
+                .copy_from_slice(to.as_bytes());
         }
     }
-    changed.then_some(out)
+    out
 }
 
 /// The 32-character hash of a store path's base name.
@@ -11121,7 +11115,7 @@ fn store_hash(path: &str) -> Option<&[u8]> {
 /// the real hash under upstream's renamed path. The swap is file-wide on
 /// purpose: a placeholder hash is synthetic (`outer_rewrite_map`), so no
 /// store object carries it and every whole occurrence is a placeholder.
-pub fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<Vec<u8>> {
+fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<Vec<u8>> {
     let hashes: Vec<(String, String)> = restore
         .iter()
         .filter_map(|(p, r)| {
@@ -11132,6 +11126,27 @@ pub fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<
     let paths = rewrite_bytes(data, restore);
     let swapped = rewrite_bytes(paths.as_deref().unwrap_or(data), &hashes).or(paths);
     restore_compressed_sections(swapped.as_deref().unwrap_or(data), restore, &hashes).or(swapped)
+}
+
+/// A placed file's bytes with the outer outputs restored: None when it names
+/// none, and the placeholder as the error when the swaps leave one behind.
+///
+/// The residue scan runs FIRST because it finds every placeholder the swaps
+/// could reach, and most files hold none. Swapping first read each file about
+/// ten times over on one thread, with every task of the build finished:
+/// 519 s for the 20 largest products of clang 21.1.8.
+pub fn restore_placed(
+    data: &[u8],
+    restore: &[(String, String)],
+) -> std::result::Result<Option<Vec<u8>>, String> {
+    if placeholder_residue(data, restore).is_none() {
+        return Ok(None);
+    }
+    let rewritten = restore_outer_bytes(data, restore);
+    match placeholder_residue(rewritten.as_deref().unwrap_or(data), restore) {
+        Some(p) => Err(p),
+        None => Ok(rewritten),
+    }
 }
 
 /// The same swaps inside each zlib-compressed ELF section, which a byte swap
@@ -11289,8 +11304,7 @@ pub fn placeholder_residue(data: &[u8], restore: &[(String, String)]) -> Option<
 }
 
 fn placeholder_residue_plain(data: &[u8], restore: &[(String, String)]) -> Option<String> {
-    // Fx, not SipHash: every byte of every placed file is one lookup. 588
-    // against 83 MB/s on a 210 MB libLLVM.so.
+    // Fx, not SipHash: a run of hash-alphabet bytes costs one lookup each.
     let mut windows: rustc_hash::FxHashMap<[u8; RESIDUE_WINDOW], &str> = Default::default();
     for (placeholder, _) in restore {
         let Some(hash) = store_hash(placeholder) else {
@@ -11303,9 +11317,24 @@ fn placeholder_residue_plain(data: &[u8], restore: &[(String, String)]) -> Optio
     if windows.is_empty() {
         return None;
     }
-    data.windows(RESIDUE_WINDOW)
-        .find_map(|w| windows.get(<&[u8; RESIDUE_WINDOW]>::try_from(w).unwrap()))
-        .map(|p| p.to_string())
+    // Every window is made of the hash alphabet, so a byte outside it rules
+    // out each window over it. Read from the window's end, that steps over
+    // most of a binary eight bytes at a time.
+    let mut in_hash = [false; 256];
+    for b in windows.keys().flatten() {
+        in_hash[*b as usize] = true;
+    }
+    let mut i = 0;
+    while let Some(w) = data.get(i..i + RESIDUE_WINDOW) {
+        if let Some(j) = w.iter().rposition(|b| !in_hash[*b as usize]) {
+            i += j + 1;
+        } else if let Some(p) = windows.get(<&[u8; RESIDUE_WINDOW]>::try_from(w).unwrap()) {
+            return Some(p.to_string());
+        } else {
+            i += 1;
+        }
+    }
+    None
 }
 
 /// ELFCLASS64, ELFDATA2LSB: the only shape a task on this platform writes,
