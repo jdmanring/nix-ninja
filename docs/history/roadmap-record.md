@@ -193,6 +193,16 @@ together at `2e048f6`, after every fix.
   `ea7b6bc`. nixpkgs' NetworkManager links `$out/lib/libnm.so.0` before
   building, for a typelib its documentation generators load.
 
+#### Closed in 0.3.172
+
+- **A file a custom target writes, declares nowhere, and the install copies.**
+  CLOSED for CMake, `a099b14`. CMake's install scripts name such a file before
+  anything is built, and the one command that names it now keeps it. A file two
+  commands name is given to neither. A run that places everything reports each
+  directory the install copies that holds no file.
+- **Two steps that fill one directory.** CLOSED, `c4ccf95`. The install was
+  given the files of the step that finished last.
+
 #### Closed in 0.3.171
 
 - **A DRV-mode compile of a generated source and a generated header no edge

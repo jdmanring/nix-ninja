@@ -9,7 +9,7 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.171**, the one `Cargo.toml` carries and the
+The development version is **0.3.172**, the one `Cargo.toml` carries and the
 newest changelog row. `nix-ninja --version` does not print it: it answers
 `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
@@ -31,7 +31,7 @@ published at [github.com/jdmanring/nix-ninja](https://github.com/jdmanring/nix-n
 
 ## Public verification surface
 
-`gates/` carries 107 scripts. Most are per-class arms: each reproduces one
+`gates/` carries 108 scripts. Most are per-class arms: each reproduces one
 driver defect and fails on the revision before its fix, which is why they are
 the evidence a closed class carries rather than prose about it. They build
 what they need, so they take minutes and a working nix, and they are meant to

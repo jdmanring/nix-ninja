@@ -15,14 +15,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.171** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.172** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 171 says how much of `0.3`
+counts verified deliverables inside the milestone, so 172 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished. The full rule, with
 what a tag means and what is and is not a stable interface, is
@@ -47,7 +47,7 @@ two disagree the heading is right and the table is stale.
 | `0.9` | The ecosystem | does anyone else depend on it | an adopter outside this project, checkable by a third party | open |
 
 The state of the tree today, class by class, is a table of 307 rows. It remains
-in the private development repository, and the gate inventory beyond the published 107 is still
+in the private development repository, and the gate inventory beyond the published 108 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -764,7 +764,7 @@ which needs a round log and reads a retained store path.
 
 103 of 123 development-corpus paths are symlinked to published tools under
 `gates/`; the private repository holds 20 scripts of its own and those 103
-symlinks. `gates/` carries 107, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
+symlinks. `gates/` carries 108, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
 written in the public tree and have no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
