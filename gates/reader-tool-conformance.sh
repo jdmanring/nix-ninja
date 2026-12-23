@@ -37,10 +37,10 @@ NN=${NN_GATE_DRV:-$(b "$SRC#nix-ninja")} || { echo "NO ANSWER: the nix-ninja bin
 TASK=${NN_GATE_TASK:-$(b "$SRC#nix-ninja-task")} || { echo "NO ANSWER: the nix-ninja-task binary did not build"; exit 2; }
 TOOLS=$(b --impure --expr "
   let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; s = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${s};
-  in p.buildEnv { name = \"conformance-tools\"; pathsToLink = [ \"/bin\" ]; ignoreCollisions = true;
+  in p.buildEnv { name = \"conformance-tools\"; pathsToLink = [ \"/bin\" \"/libexec\" ]; ignoreCollisions = true;
     paths = map p.lib.getBin (with p; [ gcc coreutils bash gnugrep gnused m4 patchelf strace python3 perl cmake
       swig bison flex protobuf flatbuffers capnproto nasm sassc libxslt libxml2 ])
-      ++ [ p.glib.dev f.inputs.nix.packages.\${s}.default ]; }") || { echo "NO ANSWER: the tools did not build"; exit 2; }
+      ++ [ p.glib.dev p.qt6.qtdeclarative f.inputs.nix.packages.\${s}.default ]; }") || { echo "NO ANSWER: the tools did not build"; exit 2; }
 export NN TASK TOOLS F
 exec "$TOOLS/bin/python3" - "$@" <<'PY'
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile
@@ -48,6 +48,10 @@ import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 CASES = {}
 # These carry every module beside the script, or read a comment as text.
 LOOSE = {"swig", "gresource", "python", "perl"}
+# Whether a document exists changes what this tool writes, so to ask is to
+# read. It asks about the other files a resource file lists too, and writes the
+# same bytes without them.
+ASKS = {"qml": (".qml", ".js", ".mjs")}
 
 
 def case(name, command, files, outs, writes=()):
@@ -162,7 +166,20 @@ case("shell", "sh $in o.txt", {
     "s/e.txt": "e\n", "s/f.txt": "f\n", "s/sub/g.txt": "g\n", "s/more.sh": ":\n",
     "s/lib.sh": '. "$d/more.sh"\n', "s/no.sh": "", "s/data.txt": "d\n"}, ["o.txt", "side.txt"])
 
+case("qml", "$TOOLS/libexec/qmlcachegen -I none -I q -I alt -i q/org/app/qmldir --resource r.qrc --resource-path /m.qml -o m.cpp $in", {
+    "s/m.qml": 'import QtQml; import org.lib as L\n// import org.no\nQtObject { property L.Thing t; function f(): int { return t.size } }\n',
+    "b/r.qrc": '<RCC><qresource prefix="/"><file alias="m.qml">../s/m.qml</file><file alias="Own.qml">../s/Own.qml</file><file>no.png</file></qresource></RCC>\n',
+    "s/Own.qml": "import QtQml\nQtObject {}\n", "b/no.png": "",
+    "b/q/org/app/qmldir": "module org.app\ntypeinfo app.qmltypes\ndepends org.no\n",
+    "b/q/org/lib/qmldir": "# \xe9\nmodule org.lib\ntypeinfo lib.qmltypes\ndepends org.dep\nimport org.more\noptional import org.no\nThing 1.0 Thing.qml\nUnused 1.0 Unused.qml\n",
+    "b/q/org/lib/Thing.qml": "import QtQml\nimport org.deep\nQtObject { property int size: 1 }\n",
+    "b/q/org/lib/Unused.qml": "import QtQml\nQtObject {}\n", "b/alt/org/lib/qmldir": "module org.lib\n",
+    "b/q/org/dep/qmldir": "module org.dep\n", "b/q/org/more/qmldir": "module org.more\n",
+    "b/q/org/deep/qmldir": "module org.deep\ntypeinfo deep.qmltypes\n", "b/q/org/no/qmldir": "module org.no\n",
+    **{f"b/q/org/{m}/{m}.qmltypes": "import QtQuick.tooling 1.2\nModule {}\n" for m in ("app", "lib", "deep")}}, ["m.cpp"])
+
 NN, TASK, TOOLS, FEAT = (os.environ[k] for k in ("NN", "TASK", "TOOLS", "F"))
+ASKED = re.compile(r'^\S*\s*(?:\[pid\s+\d+\] )?access\("([^"]+)", \w+\) = 0$')
 OPENED = re.compile(r"^\S*\s*(?:\[pid\s+\d+\] )?open(?:at|at2)?\(.*\) = \d+<([^>]+)>")
 
 
@@ -184,7 +201,7 @@ def run(name, root):
         (root / p).write_text(text, encoding="latin-1")
     build.mkdir(exist_ok=True)
     first = "../" + next(iter(files))
-    command = command.replace("$in", first)
+    command = command.replace("$in", first).replace("$TOOLS", TOOLS)
     (build / "build.ninja").write_text(f"rule r\n  command = {command}\nbuild {' '.join(outs)}: r {first}\n")
     env = {"PATH": f"{NN}/bin:{TASK}/bin:{TOOLS}/bin", "HOME": str(root), "NIX_NINJA_TASK": f"{TASK}/bin/nix-ninja-task",
            "NIX_CONFIG": f"experimental-features = {FEAT}", "NIX_NINJA_IMPLICIT_INPUTS_LIMIT": "0"}
@@ -197,11 +214,14 @@ def run(name, root):
     # The driver ran first and left the tree alone; now the tool itself.
     before = {p for p in root.rglob("*") if p.is_file()}
     log = root / "strace"
-    t = subprocess.run(["strace", "-f", "-qq", "-y", "-e", "trace=open,openat,openat2", "-o", str(log), "sh", "-c", command],
+    t = subprocess.run(["strace", "-f", "-qq", "-y", "-e", "trace=open,openat,openat2" + ",access" * (name in ASKS), "-o", str(log), "sh", "-c", command],
                        cwd=build, env=env, capture_output=True, text=True)
     if t.returncode:
         return None, f"the tool failed (rc={t.returncode}): {(t.stderr or t.stdout).strip()[-300:]}"
-    read = {pathlib.Path(m[1]) for l in log.read_text(errors="replace").splitlines() if (m := OPENED.match(l))}
+    lines = log.read_text(errors="replace").splitlines()
+    read = {pathlib.Path(m[1]) for l in lines if (m := OPENED.match(l))}
+    read |= {pathlib.Path(os.path.normpath(build / m[1])) for l in lines
+             if (m := ASKED.match(l)) and m[1].endswith(ASKS.get(name, ()))}
     read = {p for p in read if p in before} - {(root / next(iter(files)))}
     wrote = {p for p in root.rglob("*") if p.is_file()} - before - {log}
     if not read and not writes:

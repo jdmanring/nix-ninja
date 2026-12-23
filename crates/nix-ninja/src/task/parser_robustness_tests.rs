@@ -124,6 +124,7 @@ fn no_text_reader_panics_on_damaged_text() {
         proto_imports,
         py_logical_lines,
         py_split_top,
+        qml_imports,
         qrc_file_entries,
         rust_line_brace_delta,
         attr_path_value,

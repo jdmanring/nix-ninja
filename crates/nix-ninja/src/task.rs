@@ -266,7 +266,8 @@ struct Task {
     make_dirs: Vec<String>,
     /// The command reopens a link input by its resolved name, so the task
     /// places every input as a copy (`NIX_NINJA_COPY_INPUTS`); set by the
-    /// xkb readers that see such a tool and for every `g-ir-scanner` run.
+    /// xkb readers that see such a tool, for every `g-ir-scanner` run and for
+    /// a QML compile that reads a `qmldir`.
     copy_inputs: bool,
     /// This edge's outputs that some command takes as an explicit or
     /// implicit input (`Runner::command_read`), as placed. Only a custom
@@ -4652,6 +4653,11 @@ impl Runner {
             // hold no input, on the command line or in meson's pickle; the
             // prefixes ride beside the qrc climbs.
             let pickled_argv = meson_pickled_argv(cmdline, &self.config.build_dir);
+            // The tool resolves a `qmldir` that is a link and looks for the
+            // type list beside the link's target, so a step that reads one
+            // gets copies.
+            let qml_files = qml_module_files(&self.config.build_dir, &cd_dir, &args);
+            copy_inputs |= !qml_files.is_empty();
             for d in input_climb_dirs(&self.config.build_dir, &cd_dir, args.iter(), |p| {
                 input_set.contains_key(p)
             })
@@ -5832,6 +5838,20 @@ impl Runner {
                     }
                 }
             }
+            // The files of the project's other QML modules. A type list another
+            // edge writes goes through the candidate loop below, which waits
+            // for it, even where an earlier pass left one on disk.
+            for rel in qml_files {
+                let produced = files
+                    .lookup(&rel.to_string_lossy())
+                    .is_some_and(|f| files.by_id[f].input.is_some());
+                let from_cd = relative_from(&rel, &cd_dir);
+                if produced {
+                    qrc_candidates.push(rel);
+                } else if self.config.build_dir.join(&rel).is_file() {
+                    referenced.extend(from_cd.map(|p| p.to_string_lossy().into_owned()));
+                }
+            }
             // A `cmake -E copy` RUN READS ITS SOURCE DIRECTORIES, and on a
             // link edge no edge declares them (obs-studio 32.2.2's
             // `copy_directory` of the CEF tree inside the obs-browser link;
@@ -6938,6 +6958,8 @@ impl Runner {
         if let Some(c) = build.cmdline.as_deref() {
             qrc_candidates.extend(shell_script_dot_paths(c, &self.config.build_dir));
         }
+        // Every one missing goes into one deferral, so the edge is resolved
+        // once more and not once per file.
         for cand in &qrc_candidates {
             if input_set.contains_key(cand) {
                 continue;
@@ -6977,12 +6999,12 @@ impl Runner {
             // file that happens to share a spelling cannot invent a
             // false dependency.
             if !found && files.by_id[gfid].input.is_some() {
-                qrc_defer_out = Some(DeferMiss {
-                    fids: vec![gfid],
+                let defer = qrc_defer_out.get_or_insert_with(|| DeferMiss {
+                    fids: Vec::new(),
                     header: cand.to_string_lossy().into_owned(),
                     at: cand.clone(),
                 });
-                break;
+                defer.fids.push(gfid);
             }
         }
 
@@ -16860,6 +16882,9 @@ fn cmake_list_composed_dirs(
 
 #[cfg(test)]
 mod round_leaf_side_output_tests;
+
+#[cfg(test)]
+mod qml_module_tests;
 
 #[cfg(test)]
 mod qrc_copy_sourcedir_tests;

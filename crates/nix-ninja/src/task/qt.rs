@@ -267,6 +267,159 @@ pub(super) fn moc_walk(
     Ok(found)
 }
 
+/// What a QML document imports: a dotted module name, or a directory still in
+/// its quotes.
+pub(super) fn qml_imports(text: &str) -> Vec<&str> {
+    text.lines()
+        .flat_map(|l| l.split(';'))
+        .filter_map(|s| s.trim_start().strip_prefix("import"))
+        .filter(|s| s.starts_with([' ', '\t', '"', '\'']))
+        .filter_map(|s| s.split_whitespace().next())
+        .collect()
+}
+
+/// The build-relative files of the project's own QML modules that a
+/// `qmlcachegen` run reads: for each module reached from the sources' imports
+/// and from its own `-i` qmldir, the `qmldir`, the type list that names, and
+/// the documents it lists; and the documents its `--resource` files list. The
+/// imports of each document are followed in turn, and so are the `depends` and
+/// `import` lines of an imported module's `qmldir`. The tool does not follow
+/// those of the `-i` qmldir, nor an `optional import` or `default import`.
+///
+/// No edge declares these, and the tool says nothing when one is absent: it
+/// exits 0 with the functions that use its types left out of the compiled
+/// code. plasma-workspace 6.8.4's clipboard applet kept 6,949 of its 35,749
+/// bytes of code. The type lists are written by other edges, so a name is
+/// returned whether or not the file exists.
+pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec<PathBuf> {
+    let bare = |a: &String| a.trim_matches(['"', '\'']).to_string();
+    let Some(at) = args.iter().position(|a| {
+        Path::new(&bare(a))
+            .file_name()
+            .is_some_and(|n| n == "qmlcachegen" || n == "qmltc" || n == "qmllint")
+    }) else {
+        return Vec::new();
+    };
+    let place = |p: &str| {
+        let p = if Path::new(p).is_absolute() {
+            PathBuf::from(p)
+        } else {
+            build_dir.join(rebase_post_cd(cd_dir, p))
+        };
+        normalize_build_path_lexical(&p)
+    };
+    let is_document = |f: &str| [".qml", ".js", ".mjs"].iter().any(|e| f.ends_with(e));
+    let (mut roots, mut todo, mut sources) = (Vec::new(), Vec::new(), Vec::new());
+    let mut qrcs: Vec<PathBuf> = Vec::new();
+    let import = |dir: PathBuf| (dir, true);
+    let mut rest = args[at + 1..]
+        .iter()
+        .take_while(|a| !ends_command(a))
+        .map(bare);
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "-I" => roots.extend(rest.next().map(|r| place(&r))),
+            "-i" | "--qmldir" => todo.extend(
+                rest.next()
+                    .and_then(|q| Some((place(&q).parent()?.into(), false))),
+            ),
+            "--resource" => qrcs.extend(rest.next().map(|q| place(&q))),
+            "-o" | "--resource-path" => drop(rest.next()),
+            f if f.starts_with("-I") => roots.push(place(&f[2..])),
+            f if !f.starts_with('-') && f.ends_with(".qml") => sources.push(place(f)),
+            _ => {}
+        }
+    }
+    // The first root holding the module wins, a store one included.
+    let module_dir = |from: &Path, name: &str| -> Option<PathBuf> {
+        let quoted = name.trim_matches(['"', '\'']);
+        if quoted != name {
+            return Some(normalize_build_path_lexical(&from.join(quoted)));
+        }
+        roots
+            .iter()
+            .map(|r: &PathBuf| r.join(name.replace('.', "/")))
+            .find(|d| d.join("qmldir").is_file())
+    };
+    let imported = |doc: &Path| -> Vec<(PathBuf, bool)> {
+        let (Ok(text), Some(dir)) = (read_text(doc), doc.parent()) else {
+            return Vec::new();
+        };
+        qml_imports(&text)
+            .into_iter()
+            .filter_map(|m| module_dir(dir, m))
+            .map(import)
+            .collect()
+    };
+    // A document sees the others of its directory: the ones its resource
+    // files list, or without any the directory itself.
+    // DEFER(an edge writes a `--resource` file): the documents of one not yet
+    // on disk are missed. Qt's CMake writes them all at configure time.
+    let mut found: Vec<PathBuf> = Vec::new();
+    for qrc in &qrcs {
+        let (Ok(text), Some(dir)) = (read_text(qrc), qrc.parent()) else {
+            continue;
+        };
+        found.extend(
+            qrc_file_entries(&text)
+                .iter()
+                .filter(|f| is_document(f))
+                .map(|f| normalize_build_path_lexical(&dir.join(f))),
+        );
+    }
+    if qrcs.is_empty() {
+        todo.extend(
+            sources
+                .iter()
+                .filter_map(|s| Some(import(s.parent()?.into()))),
+        );
+    }
+    todo.extend(sources.iter().chain(&found).flat_map(|s| imported(s)));
+    let mut seen: rustc_hash::FxHashSet<(PathBuf, bool)> = Default::default();
+    while let Some((dir, is_import)) = todo.pop() {
+        if !same_project_tree(build_dir, &dir) || !seen.insert((dir.clone(), is_import)) {
+            continue;
+        }
+        let qmldir = dir.join("qmldir");
+        let Ok(text) = read_text(&qmldir) else {
+            // A directory is a module of the documents in it.
+            for doc in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if is_document(&doc.file_name().to_string_lossy()) {
+                    todo.extend(imported(&doc.path()));
+                    found.push(doc.path());
+                }
+            }
+            continue;
+        };
+        found.push(qmldir);
+        for line in text.lines() {
+            match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+                [c, ..] if c.starts_with('#') => {}
+                ["typeinfo", f, ..] => found.push(normalize_build_path_lexical(&dir.join(f))),
+                ["depends" | "import", m, ..] if is_import => {
+                    todo.extend(module_dir(&dir, m).map(import))
+                }
+                [.., f] if is_document(f) => {
+                    let doc = normalize_build_path_lexical(&dir.join(f));
+                    if !same_project_tree(build_dir, &doc) {
+                        continue;
+                    }
+                    todo.extend(imported(&doc));
+                    found.push(doc);
+                }
+                _ => {}
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+        .iter()
+        .filter(|p| same_project_tree(build_dir, p))
+        .filter_map(|p| relative_from(p, build_dir))
+        .collect()
+}
+
 /// A QT `rcc` RUN NAMES ITS `.qrc` FILES ON THE COMMAND LINE, and the files
 /// they list are read by no other route (breeze-icons 6.30.0's
 /// `icons/breeze-icons.qrc`, qttools 6.11.2's `.qt/rcc/*.qrc`, qtquick3d
