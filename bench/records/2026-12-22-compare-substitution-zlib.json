@@ -1,0 +1,46 @@
+{
+  "axis": "substitution between stores (ROADMAP item 7, axis 3)",
+  "changed_flag": {
+    "exit_code": 0,
+    "probe_tasks": 17,
+    "tasks_built": 17,
+    "tasks_fetched": 0,
+    "wall_seconds": 16.593
+  },
+  "cold": {
+    "probe_tasks": 17,
+    "tasks_built": 17,
+    "wall_seconds": 30.633
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "edit": {
+    "built_though_cached": 0,
+    "exit_code": 0,
+    "outputs_built": [
+      "CMakeFiles-zlib.dir-adler32.c.o",
+      "CMakeFiles-zlib.dir-link.d",
+      "libz.so"
+    ],
+    "probe_tasks": 17,
+    "same_derivation_checked": 14,
+    "same_derivation_other_output": 0,
+    "tasks_built": 3,
+    "tasks_fetched": 14,
+    "wall_seconds": 30.591
+  },
+  "edited_file": "adler32.c",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "23.35 25.19 28.75",
+    "load_average_at_start": "30.40 27.27 29.99",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "scope": "two stores on one machine through a file:// binary cache",
+  "store_state": "two new stores; only task outputs of store A are in the cache",
+  "subject": "zlib",
+  "subject_src": "/nix/store/0sigm30gxm8bxs90wk4mgq5h3wjhv4a8-zlib-1.4.tar.gz",
+  "target": "zlib",
+  "wall_clock_note": "each store fetches the toolchain in its first build, so cold and edit include it"
+}

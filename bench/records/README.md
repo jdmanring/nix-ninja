@@ -23,6 +23,21 @@ Three of the runs keep their full `.json.log` beside the record. A record's
 read either; the log is what makes a disputed figure checkable rather than
 merely quoted. The other four records predate the harness keeping its log.
 
+## The comparison on four axes
+
+`2026-12-22-compare-<axis>-<project>.json` are the readings behind the table in
+[the roadmap's 0.7](../../docs/ROADMAP.md#07-the-comparison), one file for each
+of the four harnesses `../compare-*.sh` on zlib, yaml-cpp and draco. Three axes
+set the driver beside plain ninja; the substitution axis sets a second store
+beside the first. A record names the driver's revision, the machine and its
+load, the Nix version, the jobs a side and what the store held. The driver was
+`ce60032`; the harnesses are those of the commit that added the records. The
+machine was doing other work meanwhile, so read a time beside its load.
+To take one again:
+
+    NN_REV=ce60032 NN_JOBS=8 NN_SUBJECT=draco NN_TARGET=draco_static \
+      NN_EDIT=src/draco/mesh/mesh.cc NN_KILL_AFTER=80 bench/compare-resume.sh
+
 **One set of figures is deliberately not in this directory**, and a reader
 should know which: the distinct-call store-add numbers in the changelog's 0.2.0
 row, 35,435 adds of which 34,371 were cache hits, come from the same September
@@ -50,6 +65,5 @@ Read the counters rather than the total; the total is one machine on one day.
 
 **What this run does NOT establish.** It is one package, one machine, warm
 store, single run - no variance, no cold-store figure, and no comparison
-against plain ninja, which is the comparison a performance claim actually
-wants. Anyone quoting a speedup from this file is quoting something that was
-not measured.
+against plain ninja; the section above has those. Anyone quoting a speedup from this section is quoting something that
+was not measured.

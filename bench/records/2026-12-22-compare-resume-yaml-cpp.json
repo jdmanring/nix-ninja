@@ -1,0 +1,39 @@
+{
+  "axis": "resume after a kill (ROADMAP item 7, axis 2)",
+  "driver": {
+    "built_after_restart": 18,
+    "exit_code": 0,
+    "finished_before_kill": 15,
+    "finished_tasks_rebuilt": 0,
+    "in_flight_at_kill": 7,
+    "probe_tasks_after_restart": 2,
+    "route": "B, mkRecursivePackage",
+    "seconds_after_restart": 7.479,
+    "seconds_until_kill": 5.658,
+    "started_before_kill": 22,
+    "tasks": 33
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "killed_after_compiles_seen": 20,
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "22.70 22.94 27.11",
+    "load_average_at_start": "20.45 22.57 27.15",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "compiled_again_after_restart": 21,
+    "compiles": 32,
+    "exit_code": 0,
+    "finished_before_kill": 21,
+    "route": "real ninja in a Nix derivation",
+    "seconds_after_restart": 4.457,
+    "seconds_until_kill": 2.378
+  },
+  "store_state": "a new store holding the toolchain and nothing of the subject",
+  "subject": "yaml-cpp",
+  "subject_src": "/nix/store/gq7dq4daskgjk8d113jf99ahl8lwrhwh-source",
+  "target": "yaml-cpp"
+}

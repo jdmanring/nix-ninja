@@ -1,0 +1,39 @@
+{
+  "axis": "resume after a kill (ROADMAP item 7, axis 2)",
+  "driver": {
+    "built_after_restart": 7,
+    "exit_code": 0,
+    "finished_before_kill": 10,
+    "finished_tasks_rebuilt": 0,
+    "in_flight_at_kill": 4,
+    "probe_tasks_after_restart": 17,
+    "route": "B, mkRecursivePackage",
+    "seconds_after_restart": 11.831,
+    "seconds_until_kill": 13.286,
+    "started_before_kill": 14,
+    "tasks": 17
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "killed_after_compiles_seen": 12,
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "32.33 27.53 30.10",
+    "load_average_at_start": "29.01 26.28 29.85",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "compiled_again_after_restart": 12,
+    "compiles": 15,
+    "exit_code": 0,
+    "finished_before_kill": 12,
+    "route": "real ninja in a Nix derivation",
+    "seconds_after_restart": 1.668,
+    "seconds_until_kill": 1.779
+  },
+  "store_state": "a new store holding the toolchain and nothing of the subject",
+  "subject": "zlib",
+  "subject_src": "/nix/store/0sigm30gxm8bxs90wk4mgq5h3wjhv4a8-zlib-1.4.tar.gz",
+  "target": "zlib"
+}

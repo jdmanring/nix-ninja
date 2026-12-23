@@ -1,0 +1,60 @@
+{
+  "axis": "total wall clock from scratch (ROADMAP item 7, axis 4)",
+  "driver": {
+    "exit_codes": [
+      0
+    ],
+    "generated_objects_reused": [],
+    "median_seconds": 31.758,
+    "objects_compiled": [
+      103
+    ],
+    "objects_compiled_in_warm_up": 103,
+    "probe_tasks": [
+      6
+    ],
+    "seconds": [
+      31.381,
+      27.587,
+      37.32,
+      39.495,
+      31.758
+    ],
+    "spread_seconds": 11.908,
+    "tasks_built": [
+      104
+    ]
+  },
+  "driver_over_plain": 1.53,
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "31.10 29.05 27.04",
+    "load_average_at_start": "20.42 22.20 24.86",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "exit_codes": [
+      0
+    ],
+    "median_seconds": 20.704,
+    "objects_compiled": [
+      103
+    ],
+    "seconds": [
+      18.285,
+      19.046,
+      20.704,
+      21.286,
+      20.888
+    ],
+    "spread_seconds": 3.001
+  },
+  "scope": "both sides unpack, configure, build and install inside a Nix derivation",
+  "store_state": "a store holding the toolchain; every source file new in every round",
+  "subject": "draco",
+  "subject_src": "/nix/store/4mznyxym4nwf1qkk2xz5x0kzicc22jzi-source",
+  "target": "draco_static"
+}

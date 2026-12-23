@@ -1,0 +1,39 @@
+{
+  "axis": "resume after a kill (ROADMAP item 7, axis 2)",
+  "driver": {
+    "built_after_restart": 30,
+    "exit_code": 0,
+    "finished_before_kill": 74,
+    "finished_tasks_rebuilt": 0,
+    "in_flight_at_kill": 8,
+    "probe_tasks_after_restart": 6,
+    "route": "B, mkRecursivePackage",
+    "seconds_after_restart": 11.971,
+    "seconds_until_kill": 19.518,
+    "started_before_kill": 82,
+    "tasks": 104
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "killed_after_compiles_seen": 80,
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "24.27 24.59 26.10",
+    "load_average_at_start": "30.52 25.53 26.52",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "compiled_again_after_restart": 80,
+    "compiles": 103,
+    "exit_code": 0,
+    "finished_before_kill": 80,
+    "route": "real ninja in a Nix derivation",
+    "seconds_after_restart": 16.642,
+    "seconds_until_kill": 13.803
+  },
+  "store_state": "a new store holding the toolchain and nothing of the subject",
+  "subject": "draco",
+  "subject_src": "/nix/store/4mznyxym4nwf1qkk2xz5x0kzicc22jzi-source",
+  "target": "draco_static"
+}

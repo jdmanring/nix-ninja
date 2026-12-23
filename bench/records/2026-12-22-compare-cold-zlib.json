@@ -1,0 +1,60 @@
+{
+  "axis": "total wall clock from scratch (ROADMAP item 7, axis 4)",
+  "driver": {
+    "exit_codes": [
+      0
+    ],
+    "generated_objects_reused": [],
+    "median_seconds": 11.435,
+    "objects_compiled": [
+      15
+    ],
+    "objects_compiled_in_warm_up": 15,
+    "probe_tasks": [
+      17
+    ],
+    "seconds": [
+      11.435,
+      12.202,
+      14.511,
+      8.775,
+      11.076
+    ],
+    "spread_seconds": 5.736,
+    "tasks_built": [
+      17
+    ]
+  },
+  "driver_over_plain": 6.28,
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "16.13 22.65 27.47",
+    "load_average_at_start": "22.92 24.99 28.62",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "exit_codes": [
+      0
+    ],
+    "median_seconds": 1.821,
+    "objects_compiled": [
+      15
+    ],
+    "seconds": [
+      1.859,
+      1.821,
+      1.839,
+      1.696,
+      1.709
+    ],
+    "spread_seconds": 0.163
+  },
+  "scope": "both sides unpack, configure, build and install inside a Nix derivation",
+  "store_state": "a store holding the toolchain; every source file new in every round",
+  "subject": "zlib",
+  "subject_src": "/nix/store/0sigm30gxm8bxs90wk4mgq5h3wjhv4a8-zlib-1.4.tar.gz",
+  "target": "zlib"
+}
