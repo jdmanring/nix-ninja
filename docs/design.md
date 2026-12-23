@@ -139,6 +139,24 @@ for an include regex. (2) is 6x faster than (1) as of writing this, but it's
 not preprocessor aware and miss computed includes, etc. Unfortunately, unless
 we write a preprocessor in Rust, we may have to stick with (1) for correctness.
 
+### Outputs no edge declares
+
+A command can write a file its edge does not declare. Ninja leaves it on the
+shared filesystem, where a later step or the install finds it; a task keeps only
+its declared outputs. Two things recover such a file:
+
+- A reader for the tool that writes it, where the command line says what will be
+  written (`undeclared_outputs` in `task.rs`).
+- For the install, CMake's own scripts. Every `cmake_install.cmake` names the
+  files it copies before anything is built. A file that no edge declares and
+  configure did not leave becomes an output of the command that names it, when
+  exactly one does (`install_sources.rs`). The step then fails if the command
+  does not write it.
+
+A file named by several commands or by none is left out, and so are optional
+installs. A copied directory succeeds when it is empty, so a run that places
+everything reports the directories an install copies that hold no file.
+
 ### Two modes of `nix-ninja`
 
 It is a waste to do dependency inference whenever almost any file is changed,
@@ -325,6 +343,23 @@ the task binary reads them back inside the sandbox. The driver and the rpc
 client read further names that this table does not cover, settings among
 them (`NIX_NINJA_LOCAL_EDGE_JOBS`, `NIX_NINJA_RPC_HOST_ROUTE`, `NIX_NINJA_MATERIALIZE_ALL` and others); each is
 documented where it is read.
+
+### What a step sees of the environment
+
+A task runs no setup hooks, so what a tool reads from the environment has to be
+forwarded by name. `forwarded_to_tasks` in `crates/nix-ninja/src/task.rs` lists
+the names and says for each which steps get it: those that link, those that
+carry the compiler wrapper, those that run one named tool, or all of them. The
+store paths a value names become inputs of the step.
+
+A step that is one compiler run with `-c` that loads no other code (a plugin, a
+`-wrapper`, a specs file, a response file) gets none of the
+variables a compiler does not read: `XDG_DATA_DIRS`, `PYTHONPATH`,
+`XML_CATALOG_FILES`, `PKG_CONFIG_PATH`, g-ir-scanner's library path, and
+`NIX_LDFLAGS`, which the wrapper reads only to link. Each of them would put its
+store paths into the compile's sandbox and into its key, so an update of CMake
+alone would compile everything again. A compile behind a launcher or a shell
+keeps them all, since what else the command runs is not known.
 
 ### Explicit /nix/store references
 

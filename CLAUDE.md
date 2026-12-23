@@ -376,8 +376,9 @@ binding rule; the long form is the detail file's mechanism notes.
   did), `link_scoped` (a task that links), `cc_scoped` (a task carrying
   the compiler wrapper) and `command_scoped` (one tool's key, reaching a
   task whose COMMAND names the consumer or whose INPUTS carry it by file
-  name); values go through `outer_rewrite_map`, whose store paths become
-  inputs. Forwarding everything bakes `$out` into every key. A task runs no
+  name); a lone compile (`is_lone_cc_compile`) gets nothing in
+  `unread_by_a_compile`; values go through `outer_rewrite_map`, whose store
+  paths become inputs. Forwarding everything bakes `$out` into every key. A task runs no
   stdenv setup hooks. The self-rpath pair in `NIX_LDFLAGS` is a name-keyed
   placeholder (`outer_output_names`).
 - **Readers** for undeclared reads (a file the COMMAND reads that no edge
@@ -402,6 +403,12 @@ binding rule; the long form is the detail file's mechanism notes.
   empty: protoc's `-I .`) and parses to the delimiter; count the real
   population before writing the fixture, which uses the argv shape
   production passes.
+- **Undeclared OUTPUTS**: ask `install_sources.rs` before writing a reader.
+  A file CMake's install scripts name, undeclared and not left by configure,
+  is given to the ONE command naming it (`note_installed_outputs`) and is
+  REQUIRED of it. Only an edge with a command declares: CMake writes a phony
+  at `<dir>/<target>`. A directory several steps fill is placed from all of
+  them (`with_sibling_trees`).
 - **Reader WIRING, three steps; step two is the trap.** (1) a RELATIVE
   candidate is rebased by `rebase_post_cd`; (2) an ABSOLUTE one is dropped
   by `p.starts_with(store_dir)` and `!same_project_tree(build_dir, p)`;
@@ -432,8 +439,9 @@ binding rule; the long form is the detail file's mechanism notes.
 - **Aliases**: co-outputs expand at resolution (`co_outputs`); a symlink
   output naming a sibling is placed as LINK TEXT
   (`copy_outputs_to_placeholders`, `create_symlinks`); a dangling link in a
-  store output is DESIGNED (`alias_link_target`). `soname_links` ride only
-  a library reached TRANSITIVELY.
+  store output is DESIGNED (`alias_link_target`); a link to a store path the
+  task lacks keeps its text, and placement restores an outer path in it.
+  `soname_links` ride only a library reached TRANSITIVELY.
 - **RPATH**: the build-tree rewrite (`assemble_rpath`) preserves every
   entry, empty and `$ORIGIN` included, because CMake's install looks for
   them; the post-install rewrite of delivered files
