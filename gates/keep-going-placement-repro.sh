@@ -21,6 +21,10 @@
 # built, and with NIX_NINJA_REALISE_AT_TASK=0 inside the placement batch. The
 # last drive names a phony target holding the failed step and a step that
 # needs it: neither may be placed, and the good files still are.
+#
+# A step the driver runs in the build directory (here a stand-in `cargo build`)
+# has its inputs placed by the same function. With a good input it must run;
+# with the failed one it must not start, or it reads a file that is not there.
 # Configuration A. Needs a builder-rpc-v0 daemon. Run from a
 # checkout.
 set -euo pipefail
@@ -35,6 +39,8 @@ CC=$(px gcc); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf)
 NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 
 D=$(mktemp -d -t nn-keepgoing-XXXXXX)
+mkdir "$D/bin"
+printf '#!%s/bin/bash\necho "$2" > "$2"\n' "$BASH" > "$D/bin/cargo"; chmod +x "$D/bin/cargo"
 N=${D##*/}  # a word, not a path: the driver respells paths near the build dir
 drive() { # drive <dir> [VAR=value ...]
   local dir=$D/$1; shift
@@ -52,10 +58,14 @@ build bad.txt: bad
 build link.txt | real.txt: link
 build z.txt: put
 build after.txt: put bad.txt
+rule here
+  command = cargo build \$out
+build here-good.txt: here z.txt
+build here-bad.txt: here bad.txt
 build every: phony a.txt bad.txt after.txt link.txt z.txt
 EOF
   local rc=0
-  (cd "$dir" && env -i HOME="$D" PATH="$NN/bin:$CC/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
+  (cd "$dir" && env -i HOME="$D" PATH="$D/bin:$NN/bin:$CC/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $F" "$@" \
     "$NN/bin/nix-ninja" ${TARGETS:-a.txt bad.txt link.txt z.txt}) > "$dir.log" 2>&1 || rc=$?
@@ -100,5 +110,12 @@ done
 rc=$(TARGETS=every drive phony NIX_NINJA_KEEP_GOING=1)
 [ "$rc" != 0 ] || fail "a phony target with a failed member exited 0" "$D/phony.log"
 named phony; placed phony
+for mode in 1 0; do
+  rc=$(TARGETS="here-good.txt here-bad.txt" drive here$mode NIX_NINJA_REALISE_AT_TASK=$mode NIX_NINJA_KEEP_GOING=1)
+  log=$D/here$mode.log
+  [ "$rc" != 0 ] || fail "here$mode: a step whose input failed exited 0" "$log"
+  grep -q '^nix-ninja: ran local edge here-good.txt ' "$log" && [ -e "$D/here$mode/here-good.txt" ] || fail "here$mode: the step with a good input did not run in the build directory" "$log"
+  [ ! -e "$D/here$mode/here-bad.txt" ] || fail "here$mode: a step ran although its input could not be built" "$log"
+done
 echo "PASS: one failed output is named and the others are placed under their own names"
 rm -rf -- "$D"
