@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use harmonia_protocol::daemon_wire::types2::{
     BuildMode, BuildResultInner, FailureStatus, SuccessStatus,
 };
+use harmonia_protocol::log::{ActivityType, LogMessage};
 use harmonia_protocol::store_path::StoreDir;
 use harmonia_protocol::types::{DaemonError, DaemonErrorKind, DaemonStore};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
@@ -327,6 +328,54 @@ async fn idle_timeout<T>(
                     return Err(());
                 }
             }
+        }
+    }
+}
+
+/// How long a running builder may print nothing before its silence counts:
+/// the whole ladder. A worker can also wedge with the build still open (a
+/// cgroup it cannot remove), so this ends.
+fn builder_silence() -> std::time::Duration {
+    std::time::Duration::from_secs((0..=3).map(stall_allowance_s).sum())
+}
+
+/// Reads a realise's log frames to their end, stamping LAST at each.
+///
+/// A BUILDER AT WORK SENDS NOTHING unless it prints. A local step has a
+/// connection of its own, so no other step's frames cover for it, and outside
+/// a build the 300 s allowance dropped the connection, which killed a compile
+/// at five minutes and began it again. Between a build's start and stop
+/// frames LAST is therefore stamped each TICK, for up to MAX of silence.
+async fn follow_frames(
+    frames: impl futures::Stream<Item = LogMessage>,
+    last: &std::sync::atomic::AtomicU64,
+    tick: std::time::Duration,
+    max: std::time::Duration,
+) {
+    use futures::StreamExt as _;
+    let stamp = || last.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+    let mut building = std::collections::HashSet::new();
+    let mut heard = std::time::Instant::now();
+    tokio::pin!(frames);
+    loop {
+        tokio::select! {
+            frame = frames.next() => {
+                match frame {
+                    None => return,
+                    Some(LogMessage::StartActivity(a))
+                        if a.activity_type == ActivityType::Build =>
+                    {
+                        building.insert(a.id);
+                    }
+                    Some(LogMessage::StopActivity(a)) => {
+                        building.remove(&a.id);
+                    }
+                    Some(_) => {}
+                }
+                heard = std::time::Instant::now();
+                stamp();
+            }
+            _ = tokio::time::sleep(tick), if !building.is_empty() && heard.elapsed() < max => stamp(),
         }
     }
 }
@@ -1265,6 +1314,62 @@ mod watchdog_policy_tests {
             silent,
             Err(()),
             "a call silent for 600 ms passed a 150 ms allowance"
+        );
+    }
+
+    /// A builder that prints nothing outlives the allowance. The same silence
+    /// with no build open, after the build has stopped, or past the most a
+    /// builder is given, does not.
+    #[test]
+    fn a_silent_builder_is_not_a_silent_daemon() {
+        use super::{ActivityType, LogMessage};
+        use futures::StreamExt as _;
+        use harmonia_protocol::log::{Activity, StopActivity, Verbosity};
+        use std::sync::atomic::AtomicU64;
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let start = |activity_type| {
+            LogMessage::StartActivity(Activity {
+                fields: Vec::new(),
+                id: 7,
+                level: Verbosity::Info,
+                parent: 0,
+                text: "building".into(),
+                activity_type,
+            })
+        };
+        let stop = LogMessage::StopActivity(StopActivity { id: 7 });
+        let run = |frames: Vec<LogMessage>, max| {
+            let last = AtomicU64::new(super::now_ms());
+            let silence = futures::stream::once(async { tokio::time::sleep(ms(600)).await })
+                .filter_map(|()| std::future::ready(None));
+            let frames = futures::stream::iter(frames).chain(silence);
+            rt.block_on(async {
+                let follow = super::follow_frames(frames, &last, ms(30), max);
+                super::idle_timeout(ms(150), &last, follow).await
+            })
+        };
+        let long = ms(10_000);
+        assert_eq!(run(vec![start(ActivityType::Build)], long), Ok(()));
+        assert_eq!(run(vec![], long), Err(()), "no build is open");
+        assert_eq!(
+            run(vec![start(ActivityType::Realise)], long),
+            Err(()),
+            "resolving is not building"
+        );
+        assert_eq!(
+            run(vec![start(ActivityType::Build), stop], long),
+            Err(()),
+            "the build has stopped"
+        );
+        assert_eq!(
+            run(vec![start(ActivityType::Build)], ms(100)),
+            Err(()),
+            "a builder's silence ends too"
         );
     }
 
@@ -3090,16 +3195,14 @@ impl BuilderRpcClient {
                 let started_wall = now_s();
                 // THE ALLOWANCE IS FOR SILENCE, NOT FOR THE CALL: every frame
                 // the daemon sends while it builds (activity start, result,
-                // stop, log lines) restamps `last`, so a long closure that is
-                // building is never dropped, and a wedged daemon still is.
+                // stop, log lines) restamps `last`, and so does a builder at
+                // work (`follow_frames`), so a long closure that is building
+                // is not dropped, and a wedged daemon still is.
                 let last = std::sync::atomic::AtomicU64::new(now_ms());
                 let request = guard.execute(|client| async {
-                    use futures::StreamExt as _;
                     let rl = client.build_paths_with_results(&merged, BuildMode::Normal);
                     tokio::pin!(rl);
-                    while rl.next().await.is_some() {
-                        last.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
-                    }
+                    follow_frames(rl.as_mut(), &last, REALISE_HEARTBEAT, builder_silence()).await;
                     rl.await
                 });
                 // IN A BUILD, WAIT ON THE SAME REQUEST; NEVER RE-SEND. The
