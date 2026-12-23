@@ -1,4 +1,4 @@
-use super::{is_link_task, link_is_lto, linked_bytes, task_admission_weight};
+use super::{command_is_lto, is_link_task, linked_bytes, task_admission_weight};
 
 /// A shared-library link is one: the shape this whole change exists for.
 #[test]
@@ -129,16 +129,20 @@ fn a_links_bytes_are_its_files() {
 fn an_lto_link_is_one_when_its_flags_are_in_the_response_file() {
     let vars = std::collections::HashMap::new();
     let cmd = "g++ @src/libgallium.so.rsp";
-    assert!(link_is_lto(
+    assert!(command_is_lto(
         cmd,
         Some("-o src/libgallium.so a.o -flto=auto"),
         &vars
     ));
-    assert!(!link_is_lto(cmd, Some("-o src/libgallium.so a.o"), &vars));
-    assert!(!link_is_lto(
+    assert!(!command_is_lto(
+        cmd,
+        Some("-o src/libgallium.so a.o"),
+        &vars
+    ));
+    assert!(!command_is_lto(
         "g++ -flto @a.rsp",
         Some("-fno-lto a.o"),
         &vars
     ));
-    assert!(link_is_lto("g++ -flto a.o -o a", None, &vars));
+    assert!(command_is_lto("g++ -flto a.o -o a", None, &vars));
 }

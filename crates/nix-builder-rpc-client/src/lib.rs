@@ -332,10 +332,17 @@ async fn idle_timeout<T>(
     }
 }
 
-/// How long a running builder may print nothing before its silence counts:
-/// the whole ladder. A worker can also wedge with the build still open (a
-/// cgroup it cannot remove), so this ends.
-fn builder_silence() -> std::time::Duration {
+/// How long a running builder may print nothing before its silence starts to
+/// count: outside a build the length of the whole ladder, because there a
+/// spent allowance drops the connection and the builder with it. A worker can
+/// also wedge with the build still open (a cgroup it cannot remove), so this
+/// ends. Inside a build, no time at all: `idle_ladder` waits on one request
+/// through the whole ladder already, and a second one before it would keep a
+/// wedged worker's job for twice as long.
+fn builder_silence(in_drv: bool) -> std::time::Duration {
+    if in_drv {
+        return std::time::Duration::ZERO;
+    }
     std::time::Duration::from_secs((0..=3).map(stall_allowance_s).sum())
 }
 
@@ -1371,6 +1378,13 @@ mod watchdog_policy_tests {
             Err(()),
             "a builder's silence ends too"
         );
+        let in_build = super::builder_silence(true);
+        assert_eq!(
+            run(vec![start(ActivityType::Build)], in_build),
+            Err(()),
+            "in a build the ladder alone decides"
+        );
+        assert!(super::builder_silence(false) > ms(3_600_000));
     }
 
     /// The in-build route waits on ONE request through quiet rungs: a
@@ -3202,7 +3216,13 @@ impl BuilderRpcClient {
                 let request = guard.execute(|client| async {
                     let rl = client.build_paths_with_results(&merged, BuildMode::Normal);
                     tokio::pin!(rl);
-                    follow_frames(rl.as_mut(), &last, REALISE_HEARTBEAT, builder_silence()).await;
+                    follow_frames(
+                        rl.as_mut(),
+                        &last,
+                        REALISE_HEARTBEAT,
+                        builder_silence(self.in_drv),
+                    )
+                    .await;
                     rl.await
                 });
                 // IN A BUILD, WAIT ON THE SAME REQUEST; NEVER RE-SEND. The

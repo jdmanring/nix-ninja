@@ -1019,8 +1019,8 @@ const LINKED_BYTES_PER_WEIGHT: u64 = 64 << 20;
 /// by its input count.
 ///
 /// `linked_bytes` is None for a link that has to run alone, one that
-/// optimizes at link time (it runs a compiler for every core) or whose
-/// inputs are not built yet: its request builds them too. Such a link weighs
+/// optimizes at link time (it runs a compiler for every core;
+/// `Runner::lto_seen`) or whose inputs are not built yet: its request builds them too. Such a link weighs
 /// the whole budget, so it acquires only once nothing else holds a unit
 /// (`acquire_weighted` admits an over-budget weight at count zero).
 fn task_admission_weight<'a>(
@@ -2021,6 +2021,11 @@ pub struct Runner {
     /// The OOM count when the oldest in-flight edge started, captured at push
     /// time. Used by the stall watcher to report OOM growth during a hang.
     in_flight_oom: HashMap<BuildId, Option<u64>>,
+    /// Whether a step of this run was seen to compile or link for link-time
+    /// optimization; from then on every link runs alone. A link over such
+    /// objects optimizes them whether or not its own command says so (z3's
+    /// library names no `-flto`), and its compiles are admitted before it.
+    lto_seen: bool,
     /// The OOM count at the last stall checkpoint. Refreshed on every
     /// Timeout arm and reset at each wait() entry, so the stall line names
     /// only kills during the current wait, never a stale total carried
@@ -2192,6 +2197,7 @@ impl Runner {
             in_flight: Vec::new(),
             still_set: None,
             in_flight_oom: HashMap::new(),
+            lto_seen: false,
             last_stall_oom: None,
             tools,
             rpc_client,
@@ -3060,6 +3066,12 @@ impl Runner {
             .map(|fid| task.files[fid].name.clone())
             .unwrap_or_else(|| format!("{bid:?}"));
         let pool_label = format!("edge {label}");
+        self.lto_seen |= command_is_lto(
+            task.cmdline.as_deref().unwrap_or_default(),
+            task.rspfile.as_ref().map(|(_, content)| content.as_str()),
+            &task.wrapper_vars,
+        );
+        let lto = self.lto_seen;
         let permit = self
             .permits
             .acquire_weighted(
@@ -3069,11 +3081,6 @@ impl Runner {
                     task.inputs.len(),
                     || {
                         let store_dir = &self.config.store_dir;
-                        let lto = link_is_lto(
-                            task.cmdline.as_deref().unwrap_or_default(),
-                            task.rspfile.as_ref().map(|(_, content)| content.as_str()),
-                            &task.wrapper_vars,
-                        );
                         let inputs = task.inputs.iter().map(|i| {
                             let mut path = self
                                 .rpc_client
@@ -12253,10 +12260,10 @@ fn task_is_lto(cmdline: &str, wrapper_vars: &HashMap<String, String>) -> bool {
     }
 }
 
-/// `task_is_lto` for a link, whose flags may be in its response file: meson
+/// `task_is_lto` for a command whose flags may be in its response file: meson
 /// moves the whole argument list there once it is long, which a large link's
 /// is. The file stands where the command names it, after the driver's name.
-fn link_is_lto(
+fn command_is_lto(
     cmdline: &str,
     rspfile_content: Option<&str>,
     wrapper_vars: &HashMap<String, String>,

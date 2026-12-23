@@ -302,7 +302,7 @@ repeated here.
 | `NIX_NINJA_TASK_PRELUDE` | A script in the store that each task sources before its command, for settings computed when the task runs (a thread count from `NIX_BUILD_CORES`). It is forwarded like a `NIX_NINJA_PASS_ENV` name, so it becomes a task input; a prelude whose last command fails fails the task. Setting it moves no other emission, but the task binary that sources it is a new build, so a task derivation keyed on that binary re-keys once whether or not the variable is set. |
 | `NIX_NINJA_RESOLVE_CACHE` | `0` disables the resolve cache, `1` enables it. Unset, it is on outside a nix build and off inside one, since a sandbox starts with no cache to read. |
 | `NIX_NINJA_HEAP_LIMIT_MIB` | The driver stops with a message when its own live heap passes this while it resolves edges, instead of being killed later. Default: half of the machine's memory, which is also what `0` or a value that is not a number gives. |
-| `NIX_NINJA_REALISE_AT_TASK` | `0` leaves each step unbuilt until something reads its output or the run ends, instead of building it as soon as its inputs are built ("When a step is built"). Which derivations are written does not depend on it. |
+| `NIX_NINJA_REALISE_AT_TASK` | `0` leaves each step unbuilt until something reads its output or the run ends, instead of building it as soon as its inputs are built ("When a step is built"). A step then names its built inputs as outputs of the steps that made them instead of by store path, so its derivation is written differently; the one Nix builds is the same. |
 | `NIX_NINJA_PLACEMENT_WIDTH` | How many requests for finished outputs the driver has open at once when it places them. Each can cost the daemon a worker's memory, so a build under a memory limit lowers it. Default: the size of the connection pool. |
 | `NIX_NINJA_MEMORY_CGROUP` | The cgroup directory whose limit kills the builders, such as `/sys/fs/cgroup/nixbuild`. The driver then admits work by what that limit has left as well as by the machine's free memory, caps its heap limit at it, and names a kill it recorded. It works only where the driver can read the directory, which is outside a derivation: a build sandbox has no `/sys/fs/cgroup`, and there the driver warns once and goes on as if the variable were unset. |
 | `NIX_NINJA_KEEP_GOING` | `1` continues past a failed edge instead of stopping at the first. The run still exits nonzero, carrying the failure count. |
@@ -428,8 +428,10 @@ that one, and record the outputs under both.
 
 The budget is `-j`, lowered where the machine has little free memory. A step
 takes one unit of it, or more when it has very many inputs. A link takes one
-unit for every 64 MiB it links, and the whole budget when it optimizes at
-link time, because such a link runs a compiler on every core.
+unit for every 64 MiB it links, up to the whole budget. It takes the whole
+budget at any size where a step of the run was compiled for link-time
+optimization, because such a link runs a compiler on every core, and where an
+input is not built yet.
 
 Inside an output derivation (`NIX_NINJA_DRV`) nothing is built by the driver,
 so none of this applies.
