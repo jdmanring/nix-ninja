@@ -40,7 +40,10 @@ stdenv.mkDerivation (args' // {
   nativeBuildInputs = [
     cmake
     coreutils
-    nix
+    # `out` by name: stdenv takes the `dev` output of an entry that has one,
+    # and nix's propagates boost, curl and krb5, whose headers then reach
+    # every compile as `-isystem`.
+    nix.out
     nix-ninja
     nix-ninja-task
     patchelf
