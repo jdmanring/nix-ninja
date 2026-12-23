@@ -594,7 +594,8 @@ nothing is outstanding.
   naming the file. Configuration B builds the generated file first and reads
   it. No package has met this in DRV mode. A compile whose source is generated
   is the exception: it waits for every generated header it could include, among
-  those the target needs (`332a33f`).
+  those the target needs, in the source's directory or one its command line
+  names (`332a33f`); a directory named only in a response file is not read.
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
   repeatedly on the consumer's route (the logs are the consumer's and are not
