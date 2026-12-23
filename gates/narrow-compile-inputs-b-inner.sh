@@ -42,7 +42,7 @@ NINJA
     mk "$dir"
     rm -rf "$NIX_BUILD_TOP/.nix-ninja-state"
     ( cd "$dir/build" \
-      && env NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 \
+      && env NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 NIX_NINJA_REALISE_AT_TASK=0 \
          NIX_NINJA_NARROW_COMPILE_INPUTS="$2" \
          NIX_NINJA_TASK="$(command -v nix-ninja-task)" \
          "$1" use.o >&2 ) || { echo "DRIVE FAILED ($1 knob=$2)" >&2; return 0; }
@@ -77,6 +77,8 @@ NINJA
   row() { printf '%s used=%s unused=%s other=%s\n' "$1" "$(carries "$2" used.h)" "$(carries "$2" unused.h)" "$(carries "$2" other.h)"; }
   row OFF "$off"; row ON "$on"; row CTL "$ctl"
   # Producers are counted, not named: every task drv is called ninja-build.
+  # NIX_NINJA_REALISE_AT_TASK=0 above keeps them in the derivation, which by
+  # default names a built input by its store path and not by its producer.
   # Off and base name two (the pair edge and other.h's edge); narrowed, only
   # the pair edge, which still writes the read used.h.
   producers() { grep -o '/nix/store/[a-z0-9]*-[^"]*[.]drv' "$1" | sort -u | wc -l; }

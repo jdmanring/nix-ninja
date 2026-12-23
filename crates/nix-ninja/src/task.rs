@@ -7,14 +7,14 @@ use deps_infer::gcc_depfile_parser::{create_deps_command, forced_header_flag, De
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
-use harmonia_store_derivation::placeholder::Placeholder;
+use harmonia_store_derivation::placeholder::{Placeholder, StorePathOrPlaceholder};
 use harmonia_store_path::{StoreDir, StorePath};
 use n2::{
     canon,
     densemap::Index,
     graph::{self, Build, BuildDependencies, BuildId, File, FileId, Graph},
 };
-use nix_builder_rpc_client::BuilderRpcClient;
+use nix_builder_rpc_client::{BuilderRpcClient, Patience};
 use nix_ninja_task::derived_file::{DerivedFile, ENCODED_LIST_SEP};
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -3318,10 +3318,16 @@ impl Runner {
             // failed on the same derivation, naming only the batch. The
             // derivation exists, so `derived_path` stays for the FAILED line.
             if err.is_none() && realise_at_task_enabled(&config) {
+                // With the depfile, which the end of the run would otherwise
+                // ask for in a request of its own.
+                let depfile = accepted_depfile_output(&task)
+                    .zip(derived_path.clone())
+                    .map(|(at, drv)| new_built_file(drv, at));
                 let built: Vec<DerivedFile> = derived_files
                     .iter()
                     .filter(|df| matches!(df.derived_path, SingleDerivedPath::Built { .. }))
                     .cloned()
+                    .chain(depfile)
                     .collect();
                 if !built.is_empty() {
                     if let Err(e) =
@@ -10659,6 +10665,7 @@ fn handle_derivation_result(
                 );
             }
 
+            name_built_inputs(rpc_client, config, &mut drv)?;
             let t_addrv = std::time::Instant::now();
             let drv_path = rpc_client.add_drv_to_store(&config.store_dir, &drv)?;
             crate::configure_state::note_task(
@@ -10689,6 +10696,7 @@ fn handle_derivation_result(
         // measurement. This pair is what makes it a measurement, and it is
         // reported separately from DYN_ADDDRV_* on purpose - same call, two
         // populations, and pooling them would hide which one costs.
+        name_built_inputs(rpc_client, config, &mut drv)?;
         let t_add = std::time::Instant::now();
         let drv_path = rpc_client.add_drv_to_store(&config.store_dir, &drv)?;
         crate::configure_state::note_task(
@@ -10705,6 +10713,71 @@ fn handle_derivation_result(
         Ok(SingleDerivedPath::Opaque(drv_path))
     }
 }
+
+/// Name the outputs a derivation takes from other steps by their store paths.
+///
+/// Every step a local-mode step reads from is built by now
+/// (`realise_at_task`), and given an input still named as an output of its
+/// derivation, Nix does this itself: it writes a second derivation, builds
+/// that one and records the outputs under both. On mbedtls that took 60 ms
+/// before a step and 60 ms after it, where the compiler took 56.
+///
+/// The derivation written here is the one Nix would write, so what was built
+/// or cached under Nix's own is found under this one.
+fn name_built_inputs(
+    rpc_client: &BuilderRpcClient,
+    config: &RunnerConfig,
+    drv: &mut Derivation,
+) -> Result<()> {
+    if !realise_at_task_enabled(config) {
+        return Ok(());
+    }
+    let built: Vec<SingleDerivedPath> = drv
+        .inputs
+        .iter()
+        .filter(|i| matches!(i, SingleDerivedPath::Built { .. }))
+        .cloned()
+        .collect();
+    if built.is_empty() {
+        return Ok(());
+    }
+    let paths = rpc_client.build_paths(&config.store_dir, &built, Patience::Escalating)?;
+    replace_built_inputs(drv, &config.store_dir, built.into_iter().zip(paths));
+    Ok(())
+}
+
+/// `name_built_inputs` over known paths: Nix's `tryResolve`, which replaces
+/// the inputs and, in the arguments and the environment, the placeholder that
+/// stands for each.
+fn replace_built_inputs(
+    drv: &mut Derivation,
+    store_dir: &StoreDir,
+    built: impl Iterator<Item = (SingleDerivedPath, StorePath)>,
+) {
+    let mut names: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+    for (input, path) in built {
+        let placeholder = StorePathOrPlaceholder::from(&input);
+        names.insert(
+            store_dir.display(&placeholder).to_string().into_bytes(),
+            store_dir.display(&path).to_string().into_bytes(),
+        );
+        drv.inputs.remove(&input);
+        drv.inputs.insert(SingleDerivedPath::Opaque(path));
+    }
+    // A placeholder is a slash and a sha256 in Nix's base 32.
+    let shape = regex::bytes::Regex::new("/[0-9a-z]{52}").expect("a literal pattern");
+    for text in drv.args.iter_mut().chain(drv.env.values_mut()) {
+        let new = shape.replace_all(text, |c: &regex::bytes::Captures| {
+            names.get(&c[0]).cloned().unwrap_or_else(|| c[0].to_vec())
+        });
+        if let std::borrow::Cow::Owned(new) = new {
+            *text = new.into();
+        }
+    }
+}
+
+#[cfg(test)]
+mod built_input_tests;
 
 /// The tree files a task derivation reads (build paths), from its
 /// `NIX_NINJA_INPUTS`. Build paths in the store are not the tree's.
