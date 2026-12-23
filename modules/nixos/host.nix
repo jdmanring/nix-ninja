@@ -19,6 +19,10 @@ in {
     nix.settings = {
       experimental-features = features;
       extra-system-features = [ "builder-rpc-v0" "recursive-nix" ];
+      # How long Nix sleeps when it finds an output locked. It locks each step
+      # twice, and a builder forked in between keeps the first lock for a
+      # moment, so with many short steps the default of 5 s is met often.
+      build-poll-interval = lib.mkDefault 1;
     };
 
     assertions = [

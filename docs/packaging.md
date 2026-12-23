@@ -30,6 +30,23 @@ extra-system-features = builder-rpc-v0 recursive-nix
 [The status page](STATUS.md#what-is-supported) says which Nix versions have
 been tested.
 
+### Settings that make builds faster
+
+Every compile and link is a Nix build of its own, so what Nix does once per
+build counts. The figures are for mbedtls 3.6 (724 steps) at 8 jobs through
+`mkRecursivePackage`; its build phase takes about 45 s with the defaults.
+
+- `build-poll-interval = 1`. Nix locks a step's output, lets go and locks it
+  again, and when a builder started in between still holds the first lock it
+  sleeps this long. The default is 5 s. The NixOS module sets it.
+- `substituters`: Nix asks every cache listed about every step it has not
+  built, and waits for the answer. cache.nixos.org never has one. A cache you
+  fill yourself is worth asking; for a large build whose toolchain is already
+  in the store, name only that one. Without cache.nixos.org the build phase
+  above takes about 34 s, and about 24 s with the first setting too.
+- `cores` is how many steps a package runs at once, and `max-jobs` how many
+  packages build at once. Their product is the number of compilers.
+
 ## Which builder
 
 | | `mkMesonPackage` | `mkCMakePackage` | `mkRecursivePackage` |
