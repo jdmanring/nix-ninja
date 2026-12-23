@@ -38,6 +38,7 @@
       example-hello-cached-configure = pkgs.example-hello-cached-configure.target;
       example-generated-header = pkgs.example-generated-header.target;
       example-undeclared-generated-header = pkgs.example-undeclared-generated-header.target;
+      example-undeclared-header-generated-source = pkgs.example-undeclared-header-generated-source.target;
       example-header = pkgs.example-header.target;
       example-multi-source = pkgs.example-multi-source.target;
       example-shared-lib = pkgs.example-shared-lib.target;

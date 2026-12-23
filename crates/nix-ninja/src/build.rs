@@ -10,7 +10,7 @@ use n2::densemap::DenseMap;
 use n2::graph::{Build, BuildId, FileId, Graph};
 use n2::{canon, load, scanner};
 use nix_builder_rpc_client::BuilderRpcClient;
-use nix_ninja_task::derived_file::DerivedFile;
+use nix_ninja_task::derived_file::{header_like, DerivedFile};
 use std::collections::HashMap;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -143,6 +143,7 @@ pub fn build(
     // Kept because `config.store_dir` is moved into the runner below and
     // the dyndep pass still needs it to realise the dyndep files.
     let store_dir = config.store_dir.clone();
+    let build_dir = config.build_dir.clone();
 
     let mut runner = task::Runner::new(
         tools,
@@ -223,12 +224,25 @@ pub fn build(
         let fid = scheduler
             .lookup(name)
             .ok_or_else(|| anyhow!("unknown path requested: {}", name))?;
+        target_fids.push((name.clone(), fid));
+    }
+    // Local mode scans a generated source once it is built and defers its
+    // compile on a header it misses. DRV mode never sees the source.
+    if config.is_output_derivation {
+        let fids: Vec<FileId> = target_fids.iter().map(|(_, fid)| *fid).collect();
+        let waiting = order_after_generated_headers(scheduler.graph, &fids, &build_dir);
+        if waiting > 0 {
+            eprintln!(
+                "nix-ninja: {waiting} compile(s) of generated sources wait for generated headers no edge ties to them"
+            );
+        }
+    }
+    for (_, fid) in &target_fids {
         // Was `let _ = scheduler.want_file(fid)`. want_file is what detects a
         // dependency CYCLE, so discarding its Result turned the one error it
         // exists to raise into a build that proceeds and fails later
         // somewhere else.
-        scheduler.want_file(fid)?;
-        target_fids.push((name.clone(), fid));
+        scheduler.want_file(*fid)?;
     }
     // The want phase just walked the full closure, so the schedule's own
     // size is known here and not before: every stats line from this point
@@ -569,6 +583,98 @@ fn dirtying_files(graph: &Graph, bid: BuildId) -> Vec<FileId> {
     }
     out
 }
+
+/// Make each compile of a generated source wait for the generated headers in
+/// its include directories that no edge ties to it, and return how many
+/// compiles wait.
+///
+/// The source does not exist when DRV mode resolves the graph, so an include
+/// it makes of a header another edge writes is first seen by the dynamic task,
+/// which has no graph to ask. ninja builds such a compile when the header's
+/// edge happens to run first, so only the edges these targets already need
+/// count. The scan still decides which of the headers the compile reads.
+///
+/// Each such compile walks the graph below it, and once more for each header
+/// it might wait for.
+/// DEFER(a DRV-mode graph of many thousand generated sources): share the walks.
+fn order_after_generated_headers(graph: &mut Graph, targets: &[FileId], build_dir: &Path) -> usize {
+    let place = |name: &str| task::resolved_lexical(&build_dir.join(name));
+    let mut wanted: HashSet<BuildId> = HashSet::new();
+    let mut files: Vec<FileId> = targets.to_vec();
+    while let Some(fid) = files.pop() {
+        if let Some(bid) = graph.files.by_id[fid].input.filter(|b| wanted.insert(*b)) {
+            files.extend(graph.builds[bid].ordering_ins());
+        }
+    }
+    // Graph order, so that a run repeats: an edge added for one compile can
+    // rule out one for the next.
+    let wanted: Vec<BuildId> = graph
+        .builds
+        .all_ids()
+        .filter(|b| wanted.contains(b))
+        .collect();
+    let headers: Vec<(FileId, PathBuf)> = wanted
+        .iter()
+        .flat_map(|bid| graph.builds[*bid].outs())
+        .map(|fid| (*fid, place(&graph.files.by_id[*fid].name)))
+        .filter(|(_, p)| header_like(p))
+        .collect();
+    let mut waiting = 0;
+    for bid in wanted {
+        let build = &graph.builds[bid];
+        let name = |fid: &FileId| graph.files.by_id[*fid].name.as_str();
+        let Some(cmdline) = build.cmdline.as_deref() else {
+            continue;
+        };
+        let sources: Vec<PathBuf> = build
+            .explicit_ins()
+            .iter()
+            .filter(|fid| graph.files.by_id[**fid].input.is_some())
+            .map(|fid| place(name(fid)))
+            .collect();
+        if sources.is_empty()
+            || !task::is_compile_task(build.deps.as_deref(), build.outs().iter().map(name))
+        {
+            continue;
+        }
+        let dirs: Vec<PathBuf> = task::include_dirs_as_given(cmdline)
+            .iter()
+            .map(|d| place(d))
+            .chain(
+                sources
+                    .iter()
+                    .filter_map(|s| Some(s.parent()?.to_path_buf())),
+            )
+            .collect();
+        // What the task carries already: its inputs, and a phony's in place of
+        // the phony. A header that only a producer of them waits for exists by
+        // then and is still not in the compile's sandbox.
+        let mut carried: HashSet<FileId> = HashSet::new();
+        let mut files = build.ordering_ins().to_vec();
+        while let Some(fid) = files.pop() {
+            let phony = graph.files.by_id[fid]
+                .input
+                .filter(|b| graph.builds[*b].cmdline.is_none());
+            if let (true, Some(b)) = (carried.insert(fid), phony) {
+                files.extend(graph.builds[b].ordering_ins());
+            }
+        }
+        let new: Vec<FileId> = headers
+            .iter()
+            .filter(|(fid, p)| !carried.contains(fid) && dirs.iter().any(|d| p.starts_with(d)))
+            .map(|(fid, _)| *fid)
+            .collect();
+        let (new, _) = task::split_cyclic(graph, bid, &new);
+        waiting += usize::from(!new.is_empty());
+        for fid in new {
+            dyndep::add_implicit_input(graph, bid, fid);
+        }
+    }
+    waiting
+}
+
+#[cfg(test)]
+mod generated_header_order_tests;
 
 /// Build steps go through this sequence of states.
 #[derive(Clone, Copy, Debug, PartialEq)]

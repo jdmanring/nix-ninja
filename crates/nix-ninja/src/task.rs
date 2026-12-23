@@ -7439,7 +7439,7 @@ fn shared_library_spelling(name: &str) -> bool {
 /// `include_dirs_named` wants directories under the build tree and drops the
 /// rest. Two readers of one flag set diverge, and this file has paid for that
 /// twice.
-fn include_dirs_as_given(cmdline: &str) -> Vec<String> {
+pub(crate) fn include_dirs_as_given(cmdline: &str) -> Vec<String> {
     include_dir_flags(cmdline)
         .into_iter()
         .map(|(_, d)| d)

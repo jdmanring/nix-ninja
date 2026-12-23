@@ -35,3 +35,31 @@ executable('main',
 # compile wait for that edge.
 executable('undeclared', 'main.cpp',
   include_directories : include_directories('gen'))
+
+# The same program again with its source copied into place by the build. The
+# driver cannot scan a source that nothing has written, so it cannot find the
+# miss; the compile waits for the generated headers in its include directories
+# that the requested target needs. `shipped` needs both the program and the
+# header, and no edge orders one after the other: ninja builds it only if the
+# header's edge happens to run first.
+#
+# `late` is written after the header, so its compile runs late enough; the
+# header is still no input of that compile, and a sandbox holds only inputs.
+made = custom_target('made',
+  output : 'made.cpp',
+  input : 'main.cpp',
+  command : [find_program('cp'), '@INPUT@', '@OUTPUT@'])
+late = custom_target('late',
+  output : 'late.cpp',
+  input : 'main.cpp',
+  depends : version_h,
+  command : [find_program('cp'), '@INPUT@', '@OUTPUT@'])
+programs = []
+foreach source : [made, late]
+  programs += executable('program' + programs.length().to_string(), source,
+    include_directories : include_directories('gen'))
+endforeach
+custom_target('shipped',
+  output : 'shipped',
+  input : programs + [version_h],
+  command : [find_program('cp'), '@INPUT0@', '@OUTPUT@'])

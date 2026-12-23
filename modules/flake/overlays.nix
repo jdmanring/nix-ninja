@@ -177,6 +177,13 @@
         target = "undeclared";
       };
 
+      # The same header again, read by a source the build writes.
+      example-undeclared-header-generated-source = self.mkMesonPackage {
+        name = "example-undeclared-header-generated-source";
+        src = ./examples/generated-header;
+        target = "shipped";
+      };
+
       example-header = self.mkMesonPackage {
         name = "example-header";
         src = ./examples/header;
