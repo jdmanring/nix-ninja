@@ -21,6 +21,8 @@ on one workstation, checkout `~/Projects/saxum` (lowercase; the capitalized
 spelling broke things), editions `.#saxum-kde`, `.#saxum-xfce`,
 `.#saxum-server`. Never open PRs or issues against `upstream`;
 `local/upstream/` is history and drafting material, not a queue.
+A patch or a defect in any OTHER project (nix, a package) gets a row in
+`~/Projects/studio-notes/upstream-pr-queue.md` the day it is established.
 
 ## Remotes and branch hygiene
 
@@ -248,8 +250,8 @@ no-global-rebuild order; report facts. Brief peers proactively; flag state
 changes at once.
 
 Consumer shims in `~/Projects/saxum/scripts`: `nn-cc-shim.sh` (cc drop-in,
-one-edge build.ninja per TU; execs the real compiler for
-`-include`/`-imacros` TUs and an absolute `-o`) and `nn-ninja-shim.sh`
+one-edge build.ninja per TU; each `passthrough` call in it names a case it
+hands to the real compiler, an absolute `-o` among them) and `nn-ninja-shim.sh`
 (real ninja for `-t` and `-n`; `NIX_NINJA_MATERIALIZE_ALL=1` on `test`,
 `install` and plain branches; its `ctest`/`meson test` branches drop the
 hook's flag variables, an open consumer-side class). Moving the shims here
