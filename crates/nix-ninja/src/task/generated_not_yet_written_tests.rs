@@ -215,3 +215,24 @@ fn the_output_is_not_mistaken_for_the_tu() {
         Some(&vp)
     ));
 }
+
+/// CMake names a generated source by its absolute path, or with a `./`; the
+/// inputs name it from the build dir (mbedtls: 140 dead gcc runs).
+#[test]
+fn a_generated_tu_is_recognised_however_it_is_spelled() {
+    let bd = std::env::temp_dir();
+    let g = PathBuf::from("tests/suite_nn_absent.c");
+    let vp = HashMap::from([(g.clone(), g.clone())]);
+    for tu in [
+        bd.join(&g).display().to_string(),
+        format!("./{}", g.display()),
+    ] {
+        let cmd = format!("cc -c {tu} -o out.o");
+        assert!(
+            fallback_tu_is_generated_absent(&cmd, &bd, Some(&vp)),
+            "{tu}"
+        );
+    }
+    let cmd = format!("cc -c {} -o out.o", bd.join("tests/other.c").display());
+    assert!(!fallback_tu_is_generated_absent(&cmd, &bd, Some(&vp)));
+}

@@ -176,17 +176,6 @@ pub struct Cli {
     pub targets: Vec<String>,
 }
 
-/// The job count `-j` resolves to, with 0 meaning the core count.
-///
-/// One definition, because it now has two consumers that must agree: the
-/// runner's task semaphore and the daemon connection pool. They were
-/// independent, and only the semaphore followed `-j`; the pool sat at
-/// `available_parallelism() + 1` whatever was asked for, so any `-j` above
-/// that silently ran at that number instead.
-///
-/// -j0 means "auto": the machine's core count. The old reading of 0 as
-/// "infinity" is what let one TU's codegen fan-out spawn hundreds of
-/// concurrent tasks; unbounded is no longer expressible.
 /// Warn once about flags this accepts and does not implement.
 ///
 /// An accepted-and-ignored flag is indistinguishable from a working one from
@@ -209,6 +198,17 @@ fn warn_ignored_flags(cli: &Cli) {
     }
 }
 
+/// The job count `-j` resolves to, with 0 meaning the core count.
+///
+/// One definition, because it now has two consumers that must agree: the
+/// runner's task semaphore and the daemon connection pool. They were
+/// independent, and only the semaphore followed `-j`; the pool sat at
+/// `available_parallelism() + 1` whatever was asked for, so any `-j` above
+/// that silently ran at that number instead.
+///
+/// -j0 means "auto": the machine's core count. The old reading of 0 as
+/// "infinity" is what let one TU's codegen fan-out spawn hundreds of
+/// concurrent tasks; unbounded is no longer expressible.
 fn resolved_jobs(cli: &Cli) -> usize {
     jobs_for(
         cli.jobs,

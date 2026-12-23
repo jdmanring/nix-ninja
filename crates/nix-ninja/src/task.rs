@@ -19008,6 +19008,12 @@ static HEAP_BASE_LIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 static HEAP_BASE_RET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static HEAP_BASE_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Take back the count of a resolve that emitted nothing: its edge is resolved
+/// again, and is one task of the total.
+pub(crate) fn uncount_deferred_resolve() {
+    TASKS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn set_total_tasks(n: u64) {
     TOTAL_TASKS.store(n, std::sync::atomic::Ordering::Relaxed);
 }
@@ -21855,9 +21861,13 @@ fn fallback_tu_is_generated_absent(
     virtual_declared: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> bool {
     create_deps_command(cmdline, &DepsConfig::default()).is_ok_and(|cmd| {
-        cmd.get_args()
-            .last()
-            .is_some_and(|tu| generated_not_yet_written(build_dir, Path::new(tu), virtual_declared))
+        cmd.get_args().last().is_some_and(|tu| {
+            // Declared by its path in the build dir, however the command
+            // spells it.
+            let tu = lexical_join(Path::new(""), Path::new(tu));
+            let rel = tu.strip_prefix(build_dir).unwrap_or(&tu);
+            generated_not_yet_written(build_dir, rel, virtual_declared)
+        })
     })
 }
 

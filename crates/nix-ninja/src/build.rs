@@ -1053,6 +1053,7 @@ impl<'a> Scheduler<'a> {
         defer: &task::DeferMiss,
         new: &[n2::graph::FileId],
     ) -> Result<()> {
+        task::uncount_deferred_resolve();
         // THE CYCLE GUARD, before any graph edit. A candidate can be a
         // spelling in a branch the build never takes, kept because the
         // confirming preprocessor run could not finish, so a cycle through
