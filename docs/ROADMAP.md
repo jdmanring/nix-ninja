@@ -1026,7 +1026,7 @@ Passing the directory from a retry loop is the consumer's side. Record:
 
 ### 12. Serialize link-phase tasks (qtwebengine priority)
 
-LANDED: a link is admitted by the bytes it links, and a link-time optimised
+LANDED: a link is admitted by the bytes it links, and a link-time optimized
 one runs alone (`task_admission_weight`). Record:
 [the roadmap record](history/roadmap-record.md#12-serialize-link-phase-tasks-qtwebengine-priority).
 

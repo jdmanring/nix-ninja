@@ -421,9 +421,14 @@ number of steps running is the number the driver admitted. The outputs are
 linked into the build directory at the end, from what the daemon already
 answered.
 
+A step's derivation names those inputs by their store paths
+(`name_built_inputs`). Named as outputs of the steps that made them, Nix would
+look each path up, write the same derivation with the paths in place and build
+that one, and record the outputs under both.
+
 The budget is `-j`, lowered where the machine has little free memory. A step
 takes one unit of it, or more when it has very many inputs. A link takes one
-unit for every 64 MiB it links, and the whole budget when it optimises at
+unit for every 64 MiB it links, and the whole budget when it optimizes at
 link time, because such a link runs a compiler on every core.
 
 Inside an output derivation (`NIX_NINJA_DRV`) nothing is built by the driver,

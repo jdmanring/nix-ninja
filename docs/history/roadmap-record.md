@@ -318,7 +318,7 @@ instead of at the end: a link that ran alone then held up every other step.
 Of 2,033 links in one daemon's logs, half peaked under 11 MiB of memory,
 nine in ten under 186 MiB, and eight over 4 GiB, all of them clang's own
 programs. A link now weighs one unit per 64 MiB of files it links; one that
-optimises at link time still runs alone.
+optimizes at link time still runs alone.
 
 ### 13. Make a signal-9 retry resume instead of restart (qtwebengine priority)
 
