@@ -115,13 +115,24 @@ pub fn nix_system_for(arch: &str, os: &str) -> String {
 }
 
 /// What a run hands the placement step: the requested outputs, every task
-/// output by build path, and every edge output's graph depth
-/// (`placement_depths`).
+/// output by build path, every edge output's graph depth
+/// (`placement_depths`), and how many tasks failed under keep-going: the
+/// caller places what was built and then fails (`failed_tasks`).
 pub type Built = (
     Vec<DerivedFile>,
     HashMap<PathBuf, DerivedFile>,
     HashMap<PathBuf, u32>,
+    usize,
 );
+
+/// The error a keep-going run ends with, or nothing when no task failed.
+pub fn failed_tasks(failed: usize) -> Result<()> {
+    anyhow::ensure!(
+        failed == 0,
+        "{failed} task(s) failed under keep-going; each is reported above"
+    );
+    Ok(())
+}
 
 /// Runs one invocation's build: parses `build_filename`, resolves the
 /// requested targets, builds every dyndep file first and applies it (a
@@ -136,7 +147,7 @@ pub fn build(
 ) -> Result<Built> {
     let mut loader = task::time_phase(task::Phase::Parse, || load_file(build_filename))?;
     let Some(targets) = targets_to_build(targets, build_filename, &loader)? else {
-        return Ok((Vec::new(), HashMap::new(), HashMap::new()));
+        return Ok((Vec::new(), HashMap::new(), HashMap::new(), 0));
     };
 
     let tools = task::Tools::new(&config.store_dir)?;
@@ -261,7 +272,12 @@ pub fn build(
     task::time_phase(task::Phase::SourcesAhead, || {
         scheduler.upload_sources_ahead()
     });
-    scheduler.run()?;
+    let failed = scheduler.run()?;
+    // Only a local run has files to place beside a failure: an output
+    // derivation must not be submitted incomplete, and a query has its answer.
+    if config.is_output_derivation || config.emit_only {
+        failed_tasks(failed)?;
+    }
 
     // Persist the cross-run caches at end of run, not only on the
     // 500-task tick: a drop-in driver runs ONE task per invocation and
@@ -286,7 +302,12 @@ pub fn build(
     let mut outputs: Vec<DerivedFile> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     for (name, fid) in target_fids {
-        let resolved = runner.resolve_target(fid);
+        let mut resolved = runner.resolve_target(fid);
+        if resolved.is_empty() && failed > 0 {
+            for f in phony_members(&loader.graph, fid) {
+                resolved.extend(runner.resolve_target(f));
+            }
+        }
         if resolved.is_empty() {
             // AN EMPTY PHONY TARGET IS A SUCCESSFUL NO-OP, not a missing
             // file. A header-only CMake project emits `build all: phony`
@@ -296,6 +317,10 @@ pub fn build(
             // still resolved to nothing is the defect this error names.
             if runner.is_phony(fid) {
                 eprintln!("nix-ninja: target {name} is an empty phony; nothing to build");
+                continue;
+            }
+            // The failed task's own output, or one that needed it.
+            if failed > 0 {
                 continue;
             }
             return Err(anyhow!(
@@ -384,7 +409,26 @@ pub fn build(
         .map(|df| (df.build_path.clone(), df.clone()))
         .collect();
     let depths = placement_depths(&loader.graph);
-    Ok((outputs, all, depths))
+    Ok((outputs, all, depths, failed))
+}
+
+/// The files a phony target stands for, through phonies inside it. The runner
+/// knows a phony only once it completes, and one with a failed member never
+/// does.
+fn phony_members(graph: &Graph, target: FileId) -> Vec<FileId> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut worklist = vec![target];
+    while let Some(fid) = worklist.pop() {
+        if !seen.insert(fid) {
+            continue;
+        }
+        match graph.file(fid).input.map(|b| &graph.builds[b]) {
+            Some(b) if b.cmdline.is_none() => worklist.extend(b.dependencies.ordering_ins()),
+            _ => out.push(fid),
+        }
+    }
+    out
 }
 
 /// Every edge output's depth in the graph: 1 + the deepest producer among
@@ -957,7 +1001,7 @@ impl<'a> Scheduler<'a> {
         for &dd_fid in by_file.keys() {
             self.want_file(dd_fid)?;
         }
-        self.run()?;
+        failed_tasks(self.run()?)?;
 
         for (dd_fid, bound) in &by_file {
             let name = self.graph.files.by_id[*dd_fid].name.clone();
@@ -1080,7 +1124,9 @@ impl<'a> Scheduler<'a> {
         Ok(())
     }
 
-    fn run(&mut self) -> Result<()> {
+    /// Run every wanted edge. Answers how many failed, which is above zero
+    /// only under keep-going.
+    fn run(&mut self) -> Result<usize> {
         // NIX_NINJA_KEEP_GOING=1 is ninja's -k: a failed task abandons its
         // dependents (they stay unready forever) while every independent
         // subtree drains, so ONE run surfaces every distinct failure -
@@ -1169,10 +1215,7 @@ impl<'a> Scheduler<'a> {
             }
         }
 
-        if failed > 0 {
-            anyhow::bail!("{failed} task(s) failed under keep-going; each is reported above");
-        }
-        Ok(())
+        Ok(failed)
     }
 }
 

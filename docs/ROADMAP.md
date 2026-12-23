@@ -471,7 +471,8 @@ live in one place:
   build from one store object, so all of them take turns at one mutex however
   wide the driver runs. Outside a build the host's daemon gives each connection
   a process and a mutex of its own, and they meet only at SQLite's write lock.
-  The driver opens up to six connections either way.
+  The driver opens one connection for each job, up to one for each GiB of free
+  memory, either way.
 
 THE CLAIM: nix-ninja builds a distribution the size of a desktop, or larger,
 without the driver becoming the bottleneck, and it does so across more than one
@@ -488,7 +489,8 @@ incremental builder:
 - **A build survives the daemon's serialization point.** The mutex is in libstore
   and is not this project's to remove. What the driver decides is how many
   queries it causes: every path in a task's closure and every realise call is
-  one. More connections cannot help inside a build, where they share the mutex.
+  one. Steps that do nothing stop gaining at about twelve connections (nix 2.37,
+  960 steps of 120 inputs, one process to a connection).
   Which queries to drop is a measurement before it is a design.
 - **A build runs on more than one machine.** Nix already distributes ordinary
   derivations to remote builders and substitutes them through a binary cache,
@@ -1024,7 +1026,8 @@ Passing the directory from a retry loop is the consumer's side. Record:
 
 ### 12. Serialize link-phase tasks (qtwebengine priority)
 
-LANDED: link tasks take exclusive admission weight (`is_link_task`). Record:
+LANDED: a link is admitted by the bytes it links, and a link-time optimised
+one runs alone (`task_admission_weight`). Record:
 [the roadmap record](history/roadmap-record.md#12-serialize-link-phase-tasks-qtwebengine-priority).
 
 ### 13. Make a signal-9 retry resume instead of restart (qtwebengine priority)

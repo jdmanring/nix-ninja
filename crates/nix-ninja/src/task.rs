@@ -937,45 +937,36 @@ fn budget_for_memory(cap: usize, avail_gib: u64, reserve_gib: u64, full_gib: u64
     scaled.clamp(1, cap)
 }
 
-/// The variable that makes a local-mode task realise its own outputs before
-/// it releases its job permit. See `realise_at_task`.
+/// The variable that turns `realise_at_task` off when it is `0`.
 pub const REALISE_AT_TASK_ENV: &str = "NIX_NINJA_REALISE_AT_TASK";
 
-/// Whether a task realises its outputs inside its own job permit.
+/// Whether a task realises its outputs inside its own job permit, so that a
+/// step is built as soon as its inputs are, as ninja builds it.
 ///
-/// Local mode emits each task derivation and builds nothing until the
-/// placement realise, which under `NIX_NINJA_MATERIALIZE_ALL` asks for every
-/// task output in depth waves at the placement width. At width 1 that is one
-/// compile at a time: qtwebengine's QtWebEngineCore placement spent 37,518 s
-/// of 45,366 s inside 1,881 requests that ran 3,011 compiles. Realised here,
-/// the same derivations build during the build phase at the scheduler's `-j`,
-/// each over inputs its producers already realised (the property the waves
-/// exist for), and placement finds them in the client's realise memo.
+/// Left to the end, the build phase asks only for what discovery has to read,
+/// and placement then asks for the rest. Two such requests that need the same
+/// unbuilt file each try to build it: the second finds it locked, and Nix
+/// looks again after `build-poll-interval`, 5 s. On mbedtls (724 steps, 8
+/// jobs) that was 61 s of the workers' time, and they had no request for
+/// another 94 s. Here every request names one derivation over inputs that are
+/// built, and placement finds the outputs in the client's realise memo.
 ///
-/// Only with `NIX_NINJA_MATERIALIZE_ALL`, which places every task output
-/// anyway: the knob then moves when the work happens, never what is built.
 /// Never in an output derivation (nothing realises there) or a `-t drv`
 /// query (a query must not build). Emission is untouched: the derivation is
 /// written before this runs, and no `NIX_NINJA_` variable reaches a task.
-pub fn realise_at_task(
-    knob: bool,
-    materialize_all: bool,
-    is_output_derivation: bool,
-    emit_only: bool,
-) -> bool {
-    knob && materialize_all && !is_output_derivation && !emit_only
+pub fn realise_at_task(knob: Option<&str>, is_output_derivation: bool, emit_only: bool) -> bool {
+    knob != Some("0") && !is_output_derivation && !emit_only
 }
 
 /// `realise_at_task` for this process's environment, read once.
 fn realise_at_task_enabled(config: &RunnerConfig) -> bool {
-    static KNOBS: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
-    let (knob, all) = *KNOBS.get_or_init(|| {
-        (
-            std::env::var(REALISE_AT_TASK_ENV).as_deref() == Ok("1"),
-            std::env::var_os("NIX_NINJA_MATERIALIZE_ALL").is_some(),
-        )
-    });
-    realise_at_task(knob, all, config.is_output_derivation, config.emit_only)
+    static KNOB: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let knob = KNOB.get_or_init(|| std::env::var(REALISE_AT_TASK_ENV).ok());
+    realise_at_task(
+        knob.as_deref(),
+        config.is_output_derivation,
+        config.emit_only,
+    )
 }
 
 /// Weight for a task declaring `inputs` inputs, clamped to `budget`.
@@ -1016,26 +1007,60 @@ pub fn inputs_per_weight(raw: Option<&str>) -> std::result::Result<usize, String
     }
 }
 
-/// Admission weight for a task: links take the whole budget so a heavy final
-/// link runs alone, everything else keeps the input-count weight.
+/// Bytes of linked files per unit of a link's admission weight.
 ///
-/// Pure so the wiring is testable without a scheduler: reverting the call
-/// site to `admission_weight` fails the link tests below. A weight of `cap`
-/// can only acquire once nothing else holds a unit (`acquire_weighted`
-/// admits an over-budget weight at count zero), which is exclusive in
-/// effect while keeping the global-then-pool order.
+/// A linker's memory follows the files it reads. Of 2,033 links in one
+/// daemon's logs half peaked under 11 MiB and nine in ten under 186; the eight
+/// over 4 GiB were clang's own programs, over hundreds of MiB of archives,
+/// and at this size such a link takes a budget of 8 whole.
+const LINKED_BYTES_PER_WEIGHT: u64 = 64 << 20;
+
+/// Admission weight for a task: a link's by the bytes it links, any other's
+/// by its input count.
+///
+/// `linked_bytes` is None for a link that has to run alone, one that
+/// optimizes at link time (it runs a compiler for every core) or whose
+/// inputs are not built yet: its request builds them too. Such a link weighs
+/// the whole budget, so it acquires only once nothing else holds a unit
+/// (`acquire_weighted` admits an over-budget weight at count zero).
 fn task_admission_weight<'a>(
     cmdline: Option<&str>,
     outs: impl Iterator<Item = &'a str>,
     inputs: usize,
+    linked_bytes: impl FnOnce() -> Option<u64>,
     budget: usize,
     per_weight: usize,
 ) -> usize {
-    if is_link_task(cmdline, outs) {
-        budget.max(1)
-    } else {
-        admission_weight(inputs, budget, per_weight)
+    let budget = budget.max(1);
+    let by_count = admission_weight(inputs, budget, per_weight);
+    if !is_link_task(cmdline, outs) {
+        return by_count;
     }
+    linked_bytes().map_or(budget, |b| {
+        let by_size = usize::try_from(1 + b / LINKED_BYTES_PER_WEIGHT).unwrap_or(budget);
+        by_size.clamp(by_count, budget)
+    })
+}
+
+/// The bytes of a link's inputs, or None where it has to run alone
+/// (`task_admission_weight`): it is link-time optimized, or `inputs` has a
+/// None, for an input that is not built. Counting stops at `enough`.
+fn linked_bytes(
+    lto: bool,
+    inputs: impl Iterator<Item = Option<PathBuf>>,
+    enough: u64,
+) -> Option<u64> {
+    if lto {
+        return None;
+    }
+    let mut sum = 0;
+    for path in inputs {
+        sum += fs::metadata(path?).map_or(0, |m| m.len());
+        if sum >= enough {
+            break;
+        }
+    }
+    Some(sum)
 }
 
 /// Available memory in GiB, or `u64::MAX` where /proc cannot be read - an
@@ -2126,11 +2151,6 @@ impl Runner {
                 "nix-ninja: {inputs_per_weight} inputs per admission weight unit ({INPUTS_PER_WEIGHT_ENV})"
             );
         }
-        if realise_at_task_enabled(&config) {
-            eprintln!(
-                "nix-ninja: {REALISE_AT_TASK_ENV}: each task realises its outputs under its job permit"
-            );
-        }
         Ok(Runner {
             derived_files: HashMap::new(),
             tree_siblings: HashMap::new(),
@@ -3026,8 +3046,8 @@ impl Runner {
         // predictor of its memory cost available at admission time and was
         // previously thrown away by counting every task as one. Small tasks
         // run wide, deep ones approach serial, and the same round does both.
-        // A link takes the whole budget instead and runs alone: a final
-        // link exhausts the box at widths a compile round needs.
+        // A link is weighed by the bytes it links: a final link of a large
+        // program exhausts the box at widths a compile round needs.
         // THEN the edge's declared ninja pool, if it has one. Order matters
         // and is always global-then-pool: a thread waiting on a pool already
         // holds its global units, so the threads that will free the pool are
@@ -3047,6 +3067,24 @@ impl Runner {
                     task.cmdline.as_deref(),
                     task.outputs.iter().filter_map(|p| p.to_str()),
                     task.inputs.len(),
+                    || {
+                        let store_dir = &self.config.store_dir;
+                        let lto = link_is_lto(
+                            task.cmdline.as_deref().unwrap_or_default(),
+                            task.rspfile.as_ref().map(|(_, content)| content.as_str()),
+                            &task.wrapper_vars,
+                        );
+                        let inputs = task.inputs.iter().map(|i| {
+                            let mut path = self
+                                .rpc_client
+                                .realised_path(store_dir, &i.derived_path)?
+                                .to_absolute_path(store_dir);
+                            path.extend(&i.rel_path);
+                            Some(path)
+                        });
+                        let enough = LINKED_BYTES_PER_WEIGHT * self.permits.cap as u64;
+                        linked_bytes(lto, inputs, enough)
+                    },
                     self.permits.cap,
                     self.inputs_per_weight,
                 ),
@@ -3289,9 +3327,7 @@ impl Runner {
                     if let Err(e) =
                         local::build_derived_files(&rpc_client, &config.store_dir, &built)
                     {
-                        err = Some(e.context(format!(
-                            "realising the outputs of {label} under its job permit ({REALISE_AT_TASK_ENV})"
-                        )));
+                        err = Some(e.context(format!("building {label}")));
                     }
                 }
             }
@@ -4290,7 +4326,9 @@ impl Runner {
                     // starts the consumer all the same, and CMake counts on
                     // it: a custom target's own name is never a file
                     // (corrosion's `CMakeFiles/_cargo-build_<crate>`).
-                    if file.input.is_some_and(|b| self.local_edges.contains_key(&b))
+                    if file
+                        .input
+                        .is_some_and(|b| self.local_edges.contains_key(&b))
                         && !self.config.build_dir.join(&file.name).exists()
                     {
                         continue;
@@ -12139,6 +12177,20 @@ fn task_is_lto(cmdline: &str, wrapper_vars: &HashMap<String, String>) -> bool {
     match wrapper_vars.get("NIX_CFLAGS_COMPILE") {
         Some(extra) => scan_lto_flags(extra, after_cmdline),
         None => after_cmdline,
+    }
+}
+
+/// `task_is_lto` for a link, whose flags may be in its response file: meson
+/// moves the whole argument list there once it is long, which a large link's
+/// is. The file stands where the command names it, after the driver's name.
+fn link_is_lto(
+    cmdline: &str,
+    rspfile_content: Option<&str>,
+    wrapper_vars: &HashMap<String, String>,
+) -> bool {
+    match rspfile_content {
+        Some(args) => task_is_lto(&format!("{cmdline} {args}"), wrapper_vars),
+        None => task_is_lto(cmdline, wrapper_vars),
     }
 }
 

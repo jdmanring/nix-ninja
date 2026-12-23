@@ -8,9 +8,15 @@
 # and one is a link whose target nobody requests, which is placed in a second
 # round over the shortened lists.
 #
-# The control is the same graph without the variable: it must place nothing
-# and name no failed output, or the subject proves nothing about the
-# variable. Configuration A. Needs a builder-rpc-v0 daemon. Run from a
+# The control is the same graph without the variable: it must place nothing,
+# or the subject proves nothing about the variable. (A log line cannot tell:
+# a step that fails as it is built is named either way.)
+#
+# Both orders of building are driven: by default a step fails when it is
+# built, and with NIX_NINJA_REALISE_AT_TASK=0 inside the placement batch. The
+# last drive names a phony target holding the failed step and a step that
+# needs it: neither may be placed, and the good files still are.
+# Configuration A. Needs a builder-rpc-v0 daemon. Run from a
 # checkout.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
@@ -40,29 +46,47 @@ build a.txt: put
 build bad.txt: bad
 build link.txt | real.txt: link
 build z.txt: put
+build after.txt: put bad.txt
+build every: phony a.txt bad.txt after.txt link.txt z.txt
 EOF
   local rc=0
   (cd "$dir" && env -i HOME="$D" PATH="$NN/bin:$CC/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin" \
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $F" "$@" \
-    "$NN/bin/nix-ninja" a.txt bad.txt link.txt z.txt) > "$dir.log" 2>&1 || rc=$?
+    "$NN/bin/nix-ninja" ${TARGETS:-a.txt bad.txt link.txt z.txt}) > "$dir.log" 2>&1 || rc=$?
   echo "$rc"
 }
 fail() { echo "FAIL: $1"; tail -n 8 "$2"; echo "  kept: $D"; exit 1; }
 
-rc=$(drive control); log=$D/control.log
-[ "$rc" != 0 ] || fail "control: a graph with a failing edge exited 0" "$log"
-[ ! -e "$D/control/a.txt" ] && ! grep -q 'FAILED bad.txt' "$log" \
-  || fail "control: the run without the variable already keeps going" "$log"
+# placed <dir>: the good files, each under its own name, and no other
+placed() {
+  local dir=$1 log=$D/$1.log f
+  for f in bad.txt after.txt; do
+    [ ! -e "$D/$dir/$f" ] || fail "$dir: $f was placed" "$log"
+  done
+  for f in a.txt real.txt z.txt; do
+    [ "$(cat "$D/$dir/$f" 2>/dev/null)" = "$N $f" ] || fail "$dir: $f is missing or holds another file's contents" "$log"
+  done
+  [ "$(readlink "$D/$dir/link.txt")" = real.txt ] || fail "$dir: link.txt does not name real.txt" "$log"
+}
+# named <dir>: bad.txt is named as failed, and nothing else is
+named() {
+  local log=$D/$1.log
+  [ "$(grep -oE 'nix-ninja: FAILED [^ :]+' "$log" | sort -u)" = 'nix-ninja: FAILED bad.txt' ] \
+    || fail "$1: the failed output is not the one named, or not the only one" "$log"
+}
 
-rc=$(drive subject NIX_NINJA_KEEP_GOING=1); log=$D/subject.log
-[ "$rc" != 0 ] || fail "a run with a failed output exited 0" "$log"
-[ "$(grep -c 'nix-ninja: FAILED ' "$log")" = 1 ] && grep -q 'nix-ninja: FAILED bad.txt' "$log" \
-  || fail "the failed output is not the one named, or not the only one" "$log"
-[ ! -e "$D/subject/bad.txt" ] || fail "the failed output was placed" "$log"
-for f in a.txt real.txt z.txt; do
-  [ "$(cat "$D/subject/$f" 2>/dev/null)" = "$N $f" ] || fail "$f is missing or holds another file's contents" "$log"
+for mode in 1 0; do
+  m=NIX_NINJA_REALISE_AT_TASK=$mode
+  rc=$(drive control$mode $m); log=$D/control$mode.log
+  [ "$rc" != 0 ] || fail "control: a graph with a failing edge exited 0" "$log"
+  [ ! -e "$D/control$mode/a.txt" ] || fail "control: the run without the variable already keeps going" "$log"
+  rc=$(drive subject$mode $m NIX_NINJA_KEEP_GOING=1)
+  [ "$rc" != 0 ] || fail "a run with a failed output exited 0" "$D/subject$mode.log"
+  named subject$mode; placed subject$mode
 done
-[ "$(readlink "$D/subject/link.txt")" = real.txt ] || fail "link.txt does not name real.txt" "$log"
+rc=$(TARGETS=every drive phony NIX_NINJA_KEEP_GOING=1)
+[ "$rc" != 0 ] || fail "a phony target with a failed member exited 0" "$D/phony.log"
+named phony; placed phony
 echo "PASS: one failed output is named and the others are placed under their own names"
 rm -rf -- "$D"

@@ -2597,6 +2597,21 @@ impl BuilderRpcClient {
         Ok(info.path)
     }
 
+    /// Where `path` is in the store, if this client has realised it; asks the
+    /// daemon nothing.
+    pub fn realised_path(
+        &self,
+        store_dir: &StoreDir,
+        path: &SingleDerivedPath,
+    ) -> Option<StorePath> {
+        if let SingleDerivedPath::Opaque(p) = path {
+            return Some(p.clone());
+        }
+        let key = store_dir.display(path).to_string();
+        let realised = self.realised.lock().unwrap();
+        realised.get(&key).map(|(p, _)| p.clone())
+    }
+
     /// Build the given derived paths and return the store path each one
     /// resolves to, in input order. Only usable outside a `builder-rpc-v0`
     /// sandbox — the restricted allowlist does not include `BuildPaths`.

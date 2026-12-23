@@ -302,6 +302,7 @@ repeated here.
 | `NIX_NINJA_TASK_PRELUDE` | A script in the store that each task sources before its command, for settings computed when the task runs (a thread count from `NIX_BUILD_CORES`). It is forwarded like a `NIX_NINJA_PASS_ENV` name, so it becomes a task input; a prelude whose last command fails fails the task. Setting it moves no other emission, but the task binary that sources it is a new build, so a task derivation keyed on that binary re-keys once whether or not the variable is set. |
 | `NIX_NINJA_RESOLVE_CACHE` | `0` disables the resolve cache, `1` enables it. Unset, it is on outside a nix build and off inside one, since a sandbox starts with no cache to read. |
 | `NIX_NINJA_HEAP_LIMIT_MIB` | The driver stops with a message when its own live heap passes this while it resolves edges, instead of being killed later. Default: half of the machine's memory, which is also what `0` or a value that is not a number gives. |
+| `NIX_NINJA_REALISE_AT_TASK` | `0` leaves each step unbuilt until something reads its output or the run ends, instead of building it as soon as its inputs are built ("When a step is built"). Which derivations are written does not depend on it. |
 | `NIX_NINJA_PLACEMENT_WIDTH` | How many requests for finished outputs the driver has open at once when it places them. Each can cost the daemon a worker's memory, so a build under a memory limit lowers it. Default: the size of the connection pool. |
 | `NIX_NINJA_MEMORY_CGROUP` | The cgroup directory whose limit kills the builders, such as `/sys/fs/cgroup/nixbuild`. The driver then admits work by what that limit has left as well as by the machine's free memory, caps its heap limit at it, and names a kill it recorded. It works only where the driver can read the directory, which is outside a derivation: a build sandbox has no `/sys/fs/cgroup`, and there the driver warns once and goes on as if the variable were unset. |
 | `NIX_NINJA_KEEP_GOING` | `1` continues past a failed edge instead of stopping at the first. The run still exits nonzero, carrying the failure count. |
@@ -401,15 +402,32 @@ found through a third. A staged write that reaches only the first is refused
 by the second; one that reaches only the first two resolves to nothing at
 the third.
 
-The placement is the driver's and it is eager. A task in local mode is
-realised when something downstream asks for it, and a header reached through
-an include path is not a declared input of the compile that opens it, so
-nothing asks. The include staging above reads the real output from disk,
-which means the bytes have to be there before the next task is generated.
+The placement is the driver's and it happens before the next task is
+generated. A header reached through an include path is not a declared input
+of the compile that opens it, so no request for that compile would place it,
+and the include staging above reads the real output from disk.
 
 Where the driver runs inside the outer derivation, the refusal stands: the
 output is submitted as a derivation output rather than held on disk, so a
 staged write has nowhere to be copied back to.
+
+### When a step is built
+
+In local mode the driver writes a step's derivation and asks the daemon to
+build it at once, while the step still holds its share of the job budget
+(`realise_at_task`). Its inputs are the outputs of steps that finished the
+same way, so a request never waits for another request's build, and the
+number of steps running is the number the driver admitted. The outputs are
+linked into the build directory at the end, from what the daemon already
+answered.
+
+The budget is `-j`, lowered where the machine has little free memory. A step
+takes one unit of it, or more when it has very many inputs. A link takes one
+unit for every 64 MiB it links, and the whole budget when it optimises at
+link time, because such a link runs a compiler on every core.
+
+Inside an output derivation (`NIX_NINJA_DRV`) nothing is built by the driver,
+so none of this applies.
 
 ### More than one file from the outer derivation
 

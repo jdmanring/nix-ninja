@@ -313,6 +313,13 @@ consumer-side. A parked exclusive waiter additionally latches light waiters
 behind it, so a small-task stream cannot starve the link past the bail;
 what the latch orders, the holder lines in item 15 name.
 
+Narrowed in 0.3.171, when each step began to build under its own permit
+instead of at the end: a link that ran alone then held up every other step.
+Of 2,033 links in one daemon's logs, half peaked under 11 MiB of memory,
+nine in ten under 186 MiB, and eight over 4 GiB, all of them clang's own
+programs. A link now weighs one unit per 64 MiB of files it links; one that
+optimises at link time still runs alone.
+
 ### 13. Make a signal-9 retry resume instead of restart (qtwebengine priority)
 
 LANDED. A cgroup kill of the outer derivation discarded the resolve and the

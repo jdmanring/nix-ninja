@@ -1,4 +1,4 @@
-use super::{is_link_task, task_admission_weight};
+use super::{is_link_task, link_is_lto, linked_bytes, task_admission_weight};
 
 /// A shared-library link is one: the shape this whole change exists for.
 #[test]
@@ -49,61 +49,33 @@ fn no_outputs_is_not_a_link_task() {
     ));
 }
 
-/// THE WIRING. A link takes the whole budget however few inputs it
-/// declares; a compile keeps the input-count weight. Reverting the
-/// call site to `admission_weight` gives the link weight 1 and fails
-/// the first assertion.
-#[test]
-fn links_take_the_whole_budget_compiles_keep_their_weight() {
-    assert_eq!(
-        task_admission_weight(
-            Some("c++ a.o b.o -o libfoo.so"),
-            ["libfoo.so"].into_iter(),
-            2,
-            8,
-            super::INPUTS_PER_WEIGHT
-        ),
-        8
-    );
-    assert_eq!(
-        task_admission_weight(
-            Some("gcc -c threads.c -o threads.so"),
-            ["threads.so"].into_iter(),
-            2,
-            8,
-            super::INPUTS_PER_WEIGHT
-        ),
-        super::admission_weight(2, 8, super::INPUTS_PER_WEIGHT)
-    );
+fn weight(cmdline: &str, out: &str, inputs: usize, bytes: Option<u64>, per: usize) -> usize {
+    task_admission_weight(Some(cmdline), [out].into_iter(), inputs, || bytes, 8, per)
 }
 
-/// THE KNOB'S WIRING. A 3,000-input compile takes the whole budget of 6
-/// at the default and weight 2 at 1,600 inputs per unit, so a call site
-/// that drops `per_weight` fails the second assertion.
+/// A link weighs what it links: a test program one unit, a large one the
+/// budget, and one whose size is unknown (LTO, inputs not built) the budget.
 #[test]
-fn inputs_per_weight_reaches_a_compile_and_not_a_link() {
-    let compile = |per| {
-        task_admission_weight(
-            Some("g++ -c big.cc -o big.o"),
-            ["big.o"].into_iter(),
-            3000,
-            6,
-            per,
-        )
+fn a_link_is_weighed_by_its_bytes() {
+    let link = |inputs, bytes| {
+        let per = super::INPUTS_PER_WEIGHT;
+        weight("c++ a.o b.o -o libfoo.so", "libfoo.so", inputs, bytes, per)
     };
+    let unit = super::LINKED_BYTES_PER_WEIGHT;
+    assert_eq!(link(2, Some(1 << 20)), 1);
+    assert_eq!(link(2, Some(3 * unit)), 4);
+    assert_eq!(link(2, Some(u64::MAX)), 8);
+    assert_eq!(link(2, None), 8);
+    // Never lighter than its input count makes any other task.
+    assert_eq!(link(1100, Some(0)), 3);
+}
+
+/// A compile is weighed by its input count, at the size the knob says.
+#[test]
+fn a_compile_is_weighed_by_its_input_count() {
+    let compile = |per| weight("g++ -c big.cc -o big.so", "big.so", 3000, None, per);
     assert_eq!(compile(super::INPUTS_PER_WEIGHT), 6);
     assert_eq!(compile(1600), 2);
-    assert_eq!(
-        task_admission_weight(
-            Some("c++ a.o -o libfoo.so"),
-            ["libfoo.so"].into_iter(),
-            3000,
-            6,
-            1600
-        ),
-        6,
-        "a link keeps the whole budget whatever the knob says"
-    );
 }
 
 /// Unset keeps the constant; zero, a sign or a word is refused rather
@@ -117,4 +89,56 @@ fn inputs_per_weight_parses_or_refuses() {
     for bad in ["0", "-5", "", "many", "1.5"] {
         assert!(inputs_per_weight(Some(bad)).is_err(), "{bad:?} accepted");
     }
+}
+
+/// What a link weighs is read from its files, and three things are not a
+/// small link: one that is link-time optimized, one with an input that is
+/// not built, and one past the size that takes the whole budget.
+#[test]
+fn a_links_bytes_are_its_files() {
+    let dir = std::env::temp_dir().join(format!("nn-linked-bytes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, len: usize| {
+        let p = dir.join(name);
+        std::fs::write(&p, vec![0; len]).unwrap();
+        Some(p)
+    };
+    let (a, b) = (file("a.o", 300), file("b.a", 500));
+    let both = || [a.clone(), b.clone()].into_iter();
+    assert_eq!(linked_bytes(false, both(), 10_000), Some(800));
+    assert_eq!(
+        linked_bytes(true, both(), 10_000),
+        None,
+        "optimized at link"
+    );
+    assert_eq!(
+        linked_bytes(false, both().chain([None]), 10_000),
+        None,
+        "an input is not built"
+    );
+    assert_eq!(
+        linked_bytes(false, both().chain([None]), 800),
+        Some(800),
+        "already enough"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Meson's long link: the command names only the response file.
+#[test]
+fn an_lto_link_is_one_when_its_flags_are_in_the_response_file() {
+    let vars = std::collections::HashMap::new();
+    let cmd = "g++ @src/libgallium.so.rsp";
+    assert!(link_is_lto(
+        cmd,
+        Some("-o src/libgallium.so a.o -flto=auto"),
+        &vars
+    ));
+    assert!(!link_is_lto(cmd, Some("-o src/libgallium.so a.o"), &vars));
+    assert!(!link_is_lto(
+        "g++ -flto @a.rsp",
+        Some("-fno-lto a.o"),
+        &vars
+    ));
+    assert!(link_is_lto("g++ -flto a.o -o a", None, &vars));
 }

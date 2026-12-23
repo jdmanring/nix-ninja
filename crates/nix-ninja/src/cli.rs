@@ -268,142 +268,27 @@ fn jobs_from(dash_j: usize, env_cores: Option<std::ffi::OsString>) -> usize {
         .unwrap_or(8)
 }
 
-/// Daemon connections are a DIFFERENT resource from admission slots and must
-/// not share a number.
+/// How many daemon connections this run opens: one for each job, because a
+/// job asks for its step's build and waits for the answer on it
+/// (`task::realise_at_task`), and no more than the memory allows.
 ///
-/// A connection measured 9.6 GiB of daemon-side memory during round 87 - two
-/// of them plus the builds put the machine at PSI full avg10 52.78 with
-/// 29.5 GiB swapped. Admission slots are nearly free by comparison, and the
-/// whole point of weighting them is to run the shallow strata wide, which
-/// wants a budget near the core count. Tying the pool to `-j` means asking
-/// for that width opens twenty-four connections and kills the box.
-///
-/// So `-j` sizes admission and this caps the pool. The ceiling is small on
-/// purpose: past a handful of connections the daemon's own per-connection
-/// state, not the driver, is what exhausts the machine, and the wedge the
-/// watchdog exists for was measured at about twenty concurrent requests.
-/// RE-MEASURED 2026-08-21, ROUND 90, TASK 17,500, AND THE 9.6 GiB ABOVE NO
-/// LONGER DESCRIBES THIS SYSTEM. Three live daemon workers read 0.44, 0.76
-/// and 0.44 GiB RSS; `/nixbuild` held 7.94 GiB of a 24 GiB ceiling, of which
-/// `anon` was 1.59 GiB and the rest reclaimable page cache. The machine was
-/// 88% idle across 24 cores, load 3.63, with all 26 driver threads in state
-/// S - blocked on the daemon, not computing.
-///
-/// The old figure is kept rather than replaced because it was true when taken.
-/// What changed is mechanism, not conditions: round 87 predates NAR streaming,
-/// the NAR upload memo and the realise memo, and a connection that buffers
-/// whole NARs is a different object from one that streams them. That is what
-/// makes 13-21x plausible as a real shift rather than a measurement artifact,
-/// though the honest caveat is that 87's number was taken mid-thrash and this
-/// one in a steady state, so they are not like-for-like.
-///
-/// So this ceiling is now calibrated against a defect that has been fixed, and
-/// it is very likely the reason the machine is idle while the round crawls.
-/// RAISED 3 -> 6 ON 2026-08-21, and the arithmetic is written out because a
-/// limit that does not show its terms is exactly what this comment already
-/// complains about. Every term re-measured rather than carried forward:
-///
-///   MemTotal                      30.45 GiB
-///   driver peak, round 90          7.70 GiB  (from its own 35 ticks; the
-///                                             13.19 GiB this campaign kept
-///                                             quoting is an earlier round
-///                                             and is stale)
-///   daemon worker, per connection  0.80 GiB  (0.44/0.76/0.44 measured,
-///                                             worst rounded up)
-///   at 6 connections               4.80 GiB
-///   driver + workers              12.50 GiB  outside `/nixbuild` entirely
-///
-/// That leaves about 14 GiB for builds and the desktop against a `/nixbuild`
-/// ceiling of 24 GiB, so the machine is over-committed by roughly 10 GiB and
-/// WAS BEFORE THIS CHANGE - three more connections cost 2.4 GiB and do not
-/// create that gap. It survives because builds rarely reach the ceiling. The
-/// missing measurement is peak per-build-cgroup RSS during a round, which is
-/// what would say whether 24 GiB can come down without failing a large LTO
-/// link; round 91 should record it.
-///
-/// Six rather than something larger because the machine was 88% idle at three
-/// with all 26 driver threads blocked in state S, so doubling is enough to
-/// learn whether connections are the bottleneck, and a wrong guess at 6 costs
-/// 2.4 GiB rather than 10. Re-measure per connection at this value before
-/// raising it again: skipping that requirement is how the old figure went
-/// stale in the first place.
-const MAX_DAEMON_CONNECTIONS: usize = 6;
-
-/// THE CEILING IS A PARAMETER BECAUSE READING IT INSIDE MADE THE TEST
-/// ASSERT ABOUT THE MACHINE'S FREE MEMORY AT THE MOMENT IT RAN. With the
-/// live read here, `connections_are_capped_independently_of_admission`
-/// compared 3 against 6 on a host whose `MemAvailable` had dropped below the
-/// constant - which is exactly what a corpus run during a build does, so the
-/// test failed for one reader and passed for another and neither reading was
-/// about the code. A guard whose subject cannot be faked cannot be tested;
-/// the single production call site passes the live figure.
+/// The memory is a parameter so that a test does not read the machine's own.
 fn resolved_connections(cli: &Cli, avail_gib: u64) -> usize {
     resolved_jobs(cli).clamp(1, connection_ceiling(avail_gib))
 }
 
-/// The pool ceiling for the machine this is actually running on.
+/// One connection for each GiB of memory available.
 ///
-/// `MAX_DAEMON_CONNECTIONS` was calibrated on ONE machine - 30 GiB, 24
-/// threads - against a measured per-connection daemon RSS of 0.44 to 0.76
-/// GiB. On a smaller machine that same six is six times a figure the box
-/// does not have: at 2 GiB it is the whole machine spent on daemon workers
-/// before a compiler starts.
+/// The daemon answers each connection from a worker with caches of its own.
+/// On nix 2.37 a worker peaks at 53 MiB for a step of 500 inputs and 274 MiB
+/// for seven of 32,677, the most a compile of qtwebengine carries; older
+/// workers measured 0.44 to 0.76 GiB in a long round, so the GiB leaves room.
+/// Drivers running side by side each read the same free memory; `max-jobs`
+/// and `cores` bound their product.
 ///
-/// So the ceiling only ever comes DOWN, and only where no measurement was
-/// taken. A machine with the memory the constant assumes gets the constant
-/// unchanged, so this is not a retune of a number somebody measured - it is
-/// a floor under the machines nobody measured.
-///
-/// One GiB per connection, from the 0.76 worst case rounded up. Unreadable
-/// meminfo answers `u64::MAX` and therefore keeps the ceiling, which is the
-/// same fail-open direction `budget_for_memory` takes: a machine whose
-/// memory cannot be read must not be silently serialized.
-///
-/// IT CANNOT SEE ITS SIBLINGS, and that is not fixable here. Every driver in
-/// a parallel round reads the same `MemAvailable` and reaches the same
-/// answer, so N drivers may each admit what one machine can afford. Sizing
-/// the PRODUCT is the consumer's job, through `max-jobs` and `cores`; this
-/// only stops one driver being absurd on a small box.
+/// `u64::MAX`, for a machine whose memory cannot be read, limits nothing.
 fn connection_ceiling(avail_gib: u64) -> usize {
-    let by_memory = usize::try_from(avail_gib.max(1)).unwrap_or(usize::MAX);
-    MAX_DAEMON_CONNECTIONS.min(by_memory)
-}
-
-#[cfg(test)]
-mod connection_ceiling_tests {
-    use super::{connection_ceiling, MAX_DAEMON_CONNECTIONS};
-
-    /// THE MACHINE THE CONSTANT WAS MEASURED ON keeps the constant, so this
-    /// change is not a retune of anybody's measurement.
-    #[test]
-    fn a_machine_with_the_assumed_memory_is_unchanged() {
-        assert_eq!(connection_ceiling(30), MAX_DAEMON_CONNECTIONS);
-        assert_eq!(connection_ceiling(8), MAX_DAEMON_CONNECTIONS);
-    }
-
-    /// A SMALL MACHINE COMES DOWN. Six connections at the measured 0.76 GiB
-    /// worst case is more than a 2 GiB box has before a compiler starts.
-    #[test]
-    fn a_small_machine_gets_fewer_connections() {
-        assert_eq!(connection_ceiling(2), 2);
-        assert_eq!(connection_ceiling(1), 1);
-    }
-
-    /// NEVER ZERO. A driver with no connections makes no progress at all,
-    /// and a machine reporting no available memory is thrashing rather than
-    /// asking to be stopped.
-    #[test]
-    fn it_never_reaches_zero() {
-        assert_eq!(connection_ceiling(0), 1);
-    }
-
-    /// FAILS OPEN. `available_gib` answers `u64::MAX` when meminfo cannot be
-    /// read, and an unreadable machine must keep the ceiling rather than be
-    /// silently serialized.
-    #[test]
-    fn an_unreadable_meminfo_keeps_the_ceiling() {
-        assert_eq!(connection_ceiling(u64::MAX), MAX_DAEMON_CONNECTIONS);
-    }
+    usize::try_from(avail_gib.max(1)).unwrap_or(usize::MAX)
 }
 
 /// What of this run, besides the tree, shapes the derivations it writes:
@@ -661,7 +546,7 @@ pub fn run() -> Result<()> {
     )?);
     // Before any input is read: ninja's records are stamped with it.
     let start = crate::ninja_state::mark_start(&build_dir);
-    let (derived_files, all_outputs, depths) = build(&cli, &build_dir, &rpc_client)?;
+    let (derived_files, all_outputs, depths, failed) = build(&cli, &build_dir, &rpc_client)?;
     if cli.is_output_derivation {
         let system = build::selected_system(cli.system.as_deref());
         let final_drv = if let Some(command) = &cli.install {
@@ -726,6 +611,9 @@ pub fn run() -> Result<()> {
             }
             return Err(e);
         }
+        // What was built is in place, as ninja leaves it; the run still
+        // fails, and records nothing.
+        build::failed_tasks(failed)?;
 
         // UPSTREAM #17, STEPS TWO AND THREE. Step one made the depfile a
         // declared content-addressed output of each task; this puts those
@@ -1010,7 +898,8 @@ fn subtool(
             let rpc_client = Arc::new(BuilderRpcClient::connect_from_env(Some(
                 resolved_connections(&cli, crate::task::available_gib()),
             ))?);
-            let (derived_files, _all_outputs, _depths) = build(&cli, build_dir, &rpc_client)?;
+            let (derived_files, _all_outputs, _depths, _failed) =
+                build(&cli, build_dir, &rpc_client)?;
             // THE NAMED TARGET'S OWN FILE, OR A SINGLE DERIVATION, OR REFUSE.
             // A phony target resolves to files with other names, so a miss on
             // the name is not an error when everything it resolved to comes
@@ -1104,10 +993,6 @@ mod tests {
         Cli::parse_from(v)
     }
 
-    /// Memory the ceiling cannot bind at, so these assertions are about the
-    /// CAP and not about the host they run on.
-    const ROOMY_GIB: u64 = 64;
-
     /// `-j` sizes ADMISSION, and admission is meant to go wide.
     #[test]
     fn resolved_jobs_follows_dash_j() {
@@ -1115,48 +1000,23 @@ mod tests {
         assert_eq!(resolved_jobs(&cli_with(&["-j", "64"])), 64);
     }
 
-    /// Connections are capped INDEPENDENTLY of admission, and this test
-    /// replaces one asserting the two agree. They did agree, deliberately,
-    /// until a connection was measured at 9.6 GiB of daemon memory: after
-    /// that, asking for the wide admission the weighting exists to provide
-    /// would have opened one connection per slot and taken the machine down.
-    /// Two resources, two numbers - the equality that used to be the
-    /// invariant is now the bug.
+    /// Every job has a connection to wait on; with fewer, the pool rather
+    /// than `-j` would decide how many steps run.
     #[test]
-    fn connections_are_capped_independently_of_admission() {
-        // Asserted against the CONSTANT, not against a literal 3. The literal
-        // pinned the value in two places, so raising the cap failed a test
-        // whose subject is the capping BEHAVIOR rather than the number - and a
-        // test that fails on a deliberate retune teaches people to edit tests.
-        // The number itself is defended by the arithmetic at its definition,
-        // which a literal here cannot restate and would only duplicate.
-        assert_eq!(
-            resolved_connections(&cli_with(&["-j", "24"]), ROOMY_GIB),
-            MAX_DAEMON_CONNECTIONS
-        );
-        assert_eq!(
-            resolved_connections(&cli_with(&["-j", "64"]), ROOMY_GIB),
-            MAX_DAEMON_CONNECTIONS
-        );
-        // Below the cap the request still wins: a deliberate -j1 must not be
-        // silently widened to the full connection pool.
-        assert_eq!(resolved_connections(&cli_with(&["-j", "1"]), ROOMY_GIB), 1);
-        assert_eq!(resolved_connections(&cli_with(&["-j", "2"]), ROOMY_GIB), 2);
-        // AND A SMALL MACHINE IS CAPPED BY ITS MEMORY RATHER THAN BY THE
-        // CONSTANT, which is the case the live read used to produce by
-        // accident on a loaded host and could never produce on purpose.
-        assert_eq!(resolved_connections(&cli_with(&["-j", "24"]), 2), 2);
-        // AND THE CAP MUST ACTUALLY BIND, which the two assertions above stop
-        // proving once they read the constant: with a bug that ignored the cap
-        // entirely, `resolved_connections(-j 64)` would return 64 and the
-        // comparison would still be against MAX_DAEMON_CONNECTIONS only if the
-        // constant were 64. This pins the relationship instead.
-        assert!(
-            resolved_connections(&cli_with(&["-j", "64"]), ROOMY_GIB) < 64,
-            "a -j far above the cap must be capped, not passed through"
-        );
-        // And never zero, which would be a pool that can never serve.
-        assert!(resolved_connections(&cli_with(&["-j", "0"]), ROOMY_GIB) >= 1);
+    fn each_job_has_a_connection() {
+        for jobs in [1, 2, 24, 64] {
+            let cli = cli_with(&["-j", &jobs.to_string()]);
+            assert_eq!(resolved_connections(&cli, 64), jobs);
+            assert_eq!(resolved_connections(&cli, u64::MAX), jobs);
+        }
+    }
+
+    /// Memory lowers the number, and never to zero, which could not build.
+    #[test]
+    fn connections_are_bounded_by_memory() {
+        let cli = cli_with(&["-j", "24"]);
+        assert_eq!(resolved_connections(&cli, 10), 10);
+        assert_eq!(resolved_connections(&cli, 0), 1);
     }
 
     /// `-j 0` means "auto", never "unbounded". An unbounded runner is what
