@@ -2672,6 +2672,7 @@ mod tests {
     /// defined in a form this parser does not follow.
     #[test]
     fn an_include_of_a_macro_nothing_defines_is_dead_only_in_its_own_branch() {
+        let _g = scan_lock();
         let d = std::env::temp_dir().join(format!("nn-dead-use-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let case = std::cell::Cell::new(0);
