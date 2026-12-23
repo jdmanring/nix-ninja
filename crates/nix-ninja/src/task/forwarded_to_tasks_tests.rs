@@ -336,6 +336,7 @@ fn a_lone_compile_is_told_from_what_may_read_more() {
         "gcc -specs=my.specs -c a.c -o a.o",
         "gcc --specs=nano.specs -c a.c -o a.o",
         "gcc @flags.rsp -c a.c -o a.o",
+        "clang --config=flags.cfg -c a.c -o a.o",
         "sh -c 'gcc a.c -o prog'",
     ] {
         assert!(!super::is_lone_cc_compile(c), "{c}");

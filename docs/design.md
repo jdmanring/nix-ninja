@@ -353,7 +353,7 @@ carry the compiler wrapper, those that run one named tool, or all of them. The
 store paths a value names become inputs of the step.
 
 A step that is one compiler run with `-c` that loads no other code (a plugin, a
-`-wrapper`, a specs file, a response file) gets none of the
+`-wrapper`, a specs file, a response file, a clang configuration file) gets none of the
 variables a compiler does not read: `XDG_DATA_DIRS`, `PYTHONPATH`,
 `XML_CATALOG_FILES`, `PKG_CONFIG_PATH`, g-ir-scanner's library path, and
 `NIX_LDFLAGS`, which the wrapper reads only to link. Each of them would put its

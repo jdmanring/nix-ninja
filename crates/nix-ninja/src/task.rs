@@ -11331,16 +11331,17 @@ fn command_never_links(cmdline: &str) -> bool {
 
 /// `command_never_links`, run by a C compiler itself, and with nothing that
 /// brings in other code, which could read anything: a plugin, a `-wrapper`
-/// program, a specs file (it can read a variable), or a response file, which
-/// can hold any of them.
+/// program, a specs file (it can read a variable), or a response file or
+/// clang configuration file, which can hold any of them.
 fn is_lone_cc_compile(cmdline: &str) -> bool {
-    const OTHER_CODE: [&str; 7] = [
+    const OTHER_CODE: [&str; 8] = [
         "-fplugin",
         "-fpass-plugin",
         "-load",
         "-wrapper",
         "-specs",
         "--specs",
+        "--config",
         "@",
     ];
     command_program(cmdline).is_some_and(is_c_compiler_driver)
