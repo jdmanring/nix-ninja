@@ -1,0 +1,65 @@
+{
+  "axis": "incremental edit (ROADMAP item 7, axis 1)",
+  "driver": {
+    "exit_code": 0,
+    "objects_compiled": {
+      "cold": 15,
+      "edit": 1,
+      "noop": 0
+    },
+    "outputs_built_by_edit": [
+      "CMakeFiles-zlib.dir-adler32.c.o",
+      "CMakeFiles-zlib.dir-link.d",
+      "libz.so"
+    ],
+    "probe_tasks": {
+      "cold": 17,
+      "edit": 17,
+      "noop": 0
+    },
+    "route": "B, mkRecursivePackage (evaluation, unpack, configure and install included)",
+    "tasks_built": {
+      "cold": 17,
+      "edit": 3,
+      "noop": 0
+    },
+    "wall_seconds": {
+      "cold": 16.505,
+      "edit": 11.561,
+      "noop": 1.795
+    }
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "edited_file": "adler32.c",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "22.90 25.06 29.50",
+    "load_average_at_start": "16.98 24.64 29.62",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "commands_run": {
+      "cold": 18,
+      "edit": 4,
+      "noop": 0
+    },
+    "exit_code": 0,
+    "objects_compiled": {
+      "cold": 15,
+      "edit": 1,
+      "noop": 0
+    },
+    "route": "real ninja, persistent build dir",
+    "wall_seconds": {
+      "cold": 0.581,
+      "edit": 0.109,
+      "noop": 0.004
+    }
+  },
+  "store_state": "a new store holding the toolchain and nothing of the subject; cold, noop and edit follow each other in it",
+  "subject": "zlib",
+  "subject_src": "/nix/store/0sigm30gxm8bxs90wk4mgq5h3wjhv4a8-zlib-1.4.tar.gz",
+  "target": "zlib"
+}

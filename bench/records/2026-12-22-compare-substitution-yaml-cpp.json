@@ -1,0 +1,45 @@
+{
+  "axis": "substitution between stores (ROADMAP item 7, axis 3)",
+  "changed_flag": {
+    "exit_code": 0,
+    "probe_tasks": 2,
+    "tasks_built": 33,
+    "tasks_fetched": 0,
+    "wall_seconds": 10.357
+  },
+  "cold": {
+    "probe_tasks": 2,
+    "tasks_built": 33,
+    "wall_seconds": 25.953
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "edit": {
+    "built_though_cached": 0,
+    "exit_code": 0,
+    "outputs_built": [
+      "CMakeFiles-yaml-cpp.dir-src-parser.cpp.o",
+      "libyaml-cpp.a"
+    ],
+    "probe_tasks": 2,
+    "same_derivation_checked": 31,
+    "same_derivation_other_output": 0,
+    "tasks_built": 2,
+    "tasks_fetched": 31,
+    "wall_seconds": 24.061
+  },
+  "edited_file": "src/parser.cpp",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "18.77 20.80 25.70",
+    "load_average_at_start": "21.68 22.72 27.02",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "scope": "two stores on one machine through a file:// binary cache",
+  "store_state": "two new stores; only task outputs of store A are in the cache",
+  "subject": "yaml-cpp",
+  "subject_src": "/nix/store/gq7dq4daskgjk8d113jf99ahl8lwrhwh-source",
+  "target": "yaml-cpp",
+  "wall_clock_note": "each store fetches the toolchain in its first build, so cold and edit include it"
+}

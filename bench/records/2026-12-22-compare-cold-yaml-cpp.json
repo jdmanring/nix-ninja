@@ -1,0 +1,60 @@
+{
+  "axis": "total wall clock from scratch (ROADMAP item 7, axis 4)",
+  "driver": {
+    "exit_codes": [
+      0
+    ],
+    "generated_objects_reused": [],
+    "median_seconds": 11.436,
+    "objects_compiled": [
+      32
+    ],
+    "objects_compiled_in_warm_up": 32,
+    "probe_tasks": [
+      2
+    ],
+    "seconds": [
+      12.274,
+      11.436,
+      10.656,
+      11.015,
+      14.133
+    ],
+    "spread_seconds": 3.477,
+    "tasks_built": [
+      33
+    ]
+  },
+  "driver_over_plain": 2.12,
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "23.61 23.04 25.93",
+    "load_average_at_start": "22.12 21.43 25.80",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "exit_codes": [
+      0
+    ],
+    "median_seconds": 5.405,
+    "objects_compiled": [
+      32
+    ],
+    "seconds": [
+      5.902,
+      5.299,
+      5.405,
+      4.874,
+      5.481
+    ],
+    "spread_seconds": 1.028
+  },
+  "scope": "both sides unpack, configure, build and install inside a Nix derivation",
+  "store_state": "a store holding the toolchain; every source file new in every round",
+  "subject": "yaml-cpp",
+  "subject_src": "/nix/store/gq7dq4daskgjk8d113jf99ahl8lwrhwh-source",
+  "target": "yaml-cpp"
+}

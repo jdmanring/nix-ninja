@@ -16,7 +16,7 @@ newest changelog row. `nix-ninja --version` does not print it: it answers
 inherited `0.1` correctness and `0.2` performance
 milestones are complete; `0.3` real-package resilience is in progress. The
 first two numbers name the milestone and the third counts verified deliverables
-inside it, so 166 says how much of `0.3` is done, not that `0.3` is met. The
+inside it; a high number says much of `0.3` is done, not that `0.3` is met. The
 tagged release is `v0.3.0`; the tree carries commits after it. See
 [the release policy](RELEASE_POLICY.md).
 
@@ -84,13 +84,32 @@ driver has met, closed or open, and the inherited issues. It is not copied into 
 because copying it would create a second live record with different test
 preconditions, round logs and consumer details.
 
+## What is supported
+
+| | tested | not tested, or refused |
+|---|---|---|
+| Nix | the revision `flake.lock` pins: the VM tests run its daemon and the package builders its client. The release 2.36.0, by hand on 2026-12-22: zlib through `mkRecursivePackage` and `mkCMakePackage`, `example-hello`'s source through `mkMesonPackage` | 2.35.6 fails: its daemon lacks the `add-to-store-scanning` feature the driver needs. No release before it was tried |
+| platform | `x86_64-linux`: every check, the gates and the package builds. `aarch64-linux`: the tests and the VM tests | macOS: the flake has no attribute for it |
+| `mkMesonPackage`, `mkCMakePackage` | meson and CMake projects of C and C++ | a build that generates a file ninja must read before it can order the work (`dyndep`: Fortran modules, C++20 modules) fails with `Operation 46 not allowed` |
+| `mkRecursivePackage`, or the driver in your own derivation with `recursive-nix` | the same, Fortran modules included | |
+| the driver outside a derivation | the same, reading the source tree with your permissions | not a sandbox: see [the security policy](../SECURITY.md) |
+| ninja's command line | the options of ninja 1.10 that meson and CMake use, and `-t` tools; the driver answers `1.10.0` to `--version` for that reason | an option it does not implement is refused with a message |
+
+The driver runs in a Nix build with no setting. The ones a
+user is likely to want, memory limits among them, are in the environment table
+of [the design notes](design.md).
+`--allow-host-commands` lets a step that runs a program from outside the store
+leave the sandbox, on a daemon with `sandbox = relaxed`; such a step's result
+depends on the machine it ran on, so nothing built with it belongs in a shared
+cache.
+
 ## Limits
 
 - The flake declares `x86_64-linux` and `aarch64-linux`. CI runs the tests and
   the VM tests on both; every price, corpus run and real-package build recorded
   here is from `x86_64-linux`. macOS is outside the current scope.
-- `example-nix` builds in DRV mode, but no flake check or VM test builds it, so
-  only a release's own verification covers it.
+- `example-nix` builds in DRV mode. No pull request builds it; a weekly job
+  does.
 - Real-package and distribution-scale measurements remain limited. The roadmap
   distinguishes measured results from projections.
 - The private corpus and status table are development evidence, not public

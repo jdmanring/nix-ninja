@@ -1,0 +1,45 @@
+name: Scheduled
+
+# What is too slow for a pull request (docs/ROADMAP.md, item 17). A red run is
+# read before the next release; it does not block a push.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Nix itself, built per translation unit in DRV mode, and then run: the
+  # largest graph this repository carries.
+  example-nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Nix
+        uses: ./.github/actions/setup-nix
+      # The build runs in a store of its own under the pinned Nix, because the
+      # runner's daemon is a release without this configuration. Ubuntu keeps
+      # user namespaces, which such a store needs, from ordinary programs.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build Nix through nix-ninja and run it
+        run: .github/scripts/example-nix.sh "$RUNNER_TEMP/store"
+
+  # Both print a verdict as well as numbers: a finished task built again after
+  # a kill, or an object a cache should have supplied, fails the job.
+  resume-and-substitution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Nix
+        uses: ./.github/actions/setup-nix
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Kill a build, start it again, and count what is built twice
+        run: NN_KILL_AFTER=8 bench/compare-resume.sh resume.json
+      - name: Take one store's objects from a cache in another
+        run: bench/compare-substitution.sh substitution.json

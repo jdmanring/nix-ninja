@@ -1,0 +1,64 @@
+{
+  "axis": "incremental edit (ROADMAP item 7, axis 1)",
+  "driver": {
+    "exit_code": 0,
+    "objects_compiled": {
+      "cold": 32,
+      "edit": 1,
+      "noop": 0
+    },
+    "outputs_built_by_edit": [
+      "CMakeFiles-yaml-cpp.dir-src-parser.cpp.o",
+      "libyaml-cpp.a"
+    ],
+    "probe_tasks": {
+      "cold": 2,
+      "edit": 2,
+      "noop": 0
+    },
+    "route": "B, mkRecursivePackage (evaluation, unpack, configure and install included)",
+    "tasks_built": {
+      "cold": 33,
+      "edit": 2,
+      "noop": 0
+    },
+    "wall_seconds": {
+      "cold": 11.375,
+      "edit": 5.173,
+      "noop": 1.514
+    }
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "edited_file": "src/parser.cpp",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "17.05 21.99 27.02",
+    "load_average_at_start": "16.57 22.53 27.38",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "plain": {
+    "commands_run": {
+      "cold": 34,
+      "edit": 3,
+      "noop": 1
+    },
+    "exit_code": 0,
+    "objects_compiled": {
+      "cold": 32,
+      "edit": 1,
+      "noop": 0
+    },
+    "route": "real ninja, persistent build dir",
+    "wall_seconds": {
+      "cold": 3.752,
+      "edit": 0.503,
+      "noop": 0.01
+    }
+  },
+  "store_state": "a new store holding the toolchain and nothing of the subject; cold, noop and edit follow each other in it",
+  "subject": "yaml-cpp",
+  "subject_src": "/nix/store/gq7dq4daskgjk8d113jf99ahl8lwrhwh-source",
+  "target": "yaml-cpp"
+}

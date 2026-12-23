@@ -1,0 +1,45 @@
+{
+  "axis": "substitution between stores (ROADMAP item 7, axis 3)",
+  "changed_flag": {
+    "exit_code": 0,
+    "probe_tasks": 6,
+    "tasks_built": 104,
+    "tasks_fetched": 0,
+    "wall_seconds": 24.063
+  },
+  "cold": {
+    "probe_tasks": 6,
+    "tasks_built": 104,
+    "wall_seconds": 36.098
+  },
+  "driver_rev": "ce6003266cdb0c7a38311f9f95589f08b0ff221b",
+  "edit": {
+    "built_though_cached": 0,
+    "exit_code": 0,
+    "outputs_built": [
+      "CMakeFiles-draco_mesh.dir-src-draco-mesh-mesh.cc.o",
+      "libdraco.a"
+    ],
+    "probe_tasks": 6,
+    "same_derivation_checked": 102,
+    "same_derivation_other_output": 0,
+    "tasks_built": 2,
+    "tasks_fetched": 102,
+    "wall_seconds": 20.107
+  },
+  "edited_file": "src/draco/mesh/mesh.cc",
+  "machine": {
+    "cpus": 24,
+    "kernel": "7.3.9-artix1-1",
+    "load_average_at_end": "21.56 22.50 25.00",
+    "load_average_at_start": "23.28 24.38 26.02",
+    "max_jobs": 8,
+    "nix": "nix (Nix) 2.37.0pre20261220_2984107"
+  },
+  "scope": "two stores on one machine through a file:// binary cache",
+  "store_state": "two new stores; only task outputs of store A are in the cache",
+  "subject": "draco",
+  "subject_src": "/nix/store/4mznyxym4nwf1qkk2xz5x0kzicc22jzi-source",
+  "target": "draco_static",
+  "wall_clock_note": "each store fetches the toolchain in its first build, so cold and edit include it"
+}

@@ -3,8 +3,8 @@
 # nix-ninja
 
 **Every translation unit is a content-addressed Nix derivation.** A killed build
-costs one object. Editing one `.cpp` rebuilds one object. A binary cache
-substitutes the rest, on any machine, for any user.
+keeps every object it finished. Editing one `.cpp` compiles one object and links
+again. Another store takes the objects it lacks from an ordinary binary cache.
 
 Incremental compilation of [Ninja build files][ninja-build] using
 [Nix Dynamic Derivations][dynamic-derivations]. Choosing ninja as the build
@@ -38,7 +38,8 @@ equivalent.*
 ## Key features
 
 > [!IMPORTANT]
-> nix-ninja depends on experimental features from an unreleased version of Nix.
+> nix-ninja depends on experimental features of Nix: 2.36.0 is the oldest
+> release known to work, and the flake pins a newer revision.
 > The tree is under active development and the roadmap is in
 > [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -69,12 +70,10 @@ equivalent.*
 
 ## Getting started
 
-These features are unreleased. `dynamic-derivations` and `ca-derivations` are
-experimental and their interface moves, so the tree is developed against Nix
-master, which is what its `nix` flake input pins; read the revision from
-`flake.lock` rather than from a release number. The inherited README named 2.30
-as a floor, which was never re-verified here and is best read as a lower bound.
-Enable the following experimental features:
+`dynamic-derivations` and `ca-derivations` are experimental and their interface
+moves, so the tree is developed against Nix master, which is what its `nix`
+flake input pins. [Project status](docs/STATUS.md#what-is-supported) says which
+releases have been tested. Enable the following experimental features:
 
 ```sh
 export NIX_CONFIG="experimental-features = flakes nix-command dynamic-derivations ca-derivations recursive-nix"
@@ -108,9 +107,8 @@ Each of the three was built and its binary run on a clean checkout, so a reader
 has a result to compare against rather than a command alone.
 
 `example-nix`, which builds Nix itself per translation unit, is the largest
-example. It builds in DRV mode and its `nix --version` runs; no flake check or
-VM test builds it, so it is verified by hand at each release. See
-[docs/ROADMAP.md](docs/ROADMAP.md).
+example. It builds in DRV mode and its `nix --version` runs. It is too slow for
+a pull request, so CI builds it weekly.
 
 If a build fails with `does not provide attribute ... example-hello`, the
 experimental features are not enabled in the DAEMON's configuration; the
@@ -268,8 +266,8 @@ not exist. The contract is in the [design notes].
   prints no verdict, so it is run by hand. The gates still private are the
   ones tied to one machine or to the consumer; the roadmap's work item 1
   says which and why.
-- `bench/` holds the end-to-end and generation benchmarks, and the records they
-  wrote. The measured figures this README quotes trace to a run under
+- `bench/` holds the end-to-end and generation benchmarks, the comparison with
+  plain ninja, and the records they wrote. The measured figures this README quotes trace to a run under
   `bench/records/`, whose README names what each record is and which figures it
   cannot account for. Not every number in the project does: the roadmap's two
   scaling slopes and its 30,000-unit projection come from distribution builds

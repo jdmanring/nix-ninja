@@ -301,11 +301,15 @@ repeated here.
 | `NIX_NINJA_ALLOW_HOST_COMMANDS` | `--allow-host-commands`. A build step whose command runs a program from the host (absolute, outside the store and the project, such as Apple's Metal toolchain) is marked `__noChroot`, which the daemon honors only under `sandbox = relaxed`. The test is lexical: the command is split on `;`, `|`, `&` and newlines and the first word of each piece is read, so a quoted separator can mark a step that runs no host program, and a host program inside `sh -c` or after a shell keyword is missed and fails in the sandbox. Every other step keeps the sandbox; off, nothing emitted changes. |
 | `NIX_NINJA_TASK_PRELUDE` | A script in the store that each task sources before its command, for settings computed when the task runs (a thread count from `NIX_BUILD_CORES`). It is forwarded like a `NIX_NINJA_PASS_ENV` name, so it becomes a task input; a prelude whose last command fails fails the task. Setting it moves no other emission, but the task binary that sources it is a new build, so a task derivation keyed on that binary re-keys once whether or not the variable is set. |
 | `NIX_NINJA_RESOLVE_CACHE` | `0` disables the resolve cache, `1` enables it. Unset, it is on outside a nix build and off inside one, since a sandbox starts with no cache to read. |
+| `NIX_NINJA_HEAP_LIMIT_MIB` | The driver stops with a message when its own live heap passes this while it resolves edges, instead of being killed later. Default: half of the machine's memory, which is also what `0` or a value that is not a number gives. |
+| `NIX_NINJA_PLACEMENT_WIDTH` | How many requests for finished outputs the driver has open at once when it places them. Each can cost the daemon a worker's memory, so a build under a memory limit lowers it. Default: the size of the connection pool. |
+| `NIX_NINJA_MEMORY_CGROUP` | The cgroup directory whose limit kills the builders, such as `/sys/fs/cgroup/nixbuild`. The driver then admits work by what that limit has left as well as by the machine's free memory, caps its heap limit at it, and names a kill it recorded. It works only where the driver can read the directory, which is outside a derivation: a build sandbox has no `/sys/fs/cgroup`, and there the driver warns once and goes on as if the variable were unset. |
 | `NIX_NINJA_KEEP_GOING` | `1` continues past a failed edge instead of stopping at the first. The run still exits nonzero, carrying the failure count. |
 | `NIX_NINJA_ASSUME_LTO` | `1` treats a link as LTO even where no flag on the command line says so. Any other value reads as unset. |
 | `NIX_NINJA_SYSTEM` | Overrides the system string emitted into task derivations when set and non-empty. `--system` overrides both it and the host platform. Linux and darwin (`macos` maps to `darwin`) are mapped; any other platform answers a value naming the override. |
 
-A value that is set but cannot be read is refused rather than replaced by the
+`NIX_NINJA_IMPLICIT_INPUTS_LIMIT`, `NIX_NINJA_PLACEMENT_WIDTH` and the two
+lists of names refuse a value they cannot use rather than replace it by the
 default. The distinction matters most for the blanket limit: a mistyped value
 that fell back to the default ran with the blanket on, so a gate that sets it
 to `0` to test a discovery mechanism would exercise the blanket instead and
@@ -318,8 +322,7 @@ The table is a selection, not the full set. The names both binaries read
 carry the driver's own arguments into a task derivation's environment, and
 the task binary reads them back inside the sandbox. The driver and the rpc
 client read further names that this table does not cover, settings among
-them (`NIX_NINJA_LOCAL_EDGE_JOBS`, `NIX_NINJA_HEAP_LIMIT_MIB`,
-`NIX_NINJA_RPC_HOST_ROUTE`, `NIX_NINJA_MATERIALIZE_ALL` and others); each is
+them (`NIX_NINJA_LOCAL_EDGE_JOBS`, `NIX_NINJA_RPC_HOST_ROUTE`, `NIX_NINJA_MATERIALIZE_ALL` and others); each is
 documented where it is read.
 
 ### Explicit /nix/store references
