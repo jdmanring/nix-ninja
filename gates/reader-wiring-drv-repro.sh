@@ -1425,6 +1425,32 @@ AV_TOUCH=$(carries "$D/vapigen2.json" "touch '[^']*AyatanaAppIndicator3-0[.]1[.]
 AV_VALA_OUT=$(carries "$D/vapigen2.json" 'AyatanaAppIndicator3-0\.1\.vala')
 AV_GIR=$(carries "$D/vapigen2.json" 'AyatanaAppIndicator3-0.1\.gir')
 
+# ---- ARM 21c: KI18n's catalogs, undeclared on both sides -------------------
+# `ki18n_install(po)` runs `cmake -DCOPY_TO=<tree> -DPO_DIR=<po> -P
+# build-pofiles.cmake` from a custom target declaring neither directory. The
+# task saw no catalog, wrote no translation and succeeded, and
+# `install(DIRECTORY)` accepted the empty tree configure had made: the package
+# built and shipped no translations (kwin 6.8.4, B, 2026-12-23). The `ts` twin
+# with nothing to convert must NOT declare the tree, or an empty file stands
+# in for it. MUTATION CHECK: delete `ki18n_tree` from `undeclared_outputs` and
+# KI_OUT reads 0; delete the `ki18n_run` block in `new_task` and KI_IN reads 0.
+S21I=$D/ki18n
+mkdir -p "$S21I/build" "$S21I/po/fr"
+printf 'msgid ""\nmsgstr ""\n' > "$S21I/po/fr/kcm_a.po"
+: > "$S21I/build/build-pofiles.cmake"; : > "$S21I/build/build-tsfiles.cmake"
+mkdir -p "$S21I/build/tools"
+printf '#!/bin/sh\n' > "$S21I/build/tools/cmake"; chmod +x "$S21I/build/tools/cmake"
+printf 'rule k\n  command = cd %s/build && %s -DCOPY_TO=%s/build/locale -DPO_DIR=%s/po -P %s/build/build-$kind.cmake\nbuild CMakeFiles/pofiles-0a: k\n  kind = pofiles\nbuild CMakeFiles/tsfiles-0a: k\n  kind = tsfiles\n' \
+  "$S21I" "$S21I/build/tools/cmake" "$S21I" "$S21I" "$S21I" > "$S21I/build/build.ninja"
+for k in po ts; do
+  drive "$NN" "$TASK" "$S21I/build" CMakeFiles/${k}files-0a > "$D/ki18n-$k.json" \
+    || { echo "NO ANSWER: the KI18n $k drive did not emit a derivation"; tail -3 "$S21I/build/drive.err"; exit 2; }
+done
+KI_OUT=$(carries_outputs "$D/ki18n-po.json" ':locale')
+KI_IN=$(carries_inputs "$D/ki18n-po.json" 'kcm_a.po')
+KI_TS=$(carries_outputs "$D/ki18n-ts.json" ':locale')
+KI_FLOOR=$(carries "$D/ki18n-ts.json" 'tsfiles-0a')
+
 # ---- ARM 22: the files a .qrc lists, and the climbs it traverses ------------
 # MEASURED 2026-10-18 on qttools 6.11.2 (task
 # `kjfa9zlgnrbn8nx0bbwk4nkmwq81ydzj-ninja-build.drv`): `rcc` died
@@ -3325,6 +3351,16 @@ if [ "${AV_GIR:-0}" -lt 1 ]; then
 fi
 if [ "${AV_VALA_OUT:-0}" -lt 1 ]; then
   echo "NO ANSWER: the vapigen fixture does not carry its DECLARED .vala output, so it is broken"; exit 2
+fi
+echo "ki18n catalogs-in=$KI_IN tree-out=$KI_OUT ts-tree=$KI_TS (must be 0; floor stamp=$KI_FLOOR)"
+if [ "$KI_FLOOR" -lt 1 ]; then echo "NO ANSWER: the KI18n edge's own stamp is not in its derivation"; exit 2; fi
+if [ "$KI_IN" -lt 1 ] || [ "$KI_OUT" -lt 1 ]; then
+  echo "FAIL: a KI18n catalog edge lost its catalogs or the translations it writes"
+  exit 1
+fi
+if [ "$KI_TS" -ge 1 ]; then
+  echo "FAIL: a KI18n edge with nothing to convert declares the translation tree its sibling fills"
+  exit 1
 fi
 if [ "${AV_VAPI_OUT:-0}" -lt 1 ]; then
   echo "FAIL: the .vapi vapigen writes did not reach NIX_NINJA_OUTPUTS - the install will read a file that stays in the sandbox"

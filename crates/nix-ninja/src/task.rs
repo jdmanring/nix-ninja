@@ -5325,6 +5325,13 @@ impl Runner {
                     )?);
                 }
             }
+            if let Some(run) = ki18n_run(cmdline, &self.config.build_dir)? {
+                let po = relative_from(&run.po_dir, &self.config.build_dir).unwrap_or(run.po_dir);
+                for input in upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &po)? {
+                    self.add_derived_file(files, input.clone());
+                    input_set.insert(input.build_path.clone(), input);
+                }
+            }
             if let Some(dirs) = &kdwsdl_imports {
                 for p in kdwsdl2cpp_import_dirs(
                     &self.config.build_dir,
@@ -12886,6 +12893,64 @@ pub fn katehighlightingindexer_trees(cmdline: &str, build_dir: &Path) -> Vec<Pat
     katehighlightingindexer_trees_checked(cmdline, build_dir).unwrap_or_default()
 }
 
+/// A `ki18n_install(po)` run: the catalogs it reads and the tree it fills.
+struct Ki18nRun {
+    po_dir: PathBuf,
+    tree: PathBuf,
+}
+
+/// KI18n's `build-pofiles.cmake` and `build-tsfiles.cmake`, which compile
+/// every catalog below `-DPO_DIR` into `-DCOPY_TO`. `ki18n_install` runs both
+/// from custom targets that declare neither directory, and installs the tree
+/// with `install(DIRECTORY)`, which accepts the empty one configure made: the
+/// build succeeds and the package ships no translations (kwin 6.8.4, B,
+/// 2026-12-23: 0 inputs, the stamp the only output).
+///
+/// `None` also where the directory holds nothing the script converts. Most
+/// packages carry no `scripts/`, the script then writes nothing, and the task
+/// would stand an empty FILE in for the tree its sibling filled.
+fn ki18n_run(cmdline: &str, build_dir: &Path) -> Result<Option<Ki18nRun>> {
+    // Asked of every edge, several times: split only what can match.
+    if !cmdline.contains("build-pofiles.cmake") && !cmdline.contains("build-tsfiles.cmake") {
+        return Ok(None);
+    }
+    let Ok(args) = shell_words::split(cmdline) else {
+        return Ok(None);
+    };
+    let script = cmake_script_arg(&args).and_then(|s| Path::new(s).file_name()?.to_str());
+    let converts: fn(&Path) -> bool = match script {
+        Some("build-pofiles.cmake") => |p| p.extension().is_some_and(|e| e == "po"),
+        Some("build-tsfiles.cmake") => {
+            |p| p.extension().is_some_and(|e| e == "pmap") || p.iter().any(|c| c == "scripts")
+        }
+        _ => return Ok(None),
+    };
+    let defs = cmake_definitions(&args);
+    let (Some(po), Some(tree)) = (defs.get("PO_DIR"), defs.get("COPY_TO")) else {
+        return Err(anyhow!(
+            "KI18n's catalog script takes -DPO_DIR= and -DCOPY_TO=, and this edge names not both, so the translations it writes cannot be named"
+        ));
+    };
+    let toks: Vec<&str> = args.iter().map(String::as_str).collect();
+    let cwd = leading_cd(&toks, build_dir);
+    let po_dir = normalize_build_path_lexical(&cwd.join(po));
+    let Some(tree) = in_build_dir(&cwd.join(tree), build_dir) else {
+        return Ok(None);
+    };
+    let holds_work = WalkDir::new(&po_dir)
+        .into_iter()
+        .filter_map(Result::ok)
+        .any(|e| {
+            let below = e.path().strip_prefix(&po_dir);
+            e.file_type().is_file() && below.is_ok_and(converts)
+        });
+    Ok(holds_work.then_some(Ki18nRun { po_dir, tree }))
+}
+
+fn ki18n_tree(cmdline: &str, build_dir: &Path) -> Option<PathBuf> {
+    Some(ki18n_run(cmdline, build_dir).ok()??.tree)
+}
+
 /// The `--srcdir` a `meinproc6`/`meinproc5` run is given, joined or
 /// separated spelling.
 fn meinproc_srcdir(args: &[String]) -> Option<String> {
@@ -13818,6 +13883,7 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .chain(external_project_install_dir(declared, build_dir))
         .chain(qrcalias_trees(cmdline, build_dir))
         .chain(katehighlightingindexer_trees(cmdline, build_dir))
+        .chain(ki18n_tree(cmdline, build_dir))
         .chain(doxygen_xml_trees(declared))
         .chain(doxygen_man_output(declared, cmdline, build_dir))
         .chain(sphinx_output_tree(declared, cmdline, build_dir))
@@ -14107,6 +14173,7 @@ pub fn undeclared_output_refusal(cmdline: &str, build_dir: &Path) -> Result<()> 
     cl2cpp_header_checked(cmdline, build_dir)?;
     katehighlightingindexer_trees_checked(cmdline, build_dir)?;
     docbookl10nhelper_writes_checked(cmdline, build_dir)?;
+    ki18n_run(cmdline, build_dir)?;
     gen_dynamic_list_writes_checked(cmdline, build_dir)?;
     css_js_tsconfig_writes_checked(cmdline, build_dir)?;
     external_project_extract_dirs_checked(cmdline, build_dir)?;
@@ -14249,6 +14316,7 @@ fn undeclared_outputs(
             .chain(external_project_install_dir(declared, build_dir))
             .chain(qrcalias_trees(c, build_dir))
             .chain(katehighlightingindexer_trees(c, build_dir))
+            .chain(ki18n_tree(c, build_dir))
         {
             if !v.contains(&dir) {
                 v.push(dir);

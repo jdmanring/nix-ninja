@@ -248,6 +248,7 @@ fn no_command_reader_panics_on_a_damaged_command() {
         include_dirs_quote_order,
         is_noop_command,
         katehighlightingindexer_trees_checked(b),
+        ki18n_tree(b),
         libsize_report_writes(b),
         linker_arg_groups(Some("-T é.ld -o x")),
         macro_arm_include_dirs(b),

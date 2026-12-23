@@ -418,3 +418,43 @@ fn a_step_of_a_ninja_project_is_known_by_its_record() {
         [true, true, true, true, true, false, false, false, false, false]
     );
 }
+
+/// `ki18n_install` as KF6I18nMacros.cmake writes its two custom targets.
+#[test]
+fn the_translations_a_ki18n_edge_compiles_are_an_output() {
+    let d = Scratch::new(format!("nn-ki18n-{}", std::process::id()));
+    let (bd, po) = (d.join("build"), d.join("po"));
+    std::fs::create_dir_all(&bd).unwrap();
+    std::fs::create_dir_all(po.join("fr")).unwrap();
+    std::fs::write(po.join("fr/kcm.po"), "").unwrap();
+    let cmd = |kind: &str| {
+        format!(
+            "cd {b} && /x/bin/cmake -DGETTEXT_MSGFMT_EXECUTABLE=/x/bin/msgfmt -DCOPY_TO={b}/locale -DPO_DIR={po} -P /x/lib/cmake/KF6I18n/build-{kind}files.cmake",
+            b = bd.display(),
+            po = po.display()
+        )
+    };
+    let stamp = [PathBuf::from("CMakeFiles/pofiles-0a")];
+    let tree = PathBuf::from("locale");
+    let outs = |c: &str| undeclared_outputs(&stamp, Some(c), &bd);
+
+    assert!(outs(&cmd("po")).contains(&tree));
+    assert!(riding_trees(&stamp, &cmd("po"), &bd).contains(&tree));
+    assert_eq!(ki18n_run(&cmd("po"), &bd).unwrap().unwrap().po_dir, po);
+
+    // No script to copy: the run writes nothing, and a declared tree would be
+    // stood in for by an empty file.
+    assert!(!outs(&cmd("ts")).contains(&tree));
+    std::fs::create_dir_all(po.join("fr/scripts/kcm")).unwrap();
+    assert!(!outs(&cmd("ts")).contains(&tree), "directories alone");
+    std::fs::write(po.join("fr/scripts/kcm/kcm.js"), "").unwrap();
+    assert!(outs(&cmd("ts")).contains(&tree));
+
+    // Local mode respells both directories against the build dir.
+    let rel = "cmake -DCOPY_TO=locale -DPO_DIR=../po -P /x/build-pofiles.cmake";
+    assert_eq!(ki18n_tree(rel, &bd), Some(tree));
+    // A renamed definition is refused, never read as nothing to keep.
+    let renamed = cmd("po").replace("-DCOPY_TO=", "-DDEST=");
+    assert!(undeclared_output_refusal(&renamed, &bd).is_err());
+    assert!(undeclared_output_refusal(&cmd("po"), &bd).is_ok());
+}
