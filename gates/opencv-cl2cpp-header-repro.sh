@@ -26,14 +26,14 @@ REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do 
 CORES=${NN_GATE_CORES:-8}
 b() { nice -n 10 nix build --cores "$CORES" --extra-experimental-features "$F" \
         --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 PIN_REV=$(git -C "$REPO" rev-parse c91bbb1)
 
 NN=$(b "$REPO#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build"; exit 2; }
 TASK=$(b "$REPO#nix-ninja-task") || { echo "NO ANSWER: the nix-ninja-task binary did not build"; exit 2; }
 PIN_NN=$(b "git+file://$REPO?rev=$PIN_REV#nix-ninja") || { echo "NO ANSWER: the pin driver did not build"; exit 2; }
 CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); CC=$(px gcc); GR=$(px gnugrep); CM=$(px cmake)
-NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 
 D=$(mktemp -d -t nn-cl2cpp-XXXXXX)
 [ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D"' EXIT

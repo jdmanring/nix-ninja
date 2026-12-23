@@ -50,7 +50,7 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && while [ ! -f Cargo.toml ] && [ "$P
 [ -f "$REPO/Cargo.toml" ] || { echo "NO ANSWER: no nix-ninja tree above $0"; exit 2; }
 b() { nice -n 10 nix build --cores 8 --extra-experimental-features "$F" \
         --no-link --print-out-paths "$@" 2>/dev/null | tail -1; }
-px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
+px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
 
 [ -n "${1:-}" ] || { echo "NO ANSWER: give BASE_REV, the revision whose keys are banked"; exit 2; }
 BASE=$(git -C "$REPO" rev-parse --verify --quiet "$1^{commit}") || { echo "NO ANSWER: $1 is not a commit here"; exit 2; }
@@ -59,7 +59,7 @@ git -C "$REPO" diff --quiet HEAD -- crates Cargo.toml Cargo.lock vendor-n2 \
   || echo "note: the working tree differs from HEAD; this prices HEAD as committed"
 
 GCC=$(px gcc); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf)
-NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default")
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default")
 for t in "$GCC" "$CU" "$BASH" "$PE" "$NIXP"; do
   [ -n "$t" ] || { echo "NO ANSWER: a tool did not resolve"; exit 2; }
 done

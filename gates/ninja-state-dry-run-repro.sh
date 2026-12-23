@@ -31,7 +31,7 @@ NN_HEAD=$(b "$SRC#nix-ninja") || exit 2
 CTL_FULL=$(git -C "$REPO" rev-parse "$CTL") || { echo "NO ANSWER: $CTL is not a revision"; exit 2; }
 NN_CTL=$(b "git+file://$REPO?rev=$CTL_FULL#nix-ninja") || exit 2
 TASK=$(b "$SRC#nix-ninja-task") || exit 2
-NIXBIN=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1) || exit 2
+NIXBIN=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1) || exit 2
 NINJA=$(b "nixpkgs#ninja^out")/bin/ninja || exit 2
 MESON=$(b "nixpkgs#meson^out")/bin/meson || exit 2
 CC=$(b "nixpkgs#gcc^out") || exit 2

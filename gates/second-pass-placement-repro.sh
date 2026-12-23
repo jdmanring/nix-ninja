@@ -29,10 +29,10 @@ if [ "${1:-}" = --control ]; then
   SRC=$W; echo "driver from $2"
 fi
 b() { nix build --extra-experimental-features "$F" --cores 4 --max-jobs 1 --no-link --print-out-paths "$@" | tail -1; }
-px() { b --impure --expr "let f=builtins.getFlake \"$REPO\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
+px() { b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
 NN=$(b "$SRC#nix-ninja") || exit 2; TASK=$(b "$SRC#nix-ninja-task") || exit 2
 CC=$(px gcc); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); CM=$(px cmake)
-NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default")
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default")
 D=$(mktemp -d -t nn-spp-XXXXXX); mkdir -p "$D/build"; cd "$D/build" || exit 2
 printf 'int foo(void){return 7;}\n' > foo.c
 printf 'int foo(void); int main(void){return foo()==7?0:1;}\n' > main.c

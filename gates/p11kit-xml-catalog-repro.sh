@@ -33,11 +33,11 @@ NN=${1:?usage: p11kit-xml-catalog-repro.sh <driver-bin>}
 [ -x "$NN" ] || { echo "not executable: $NN" >&2; exit 2; }
 
 b() { nice -n 10 nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 TASK=$(b "$REPO#nix-ninja-task")
 CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); CC=$(px gcc); BU=$(px binutils)
 XSLT=$(px libxslt.bin); DBX=$(px docbook_xsl_ns); XML=$(px libxml2.bin)
-NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 
 D=$(mktemp -d -t nn-p11-XXXXXX); trap 'chmod -R u+w "$D" 2>/dev/null; rm -rf "$D"' EXIT
 # A FIXED DATE, or the man page embeds today's (`.\"      Date: 10/03/2026`)

@@ -43,10 +43,10 @@ if [ -n "${NN_PROBE_REV:-}" ]; then
 else SRC=${NN_GATE_SRC:-$REPO}; fi
 NN=$(b "$SRC#nix-ninja")       || { echo "FAIL: no driver"; exit 2; }
 TASK=$(b "$SRC#nix-ninja-task")|| { echo "FAIL: no task binary"; exit 2; }
-px(){ b --impure --expr "let f=builtins.getFlake \"$REPO\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px(){ b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 CC=$(px gcc); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf)
 NIXP=""
-for p in $(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default"); do
+for p in $(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default"); do
   [ -x "$p/bin/nix" ] && { NIXP=$p; break; }
 done
 GATE_PATH="$NN/bin:$CC/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin"

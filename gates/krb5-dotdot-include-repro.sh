@@ -32,11 +32,11 @@ NN=${1:?usage: krb5-dotdot-include-repro.sh <driver-bin>}
 [ -x "$NN" ] || { echo "not executable: $NN" >&2; exit 2; }
 
 b() { nice -n 10 nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 TASK=$(b "$REPO#nix-ninja-task")
 CC=$(px gcc); BU=$(px binutils); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf)
 SED=$(px gnused); GREP=$(px gnugrep)
-NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 
 TOP=$(mktemp -d -t nn-krb5-XXXXXX); trap 'chmod -R u+w "$TOP" 2>/dev/null; rm -rf "$TOP"' EXIT
 mkdir -p "$TOP/src/include" "$TOP/src/util/support" "$TOP/.nn-cc"

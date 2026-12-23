@@ -36,7 +36,7 @@ b() { nice -n 10 nix build --cores "${NN_GATE_CORES:-8}" --extra-experimental-fe
 NN=${NN_GATE_DRV:-$(b "$SRC#nix-ninja")} || { echo "NO ANSWER: the nix-ninja binary did not build"; exit 2; }
 TASK=${NN_GATE_TASK:-$(b "$SRC#nix-ninja-task")} || { echo "NO ANSWER: the nix-ninja-task binary did not build"; exit 2; }
 TOOLS=$(b --impure --expr "
-  let f = builtins.getFlake \"$REPO\"; s = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${s};
+  let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; s = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${s};
   in p.buildEnv { name = \"conformance-tools\"; pathsToLink = [ \"/bin\" ]; ignoreCollisions = true;
     paths = map p.lib.getBin (with p; [ gcc coreutils bash gnugrep gnused m4 patchelf strace python3 perl cmake
       swig bison flex protobuf flatbuffers capnproto nasm sassc libxslt libxml2 ])

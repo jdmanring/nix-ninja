@@ -29,7 +29,9 @@
 # and the consumer, which fetches by revision, never receives it.
 # The CLI form `nix build "$DIR#attr"` is not flagged: the CLI resolves a
 # path inside a git repository as git+file, and every gate's directory is
-# this repository. Only `getFlake` on a path string takes the path form.
+# this repository. Only `getFlake` on a path takes the path form, `toString`
+# or a string: `getFlake \"$REPO\"` copied the checkout, 858 MB of it with its
+# ignored files, on every run after a change, and 128 places did.
 #
 # A THIRD: RESOLVING `$0` THROUGH ITS LINK. The private corpus reaches the
 # gates it runs through symlinks (not this one, which runs in CI); any
@@ -76,7 +78,12 @@ for f in gates/*.sh; do
     printf '%s\n' "$hits" | sed 's/^/    /' | head -2
     bad=$((bad + 1))
   fi
-  hits=$(command grep -vE '^[[:space:]]*#' "$f" | command grep -nE 'getFlake[[:space:]]*\([[:space:]]*toString')
+  hits=$(command grep -vE '^[[:space:]]*#' "$f" \
+    | command grep -nE 'getFlake[[:space:]]*(\([[:space:]]*toString|\\?"[$/])')
+  # A variable that holds a whole reference is not a path.
+  for v in $(sed -nE 's/^[[:space:]]*([A-Z]+)="?git\+file.*/\1/p' "$f"); do
+    hits=$(printf '%s\n' "$hits" | command grep -vE "getFlake \\\\\"[$]\{?$v\b")
+  done
   if [ -n "$hits" ]; then
     echo "FAIL path-flake eval      $(basename "$f")"
     printf '%s\n' "$hits" | sed 's/^/    /' | head -2
@@ -91,7 +98,7 @@ if [ "$bad" -gt 0 ]; then
   echo "  cannot run in a clone: walk up to the directory holding Cargo.toml. A"
   echo "  link-resolved \$0 measures the tree the corpus link points into: walk"
   echo "  up from dirname \"\$0\". A path-flake eval builds untracked files: use"
-  echo "  getFlake \"git+file://\$DIR\"."
+  echo "  getFlake \"git+file://\$DIR?shallow=1\"."
   exit 1
 fi
 echo

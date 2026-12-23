@@ -35,17 +35,17 @@ fi
 
 NN=$(b "$SRC#nix-ninja");        [ -x "$NN/bin/nix-ninja" ] || { echo "NO ANSWER: the driver did not build"; exit 2; }
 TASK=$(b "$REPO#nix-ninja-task");[ -x "$TASK/bin/nix-ninja-task" ] || { echo "NO ANSWER: the task binary did not build"; exit 2; }
-px(){ b --impure --expr "let f=builtins.getFlake \"$REPO\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px(){ b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 CC=$(px gcc); CU=$(px coreutils); SH=$(px bash); PE=$(px patchelf)
 # A MULTI-OUTPUT PACKAGE NEEDS THE OUTPUT THAT CARRIES THE BINARY, and taking
 # the last printed path picked jq's `man` output, which made the gate report
 # a missing tool that was in the store twice over.
 JQ=""
-for p in $(b --impure --expr "let f=builtins.getFlake \"$REPO\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.jq"); do
+for p in $(b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.jq"); do
   [ -x "$p/bin/jq" ] && { JQ=$p; break; }
 done
 NIXP=""
-for p in $(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default"); do
+for p in $(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default"); do
   [ -x "$p/bin/nix" ] && { NIXP=$p; break; }
 done
 GATE_PATH="$NN/bin:$CC/bin:$CU/bin:$SH/bin:$NIXP/bin:$TASK/bin:$PE/bin:$JQ/bin"

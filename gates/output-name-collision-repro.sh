@@ -52,7 +52,7 @@ TASK=$(b "$SRC#nix-ninja-task") || { echo "NO ANSWER: the task binary did not bu
 
 # The flake's own inputs, never whichever build of a tool the store lists
 # first.
-px() { b --impure --expr "(builtins.getFlake \"$REPO\").inputs.$1" | tail -1; }
+px() { b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.$1" | tail -1; }
 NP='nixpkgs.legacyPackages.${builtins.currentSystem}'
 CU=$(px "$NP.coreutils")/bin; BASHB=$(px "$NP.bash")/bin; PE=$(px "$NP.patchelf")/bin
 CCW=$(px "$NP.gcc")/bin; GR=$(px "$NP.gnugrep")/bin

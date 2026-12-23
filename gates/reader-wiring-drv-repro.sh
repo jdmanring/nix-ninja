@@ -111,7 +111,7 @@ CWD_TASK=${NN_CWD_TASK:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja-task")}
 SR6_REV=$(git -C "$REPO" rev-parse "${NN_SR6_REV:-93b298c}") || exit 2
 SR6_DRV=${NN_SR6_DRV:-$(b "git+file://$REPO?rev=$SR6_REV#nix-ninja")}
 SR6_TASK=${NN_SR6_TASK:-$(b "git+file://$REPO?rev=$SR6_REV#nix-ninja-task")}
-px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 SRC=${NN_GATE_SRC:-$REPO}
 NN=$(b "$SRC#nix-ninja") || { echo "NO ANSWER: the driver did not build"; exit 2; }
@@ -127,7 +127,7 @@ MKENUMS_BIN=$(px glib.dev)/bin/glib-mkenums
 CM=$(px cmake); CMAKE_BIN="$CM/bin/cmake"; CMAKE_BIN_DIR="$CM/bin"
 # The flake's own nix input, never whichever nix the store lists first: that
 # was 2.35.2 beside a 2.37 input. `nix flake check` builds the same path.
-NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 for t in "$CU" "$BASH" "$PE" "$CC" "$MESON" "$SWIG" "$PB" "$NIXP"; do
   [ -n "$t" ] || { echo "NO ANSWER: a tool did not resolve"; exit 2; }
 done

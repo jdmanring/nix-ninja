@@ -64,14 +64,14 @@ PNN=$(b "git+file://$REPO?rev=$PIN_REV#nix-ninja") || { echo "NO ANSWER: the pin
 # store GLOB (`ls -d /nix/store/*patchelf*/bin | head -1`), which answers with
 # whatever sorts first: on 2026-10-06 that became `auto-patchelf`, fetched by
 # an unrelated build, and the arm read NO ANSWER on `Failed to find patchelf`.
-px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; in f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}.$1" | tail -1; }
+px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; in f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}.$1" | tail -1; }
 pbin() { local o; o=$(px "$1") && [ -n "$o" ] && echo "$o/bin"; }
 CU=$(pbin coreutils)
 BASHB=$(pbin bash)
 PE=$(pbin patchelf)
 CCW=$(pbin gcc)
 GR=$(pbin gnugrep)
-NIXB=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+NIXB=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 NIXB=${NIXB:+$NIXB/bin}
 for t in "$CU" "$BASHB" "$PE" "$CCW" "$GR" "$NIXB"; do
   [ -n "$t" ] || { echo "NO ANSWER: a store tool did not resolve"; exit 2; }
@@ -85,7 +85,7 @@ D=$(mktemp -d -t nn-hostpath-XXXXXX); rm -rf "$D"
 # shape the tools above left on 2026-10-06, and read NO ANSWER once a collect
 # took the tarball; pinned by hash, a collect costs a refetch. This tree's
 # nixpkgs carries a later c-ares, so the fixture names its own release.
-SRCTAR=$(b --impure --expr "let f = builtins.getFlake \"$REPO\"; in f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}.fetchurl { url = \"https://github.com/c-ares/c-ares/releases/download/v1.34.8/c-ares-1.34.8.tar.gz\"; hash = \"sha256-wiK21oEJb5RE0sSGPSwRdAGeJ8rMoKSlwRTTbdfXv3g=\"; }" | tail -1)
+SRCTAR=$(b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; in f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}.fetchurl { url = \"https://github.com/c-ares/c-ares/releases/download/v1.34.8/c-ares-1.34.8.tar.gz\"; hash = \"sha256-wiK21oEJb5RE0sSGPSwRdAGeJ8rMoKSlwRTTbdfXv3g=\"; }" | tail -1)
 [ -n "$SRCTAR" ] || { echo "NO ANSWER: the c-ares 1.34.8 source tarball could not be fetched"; exit 2; }
 mkdir -p "$D"; tar xf "$SRCTAR" -C "$D"
 

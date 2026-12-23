@@ -31,7 +31,7 @@ REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do 
 b(){ nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@" 2>/dev/null; }
 NN=$(b "$REPO#nix-ninja") || { echo "FAIL: no driver"; exit 2; }
 TASK=$(b "$REPO#nix-ninja-task") || { echo "FAIL: no task binary"; exit 2; }
-px(){ b --impure --expr "let f=builtins.getFlake \"$REPO\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px(){ b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 CC=$(px gcc); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf)
 # A MULTI-OUTPUT PACKAGE PRINTS SEVERAL PATHS AND `head -1` CAN TAKE THE
 # MAN OUTPUT, which is how this gate first reported an empty emission and
@@ -39,7 +39,7 @@ CC=$(px gcc); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf)
 # actually carries the binary, then PROVE each tool resolves before any
 # assertion is made.
 NIXP=""
-for p in $(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default"); do
+for p in $(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default"); do
   [ -x "$p/bin/nix" ] && { NIXP=$p; break; }
 done
 GATE_PATH="$NN/bin:$CC/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin"

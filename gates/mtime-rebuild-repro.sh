@@ -39,11 +39,11 @@ LABEL=${2:-unlabelled}
 [ -x "$NN" ] || { echo "not executable: $NN" >&2; exit 2; }
 
 b() { nice -n 10 nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"$REPO\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 TASK=$(b "$REPO#nix-ninja-task")
 CC=$(px gcc); BU=$(px binutils); CU=$(px coreutils); BASH=$(px bash)
 PE=$(px patchelf); MAKE=$(px gnumake); SED=$(px gnused); DIFF=$(px diffutils)
-NIXP=$(b --impure --expr "(builtins.getFlake \"$REPO\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
 
 TOP=$(mktemp -d -t nn-mtime-XXXXXX); trap 'chmod -R u+w "$TOP" 2>/dev/null; rm -rf "$TOP"' EXIT
 SRC=$TOP/src; BIN=$TOP/bin; mkdir -p "$SRC" "$BIN"
