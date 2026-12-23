@@ -42,7 +42,7 @@ two disagree the heading is right and the table is stale.
 | `0.4` | The cost of a change | does an edit that emits nothing new leave banked outputs alone | `emission-price.sh`, `emission-price-b.sh` and `emission-price-knob.sh` | evidence recorded, not declared: the stable-builder knob (`6dc5137`, `1f97de2`) and its pricer exist; a milestone is declared only after the one before it |
 | `0.5` | Verification | is a regression caught by something a reader of this repository can run | `nix flake check` on a clean clone, with the corpus published | open: item 1 |
 | `0.6` | The destination | can someone who is not this project adopt it from the repository alone | the `0.5` checks on a stranger's clone, every closed class an arm | open: one distribution builds through the driver, and only by its author |
-| `0.7` | The comparison | is it worth choosing, measured on four axes | a harness in `bench/` per axis | open: one axis read on one subject |
+| `0.7` | The comparison | is it worth choosing, measured on four axes | a harness in `bench/` per axis | open: all four read on three small projects; large ones, `ccache`, `distcc` and a second machine are owed |
 | `0.8` | Scale | does it hold at distribution size and across machines | `0.7`'s axes on a real distribution over two machines | open: item 9 is its first measurement |
 | `0.9` | The ecosystem | does anyone else depend on it | an adopter outside this project, checkable by a third party | open |
 
@@ -75,8 +75,8 @@ And the supporting sections:
 - [Open decisions](#open-decisions), each with what it blocks
 - [The order of work](#the-order-of-work), which items come next and why
 - [The next concrete work, item by item](#the-next-concrete-work-item-by-item),
-  15 items with a first action each; the seven finished ones are a line each
-  here and a section in [the roadmap record](history/roadmap-record.md)
+  18 items with a first action each; a finished one is short here and has its
+  section in [the roadmap record](history/roadmap-record.md)
 - [What could stop this](#what-could-stop-this), the risks
 - [How a milestone ships](#how-a-milestone-ships)
 - [Changing this file](#changing-this-file)
@@ -343,7 +343,7 @@ What is missing is larger than that: a STRANGER cannot reach the same place. The
 difference is the published apparatus rather than the driver, the corpus, the
 failure signatures, and the record of what is already known to break.
 
-The route is the 15 items below, which is where each one's first action lives.
+The route is the 18 items below, which is where each one's first action lives.
 What belongs here is the criterion they add up to.
 
 EXIT CRITERION, all three, on a clone of this repository with nothing installed
@@ -374,25 +374,38 @@ moment someone chooses it rather than reaching for it out of curiosity.
 THE CLAIM: nix-ninja is competitive with other resumable build systems, and the
 comparison is measured rather than asserted.
 
-One axis has a harness and one subject's numbers; the other three have
-neither. `bench/records/README.md` still says of the older end-to-end record
-set: "no comparison against plain ninja, which is the comparison a performance
-claim actually wants. Anyone quoting a speedup from this file is quoting
-something that was not measured."
+Each axis has a harness under `bench/` and a reading on three small CMake
+projects, taken on 2026-12-22 on one machine (24 threads, 8 jobs a side) and
+kept in `bench/records/`. On all three an edit compiled one object on either
+side and linked again. The clock goes to ninja in every row but one, the
+restart of draco. The machine was doing other work, so a time is worth less
+than a count and the records give its load.
 
-The first axis, an incremental edit, is measured by
-`bench/compare-incremental.sh` on zlib 1.3.2 with `adler32.c` edited. Plain
-ninja in a persistent build directory ran 4 commands and compiled 1 object in
-0.10 s. The driver on configuration B, through `mkRecursivePackage`, built 20
-task derivations in 9.1 s: 1 compile, the link, the soname link step, and 17
-CMake `try_compile` probes, because that route runs configure again in a new
-derivation and CMake names its probe directories at random. Both rebuild one
-translation unit, so the mechanism's claim holds, and on wall clock the driver
-loses by about ninety times on this edit. The consumer's route sends the
-probes to real ninja instead (its ninja shim), so the 17 are this route's cost
-rather than every user's. Two runs, on different driver revisions, gave the
-same counts. It is one small subject on one machine, so it is a first reading
-of the axis, not the recorded number the exit criterion asks for.
+| | zlib | yaml-cpp | draco |
+|---|---|---|---|
+| objects ninja compiles from scratch | 15 | 32 | 103 |
+| **1. one source file edited:** work done again | 1 object and 2 other tasks, 17 CMake probes; ninja 1 object of 4 commands | 1 object and 1 other task, 2 CMake probes; ninja 1 object of 3 commands | 1 object and 1 other task, 6 CMake probes; ninja 1 object of 2 commands |
+| time | 11.6 s; ninja 0.1 s | 5.2 s; ninja 0.5 s | 9.0 s; ninja 0.8 s |
+| **2. killed partway:** finished before the kill | 10 of 17; ninja 12 of 15 | 15 of 33; ninja 21 of 32 | 74 of 104; ninja 80 of 103 |
+| finished work done again | 0; ninja 12 | 0; ninja 21 | 0; ninja 80 |
+| time after the restart | 11.8 s; ninja 1.7 s | 7.5 s; ninja 4.5 s | 12.0 s; ninja 16.6 s |
+| **3. a second store, one file edited:** built, fetched | 3, 14 | 2, 31 | 2, 102 |
+| **4. from scratch:** median of five | 11.4 s; ninja 1.8 s (6.3 times) | 11.4 s; ninja 5.4 s (2.1 times) | 31.8 s; ninja 20.7 s (1.5 times) |
+
+On axis 1 ninja keeps its build directory, while the driver's package runs
+unpack and configure again, as a Nix package does. On axes 2 and 4 both sides
+are packages in a Nix sandbox; the driver's counts there include links and
+ninja's do not. On axis 2 the kill comes when the driver has
+started a number of tasks and ninja has finished as many compiles, so ninja is
+further along when it dies. CMake names its configure probes at random, so
+a Nix build repeats them every time: on zlib they are 17 of the 20 tasks an
+edit builds. The consumer's route gives them to real ninja.
+
+What is still owed: a project of a thousand files or more, where fixed costs
+stop deciding the clock; `ccache` and `distcc` on axis 4; and a second machine
+on axis 3, which here is two stores on one. A ninja that keeps its build
+directory also resumes after a kill, so axis 2 is a claim about builds in a
+sandbox, not about ninja.
 
 Four claims, each measured on its own axis, each against a named baseline,
 because one number cannot answer "is it better".
@@ -402,16 +415,15 @@ because one number cannot answer "is it better".
   changed, one task re-keyed, the rest substituted from the Nix store. It is also
   the one most likely to hold, since the granularity is per edge by construction.
 - **A killed build resumes without redoing completed work.** Against a restart
-  from zero. Already true per translation unit, because a completed task is a
-  valid store path, but never measured as a number, and the two desktop editions
-  are currently refused before their first iteration by the consumer's own
-  resumability gate rather than resumed.
+  from zero. A completed task is a valid store path, so only the tasks in
+  flight at the kill are lost.
 - **A compiled object substitutes across machines and users.** Through an
   ordinary Nix binary cache, with no remote-execution protocol to implement.
+  The reading above has one machine and one user.
   This is the capability that is genuinely hard to match without reimplementing
   `REAPI`, and the most distinctive thing here if it holds.
 - **Total wall clock from scratch.** Against plain ninja, `distcc` and `ccache`.
-  The bench README names this as the comparison a performance claim wants. It is
+  No claim of speed stands without this one. It is
   also the axis most likely to lose, because a derivation per translation unit
   adds driver and store overhead that a plain `ninja` does not pay.
 
@@ -424,8 +436,10 @@ EXIT CRITERION, all three:
    it evidence about the project.
 3. An axis that loses is published as a loss.
 
-Gate: one harness per axis under `bench/`, of which `compare-incremental.sh`
-exists, and a record per run in `bench/records/`.
+Gate: one harness per axis under `bench/` (`compare-incremental.sh`,
+`compare-resume.sh`, `compare-substitution.sh`, `compare-cold.sh`), and a record
+per run in `bench/records/`. The second and third also fail when their claim
+does, and run weekly (item 17).
 
 This milestone is deliberately placed before the two that follow, and it is the
 one most likely to change the others: a measured loss on total wall clock does
@@ -446,11 +460,16 @@ live in one place:
   the driver's own instruments, and the term that holds it is a daemon round trip
   the driver could batch or memoize.
 - **Retained memory.** The driver holds a little more per task than it releases,
-  linearly, and nothing bounds it because it runs outside the build cgroup.
-- **The daemon's serialization point.** Realise latency under a round is
-  libstore's single state mutex, which no amount of local parallelism removes.
-- Realise latency under a round is the daemon's single SQLite state mutex, which
-  is a serialization point no amount of local parallelism removes.
+  linearly. It runs outside the build cgroup, so no limit on the builds bounds
+  it; `NIX_NINJA_HEAP_LIMIT_MIB` stops a run past half the machine's memory,
+  which is a refusal and not a cure.
+- **The daemon's serialization point.** Nix's `LocalStore` keeps its SQLite
+  connection behind one mutex and holds it for each query. Inside a build, which
+  is how a distribution runs the driver, Nix serves every connection of that
+  build from one store object, so all of them take turns at one mutex however
+  wide the driver runs. Outside a build the host's daemon gives each connection
+  a process and a mutex of its own, and they meet only at SQLite's write lock.
+  The driver opens up to six connections either way.
 
 THE CLAIM: nix-ninja builds a distribution the size of a desktop, or larger,
 without the driver becoming the bottleneck, and it does so across more than one
@@ -465,9 +484,10 @@ incremental builder:
   retention, then decide. A batch and a memo are different shapes and this
   project has twice tuned the wrong one by picking first.
 - **A build survives the daemon's serialization point.** The mutex is in libstore
-  and is not this project's to remove, so the question is whether the driver can
-  keep the daemon's work queue full enough that the mutex is not the constraint.
-  That is a measurement before it is a design.
+  and is not this project's to remove. What the driver decides is how many
+  queries it causes: every path in a task's closure and every realise call is
+  one. More connections cannot help inside a build, where they share the mutex.
+  Which queries to drop is a measurement before it is a design.
 - **A build runs on more than one machine.** Nix already distributes ordinary
   derivations to remote builders and substitutes them through a binary cache,
   and every task here IS an ordinary derivation, so this capability should be
@@ -537,7 +557,8 @@ Named here because the README sends a reader to this file for the first of
 them, and a roadmap that lists only the work done reads as a claim that
 nothing is outstanding.
 
-- **`example-nix` builds, and no check runs it.** It builds Nix itself per
+- **`example-nix` builds, and no pull request runs it.** Item 17 has it built on
+  a schedule. It builds Nix itself per
   translation unit and is the largest example. At `0.3.162` it builds in
   configuration C and the `nix` it produces prints its version; three defects
   stood in the way, each fixed in that release: a bison grammar with its own
@@ -549,16 +570,12 @@ nothing is outstanding.
   CMake's `cmTC_*` try-compile submitted the outer output first. That cause is
   established and fixed in 0.3.163; whether the earlier occurrence had the
   same cause is not. No VM test or flake check
-  builds it; only the development verification runs the binary.
-- **One axis of four has been compared to another builder, on one small
-  subject.** This is the largest gap on this page and the one a reader is most
-  likely to assume away, because the mechanism sounds like it must be faster.
-  The one reading, an incremental edit to zlib against plain ninja, has both
-  rebuilding one translation unit and the driver losing on wall clock (`0.7`
-  gives the numbers). Resume, cross-machine substitution and total wall clock
-  are unmeasured. Until they are, the granularity is per translation unit by
-  construction, which is a fact about the design, and no measurement here says
-  what that is worth.
+  builds it.
+- **The driver is slower than ninja on every small project measured.** From
+  scratch and after an edit alike (`0.7` has the table). What it gives in
+  return is measured too: no finished work is lost to a kill, and another store
+  fetches what it would have compiled. No project of distribution size has been
+  compared.
 - **No open class in `0.3`, and `0.3` is not declared.** On 2026-12-20 the
   packages the consumer routes around the driver were built on configuration B
   against `0.3.166` and showed fifteen classes; `0.3.167` closed them. Until
@@ -607,6 +624,9 @@ nothing is outstanding.
   235 waves and gone on to the final link, and none of the six newest
   qtwebengine round logs records a kill or a daemon disconnect. A round that
   ends in a kill reopens it.
+- **The driver cannot see a memory limit from inside a build. OPEN.**
+  `NIX_NINJA_MEMORY_CGROUP` names a directory the sandbox does not have, so on
+  the route a package takes the setting is without effect (item 15).
 - **Heavy links could exhaust the box.** Final link steps admitted alongside
   compiles with no deterministic isolation, so a bounded round still met
   a cgroup kill. Item 12 serializes them, now landed.
@@ -623,6 +643,7 @@ blocks. A decision taken moves to the section it governs, with its date.
 | turning header narrowing (`NIX_NINJA_NARROW_COMPILE_INPUTS`, item 10) on by default | the input-count term in item 10's follow-ons | it re-keys every banked compile, so it is taken at a boundary; the consumer holds no banked compiles at this date |
 | moving the consumer's two drop-in shims into this repository | the coupled gates of item 1 that read them | open |
 | whether a local drive is worth a derivation cache (item 6) | nothing scheduled | open; the consumer's route never sees it |
+| whether a check builds `example-nix` | item 17 | taken 2026-12-22: weekly and on request, never on a pull request |
 | a public binary cache, and whose it is | `0.9` | an open question before it is work |
 | a second frontend for a build system that emits no ninja (`cargo`, `go`) | `0.9` | an open question before it is work |
 | a second architecture | item 5 | tested in CI; real packages wait on hardware, not on a decision |
@@ -650,12 +671,16 @@ that measurement opened. The rest, in the order that unblocks the most:
 3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
    witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
    also retires the risk that only the author can check a claim here.
-4. **Item 9, a remote builder.** One build on two machines, and the second
-   machine it needs is the one `0.7`'s cross-machine axis needs too.
-5. **Item 7's remaining axes**, resume first, because resuming a killed build
-   is the claim the consumer depends on most; then cross-machine substitution,
-   on item 9's machine; then total wall clock, last as `0.7` says.
-6. **Items 6 and 8, and item 10's follow-ons**, are read from real
+4. **Items 16 and 17**, small and next to item 1: a stranger's first hour, and
+   the slow checks on a schedule.
+5. **Item 9, a remote builder.** One build on two machines. It also turns item
+   7's substitution reading, two stores on one machine, into the claim `0.7`
+   makes.
+6. **Item 7's larger subjects**, then what they show to be worth fixing.
+   Configure is the first candidate: CMake's probes are 17 of the 20 tasks that
+   an edit to zlib builds.
+7. **Item 18**, once item 1 has the gates that would catch a bad move.
+8. **Items 6 and 8, and item 10's follow-ons**, are read from real
    qtwebengine rounds as they happen rather than scheduled: the inherited
    issues, the two measured slopes, and the re-check costs item 10 ranked by
    measured saving. Item 5 waits on hardware.
@@ -864,32 +889,22 @@ The inherited item on aarch64 hardware is item 5 above.
 
 ### 7. Build the comparison harness
 
-Axis 1 has its harness, `bench/compare-incremental.sh`, and one subject's
-reading (`0.7`). Its next step is subjects beyond zlib, and a record kept in
-the repository beside the machine and store state. Axes 2 to 4 have no
-instrument yet. What follows was written before any of it existed, and is
-still the order. The first action was
-not a build change but a harness: take a real project, build it identically
-under plain ninja and under the driver, on the same machine with the same store
-state recorded beside each, and record both. `bench/e2e.sh` already produces the
-driver's half of such a record and says in its own comments what it does not
-establish; what is missing is the baseline beside it and a way to say which of
-the two the numbers came from.
+The four harnesses exist and have readings on three small projects (`0.7`).
+The next step is a large one: qtbase or LLVM, where the first question is
+whether the ratio on axis 4 goes on falling as the graph grows, and then
+`ccache` and `distcc` beside ninja there. The order was:
 
-Do the four in this order, each measured before the next is started, because the
-result of one may change what the next should claim:
-
-1. Incremental edit, against plain ninja. A one-line change to one source file,
+1. Incremental edit, against plain ninja. A small change to one source file,
    both builders, wall clock and the count of translation units actually
    rebuilt. The mechanism predicts one; the measurement is whether the driver
    adds overhead that eats it.
 2. Resume after interruption. Kill a build partway, restart it, and count work
-   redone rather than resumed. Needs a way to distinguish the two in a log.
-3. Cross-machine substitution. Build on one machine, realise the same derivation
-   on another through a binary cache, and assert the object is the one the first
-   machine produced rather than a rebuild.
-4. Total wall clock from scratch. Last, because it is the axis most likely to
-   lose and the numbers on the other three should exist before this one is run.
+   redone rather than resumed.
+3. Substitution. Build in one store, build an edited copy in another through a
+   binary cache, and count what is fetched and what is built. Two machines are
+   item 9.
+4. Total wall clock from scratch, the axis most likely to lose, and so far it
+   does.
 
 The rule from `0.3` applies unchanged: a measurement needs a baseline that can
 fail to differ from it. A plain-ninja run and a driver run that both took the
@@ -1023,9 +1038,52 @@ stderr. Record:
 
 ### 15. Admit under the cgroup ceiling and name the kills (qtwebengine priority)
 
-LANDED: admission and the heap default honor `NIX_NINJA_MEMORY_CGROUP`, and
-failures name the kills. Record:
+LANDED, for a driver that runs outside a derivation: admission and the heap
+default honor `NIX_NINJA_MEMORY_CGROUP`, and failures name the kills. Record:
 [the roadmap record](history/roadmap-record.md#15-admit-under-the-cgroup-ceiling-and-name-the-kills-qtwebengine-priority).
+
+Inside a derivation it does nothing. The sandbox has no `/sys/fs/cgroup`, so
+the driver warns once and goes by the host's free memory, which says nothing
+about a limit set on the builds. A build with such a limit sets its job count,
+`NIX_NINJA_HEAP_LIMIT_MIB` and `NIX_NINJA_PLACEMENT_WIDTH` by hand. The unit tests use a
+directory of made-up counters; no drive under a real limit has been recorded.
+
+### 16. Enable a NixOS host from this flake
+
+`0.6` asks that a stranger can adopt the project from the repository alone, and
+the host's configuration is the first thing they meet: a daemon with five
+experimental features, `builder-rpc-v0` among its system features, and a Nix
+that has the protocol. The first action is a NixOS module that sets them, used
+by the VM tests themselves so that what they prove is what an adopter gets, and
+a page on the three package builders.
+
+After that, two parts, each when someone needs it: the stable-builder mapping
+(an `extra-sandbox-paths` entry for each of the two binaries, as in
+[the design notes](design.md)) as an
+option of the same module, and a Home Manager or nix-darwin form.
+
+### 17. Run the slow verification on a schedule
+
+`example-nix` is the largest graph in the repository and no check builds it.
+It is too slow for a pull request, and a hand run at each release finds a
+break weeks late. It runs weekly in CI and on request, with the resume and
+substitution harnesses of item 7 beside it, because those two print a verdict
+as well as a number. A red run is read before the next release and does not
+block a push.
+
+The gates in `gates/` that need Nix are the next to join it, by the groups
+of item 1: first those that need no fixture beyond their own file.
+
+### 18. Split `task.rs`
+
+`crates/nix-ninja/src/task.rs` is about 25,000 lines. It holds how an edge
+becomes a derivation, most of the readers for one tool or another, the governor
+that admits work, and placement. The readers for Qt, GObject, Rust, Sass,
+TypeScript and a few more already have modules of their own under `task/`. The rest follows one group at a time,
+as moves with no edit in them: each is priced, and each must emit the same
+bytes for every shape. It waits on item 1, since a move is only safe where
+something fails when it goes wrong. `gates/duplicate-predicate-sweep.sh` says
+which questions the tree answers in two places.
 
 ## What could stop this
 
