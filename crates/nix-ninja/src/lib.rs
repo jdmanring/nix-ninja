@@ -4,6 +4,7 @@ mod collect;
 mod configure_state;
 mod discovery_cache;
 mod dyndep;
+mod install_sources;
 pub mod local;
 pub(crate) mod local_edge;
 pub mod narrow;

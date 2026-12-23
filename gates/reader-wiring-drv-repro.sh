@@ -1425,6 +1425,38 @@ AV_TOUCH=$(carries "$D/vapigen2.json" "touch '[^']*AyatanaAppIndicator3-0[.]1[.]
 AV_VALA_OUT=$(carries "$D/vapigen2.json" 'AyatanaAppIndicator3-0\.1\.vala')
 AV_GIR=$(carries "$D/vapigen2.json" 'AyatanaAppIndicator3-0.1\.gir')
 
+# ---- ARM 21b: a file only the install script names ----------------------------
+# KCMUtils' `kcmutils_generate_desktop_file` runs `kcmdesktopfilegenerator
+# <json> <desktop>` from a custom target that declares no byproduct, and the
+# install script names the file: kwin 6.8.4 compiled whole and its install died
+# `cannot find ".../kcm_animations.desktop"` (B, 2026-12-23). The driver holds
+# no rule for the tool: the one command naming a file the install copies is
+# taken to write it, and must write it (NIX_NINJA_REQUIRED_OUTPUTS). A second
+# file, named by two commands, must be claimed by neither. Commands do not run
+# under -t drv, so the tool is a stub. MUTATION CHECK: delete the
+# `note_installed_outputs` call in build.rs and KCM_OUT reads 0; drop the
+# single-command condition in `undeclared_writers` and KCM_TWO reads nonzero.
+# The phony of the file's own name is CMake's for a custom target named after
+# its file (zstd's `zstd_manual.html`); it declares nothing.
+S21K=$D/kcm
+mkdir -p "$S21K/build/tools" "$S21K/build/src/kcms/a" "$S21K/src"
+printf '{}\n' > "$S21K/src/kcm_a.json"
+printf '#!/bin/sh\n: > "$2"\n' > "$S21K/build/tools/kcmdesktopfilegenerator"; chmod +x "$S21K/build/tools/kcmdesktopfilegenerator"
+printf 'rule gen\n  command = cd %s/build/src/kcms/a && %s/build/tools/kcmdesktopfilegenerator %s/src/kcm_a.json %s/build/src/kcms/a/kcm_a.desktop %s/build/two.1\nbuild src/kcms/a/CMakeFiles/kcm_a-kcm-desktop-gen: gen %s/src/kcm_a.json\nrule link\n  command = %s/build/tools/kcmdesktopfilegenerator %s/build/two.1 b.1\nbuild CMakeFiles/link: link\nbuild src/kcms/a/kcm_a.desktop: phony src/kcms/a/CMakeFiles/kcm_a-kcm-desktop-gen\n' \
+  "$S21K" "$S21K" "$S21K" "$S21K" "$S21K" "$S21K" "$S21K" "$S21K" > "$S21K/build/build.ninja"
+printf 'include("%s/build/src/cmake_install.cmake")\n' "$S21K" > "$S21K/build/cmake_install.cmake"
+printf 'file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/share" TYPE FILE FILES "%s/build/src/kcms/a/kcm_a.desktop")\nfile(INSTALL DESTINATION "/x" TYPE FILE FILES\n  "%s/build/two.1")\n' \
+  "$S21K" "$S21K" > "$S21K/build/src/cmake_install.cmake"
+drive "$NN" "$TASK" "$S21K/build" src/kcms/a/CMakeFiles/kcm_a-kcm-desktop-gen > "$D/kcm.json" \
+  || { echo "NO ANSWER: the KCM desktop file drive did not emit a derivation"; tail -3 "$S21K/build/drive.err"; exit 2; }
+KCM_OUT=$(carries "$D/kcm.json" ':src/kcms/a/kcm_a\.desktop')
+KCM_REQ=$(python3 -c "
+import json,sys
+d=json.load(open('$D/kcm.json'))
+print(sum(v.get('env',{}).get('NIX_NINJA_REQUIRED_OUTPUTS','').count('kcm_a.desktop') for v in d.values()))")
+KCM_TWO=$(carries_outputs "$D/kcm.json" 'two.1')
+KCM_FLOOR=$(carries "$D/kcm.json" 'kcm_a-kcm-desktop-gen')
+
 # ---- ARM 21c: KI18n's catalogs, undeclared on both sides -------------------
 # `ki18n_install(po)` runs `cmake -DCOPY_TO=<tree> -DPO_DIR=<po> -P
 # build-pofiles.cmake` from a custom target declaring neither directory. The
@@ -3360,6 +3392,20 @@ if [ "$KI_IN" -lt 1 ] || [ "$KI_OUT" -lt 1 ]; then
 fi
 if [ "$KI_TS" -ge 1 ]; then
   echo "FAIL: a KI18n edge with nothing to convert declares the translation tree its sibling fills"
+  exit 1
+fi
+echo "install-named out=$KCM_OUT required=$KCM_REQ two-namers=$KCM_TWO (must be 0; floor stamp=$KCM_FLOOR)"
+if [ "$KCM_FLOOR" -lt 1 ]; then echo "NO ANSWER: the KCM edge's own output is not in its derivation"; exit 2; fi
+if [ "$KCM_OUT" -lt 1 ]; then
+  echo "FAIL: a file only the install script names is not an output of the edge that writes it"
+  exit 1
+fi
+if [ "$KCM_REQ" -lt 1 ]; then
+  echo "FAIL: an empty file may stand in for one the install copies"
+  exit 1
+fi
+if [ "$KCM_TWO" -ge 1 ]; then
+  echo "FAIL: a file two commands name was given to one of them"
   exit 1
 fi
 if [ "${AV_VAPI_OUT:-0}" -lt 1 ]; then

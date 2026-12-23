@@ -1926,6 +1926,9 @@ pub struct Runner {
     /// The outputs of no-op edges, by the edge that writes them, and the
     /// same outputs' nodes (`noop_edge_adoptions`).
     adopted_outputs: HashMap<BuildId, Vec<PathBuf>>,
+    /// Files an edge writes that only the install names
+    /// (`install_sources::undeclared_writers`).
+    installed_outputs: HashMap<BuildId, Vec<PathBuf>>,
     adopted_seeds: HashSet<FileId>,
     /// No-op edges no producer is known to write for (`noop_edge_adoptions`),
     /// scheduled as phonies.
@@ -2175,6 +2178,7 @@ impl Runner {
             co_outputs: HashMap::new(),
             pch_sources: HashMap::new(),
             adopted_outputs: HashMap::new(),
+            installed_outputs: HashMap::new(),
             adopted_seeds: HashSet::new(),
             noop_phonies: HashSet::new(),
             ext_modules_by_dir: None,
@@ -2340,6 +2344,47 @@ impl Runner {
             }
         }
         self.noop_phonies.extend(unwritten);
+    }
+
+    /// Finds the edge behind each file only the install names. A reader that
+    /// already carries the file keeps it, so its edge emits what it did.
+    /// Called after `read_build_dir`, whose record says what configure left
+    /// when an earlier run's products are in the build dir.
+    pub fn note_installed_outputs(&mut self, graph: &graph::Graph) -> Result<()> {
+        let bd = &self.config.build_dir;
+        let recorded = crate::configure_state::load(bd)?;
+        let held = |p: &Path| {
+            // CMake writes a phony at `<dir>/<target>` for every custom target,
+            // and zstd names one after its file: `zstd_manual.html`.
+            let declared = graph
+                .files
+                .lookup(&p.to_string_lossy())
+                .and_then(|f| graph.files.by_id[f].input)
+                .is_some_and(|b| graph.builds[b].cmdline.is_some());
+            declared
+                || match &recorded {
+                    Some(r) => p.to_str().is_some_and(|p| r.files.contains(p)),
+                    None => bd.join(p).exists(),
+                }
+        };
+        let commands = graph
+            .builds
+            .all_ids()
+            .filter_map(|b| Some((b, graph.builds[b].cmdline.as_deref()?)));
+        let mut found = crate::install_sources::undeclared_writers(commands, bd, held);
+        for (bid, paths) in &mut found {
+            let build = &graph.builds[*bid];
+            let outs: Vec<PathBuf> = build
+                .outs()
+                .iter()
+                .map(|f| PathBuf::from(&graph.files.by_id[*f].name))
+                .collect();
+            let known = undeclared_outputs(&outs, build.cmdline.as_deref(), bd);
+            paths.retain(|p| !known.contains(p));
+        }
+        found.retain(|_, paths| !paths.is_empty());
+        self.installed_outputs = found;
+        Ok(())
     }
 
     /// Build `bid` once more with no producer index (see `no_defer`).
@@ -2982,6 +3027,11 @@ impl Runner {
         }
         if let Some(adopted) = self.adopted_outputs.get(&bid) {
             task.adopted_outputs = adopted.clone();
+        }
+        if let Some(installed) = self.installed_outputs.get(&bid) {
+            task.adopted_outputs.extend(installed.iter().cloned());
+            // Read by the install: no empty file may stand in for one.
+            task.read_outputs.extend(installed.iter().cloned());
         }
         let resolve_ms = t0.elapsed().as_millis() as u64;
         RESOLVE_MS.fetch_add(resolve_ms, Ordering::Relaxed);
@@ -13487,7 +13537,7 @@ pub fn own_output_spellings<'a>(
 }
 
 /// `path` as the build directory names it; None for a path outside it.
-fn in_build_dir(path: &Path, build_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn in_build_dir(path: &Path, build_dir: &Path) -> Option<PathBuf> {
     relative_from(&normalize_build_path_lexical(path), build_dir)
         .filter(|rel| rel.is_relative() && !rel.starts_with(".."))
 }
@@ -14642,7 +14692,7 @@ fn task_builder_path(store_task: &str) -> Result<String> {
 /// verbatim, an output under that directory is declared as `sub/../b`, a
 /// second spelling of a path that already has one, which is the collision
 /// the dav1d and dtc version headers are about.
-fn cd_into(base: &Path, dir: &Path) -> PathBuf {
+pub(crate) fn cd_into(base: &Path, dir: &Path) -> PathBuf {
     let mut out: Vec<std::ffi::OsString> = Vec::new();
     let start = if dir.is_absolute() { dir } else { base };
     let rest: &[&Path] = if dir.is_absolute() { &[] } else { &[dir] };
@@ -17770,7 +17820,7 @@ fn fold_module_path(text: &str, vars: &mut HashMap<String, String>) {
 /// The argument text of every `name(...)` call in file order, where the
 /// name begins a CALL rather than sitting inside a longer identifier
 /// (`unset(`, `file(SET`, a comment mentioning it).
-fn cmake_call_bodies(text: &str, name: &str) -> Vec<String> {
+pub(crate) fn cmake_call_bodies(text: &str, name: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(pos) = find_cmake_call(rest, name) {

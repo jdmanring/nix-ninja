@@ -615,6 +615,29 @@ pub fn run() -> Result<()> {
         // fails, and records nothing.
         build::failed_tasks(failed)?;
 
+        // An install follows a run that places everything.
+        if std::env::var_os("NIX_NINJA_MATERIALIZE_ALL").is_some() {
+            let empty = crate::install_sources::empty_directories(&build_dir);
+            if !empty.is_empty() {
+                let shown: Vec<_> = empty
+                    .iter()
+                    .take(8)
+                    .map(|d| d.display().to_string())
+                    .collect();
+                eprintln!(
+                    "nix-ninja: the install copies {} director(y/ies) of the build tree that hold \
+                     no file: {}{}. A step that fills one without declaring it has lost its files",
+                    empty.len(),
+                    shown.join(", "),
+                    if empty.len() > shown.len() {
+                        ", ..."
+                    } else {
+                        ""
+                    }
+                );
+            }
+        }
+
         // UPSTREAM #17, STEPS TWO AND THREE. Step one made the depfile a
         // declared content-addressed output of each task; this puts those
         // outputs back into the build directory, which is the only thing

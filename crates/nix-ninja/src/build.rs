@@ -193,6 +193,7 @@ pub fn build(
     // producer answers defers the task instead of emitting a derivation
     // that would fail in the sandbox; the index is the static answer.
     runner.build_producer_index(&loader.graph);
+    runner.note_installed_outputs(&loader.graph)?;
 
     let mut scheduler = Scheduler::new(&mut loader.graph, &mut runner);
 
