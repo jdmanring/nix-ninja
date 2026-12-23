@@ -12,6 +12,11 @@
 # or the subject proves nothing about the variable. (A log line cannot tell:
 # a step that fails as it is built is named either way.)
 #
+# The driver must also record what the failed run placed. The next pass in the
+# same tree sets those files aside; without the record it reads them as files
+# configure left. The unplaced ones must not be in it, and no ninja log may be
+# written, where a failed step's older output would read as built.
+#
 # Both orders of building are driven: by default a step fails when it is
 # built, and with NIX_NINJA_REALISE_AT_TASK=0 inside the placement batch. The
 # last drive names a phony target holding the failed step and a step that
@@ -68,6 +73,13 @@ placed() {
     [ "$(cat "$D/$dir/$f" 2>/dev/null)" = "$N $f" ] || fail "$dir: $f is missing or holds another file's contents" "$log"
   done
   [ "$(readlink "$D/$dir/link.txt")" = real.txt ] || fail "$dir: link.txt does not name real.txt" "$log"
+  local rec; rec=$(find "$D/$dir" -name placed.v1)
+  [ -n "$rec" ] || fail "$dir: the run left no record of what it placed" "$log"
+  for f in a.txt real.txt link.txt z.txt; do
+    grep -qE "^F .* $f\$" "$rec" || fail "$dir: $f was placed and is not recorded" "$rec"
+  done
+  ! grep -qE ' (bad|after)\.txt$' "$rec" || fail "$dir: a file that was not placed is recorded" "$rec"
+  [ ! -e "$D/$dir/.ninja_log" ] || fail "$dir: a failed run wrote .ninja_log" "$log"
 }
 # named <dir>: bad.txt is named as failed, and nothing else is
 named() {

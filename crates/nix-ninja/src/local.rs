@@ -157,13 +157,16 @@ pub fn link_targets_to_place(
     out
 }
 
+/// Realises `derived_files` and places them under `prefix`. Returns how many
+/// could not be built, which is above zero only under keep-going: each was
+/// reported, and the others are in place.
 pub fn symlink_derived_files(
     rpc_client: &BuilderRpcClient,
     store_dir: &StoreDir,
     prefix: &Path,
     derived_files: &[DerivedFile],
     all_outputs: &HashMap<PathBuf, DerivedFile>,
-) -> Result<()> {
+) -> Result<usize> {
     let mut derived_files: Vec<DerivedFile> = derived_files.to_vec();
     let mut store_paths = Vec::new();
     let mut scanned = 0;
@@ -236,12 +239,7 @@ pub fn symlink_derived_files(
         derived_files.extend(extra);
     }
     place_realised(store_dir, prefix, &derived_files, &store_paths)?;
-    if failed > 0 {
-        anyhow::bail!(
-            "{failed} output(s) failed to build under keep-going; each is reported above"
-        );
-    }
-    Ok(())
+    Ok(failed)
 }
 
 /// Place realised outputs: the half of `symlink_derived_files` after the

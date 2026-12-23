@@ -1733,7 +1733,9 @@ fn stamp(meta: &std::fs::Metadata) -> String {
 /// Journals what this run's placement wrote: each of `placed` (relative
 /// build paths) that exists, every file below one that is a directory, and
 /// every ancestor directory configure did not leave; a file with the stamp
-/// it was placed with. Called only once placement has succeeded. `held`
+/// it was placed with. Called once placement is over, also when a step failed
+/// under keep-going: at a path left unplaced there is then nothing, configure's
+/// file, which is not journaled, or an earlier run's output, which is. `held`
 /// says the caller's `Rewind` already holds the build dir's lock. AN ERROR
 /// when the journal cannot be written: a later pass would read what this
 /// one placed.

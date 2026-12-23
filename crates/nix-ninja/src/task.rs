@@ -2675,6 +2675,7 @@ impl Runner {
                     &place,
                     &all,
                 )
+                .and_then(crate::build::failed_tasks)
                 .context("placing the outputs the edge orders after")?;
                 // The old record vouches for outputs the command is about to
                 // write: one stopped halfway leaves them there and partial.

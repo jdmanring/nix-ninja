@@ -602,18 +602,41 @@ pub fn run() -> Result<()> {
         // NEVER ANSWERED BY BUILDING AGAIN. Re-running every task keyed to
         // the real outer paths rebuilt the run a second time (the whole
         // graph on the ninja route), so it is no longer done.
-        if let Err(e) = placed {
+        let unplaced = placed.map_err(|e| {
             if e.downcast_ref::<local::PlaceholderResidue>().is_some() {
-                return Err(e.context(
+                return e.context(
                     "an outer-output placeholder survived the restore; nothing was \
                      rebuilt (the residue names the file)",
-                ));
+                );
             }
-            return Err(e);
+            e
+        })?;
+        let default_manifest = cli
+            .build_filename
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .collect::<PathBuf>()
+            == Path::new("build.ninja");
+        let start = start.filter(|_| default_manifest);
+        // Never journaled on the compiler route, where many drivers share
+        // the tree.
+        let journaled = std::env::var_os("NIX_NINJA_NO_BUILD_DIR_SCAN").is_none();
+        // What was built is in place, as ninja leaves it, and the run still
+        // fails. The next pass has to know what this one placed, or it reads
+        // those files as configure's. Ninja's own records are not written: a
+        // failed edge can still have an older run's output in place, and
+        // would be recorded as built.
+        if failed + unplaced > 0 {
+            let journal = journaled.then(|| {
+                crate::configure_state::placed_paths(
+                    all_outputs.values().chain(derived_files.iter()),
+                    &[],
+                )
+            });
+            record_placement(&build_dir, &[], start, journal, rewind.is_some())
+                .context("recording what a failed run placed")?;
+            return build::failed_tasks(failed + unplaced);
         }
-        // What was built is in place, as ninja leaves it; the run still
-        // fails, and records nothing.
-        build::failed_tasks(failed)?;
 
         // An install follows a run that places everything.
         if std::env::var_os("NIX_NINJA_MATERIALIZE_ALL").is_some() {
@@ -736,26 +759,17 @@ pub fn run() -> Result<()> {
             }
         }
 
-        let default_manifest = cli
-            .build_filename
-            .components()
-            .filter(|c| !matches!(c, std::path::Component::CurDir))
-            .collect::<PathBuf>()
-            == Path::new("build.ninja");
-        // Placement succeeded (every failure above returned). Never journaled
-        // on the compiler route, where many drivers share the tree.
-        let journal = std::env::var_os("NIX_NINJA_NO_BUILD_DIR_SCAN")
-            .is_none()
-            .then(|| {
-                crate::configure_state::placed_paths(
-                    all_outputs.values().chain(derived_files.iter()),
-                    &depfiles,
-                )
-            });
+        // Placement succeeded (every failure above returned).
+        let journal = journaled.then(|| {
+            crate::configure_state::placed_paths(
+                all_outputs.values().chain(derived_files.iter()),
+                &depfiles,
+            )
+        });
         record_placement(
             &build_dir,
             &crate::ninja_state::take_collected(),
-            start.filter(|_| default_manifest),
+            start,
             journal,
             rewind.is_some(),
         )
@@ -771,7 +785,7 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-/// What a successful placement leaves for later runs, IN THIS ORDER.
+/// What placement leaves for later runs, IN THIS ORDER.
 ///
 /// NINJA'S STATE FIRST, after the depfiles it is built from, and only for the
 /// default manifest (`start` is None otherwise): real ninja in this directory
