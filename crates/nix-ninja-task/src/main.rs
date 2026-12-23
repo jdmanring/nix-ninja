@@ -740,11 +740,14 @@ fn main() -> Result<()> {
     let mut unwritten_required = Vec::new();
     for output in &outputs {
         let bp = &output.build_path;
-        if !bp.exists() && required.contains(bp) {
+        // A link whose target is elsewhere was written: `exists` follows it,
+        // and the stand-in below would be written through it.
+        let absent = fs::symlink_metadata(bp).is_err();
+        if absent && required.contains(bp) {
             unwritten_required.push(bp);
             continue;
         }
-        if !bp.exists() && (is_custom_target_stamp(bp) || custom_target) {
+        if absent && (is_custom_target_stamp(bp) || custom_target) {
             if let Some(parent) = bp.parent() {
                 let _ = fs::create_dir_all(parent);
             }

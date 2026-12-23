@@ -332,6 +332,29 @@ fn place_realised(
             Some(rel) => target.join(rel),
             None => target,
         };
+        // A link's own text can name an outer output (`alias_link_target`),
+        // and no file read through the link shows it.
+        if let Ok(text) = std::fs::read_link(&target) {
+            let text = text.as_os_str().as_encoded_bytes();
+            match crate::task::restore_placed(text, &restore) {
+                Ok(None) => {}
+                Ok(Some(real)) => {
+                    let dest = prefix.join(&df.build_path);
+                    if let Some(parent) = dest.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    if dest.is_symlink() || dest.exists() {
+                        std::fs::remove_file(&dest)?;
+                    }
+                    std::os::unix::fs::symlink(String::from_utf8(real)?, &dest)?;
+                    continue;
+                }
+                Err(p) => {
+                    residue.push((df.build_path.clone(), p));
+                    continue;
+                }
+            }
+        }
         if !restore.is_empty() && target.is_file() {
             let data = std::fs::read(&target)?;
             // A PLACEHOLDER THE WHOLE-PATH AND WHOLE-HASH SWAPS COULD NOT
@@ -952,6 +975,34 @@ mod scrub_runpath_tests {
     fn differ_within(a: &[u8], b: &[u8], max: usize) -> bool {
         let diff: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
         a.len() == b.len() && diff.last().is_some_and(|l| l - diff[0] < max)
+    }
+
+    /// plasma-workspace's `lookandfeeltool`, a link into the package's own
+    /// `$out`: placed naming the real path, over what the build dir held.
+    #[test]
+    fn a_link_into_the_outer_output_is_placed_restored() {
+        let d = scratch("outlink");
+        let object = d.join("store/1ccccccccccccccccccccccccccccccc-ninja-build-link");
+        std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(format!("{}/bin/tool", placeholder()), &object).unwrap();
+        let store_dir = StoreDir::new(d.join("store")).unwrap();
+        let df = DerivedFile::from_encoded(&store_dir, &format!("{}:sub/tool:", object.display()))
+            .unwrap();
+        let SingleDerivedPath::Opaque(sp) = df.derived_path.clone() else {
+            unreachable!("an encoded store file is opaque")
+        };
+        let build = d.join("build");
+        std::fs::create_dir_all(build.join("sub")).unwrap();
+        std::fs::write(build.join("sub/tool"), "configure's").unwrap();
+        with_out(Some(OUT), || {
+            place_realised(&store_dir, &build, &[df], &[sp])
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::read_link(build.join("sub/tool")).unwrap(),
+            Path::new(OUT).join("bin/tool")
+        );
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// zziplib's `zzipmmapped.pc` through placement: upstream's `sed` renamed

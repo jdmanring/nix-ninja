@@ -913,3 +913,23 @@ fn a_shader_or_an_icon_is_a_copy_and_its_neighbours_stay_links() {
         );
     }
 }
+
+/// plasma-workspace 6.8.4 links `lookandfeeltool` into its own `$out`, which
+/// no task has: the link is stored as it is. A dangling target anywhere else
+/// is an input the task was not given, and stays an error.
+#[test]
+fn a_link_into_an_absent_store_path_is_stored_as_it_is() {
+    let d = dir("own-out");
+    let (link, stored) = (d.join("lookandfeeltool"), d.join("stored"));
+    let target = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-pkg/bin/tool";
+    std::os::unix::fs::symlink(target, &link).unwrap();
+    assert_eq!(alias_link_target(&link), Some(PathBuf::from(target)));
+    store_output(&link, &stored).unwrap();
+    assert_eq!(std::fs::read_link(&stored).unwrap(), PathBuf::from(target));
+
+    let lost = d.join("lost");
+    std::os::unix::fs::symlink("/build/source/gone", &lost).unwrap();
+    assert_eq!(alias_link_target(&lost), None);
+    assert!(store_output(&lost, &d.join("stored2")).is_err());
+    std::fs::remove_dir_all(&d).ok();
+}

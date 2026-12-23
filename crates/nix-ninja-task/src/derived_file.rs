@@ -184,7 +184,13 @@ impl fmt::Display for DerivedFile {
 /// nothing and the task failed (B at `ad9c4b4`, `rcar-du_dri.so`). Only a
 /// target ABSENT from the task is respelled: a sibling the task has (an
 /// input placed beside the link) was copied through before and still is,
-/// so a consumer that carries the link alone keeps its bytes. Any other
+/// so a consumer that carries the link alone keeps its bytes.
+///
+/// A STORE PATH THE TASK DOES NOT HAVE is kept as the text it is. It is most
+/// often the package's own output, which exists only once the package is
+/// installed: plasma-workspace 6.8.4 links `lookandfeeltool` to
+/// `$out/bin/plasma-apply-lookandfeel` for the install to copy, and copying
+/// through it failed `No such file or directory` (B, 2026-12-23). Any other
 /// absolute target is stored as content.
 pub fn alias_link_target(build_path: &Path) -> Option<PathBuf> {
     if !fs::symlink_metadata(build_path).is_ok_and(|md| md.file_type().is_symlink()) {
@@ -197,6 +203,10 @@ pub fn alias_link_target(build_path: &Path) -> Option<PathBuf> {
     }
     if !target.is_absolute() || target.exists() {
         return None;
+    }
+    let store = std::env::var_os("NIX_STORE").unwrap_or_else(|| "/nix/store".into());
+    if target.starts_with(store) {
+        return Some(target);
     }
     let link_dir = build_path
         .parent()
