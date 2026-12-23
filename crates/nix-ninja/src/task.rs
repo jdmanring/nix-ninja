@@ -7170,8 +7170,10 @@ impl Runner {
             cmdline.as_deref().unwrap_or(""),
             out_names(),
         );
+        let compiles_only = cmdline.as_deref().is_some_and(is_lone_cc_compile);
         let forwarded = |key: &str| {
-            (links || !link_scoped(key))
+            !(compiles_only && unread_by_a_compile(key))
+                && (links || !link_scoped(key))
                 && (carries_cc || !cc_scoped(key))
                 && scoped_key_reaches(
                     key,
@@ -8290,6 +8292,25 @@ pub fn pass_env_inputs(
         ));
     }
     Ok(named)
+}
+
+/// The forwarded variables neither a C compiler nor its wrapper reads for a
+/// compile. Handed to one they cost it twice: every store path they name, and
+/// its closure, is bound into the sandbox, and the compile re-keys when any of
+/// them moves. `XDG_DATA_DIRS` names every build tool with a `share`, so an
+/// update of CMake or Ninja alone re-keyed every compile of every package
+/// (400 of 400 sampled carried one of these; without them the median closure
+/// is 323 paths against 367, and zstd's 49 against 116).
+fn unread_by_a_compile(key: &str) -> bool {
+    key.starts_with("NIX_LDFLAGS")
+        || matches!(
+            key,
+            "XDG_DATA_DIRS"
+                | "PYTHONPATH"
+                | "XML_CATALOG_FILES"
+                | "PKG_CONFIG_PATH"
+                | "NIX_GOBJECT_INTROSPECTION_DEFAULT_FALLBACK_LIBPATH"
+        )
 }
 
 /// `SOURCE_DATE_EPOCH` is the date stdenv derives from the source and every
@@ -11306,6 +11327,29 @@ fn command_never_links(cmdline: &str) -> bool {
     command_is_compile(Some(cmdline))
         && no_end_of_flags
         && !SEQUENCING.iter().any(|s| cmdline.contains(s))
+}
+
+/// `command_never_links`, run by a C compiler itself, and with nothing that
+/// brings in other code, which could read anything: a plugin, a `-wrapper`
+/// program, a specs file (it can read a variable), or a response file, which
+/// can hold any of them.
+fn is_lone_cc_compile(cmdline: &str) -> bool {
+    const OTHER_CODE: [&str; 7] = [
+        "-fplugin",
+        "-fpass-plugin",
+        "-load",
+        "-wrapper",
+        "-specs",
+        "--specs",
+        "@",
+    ];
+    command_program(cmdline).is_some_and(is_c_compiler_driver)
+        && command_never_links(cmdline)
+        && shell_words::split(cmdline).is_ok_and(|words| {
+            !words
+                .iter()
+                .any(|w| OTHER_CODE.iter().any(|f| w.starts_with(f)))
+        })
 }
 
 #[cfg(test)]

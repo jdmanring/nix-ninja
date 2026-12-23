@@ -14,6 +14,10 @@
 # environment object and let a break of the object pass.
 # A second edge writes $SOURCE_DATE_EPOCH: the task must see the value the
 # driver was run with, the date every date-stamping tool reads.
+# A plain compile must carry neither XDG_DATA_DIRS nor NIX_LDFLAGS, which no
+# compiler reads, and must still compile; the same compile behind `env sh -c`,
+# which could run anything, keeps both. Control: `unread_by_a_compile` made
+# false gives the plain compile 2 of 2.
 # Configuration A. A break that uploads the object without its references
 # fails here (mutation recorded beside the commit).
 # Needs a builder-rpc-v0 daemon. Run from a checkout.
@@ -39,7 +43,15 @@ build both.h: gen
 rule epoch
   command = printf %s "\$\$SOURCE_DATE_EPOCH" > \$out
 build epoch.txt: epoch
+rule cc
+  command = gcc -I$ZD/include -c \$in -o \$out
+build plain.o: cc ../x.c
+rule shcc
+  command = env sh -c 'gcc -I$ZD/include -c \$in -o \$out'
+build wrapped.o: shcc ../x.c
 EOF
+echo '#include <zlib.h>
+int x = Z_OK;' > "$D/x.c"
 # SOURCE_DATE_EPOCH is not a path: it reaches a task by name, and a task
 # that never sees it stamps the day it runs (tinysparql's man pages).
 EPOCH=1757721600
@@ -50,6 +62,7 @@ run() {
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="experimental-features = $F" \
     NIX_CFLAGS_COMPILE="-isystem $ZD/include -isystem $BZ/include" \
+    XDG_DATA_DIRS="$JQ/share" NIX_LDFLAGS="-L$JQ/lib" \
     SOURCE_DATE_EPOCH="$EPOCH" \
     "$NN/bin/nix-ninja" "$@"
 }
@@ -57,6 +70,9 @@ set +e
 run -t drv both.h > "$D/drv.json" 2> "$D/drv.err"; drc=$?
 run both.h > "$D/log" 2>&1; rc=$?
 run epoch.txt > "$D/epoch.log" 2>&1; erc=$?
+unread() { run -t drv "$1" 2>> "$D/drv.err" | "$JQ/bin/jq" '[.. | objects | .env? // empty | keys[] | select(. == "XDG_DATA_DIRS" or . == "NIX_LDFLAGS")] | length'; }
+plain=$(unread plain.o); wrapped=$(unread wrapped.o)
+run plain.o > "$D/plain.log" 2>&1; prc=$?
 set -e
 echo "-t drv rc=$drc, build rc=$rc"
 
@@ -80,6 +96,10 @@ got=$(cat epoch.txt 2>/dev/null || true)
 if [ "$erc" != 0 ] || [ "$got" != "$EPOCH" ]; then
   echo "FAIL: a task did not see the outer SOURCE_DATE_EPOCH (rc=$erc, wrote '$got', want $EPOCH)"
   tail -5 "$D/epoch.log"; fail=1
+fi
+echo "variables no compiler reads: plain compile $plain, behind a shell $wrapped (want 0 and 2), plain compile rc=$prc"
+if [ "$plain" != 0 ] || [ "$wrapped" != 2 ] || [ "$prc" != 0 ] || [ ! -s plain.o ]; then
+  echo "FAIL: what a compile carries of the environment is wrong"; tail -5 "$D/plain.log"; fail=1
 fi
 if [ "$fail" = 0 ]; then
   echo "PASS: the forwarded packages travel as one environment reference and the"

@@ -310,3 +310,52 @@ fn the_language_flags_are_collected_for_the_compiler() {
         assert!(forwarded_to_tasks(k) && super::link_scoped(k), "{k}");
     }
 }
+
+/// What a compile cannot read does not reach it; anything that could run more
+/// than the compiler keeps every variable.
+#[test]
+fn a_lone_compile_is_told_from_what_may_read_more() {
+    for c in [
+        "gcc -MMD -MF a.o.d -DX=1 -c ../a.c -o a.o",
+        "gcc -I../plugins/pre-loader -c ../plugins/a.c -o a.o",
+        "/nix/store/x-gcc-wrapper-16.2.0/bin/g++ -Iinc -o a.o -c /build/source/a.cc",
+        "x86_64-unknown-linux-gnu-clang -c a.c -o a.o",
+    ] {
+        assert!(super::is_lone_cc_compile(c), "{c}");
+    }
+    for c in [
+        "gcc a.o -o prog",
+        "gcc -c a.c -o a.o && ./gen.py a.o",
+        "ccache gcc -c a.c -o a.o",
+        "python3 wrap.py gcc -c a.c -o a.o",
+        "./libtool --mode=compile gcc -c a.c -o a.lo",
+        "gcc -fplugin=python.so -c a.c -o a.o",
+        "clang -fpass-plugin=p.so -c a.c -o a.o",
+        "clang -Xclang -load -Xclang p.so -c a.c -o a.o",
+        "gcc -wrapper ./log.py -c a.c -o a.o",
+        "gcc -specs=my.specs -c a.c -o a.o",
+        "gcc --specs=nano.specs -c a.c -o a.o",
+        "gcc @flags.rsp -c a.c -o a.o",
+        "sh -c 'gcc a.c -o prog'",
+    ] {
+        assert!(!super::is_lone_cc_compile(c), "{c}");
+    }
+    for k in [
+        "XDG_DATA_DIRS",
+        "PYTHONPATH",
+        "NIX_LDFLAGS_x86_64_unknown_linux_gnu",
+    ] {
+        assert!(
+            forwarded_to_tasks(k) && super::unread_by_a_compile(k),
+            "{k}"
+        );
+    }
+    for k in [
+        "SOURCE_DATE_EPOCH",
+        "NIX_CFLAGS_COMPILE",
+        "NIX_HARDENING_ENABLE",
+        "NIX_CC_WRAPPER_TARGET_HOST_x",
+    ] {
+        assert!(!super::unread_by_a_compile(k), "{k}");
+    }
+}
