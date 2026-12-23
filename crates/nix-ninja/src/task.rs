@@ -2032,8 +2032,9 @@ pub struct Runner {
     drop_in_ninja: Option<PathBuf>,
     /// `NIX_NINJA_NO_LOCAL_EDGES`: every member off.
     local_edges_off: bool,
-    /// The local edges this run reached. A failure of one ends the run.
-    local_edges: HashSet<BuildId>,
+    /// The local edges this run reached, each with what it reads
+    /// (`local_edge_reads`). A failure of one ends the run.
+    local_edges: HashMap<BuildId, String>,
     /// Those whose command ran, and was not kept from an earlier pass.
     local_edges_run: HashSet<BuildId>,
 }
@@ -2164,7 +2165,7 @@ impl Runner {
                 .and_then(|_| which("ninja").ok())
                 .and_then(|p| fs::canonicalize(p).ok()),
             local_edges_off: std::env::var_os(crate::local_edge::DISABLE_VAR).is_some(),
-            local_edges: HashSet::new(),
+            local_edges: HashMap::new(),
             local_edges_run: HashSet::new(),
             tx,
             rx,
@@ -2421,8 +2422,10 @@ impl Runner {
 
     /// What a local edge reads (`dirtying`), as one value: its command, the
     /// derivation of every task output and the time and size of every file no
-    /// edge makes. Another local edge's output adds nothing here: the caller
-    /// asks `local_edges_run` whether that one is new.
+    /// edge makes. Another local edge's output counts as what that edge reads,
+    /// so a pass that stopped between the two leaves this one changed; one
+    /// that ran again over the same reads is the caller's to ask
+    /// (`local_edges_run`).
     fn local_edge_reads(
         &self,
         files: &graph::GraphFiles,
@@ -2433,7 +2436,9 @@ impl Runner {
         for fid in dirtying {
             let file = &files.by_id[*fid];
             match (file.input, self.derived_files.get(fid)) {
-                (Some(b), _) if self.local_edges.contains(&b) => {}
+                (Some(b), _) if self.local_edges.contains_key(&b) => {
+                    parts.push(self.local_edges[&b].clone())
+                }
                 (Some(_), Some(df)) => parts.push(df.to_encoded(&self.config.store_dir)),
                 // An output its task never wrote.
                 (Some(_), None) => {}
@@ -2523,8 +2528,8 @@ impl Runner {
             .map(|fid| PathBuf::from(&files.by_id[*fid].name))
             .collect();
         let cmdline = build.cmdline.clone().unwrap_or_default();
-        self.local_edges.insert(bid);
         let reads = self.local_edge_reads(files, &cmdline, dirtying);
+        self.local_edges.insert(bid, reads.clone());
         let upstream_ran = dirtying.iter().any(|fid| {
             files.by_id[*fid]
                 .input
@@ -2590,6 +2595,10 @@ impl Runner {
                     &all,
                 )
                 .context("placing the outputs the edge orders after")?;
+                // The old record vouches for outputs the command is about to
+                // write: one stopped halfway leaves them there and partial.
+                crate::configure_state::note_local(&config.build_dir, &name, "running")
+                    .context("recording that the edge started")?;
                 // stdout carries data in this driver; the command's chatter
                 // goes to stderr.
                 let mut child = std::process::Command::new("sh")
@@ -3531,7 +3540,7 @@ impl Runner {
         if let Some(err) = result.err {
             // The edge ran a whole build here; under keep-going there is no
             // independent subtree left that it did not feed.
-            if self.local_edges.contains(&result.bid) {
+            if self.local_edges.contains_key(&result.bid) {
                 return Err(err);
             }
             // PREFIXED, because the failure path was the one part of the
@@ -4281,7 +4290,7 @@ impl Runner {
                     // starts the consumer all the same, and CMake counts on
                     // it: a custom target's own name is never a file
                     // (corrosion's `CMakeFiles/_cargo-build_<crate>`).
-                    if file.input.is_some_and(|b| self.local_edges.contains(&b))
+                    if file.input.is_some_and(|b| self.local_edges.contains_key(&b))
                         && !self.config.build_dir.join(&file.name).exists()
                     {
                         continue;

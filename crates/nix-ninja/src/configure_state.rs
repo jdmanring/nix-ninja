@@ -1595,6 +1595,8 @@ pub fn local_read(build_dir: &Path, out: &str) -> std::io::Result<Option<String>
 
 /// Records that the local edge producing `out` ran over inputs `key` names.
 /// One line an edge: an older key would vouch for outputs since rewritten.
+/// Read, changed and written without a lock: a local edge runs under the whole
+/// job budget (`acquire_local_edge`), so no second one is writing.
 pub fn note_local(build_dir: &Path, out: &str, key: &str) -> std::io::Result<()> {
     let path = state_dir(build_dir).join("local.v1");
     let mut lines = read_lines(&path, build_dir)?.unwrap_or_default();

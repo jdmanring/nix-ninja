@@ -31,7 +31,9 @@
 #          A second pass keeps each edge whose outputs are all there and
 #          re-derives nothing; the crate, whose declared name no command
 #          writes, runs again and the nested ninja behind it does too; the
-#          generator runs again only once its script is edited
+#          generator runs again only once its script is edited. Where a pass
+#          stops after one local edge ran, or inside the next, the pass after
+#          it runs that next one again
 #   FAIL   otherwise
 #   NO ANSWER (exit 2)  the derivation did not build
 #   NN_GATE_SRC=<dir>   take driver and task binary from that tree
@@ -125,16 +127,44 @@ EOF
     echo 0 > "$S/rc"; else echo 1 > "$S/rc"; fi
   cd "$NIX_BUILD_TOP"
 }
+# Two local edges in a row, each writing what it declares, and passes that
+# stop between them and inside the second. The second waits for the task t.o
+# too, so breaking t.c stops a pass where only the first ran. t.o names no
+# local edge: one carrying p1 would change with it and hide the case.
+chain() {
+  S=$1; mkdir -p "$S/build"; cd "$S/build"
+  echo 1 > ../p.src; echo 'int t;' > ../t.c; cp -p ../t.c ../t.good
+  cat > build.ninja <<'EOF'
+rule cargo
+  command = cargo build $in_copy $out
+rule cc
+  command = gcc -c $in -o $out
+build p1: cargo ../p.src
+  in_copy = ../p.src
+build t.o: cc ../t.c
+build p2: cargo p1 | t.o
+  in_copy = p1
+EOF
+  pass() { r=0; nix-ninja -j 3 p2 > "$S/pass$1.log" 2>&1 || r=1; echo "pass $1 rc=$r p2=$(cat p2)" >> "$S/passes.log"; }
+  pass 1
+  echo 2 > ../p.src; echo 'int t' > ../t.c; pass 2
+  cp -p ../t.good ../t.c; pass 3
+  echo 3 > ../p.src; : > ../broken; pass 4
+  rm ../broken; pass 5
+  pass 6
+  echo 0 > "$S/rc"; cd "$NIX_BUILD_TOP"
+}
 mkdir -p "$NIX_BUILD_TOP/nn-bin"
 # As the consumer's drop-in: `install` is a build of `all`, then CMake's own
 # install script.
 printf '#!%s\nnn() { NIX_NINJA_MATERIALIZE_ALL=1 "$NN_NIX_NINJA" "$@" 2>>"$NN_INNER_LOG"; }\nif [ "$*" = install ]; then nn all && exec "$CMAKE" -P cmake_install.cmake; fi\nnn "$@"\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/ninja"
-printf '#!%s\n[ "$RUSTFLAGS" = "-C strip=none" ] && gcc -c ../crate.c -o crate.o\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/cargo"
+printf '#!%s\nif [ "$1" = build ]; then [ "$3" = p2 ] && [ -e ../broken ] && { : > p2; exit 1; }; exec cp "$2" "$3"; fi\n[ "$RUSTFLAGS" = "-C strip=none" ] && gcc -c ../crate.c -o crate.o\n' "$(command -v sh)" > "$NIX_BUILD_TOP/nn-bin/cargo"
 chmod +x "$NIX_BUILD_TOP/nn-bin/ninja" "$NIX_BUILD_TOP/nn-bin/cargo"
 export PATH=$NIX_BUILD_TOP/nn-bin:$PATH
 ( export NIX_NINJA_NO_LOCAL_EDGES=1; arm "$NIX_BUILD_TOP/control"; ep "$NIX_BUILD_TOP/epcontrol" )
 arm "$NIX_BUILD_TOP/subject"
 ep "$NIX_BUILD_TOP/ep"
+chain "$NIX_BUILD_TOP/chain"
 ( unset NN_NIX_NINJA; export PATH=$REAL_NINJA:$PATH EP_ARGS="-DCMAKE_C_COMPILER=$(command -v gcc)"; ep "$NIX_BUILD_TOP/eptask" )
 SH
 )
@@ -159,7 +189,7 @@ in p.stdenv.mkDerivation {
     source \$setup
   '';
   installPhase = ''
-    for a in control subject epcontrol ep eptask; do mkdir -p \$out/\$a; cp \$NIX_BUILD_TOP/\$a/rc \$NIX_BUILD_TOP/\$a/*.log \$out/\$a/; done
+    for a in control subject epcontrol ep eptask chain; do mkdir -p \$out/\$a; cp \$NIX_BUILD_TOP/\$a/rc \$NIX_BUILD_TOP/\$a/*.log \$out/\$a/; done
   '';
 }"
 log=$(mktemp -t nn-localedge-XXXXXX)
@@ -202,6 +232,17 @@ if [ "$k2" != 1 ] || [ "$r2" != 2 ] || [ "$r2c" != 1 ] || [ "$r3" != 3 ] || [ "$
 fi
 if [ "$erc" != 0 ] || [ "$eran" -lt 3 ] || [ "${ecompile:-0}" -lt 2 ] || [ "$ecrc" != 1 ]; then
   echo "FAIL: ExternalProject (configuration B); outer log tail:"; tail -15 "$E/outer.log" | sed 's/^/  /'; exit 1
+fi
+H=$OUT/chain
+echo "stopped passes: $(tr '\n' ';' < "$H/passes.log") last pass kept=$(count '^nix-ninja: kept local edge ' "$H/pass6.log")"
+if [ "$(cat "$H/passes.log")" != "pass 1 rc=0 p2=1
+pass 2 rc=1 p2=1
+pass 3 rc=0 p2=2
+pass 4 rc=1 p2=
+pass 5 rc=0 p2=3
+pass 6 rc=0 p2=3" ] || [ "$(count '^nix-ninja: kept local edge ' "$H/pass6.log")" != 2 ]; then
+  echo "FAIL: a pass after a stopped one (configuration B); the local edges of passes 2 to 6:"
+  command grep -E '^nix-ninja: (ran|kept|running) local edge|ABORTED' "$H"/pass[2-6].log | sed 's/^.*chain\//  /'; exit 1
 fi
 T=$OUT/eptask; trc=$(cat "$T/rc"); tran=$(count '^nix-ninja: ran local edge ' "$T/outer.log")
 echo "ExternalProject as tasks: rc=$trc steps run here=$tran"
