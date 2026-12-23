@@ -362,6 +362,9 @@ pub fn build(
         outputs.extend(extra);
     }
     outputs.sort();
+    // After the sort: placement merges trees first writer first, so the newest
+    // keeps a file that two of them hold.
+    let outputs = runner.with_sibling_trees(outputs);
 
     // The edges real ninja would consult for this tree: every non-phony build
     // whose outputs are ALL in the placed set. The CLI writes ninja's state for

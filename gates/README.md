@@ -126,6 +126,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `resolve-cache-added-input.sh` | An input added to an edge between two driver runs, with the resolve cache present, must change the task derivation | Nix |
 | `retry-reuse-repro.sh` | A retry reuses the killed attempt's record | Nix |
 | `second-pass-placement-repro.sh` | A second driver pass over a build directory that already holds placed products | Nix |
+| `shared-tree-placement-repro.sh` | Two steps fill one directory, and the build dir must hold what both wrote | Nix |
 | `shim-link-include-b.sh` | The compiler drop-in's shape on configuration B: a header reached through an absolute symlink in build/include, an absolute -I, the walk off | Nix |
 | `source-edit-replaces-product.sh` | A source edited between two driver passes in one build directory must replace the placed product | Nix |
 | `split-placeholder-restore-repro.sh` | A placeholder the compiler split must not be placed | Nix |

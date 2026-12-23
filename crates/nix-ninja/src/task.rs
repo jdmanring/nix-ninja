@@ -2482,6 +2482,15 @@ impl Runner {
         format!("{hash:016x}")
     }
 
+    /// The outputs to place in the build dir, with the tree of every writer
+    /// among them where several filled one directory. One output per path
+    /// placed the last writer's alone: ki18n 6.32.0 compiles its catalogs and
+    /// copies its scripts into one `locale`, and installed the scripts with
+    /// none of its 104 translations (B, 2026-12-23).
+    pub fn with_sibling_trees(&self, outputs: Vec<DerivedFile>) -> Vec<DerivedFile> {
+        reached_tree_inputs(outputs, &self.tree_siblings, &self.tree_writer_outs).0
+    }
+
     /// Run a local edge here, in the build dir, instead of emitting a task
     /// derivation for it.
     ///
@@ -2543,6 +2552,7 @@ impl Runner {
             .filter(|df| matches!(df.derived_path, SingleDerivedPath::Built { .. }))
             .filter(|df| seen.insert(df.build_path.clone()))
             .collect();
+        let place = self.with_sibling_trees(place);
         let all: HashMap<PathBuf, DerivedFile> = self
             .derived_files
             .values()
