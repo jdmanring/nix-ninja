@@ -699,7 +699,7 @@ provide: what to open, and how to know the change is right.
 ### 1. Publish the wider corpus, cheapest group first
 
 The instrument that verifies every closed class is not in this repository. A
-triage over the whole corpus, measured rather than asserted, splits 122 gate
+triage over the whole corpus, measured rather than asserted, splits 123 gate
 scripts three ways:
 
 1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
@@ -717,19 +717,19 @@ scripts three ways:
 2. **Gates that are self-contained.** 112 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
-3. **Gates coupled to a private tree on the executable path.** 8 scripts,
+3. **Gates coupled to a private tree on the executable path.** 9 scripts,
    judged on the code rather than on a comment, since a gate that merely
    mentions a consumer path in a comment is not coupled. Each needs its subject
-   turned into a fixture first. Two read a consumer shim by design and report
+   turned into a fixture first. Three read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 122 paths: 2 + 112 + 8 = 122, and no
+The split is exact and exhaustive over the 123 paths: 2 + 112 + 9 = 123, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
 
 **Publishing is a copy; running is the cost.** Measured over the same corpus,
-103 of the 122 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
+104 of the 123 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
 `nix-store --realise`). The other 19 do not invoke it themselves (`land-ready.sh`
 reaches `nix eval` through `roadmap-numbers.sh`), though 2 of those 19 query the
 store without building:
@@ -741,7 +741,7 @@ read files that only the private development tree carries, so they fail or
 answer NO ANSWER rather than proving their subject. The private reason list
 records that per script in the separate `local/` repository.
 
-6 of the 122 EXECUTE in a clean clone and are counted by the probe that derives
+6 of the 123 EXECUTE in a clean clone and are counted by the probe that derives
 this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
 `cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
 `status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
@@ -762,8 +762,8 @@ call said 13, and a probe that scored any nonzero exit as "ran" said 5 without
 separating tools from corpus arms. The second counted `round-intercept-sweep.sh`,
 which needs a round log and reads a retained store path.
 
-103 of 122 development-corpus paths are symlinked to published tools under
-`gates/`; the private repository holds 19 scripts of its own and those 103
+103 of 123 development-corpus paths are symlinked to published tools under
+`gates/`; the private repository holds 20 scripts of its own and those 103
 symlinks. `gates/` carries 107, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
 written in the public tree and have no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
@@ -1110,7 +1110,7 @@ might not, named so that a stall is visible as one rather than as slow progress.
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
 - **The verification apparatus is private.** The 302-row class table and the
-  19 of the gate corpus's 122 scripts live outside this repository. `0.5` and
+  20 of the gate corpus's 123 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, a claim that rests
   on them is checkable only by its author.
 - **The scale claim is a projection.** `0.8`'s two slopes are measured at small n

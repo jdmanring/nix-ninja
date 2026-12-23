@@ -587,9 +587,9 @@ gate.
 
 In run-all: `stable-task-builder-repro.sh`, `logging-contract-repro.sh`,
 `shim-intercept-count-repro.sh`, `round-intercept-sweep.sh --self-test`,
-`shim-plain-materializes-repro.sh` (the last three read the consumer's
-shims; missing shim = NO ANSWER). `example-arm-census.sh --build` (in no
-runner) is the only arm asserting `drv_bytes` non-zero: run it beside a pin
+`shim-plain-materializes-repro.sh`, `shim-forced-include-repro.sh` (the
+last four read the consumer's shims; missing shim = NO ANSWER).
+`example-arm-census.sh --build` (in no runner) is the only arm asserting `drv_bytes` non-zero: run it beside a pin
 bump. Owed: `gcc-reproducibility-probe.sh` (James's). Run
 `second-pass-placement-repro.sh` after any change to placement, the walk or
 readers, and the whole corpus after any change that widens what a reader or
