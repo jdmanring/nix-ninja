@@ -15,14 +15,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.170** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.171** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 170 says how much of `0.3`
+counts verified deliverables inside the milestone, so 171 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished. The full rule, with
 what a tag means and what is and is not a stable interface, is
@@ -46,8 +46,8 @@ two disagree the heading is right and the table is stale.
 | `0.8` | Scale | does it hold at distribution size and across machines | `0.7`'s axes on a real distribution over two machines | open: item 9 is its first measurement |
 | `0.9` | The ecosystem | does anyone else depend on it | an adopter outside this project, checkable by a third party | open |
 
-The state of the tree today, class by class, is a table of 299 rows. It remains
-in the private development repository, and the gate inventory beyond the published 105 is still
+The state of the tree today, class by class, is a table of 302 rows. It remains
+in the private development repository, and the gate inventory beyond the published 107 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -162,7 +162,9 @@ binary had to learn:
   build expects: co-outputs, symlinks stored as link text, `DT_NEEDED`, a
   byproduct nobody declared, one path claimed by two spellings.
 - **ExternalProject.** A build system inside a build system, whose steps write
-  trees no edge declares. Seven walls, each found by the next step failing.
+  trees no edge declares. With a drop-in `ninja` the steps of a
+  project on Ninja run in the package's sandbox and its files are built one by
+  one; the readers of those trees serve every other route.
 - **Outer-output machinery.** An output declared inside the outer output is
   staged and restored, and the placeholder must not survive into a real output.
 - **Task-binary walls.** A directory both received and declared, build-dir
@@ -175,7 +177,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-299-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+302-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -280,9 +282,9 @@ is what work item 1 is about. This sentence previously claimed every
 unit-testable class had a test here, a universal form the count in `0.3` does
 not support.
 
-The counts, measured on a clean tree rather than stated: 25 checks, of which 16
-are VM tests (`roadmap-numbers.sh` derives both), and 1156 Rust tests across the
-workspace, all passing, a count read on 2026-12-18 that no gate derives. A reader who
+The counts, measured on a clean tree rather than stated: 26 checks, of which 16
+are VM tests (`roadmap-numbers.sh` derives both), and 1257 Rust tests across the
+workspace, all passing, a count read on 2026-12-22 that no gate derives. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
@@ -586,13 +588,13 @@ nothing is outstanding.
   **three inherited items** with no diagnosis.
 - **DRV mode cannot read a generated file while it resolves an edge.** Inside
   `builder-rpc-v0` the driver may not build anything, so an input it could
-  learn only from the CONTENT of a generated file is not declared: a header
-  no edge ties to a compile whose source is generated, the headers a generated
-  gir header includes, the modules of a generated Rust crate root, the members
+  learn only from the CONTENT of a generated file is not declared: the headers
+  a generated gir header includes, the modules of a generated Rust crate root, the members
   of a generated `.grd` or `.qrc`. The task then fails in its own sandbox,
   naming the file. Configuration B builds the generated file first and reads
-  it. No package has met this in DRV mode; the dynamic task, which does see
-  the built content, is where a fix would go.
+  it. No package has met this in DRV mode. A compile whose source is generated
+  is the exception: it waits for every generated header it could include, among
+  those the target needs (`332a33f`).
 - **The driver has not been run at 30,000 translation units.** Its largest
   graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
   repeatedly on the consumer's route (the logs are the consumer's and are not
@@ -694,7 +696,7 @@ provide: what to open, and how to know the change is right.
 ### 1. Publish the wider corpus, cheapest group first
 
 The instrument that verifies every closed class is not in this repository. A
-triage over the whole corpus, measured rather than asserted, splits 121 gate
+triage over the whole corpus, measured rather than asserted, splits 122 gate
 scripts three ways:
 
 1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
@@ -709,7 +711,7 @@ scripts three ways:
    `glslang-sibling-local-repro.sh` is published for its fixture shape rather
    than as a runnable arm, and answers NO ANSWER until given a derivation of
    the reader's own.
-2. **Gates that are self-contained.** 111 scripts. A copy into the repository,
+2. **Gates that are self-contained.** 112 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
 3. **Gates coupled to a private tree on the executable path.** 8 scripts,
@@ -718,13 +720,13 @@ scripts three ways:
    turned into a fixture first. Two read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 121 paths: 2 + 111 + 8 = 121, and no
+The split is exact and exhaustive over the 122 paths: 2 + 112 + 8 = 122, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
 
 **Publishing is a copy; running is the cost.** Measured over the same corpus,
-102 of the 121 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
+103 of the 122 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
 `nix-store --realise`). The other 19 do not invoke it themselves (`land-ready.sh`
 reaches `nix eval` through `roadmap-numbers.sh`), though 2 of those 19 query the
 store without building:
@@ -736,7 +738,7 @@ read files that only the private development tree carries, so they fail or
 answer NO ANSWER rather than proving their subject. The private reason list
 records that per script in the separate `local/` repository.
 
-6 of the 121 EXECUTE in a clean clone and are counted by the probe that derives
+6 of the 122 EXECUTE in a clean clone and are counted by the probe that derives
 this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
 `cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
 `status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
@@ -757,9 +759,9 @@ call said 13, and a probe that scored any nonzero exit as "ran" said 5 without
 separating tools from corpus arms. The second counted `round-intercept-sweep.sh`,
 which needs a round log and reads a retained store path.
 
-102 of 121 development-corpus paths are symlinked to published tools under
-`gates/`; the private repository holds 19 scripts of its own and those 102
-symlinks. `gates/` carries 105, because `gate-repo-lookup.sh` and `doc-paths.sh` were
+103 of 122 development-corpus paths are symlinked to published tools under
+`gates/`; the private repository holds 19 scripts of its own and those 103
+symlinks. `gates/` carries 107, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
 written in the public tree and have no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
@@ -1103,8 +1105,8 @@ might not, named so that a stall is visible as one rather than as slow progress.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 299-row class table and the
-  19 of the gate corpus's 121 scripts live outside this repository. `0.5` and
+- **The verification apparatus is private.** The 302-row class table and the
+  19 of the gate corpus's 122 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, a claim that rests
   on them is checkable only by its author.
 - **The scale claim is a projection.** `0.8`'s two slopes are measured at small n

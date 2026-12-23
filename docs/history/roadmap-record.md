@@ -193,6 +193,15 @@ together at `2e048f6`, after every fix.
   `ea7b6bc`. nixpkgs' NetworkManager links `$out/lib/libnm.so.0` before
   building, for a typelib its documentation generators load.
 
+#### Closed in 0.3.171
+
+- **A DRV-mode compile of a generated source and a generated header no edge
+  ties to it.** CLOSED, `332a33f`. Nothing has written the source when the
+  driver resolves the graph, so the include is first seen by the task. The
+  compile now waits for the generated headers in its include directories that
+  the target needs. `example-undeclared-header-generated-source` builds the
+  shape. No package is known to have failed on it.
+
 #### Closed in 0.3.170
 
 - **A DRV-mode compile and a generated header no edge ties to it.** CLOSED,
