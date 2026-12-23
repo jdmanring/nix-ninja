@@ -1642,7 +1642,7 @@ qrc_members() {  # DRV TASK DIR: build, the rcc output on stdout
   mkdir -p "$3/build/data" "$3/build/tools" "$3/build/.qt/rcc" "$3/build/icons"
   printf 'member text\n' > "$3/build/data/lib.dat"
   # shellcheck disable=SC2016 # expanded by the stand-in when it runs
-  printf '#!/bin/sh\ncat "$(dirname "$5")/../../data/lib.dat" > "$2"\n' > "$3/build/tools/rcc"
+  printf '#!/bin/sh\n(cd "$(dirname "$5")" && cat ../../data/lib.dat) > "$2"\n' > "$3/build/tools/rcc"
   chmod +x "$3/build/tools/rcc"
   cat > "$3/build/build.ninja" <<EOF
 rule write
