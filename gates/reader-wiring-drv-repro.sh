@@ -6280,7 +6280,7 @@ if [ "${SX_CMT:-0}" -ge 1 ]; then
 fi
 
 # ---- ARM 102: a computed include behind a header not generated yet --------
-# MEASURED on qemu 11.1.2 (B at a7e7b69): 1,615 fallbacks put a computed
+# MEASURED on qemu 11.1.2 (B at 8022656): 1,615 fallbacks put a computed
 # include to `-MM`, which stopped at the quoted config-poison.h another edge
 # had yet to write, so the scan's answer stood alone. Subject: the compile
 # carries real.h, which only the preprocessor can name (`#include HDR(real)`

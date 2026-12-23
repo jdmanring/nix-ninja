@@ -1335,7 +1335,7 @@ fn msgfmt_emits_the_loc_and_the_its_it_names() {
 /// two of the three in use and the third (`import option`, the
 /// `edition = "2024"` spelling, 33 occurrences in protobuf 36.2's own
 /// tree) was dropped in silence, which is the 162-task KDE failure at
-/// pin `29f2f27`. `imports` is not an import.
+/// pin `16a3e01`. `imports` is not an import.
 #[test]
 fn proto_imports_reads_every_qualifier() {
     let text = "import public \"a/b.proto\";\nimport \"c.proto\";\nimport weak \"d.proto\";\nimport option \"upb/test/custom_options.proto\";\nimports x = 1;\noption x = 1;\n";

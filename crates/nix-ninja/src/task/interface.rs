@@ -107,7 +107,7 @@ pub(super) fn protoc_wrapper_roots(args: &[String]) -> (Option<String>, Vec<Stri
 /// option "upb/test/custom_options.proto"` fell through to the quote test
 /// with its `o` still attached and was skipped WITHOUT A WORD. That is the
 /// `edition = "2024"` spelling, and it is the 162-task KDE failure at pin
-/// `29f2f27` (drv `cf8igx44`, 2026-10-10): the reader reported nothing for a
+/// `16a3e01` (drv `cf8igx44`, 2026-10-10): the reader reported nothing for a
 /// proto whose only imports were `import option`, reading as a wired reader
 /// that found nothing to carry.
 ///

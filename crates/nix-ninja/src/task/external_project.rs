@@ -295,7 +295,7 @@ pub(super) fn external_project_extract_dirs(cmdline: &str, build_dir: &Path) -> 
 /// source half was built.
 ///
 /// WHAT IT COSTS WHEN MISSING, measured on curl-impersonate 2.1.1's nghttp2 at
-/// pin `6367b52`: the configure step declares only its stamp
+/// pin `e1101af`: the configure step declares only its stamp
 /// (`nghttp2-prefix/src/nghttp2-stamp/nghttp2-configure`) while running
 /// `cmake -B deps/build/nghttp2 -S deps/src/nghttp2`, so the whole CMake
 /// binary directory is a side effect real ninja leaves on disk and a sandboxed
