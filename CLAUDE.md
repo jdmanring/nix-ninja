@@ -514,6 +514,24 @@ binding rule; the long form is the detail file's mechanism notes.
   (`begin_pass`); configure's record without the invocation's (the
   output-derivation route) still stops. Gate `install-pass-reuse-repro.sh`;
   open gaps in the queue (2026-10-18 14:40).
+- **When a step is built** (local mode): in its own thread, under its permit
+  (`realise_at_task`), so placement asks for nothing. A link weighs its
+  linked bytes (`linked_bytes`, `LINKED_BYTES_PER_WEIGHT`); an LTO link or
+  one with an unbuilt input takes the whole budget and runs alone. One
+  connection per job, up to one per GiB available (`connection_ceiling`).
+  `name_built_inputs` writes each built input as its store path: the
+  derivation Nix's own resolution writes, so nothing re-keys, and
+  `nix derivation show` on a step names no producing step. Gate
+  `realise-at-task-repro.sh` (arm `same` proves the identity).
+  A failed step surfaces in `Scheduler::run`, which counts it (`Built`);
+  under keep-going the CLI places what was built and then fails
+  (`failed_tasks`). A builder that prints nothing is not a stalled daemon:
+  between its start and stop frames silence counts only after 11,100 s
+  (`follow_frames`).
+- **A deferral's "added nothing" is not waste to remove**: it also turns the
+  producer index off for the edge, so the second search of the same resolve
+  (the one over realised inputs) does not defer. Two attempts to skip it made
+  nss slower (`local/audits/2026-12-22-speed-ranked.md`).
 - **Daemon exchanges** are bounded (`bounded`; `BuilderRpcClient::pool` is
   a `BoundedPool`, deadline-only acquire). The host route (`in_drv` false,
   or `NIX_NINJA_RPC_HOST_ROUTE=1`) uses `new_reaped` (`reaped`/`recycled`
@@ -666,10 +684,11 @@ count line exists at zero, so absence of `FAILED` is a count claim. Nothing
 per file or task without a gate. Round logs are torn: read the raw line.
 `-t drv` on an aborting edge exits 1 with empty stdout: branch on rc.
 
-Concurrency: `concurrent compilers = packages in flight x max-jobs` per
-worker per connection (driver `-j` is not a term; in a build the first term
-is also `max-jobs`, so machine-wide it is the square); `cores` sets the
-driver's `-j` (`resolved_jobs`) AND threads per build. Size through Saxum's
+Concurrency: `concurrent compilers = packages in flight x cores`: `cores`
+sets the driver's `-j` (`resolved_jobs`) and each local step is one request
+for one derivation, under its permit (`realise_at_task`); `cores` is ALSO
+threads per build. Only with `NIX_NINJA_REALISE_AT_TASK=0` do requests carry
+many derivations and `max-jobs` multiply. Size through Saxum's
 governor, never literals. Realise latency is the daemon's single SQLite
 mutex: answer throughput by closure and realise counts per task, never
 cores; a `-j` sweep on a busy machine measures the daemon. `build_paths`
