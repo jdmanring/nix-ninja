@@ -46,7 +46,7 @@ two disagree the heading is right and the table is stale.
 | `0.8` | Scale | does it hold at distribution size and across machines | `0.7`'s axes on a real distribution over two machines | open: item 9 is its first measurement |
 | `0.9` | The ecosystem | does anyone else depend on it | an adopter outside this project, checkable by a third party | open |
 
-The state of the tree today, class by class, is a table of 302 rows. It remains
+The state of the tree today, class by class, is a table of 307 rows. It remains
 in the private development repository, and the gate inventory beyond the published 107 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
@@ -177,7 +177,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-302-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+307-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -1109,7 +1109,7 @@ might not, named so that a stall is visible as one rather than as slow progress.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 302-row class table and the
+- **The verification apparatus is private.** The 307-row class table and the
   20 of the gate corpus's 123 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, a claim that rests
   on them is checkable only by its author.

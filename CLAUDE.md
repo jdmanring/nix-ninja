@@ -527,7 +527,8 @@ binding rule; the long form is the detail file's mechanism notes.
   under keep-going the CLI places what was built and then fails
   (`failed_tasks`). A builder that prints nothing is not a stalled daemon:
   between its start and stop frames silence counts only after 11,100 s
-  (`follow_frames`).
+  (`follow_frames` on a host; in a build `idle_ladder`, which waits that long
+  whatever the frames say).
 - **A deferral's "added nothing" is not waste to remove**: it also turns the
   producer index off for the edge, so the second search of the same resolve
   (the one over realised inputs) does not defer. Two attempts to skip it made
