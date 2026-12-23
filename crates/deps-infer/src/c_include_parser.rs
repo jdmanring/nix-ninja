@@ -30,6 +30,11 @@ pub struct Scan {
     /// The scan knows it could not expand something, so its answer is a
     /// lower bound rather than the set.
     pub incomplete: bool,
+    /// Macros of `#include MACRO` lines taken for dead: each stands in a branch
+    /// compiled only where MACRO is defined (`#ifdef MACRO`), and no file of the
+    /// walk defines it as anything an include could name. NSPR's prtypes.h
+    /// has one, and it sent every compile of nss to the preprocessor.
+    pub dead_uses: Vec<String>,
 }
 
 /// The same walk, plus whether the scan KNOWS it is incomplete.
@@ -47,7 +52,23 @@ pub fn retrieve_c_includes_checked(
 ) -> Result<Scan> {
     let includes = gcc_include_parser::parse_include_dirs(cmdline)?;
     let defines = cmdline_path_defines(cmdline);
-    bfs_parse_includes_with_defines(files, &includes, virtual_paths, defines)
+    let mut scan = bfs_parse_includes_with_defines(files, &includes, virtual_paths, defines)?;
+    // A name the walk took for undefined may still be defined where it does
+    // not look: in flags the compiler wrapper adds, in a response file, or in
+    // a forced header that is not there yet and so was not among `files`.
+    if scan.dead_uses.iter().any(|name| {
+        cmdline.contains(name.as_str())
+            || [" @", "-include", "-imacros"]
+                .iter()
+                .any(|f| cmdline.contains(f))
+            || std::env::vars_os().any(|(k, v)| {
+                k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE")
+                    && v.to_string_lossy().contains(name.as_str())
+            })
+    }) {
+        scan.incomplete = true;
+    }
+    Ok(scan)
 }
 
 /// Object-like macros the COMMAND LINE defines to a string literal.
@@ -164,6 +185,10 @@ fn bfs_parse_includes_with_defines(
         }
     }
     let mut pending_uses: Vec<(PathBuf, String)> = Vec::new();
+    // Uses outside a branch of their own macro, and each file's defines that
+    // `path_defines` cannot hold, for the verdict on what stays undefined.
+    let mut live_uses: rustc_hash::FxHashSet<String> = Default::default();
+    let mut other_defines: Vec<Arc<[u64]>> = Vec::new();
     let mut resolved: rustc_hash::FxHashSet<(PathBuf, String, String)> = Default::default();
     let virtual_paths = virtual_paths.as_ref().map(VirtualPaths::new);
 
@@ -208,6 +233,10 @@ fn bfs_parse_includes_with_defines(
             }
             if !source.computed_unresolvable.is_empty() {
                 incomplete = true;
+            }
+            live_uses.extend(source.live_uses);
+            if !source.other_defines.is_empty() {
+                other_defines.push(source.other_defines);
             }
             if let Some(dir) = source.path.parent() {
                 for u in source.macro_uses {
@@ -261,18 +290,27 @@ fn bfs_parse_includes_with_defines(
     // A use whose macro no file ever defined is the OTHER way the scan can
     // be wrong, and it had the same silent ending: the loop above simply
     // skips it. It is the same verdict - this walk cannot say what that
-    // directive names - so it takes the same fallback.
-    if pending_uses
-        .iter()
-        .any(|(_, name)| !tu_defines.contains_key(name))
-    {
-        incomplete = true;
+    // directive names - so it takes the same fallback, unless the directive
+    // is one the compiler cannot reach (`Scan::dead_uses`).
+    let mut dead_uses: Vec<String> = Vec::new();
+    for (_, name) in pending_uses {
+        if tu_defines.contains_key(&name) || dead_uses.contains(&name) {
+            continue;
+        }
+        let hash = name_hash(&name);
+        if live_uses.contains(&name) || other_defines.iter().any(|d| d.binary_search(&hash).is_ok())
+        {
+            incomplete = true;
+        } else {
+            dead_uses.push(name);
+        }
     }
 
     Ok(Scan {
         includes: result,
         dotdot_dirs,
         incomplete,
+        dead_uses,
     })
 }
 
@@ -285,6 +323,8 @@ pub struct SourceWithIncludes {
     pub dotdot_dirs: Vec<PathBuf>,
     pub path_defines: Vec<(String, String)>,
     pub macro_uses: Vec<String>,
+    pub live_uses: Vec<String>,
+    pub other_defines: Arc<[u64]>,
     pub computed_unresolvable: Vec<String>,
 }
 
@@ -343,15 +383,18 @@ where
                 }
             }
 
-            let (path_defines, macro_uses, computed_unresolvable) = match scan_directives(&path) {
-                // The scan is memoized, so this re-read is a cache hit.
-                Ok(scan) => (
-                    scan.path_defines.clone(),
-                    scan.macro_uses.clone(),
-                    scan.computed_unresolvable.clone(),
-                ),
-                Err(_) => (Vec::new(), Vec::new(), Vec::new()),
-            };
+            let (path_defines, macro_uses, live_uses, other_defines, computed_unresolvable) =
+                match scan_directives(&path) {
+                    // The scan is memoized, so this re-read is a cache hit.
+                    Ok(scan) => (
+                        scan.path_defines.clone(),
+                        scan.macro_uses.clone(),
+                        scan.live_uses.clone(),
+                        scan.other_defines.clone(),
+                        scan.computed_unresolvable.clone(),
+                    ),
+                    Err(_) => Default::default(),
+                };
             // `path` carries the SPELLED location onward: bfs resolves a
             // later computed include from this file's parent, and the
             // compiler resolves from where the file was reached, not from
@@ -362,6 +405,8 @@ where
                 dotdot_dirs,
                 path_defines,
                 macro_uses,
+                live_uses,
+                other_defines,
                 computed_unresolvable,
             })
         })());
@@ -451,6 +496,13 @@ pub struct ScanResult {
     pub directives: Vec<Directive>,
     pub path_defines: Vec<(String, String)>,
     pub macro_uses: Vec<String>,
+    /// The `macro_uses` that do not stand in a branch compiled only where the
+    /// same macro is defined.
+    pub live_uses: Vec<String>,
+    /// `name_hash` of each macro defined to something an include could name
+    /// that `path_defines` does not hold (`<a.h>`, another macro), sorted. A
+    /// hash and not the name: a generated header defines tens of thousands.
+    pub other_defines: Arc<[u64]>,
     /// `#include` tokens this parser can NEVER resolve: function-like macro
     /// calls and concatenations, which need real macro expansion. Recorded
     /// rather than dropped, because a scan that cannot say it is incomplete
@@ -660,6 +712,70 @@ fn directive_line<'a>(raw: &'a [u8], rest: &mut impl Iterator<Item = &'a [u8]>) 
     Cow::Owned(line)
 }
 
+fn name_hash(name: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    name.hash(&mut h);
+    h.finish()
+}
+
+/// The conditional groups open at a line, each as the macro its current branch
+/// needs defined and the one its later branches do. Only a condition that is a
+/// single `defined` test is read; any other says nothing (None), which keeps an
+/// include inside it live.
+#[derive(Default)]
+struct Branches(Vec<(Option<String>, Option<String>)>);
+
+impl Branches {
+    fn read(&mut self, line: &str) {
+        // Not `directive_rest`, which wants a space: `#else`, `#if!defined(X)`.
+        let Some(directive) = line.trim_start().strip_prefix('#').map(str::trim_start) else {
+            return;
+        };
+        let end = directive
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(directive.len());
+        let (word, rest) = directive.split_at(end);
+        let rest = without_trailing_comment(rest).trim();
+        let name = |s: &str| {
+            let word = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            word.then(|| s.to_string())
+        };
+        match word {
+            "ifdef" => self.0.push((name(rest), None)),
+            "ifndef" => self.0.push((None, name(rest))),
+            "if" => {
+                let (not, test) = match rest.strip_prefix('!') {
+                    Some(test) => (true, test.trim_start()),
+                    None => (false, rest),
+                };
+                let x = test.strip_prefix("defined").and_then(|r| {
+                    let r = r.trim();
+                    name(match r.strip_prefix('(') {
+                        Some(inner) => inner.strip_suffix(')')?.trim(),
+                        None => r,
+                    })
+                });
+                self.0.push(if not { (None, x) } else { (x, None) });
+            }
+            "else" | "elif" | "elifdef" | "elifndef" => {
+                if let Some((now, later)) = self.0.last_mut() {
+                    *now = later.clone();
+                }
+            }
+            "endif" => {
+                self.0.pop();
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether this line is compiled only where `name` is defined.
+    fn require(&self, name: &str) -> bool {
+        self.0.iter().any(|(now, _)| now.as_deref() == Some(name))
+    }
+}
+
 /// Parse a file's include directives, memoized across translation units.
 pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     use std::sync::atomic::Ordering::Relaxed;
@@ -701,12 +817,16 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     // shape it wants.
     let mut macro_paths: std::collections::HashMap<String, Vec<String>> = Default::default();
     let mut macro_uses: Vec<String> = Vec::new();
+    let mut live_uses: Vec<String> = Vec::new();
+    let mut other_defines: Vec<u64> = Vec::new();
+    let mut branches = Branches::default();
     let mut computed_unresolvable: Vec<String> = Vec::new();
     let mut lines = data.split(|&b| b == b'\n');
     while let Some(raw) = lines.next() {
         let spliced = directive_line(raw, &mut lines);
         let line = String::from_utf8_lossy(&spliced);
         let line = line.as_ref();
+        branches.read(line);
         if let Some(captures) = INCLUDE_REGEX.captures(line) {
             directives.push(Directive {
                 quoted: &captures[2] == "\"",
@@ -746,6 +866,10 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
                     if !vals.contains(&v) {
                         vals.push(v);
                     }
+                } else if val.starts_with(|c: char| {
+                    c.is_ascii_alphabetic() || matches!(c, '_' | '<' | '"' | '/')
+                }) {
+                    other_defines.push(name_hash(name));
                 }
             }
             continue;
@@ -771,6 +895,7 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
                 // harmless, a missing one kills the task.
                 if token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                     macro_uses.push(token.to_string());
+                    live_uses.push(token.to_string());
                 }
             } else if !token.is_empty()
                 && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -778,6 +903,9 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
                 // A macro token with no same-file define: recorded for the
                 // per-TU walk, where another file's define may resolve it.
                 macro_uses.push(token.to_string());
+                if !branches.require(token) {
+                    live_uses.push(token.to_string());
+                }
             } else if !token.is_empty() {
                 // ANYTHING ELSE IS BEYOND THIS PARSER, AND SAYING SO IS THE
                 // POINT. A function-like call or a concatenation needs macro
@@ -790,6 +918,8 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
         }
     }
 
+    other_defines.sort_unstable();
+    other_defines.dedup();
     let directives = Arc::new(ScanResult {
         directives,
         path_defines: macro_paths
@@ -797,6 +927,8 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
             .flat_map(|(k, vs)| vs.into_iter().map(move |v| (k.clone(), v)))
             .collect(),
         macro_uses,
+        live_uses,
+        other_defines: other_defines.into(),
         computed_unresolvable,
     });
     SCAN_MISSES.fetch_add(1, Relaxed);
@@ -2532,5 +2664,60 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// `#include MACRO` where nothing defines MACRO does not make a scan
+    /// incomplete if the compiler cannot reach it, and does in every case
+    /// where it could: outside a branch of its own macro, or with the macro
+    /// defined in a form this parser does not follow.
+    #[test]
+    fn an_include_of_a_macro_nothing_defines_is_dead_only_in_its_own_branch() {
+        let d = std::env::temp_dir().join(format!("nn-dead-use-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let case = std::cell::Cell::new(0);
+        let scan = |text: &str, flags: &str| {
+            case.set(case.get() + 1);
+            let src = d.join(format!("t{}.c", case.get()));
+            std::fs::write(&src, text).unwrap();
+            let cmd = format!("gcc {flags} -I{} -c {}", d.display(), src.display());
+            let scan = retrieve_c_includes_checked(&cmd, vec![src], None).unwrap();
+            (scan.incomplete, scan.includes.len())
+        };
+        std::fs::write(d.join("cpu.h"), "").unwrap();
+        let ifdef = "#ifdef CFG_H\n#include CFG_H\n#else\n#include \"cpu.h\"\n#endif\n";
+        for dead in [
+            ifdef,
+            "#if defined(CFG_H)\n#include CFG_H\n#endif\n",
+            "#if defined CFG_H /* set by the port */\n#include CFG_H\n#endif\n",
+            "#ifndef CFG_H\n#include \"cpu.h\"\n#else\n#include CFG_H\n#endif\n",
+            "#if !defined(CFG_H)\n#elif FOO\n#include CFG_H\n#endif\n",
+            "#ifdef CFG_H\n#if FOO\n#endif\n#include CFG_H\n#endif\n",
+        ] {
+            assert!(!scan(dead, "").0, "{dead}");
+        }
+        for live in [
+            "#include CFG_H\n",
+            "#ifdef OTHER\n#include CFG_H\n#endif\n",
+            "#ifdef CFG_H\n#else\n#include CFG_H\n#endif\n",
+            "#ifdef CFG_H\n#endif\n#include CFG_H\n",
+            "#ifndef CFG_H\n#include CFG_H\n#endif\n",
+            "#if defined(CFG_H) || FOO\n#include CFG_H\n#endif\n",
+            "#ifdef CFG_H\n#include CFG_H\n#endif\n#include CFG_H\n",
+        ] {
+            assert!(scan(live, "").0, "{live}");
+        }
+        for define in ["<cpu.h>", "OTHER_H", "HDR(cpu)"] {
+            let text = format!("#define CFG_H {define}\n{ifdef}");
+            assert!(scan(&text, "").0, "{text}");
+        }
+        // A number names no file; a command that names the macro might.
+        assert!(!scan(&format!("#define CFG_H 1\n{ifdef}"), "").0);
+        assert!(scan(ifdef, "-DCFG_H").0);
+        for flags in ["@flags", "-include made-later.h", "-imacros made-later.h"] {
+            assert!(scan(ifdef, flags).0, "{flags}");
+        }
+        // Defined to a file, it is followed as before.
+        assert_eq!(scan(ifdef, "'-DCFG_H=\"cpu.h\"'"), (false, 2));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
