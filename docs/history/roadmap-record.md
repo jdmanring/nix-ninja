@@ -193,6 +193,15 @@ together at `2e048f6`, after every fix.
   `ea7b6bc`. nixpkgs' NetworkManager links `$out/lib/libnm.so.0` before
   building, for a typelib its documentation generators load.
 
+#### Closed in 0.3.173
+
+- **A QML compile and the types it uses.** CLOSED, `e792057`. The step now
+  gets the documents its resource files list, and the `qmldir`, the type list
+  and the documents of each module its imports reach, as copies. It waits for
+  a type list another step writes, which a Ninja build does not always do: of
+  the 34 that plasma-workspace 6.8.4's QML steps open, 12 are opened by a step
+  that does not depend on the one writing them.
+
 #### Closed in 0.3.172
 
 - **A file a custom target writes, declares nowhere, and the install copies.**

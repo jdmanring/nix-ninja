@@ -9,7 +9,7 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.172**, the one `Cargo.toml` carries and the
+The development version is **0.3.173**, the one `Cargo.toml` carries and the
 newest changelog row. `nix-ninja --version` does not print it: it answers
 `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
@@ -79,7 +79,7 @@ narrative level. The class-by-class table, its per-class gates and their round
 logs are not in this repository, so a reader cannot audit an individual closed
 class here yet. Nothing on this page should be read as a per-class verdict.
 
-The private ledger is currently 307 rows. It holds the failure classes the
+The private ledger is currently 309 rows. It holds the failure classes the
 driver has met, closed or open, and the inherited issues. It is not copied into this page
 because copying it would create a second live record with different test
 preconditions, round logs and consumer details.
