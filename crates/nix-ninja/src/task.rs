@@ -10108,6 +10108,9 @@ fn build_task_derivation(
     // let json = serde_json::to_string_pretty(&drv)?;
     // println!("Derivation:\n{json}");
 
+    if !lto_raw && !task.alias_symlinks.is_empty() {
+        alias_names_take_the_placeholder(&mut drv, &outer_rewrite_map());
+    }
     Ok(drv)
 }
 
@@ -11507,6 +11510,41 @@ fn replace_occurrences_that_name_the_path(s: &str, from: &str, to: &str) -> Stri
     out.push_str(rest);
     out
 }
+
+/// Write the placeholder into alias links whose own name holds an outer
+/// output's path, unless the step names that path anywhere else.
+///
+/// qemu's configure fills `qemu-bundle/<prefix>` with links into the source
+/// tree, and every step carries the alias list. `rewrite_str` leaves a path
+/// inside the build tree alone, so all 5,950 steps of qemu 11.1.2 keyed on the
+/// package's output path through these names and nothing else, and any change to
+/// the package built every one of them again.
+///
+/// A step that does name the path (c-ares links libraries it built under
+/// `nix/store/<hash>-c-ares/lib`) depends on it already, and its links must
+/// keep the spelling its command uses.
+fn alias_names_take_the_placeholder(drv: &mut Derivation, map: &[(String, String)]) {
+    const KEY: &[u8] = b"NIX_NINJA_ALIASES";
+    let Some(list) = drv.env.get(KEY) else {
+        return;
+    };
+    let mut text = String::from_utf8_lossy(list).into_owned();
+    for (real, fake) in map {
+        // Inside the build tree the path can open a name, without its slash.
+        let (real, fake) = (real.trim_start_matches('/'), fake.trim_start_matches('/'));
+        let holds = |b: &[u8]| String::from_utf8_lossy(b).contains(real);
+        if text.contains(real)
+            && !drv.args.iter().any(|a| holds(a))
+            && !drv.env.iter().any(|(k, v)| &k[..] != KEY && holds(v))
+        {
+            text = text.replace(real, fake);
+        }
+    }
+    drv.env.insert(KEY.into(), text.into_bytes().into());
+}
+
+#[cfg(test)]
+mod alias_placeholder_tests;
 
 #[cfg(test)]
 mod outer_rewrite_boundary_tests;
