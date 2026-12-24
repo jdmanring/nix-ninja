@@ -4,6 +4,37 @@
 > Please pre-read [dynamic derivations] as I'll assume you already understand
 > Nix dynamic derivations.
 
+Passages in the first person are the original author's and explain why the
+project took its shape. Where the code has since gone another way, a NOTE says
+so.
+
+## Terms
+
+The documents, the changelog and the gates use these words in one sense each.
+
+| term | meaning |
+|---|---|
+| edge, step | One `build` statement of a `build.ninja`: a command with its inputs and outputs. |
+| task | The Nix derivation the driver writes for one edge. Its builder is `nix-ninja-task`. |
+| driver | The `nix-ninja` binary, which reads the `build.ninja` and writes the tasks. |
+| local mode | The driver has each task built by the daemon and links the results into the build directory. The default. |
+| DRV mode | The driver writes the tasks inside a derivation and builds none of them; Nix does afterwards. `NIX_NINJA_DRV` selects it, and `mkMesonPackage` and `mkCMakePackage` set it. |
+| configuration A | Local mode outside any derivation, as from a shell. |
+| configuration B | Local mode inside a derivation that has `recursive-nix`. `mkRecursivePackage` builds this way, and so does the consumer. |
+| configuration C | DRV mode, inside a derivation that has `builder-rpc-v0`. A derivation is B or C, never both, and a result on one says nothing about the other. |
+| the consumer | The one Linux distribution built with nix-ninja today, by this project's maintainer. It takes this repository by revision, its pin. |
+| drop-in | A script of the consumer's that stands in for `cc` or `ninja` on `PATH` and calls the driver. |
+| re-key | To change a derivation's hash, so that Nix builds it again although its result may be the same. |
+| banked output | A task's result already in a store. A re-key makes it useless. |
+| price | What a change re-keys, measured by the `emission-price` gates. FREE: nothing already built is built again. MOVED: the tasks named are. GLOBAL RE-KEY: every task is, because the task binary changed. |
+| the knob, the generation | The three variables that take both binaries out of a task's key and put a declared number there instead ([below](#keying-a-task-on-a-generation-rather-than-on-the-builder)). |
+| reader | Code in the driver that finds the files one tool reads or writes and no edge declares. |
+| class | One way a build can fail through the driver and not through ninja, named by what the driver had to learn. |
+| gate | A script that prints PASS, FAIL or NO ANSWER. Most fail on the revision before a fix. An arm is one case of a gate. |
+| leaf log | `nix log` of the derivation that failed, as opposed to the logs of those that only depended on it. |
+
+## Why ninja
+
 I really liked what LSP did for the editor ecosystem in that it standardized
 how language-specific intelligence communicated with editors so that the work
 didn't have to be repeated for every language <-> editor combination.
@@ -61,7 +92,7 @@ the command alone, and have it work as-is.
 
 Since Nix derivations will have a cache miss if their inputs change, I want
 only the precise inputs the build targets need. However, they also have to
-mimick the original source directory hierarchy so that relative includes will
+mimic the original source directory hierarchy so that relative includes will
 work. So I came up with `nix-ninja-task` which is responsible for three things:
 
 1. Prepare source directory
@@ -136,8 +167,13 @@ However, in Nix it is awkward because:
 I wrote two implementations in `deps-infer` crate, (1) one that runs the
 ninja build target and parses the depfile, and (2) one that just scans the file
 for an include regex. (2) is 6x faster than (1) as of writing this, but it's
-not preprocessor aware and miss computed includes, etc. Unfortunately, unless
+not preprocessor aware and misses computed includes, etc. Unfortunately, unless
 we write a preprocessor in Rust, we may have to stick with (1) for correctness.
+
+NOTE: As built, the scan (2) runs first and knows when it could not expand an
+include (`retrieve_c_includes_checked`). Only then does the driver run the
+compiler's preprocessor, and it adds what that lists to what the scan found
+(`discover_c_includes`).
 
 ### Outputs no edge declares
 
@@ -161,10 +197,10 @@ everything reports the directories an install copies that hold no file.
 
 It is a waste to do dependency inference whenever almost any file is changed,
 and generating all the derivations for compiling Nix itself does take a long
-time (~2 minutes currently). There's still a lot of low hanging fruit to
+time (~2 minutes when this was written). There's still a lot of low hanging fruit to
 optimize this but I've been thinking how we can avoid throwing that work away.
 
-My current thoughts is that we can support two modes of running `nix-ninja`:
+My current thought is that we can support two modes of running `nix-ninja`:
 
 1. Inside a Nix derivation like mkMesonPackage producing dynamic derivations.
 
@@ -177,10 +213,10 @@ do the same with caching generated derivations the same way regular `ninja`
 tracks mtime so we can get derivation generation incrementality as well.
 
 I'm imagining that CI in your out-of-nixpkgs repository can keep these caches
-persisted betwen runs, but then inside nixpkgs it'll just use `mkMesonPackage`.
+persisted between runs, but then inside nixpkgs it'll just use `mkMesonPackage`.
 
-NOTE: As built, only mode (1) produces dynamic derivations. Mode (2), local
-mode (`NIX_NINJA_DRV` unset or false), discovers a task's generated inputs in the
+NOTE: As built, only mode (1), DRV mode, produces dynamic derivations. Mode (2),
+local mode (`NIX_NINJA_DRV` unset or false), discovers a task's generated inputs in the
 driver and updates the plain task derivation before submitting it; see
 [dynamic dependencies]. The depfile skip proposed here exists as
 `depfile_read_back`, and a later pass reuses each recorded derivation whose
@@ -228,9 +264,6 @@ nixNinjaExtraInputs = [
 ```
 
 ### Keying a task on a generation rather than on the builder
-
-This section describes a facility added after the inherited design; the
-sections around it describe nix-ninja itself.
 
 `nix-ninja-task`'s store path appears in every plain task derivation twice,
 as the `builder` string and again among the inputs, and the driver's appears
@@ -306,9 +339,8 @@ stderr, and says nothing when neither builder path is set
 
 ### Environment variables the driver reads
 
-These are later additions; the sections around them describe nix-ninja itself.
-The three that key a task on a generation are described above and are not
-repeated here.
+None is needed for an ordinary build. The three that key a task on a generation
+are described above and are not repeated here.
 
 | variable | effect |
 |---|---|
@@ -325,6 +357,15 @@ repeated here.
 | `NIX_NINJA_MEMORY_CGROUP` | The cgroup directory whose limit kills the builders, such as `/sys/fs/cgroup/nixbuild`. The driver then admits work by what that limit has left as well as by the machine's free memory, caps its heap limit at it, and names a kill it recorded. It works only where the driver can read the directory, which is outside a derivation: a build sandbox has no `/sys/fs/cgroup`, and there the driver warns once and goes on as if the variable were unset. |
 | `NIX_NINJA_KEEP_GOING` | `1` continues past a failed edge instead of stopping at the first. The run still exits nonzero, carrying the failure count. |
 | `NIX_NINJA_ASSUME_LTO` | `1` treats a link as LTO even where no flag on the command line says so. Any other value reads as unset. |
+| `NIX_NINJA_MATERIALIZE_ALL` | Set to anything, a run places every step's output in the build directory and not only the targets', as an install that copies from there needs. |
+| `NIX_NINJA_INPUTS_PER_WEIGHT` | How many inputs a step may have for each unit of the job budget it takes. Default 512. |
+| `NIX_NINJA_DISCOVERY_CACHE_DIR` | A directory kept between runs. The driver stores in it what include discovery found and the derivations a run recorded, so a retry of a killed build repeats neither. Unset, both are off. |
+| `NIX_NINJA_NARROW_COMPILE_INPUTS` | `1` removes from a compile the headers its include scan does not reach. It applies in local mode to a compile that has generated inputs. Off by default, because turning it on re-keys those compiles. |
+| `NIX_NINJA_SCAN_SRC` | The unpacked source tree a dynamic task scans for includes. `mkMesonPackage` and `mkCMakePackage` set it; without it `src` is used, and an archive there is refused. |
+| `NIX_NINJA_RPC_HOST_ROUTE` | `1` makes a driver outside a build treat the daemon as the host's although `NIX_BUILD_TOP` is set, for reproducing a build's derivations from a shell. |
+| `NIX_NINJA_RAW_OUTER_PATHS` | Set to anything, every task is written with the outer derivation's real output paths and with what a link-time optimized link needs. A diagnostic; no build needs it. |
+| `NIX_NINJA_NO_LOCAL_EDGES` | Set to anything, the few commands the driver runs itself in the build directory (a cargo build, an ExternalProject step) become tasks like any other. A gate uses it as its control. |
+| `NIX_NINJA_DIAG`, `NIX_NINJA_DEBUG_DISCOVERY`, `NIX_NINJA_DEBUG_DEFER` | Set to anything, print on stderr where each output is placed from, how each compile's includes were found, and why a compile waited for a generated header. |
 | `NIX_NINJA_SYSTEM` | Overrides the system string emitted into task derivations when set and non-empty. `--system` overrides both it and the host platform. Linux and darwin (`macos` maps to `darwin`) are mapped; any other platform answers a value naming the override. |
 
 `NIX_NINJA_IMPLICIT_INPUTS_LIMIT`, `NIX_NINJA_PLACEMENT_WIDTH` and the two
@@ -334,15 +375,17 @@ that fell back to the default ran with the blanket on, so a gate that sets it
 to `0` to test a discovery mechanism would exercise the blanket instead and
 report a pass either way.
 
-The table is a selection, not the full set. The names both binaries read
-(`NIX_NINJA_ALIASES`, `NIX_NINJA_INPUTS`, `NIX_NINJA_MAKE_DIRS`,
-`NIX_NINJA_MKDIRS`, `NIX_NINJA_OUTPUTS`, `NIX_NINJA_RSPFILE_CONTENT`,
-`NIX_NINJA_RSPFILE_PATH`, `NIX_NINJA_VERBOSE_LOG`) are not settings: they
-carry the driver's own arguments into a task derivation's environment, and
-the task binary reads them back inside the sandbox. The driver and the rpc
-client read further names that this table does not cover, settings among
-them (`NIX_NINJA_LOCAL_EDGE_JOBS`, `NIX_NINJA_RPC_HOST_ROUTE`, `NIX_NINJA_MATERIALIZE_ALL` and others); each is
-documented where it is read.
+Four more select a mode and are described where the mode is: `NIX_NINJA_DRV`,
+`NIX_NINJA_COLLECT`, `NIX_NINJA_INSTALL` and the generation's three.
+
+The rest are not settings. The driver writes these into a task's environment and
+the task binary reads them back inside the sandbox: `NIX_NINJA_ALIASES`,
+`NIX_NINJA_COPY_INPUTS`, `NIX_NINJA_DEPFILE`, `NIX_NINJA_INPUTS`,
+`NIX_NINJA_MAKE_DIRS`, `NIX_NINJA_MKDIRS`, `NIX_NINJA_OUTER_LINKS`,
+`NIX_NINJA_OUTPUTS`, `NIX_NINJA_REQUIRED_OUTPUTS`, `NIX_NINJA_RSPFILE_CONTENT`,
+`NIX_NINJA_RSPFILE_PATH` and `NIX_NINJA_VERBOSE_LOG`. A driver sets
+`NIX_NINJA_LOCAL_EDGE_JOBS` for a driver it starts, and
+`NIX_NINJA_HANDED_TO_REAL_NINJA` for a real ninja, to notice a loop.
 
 ### What a step sees of the environment
 
@@ -360,6 +403,21 @@ variables a compiler does not read: `XDG_DATA_DIRS`, `PYTHONPATH`,
 store paths into the compile's sandbox and into its key, so an update of CMake
 alone would compile everything again. A compile behind a launcher or a shell
 keeps them all, since what else the command runs is not known.
+
+### What a step prints
+
+A step's output is in its own log, `nix log <drv>`. With `-v`, as with ninja, it
+also goes to the driver's stdout, because configure tools read it there: CMake
+learns a compiler's search paths from it, and some projects learn the processor
+from the text of a compile meant to fail. A step then declares its transcript as
+one more output (`verbose_log_path`).
+
+A step that fails has no outputs, so its transcript is lost with it. Nix's error
+quotes the last lines of the log, 25 unless `log-lines` says otherwise, or none
+where Nix prints the log itself. When that quote does not reach back to the line
+that names the command, the driver runs the command once more in a derivation
+whose only output is the transcript and prints that (`failed_output.rs`). A
+command that fails under `-v` can therefore run twice.
 
 ### Explicit /nix/store references
 

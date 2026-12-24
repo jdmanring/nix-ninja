@@ -26,6 +26,7 @@ equivalent.*
 
 [Key features](#key-features) •
 [Getting started](#getting-started) •
+[Packaging](docs/packaging.md) •
 [Roadmap](docs/ROADMAP.md) •
 [Status](docs/STATUS.md) •
 [Release policy](docs/RELEASE_POLICY.md) •
@@ -103,8 +104,9 @@ nix build .#legacyPackages.x86_64-linux.example-cmake-hello
 /nix/store/*-example-cmake-hello-hello/hello  # prints: Hello dynamic derivations!
 ```
 
-Each of the three was built and its binary run on a clean checkout, so a reader
-has a result to compare against rather than a command alone.
+To build a project of your own, read [Packaging with nix-ninja](docs/packaging.md).
+It covers the host's configuration, the three package builders and what each
+failure means.
 
 `example-nix`, which builds Nix itself per translation unit, is the largest
 example. It builds in DRV mode and its `nix --version` runs. It is too slow for
@@ -149,6 +151,22 @@ nix build .#example-dotdot-source-include
 variants under `packages`: ninja's `dyndep` realises a file before it
 schedules, which DRV mode refuses and an ordinary recursive-nix build allows.
 
+## Documentation
+
+| to find out | read |
+|---|---|
+| how to build a package, and what an error means | [Packaging](docs/packaging.md) |
+| what is supported and tested today | [Status](docs/STATUS.md) |
+| what a term such as re-key, knob or configuration B means | [Terms](docs/design.md#terms) |
+| how the driver works, and the variables it reads | [Design notes][design notes] |
+| how headers of generated sources are found | [Dynamic dependency inference](docs/dynamic-deps.md) |
+| what a Nix dynamic derivation is | [Dynamic derivations][dynamic-derivations] |
+| what is open, and what comes next | [Roadmap](docs/ROADMAP.md) |
+| what each version changed | [Changelog](CHANGELOG.md) |
+| what a version number promises | [Release policy](docs/RELEASE_POLICY.md) |
+| which gate to run for a change | [The gates](gates/README.md) |
+| how to report a vulnerability | [Security policy](SECURITY.md) |
+
 ## Contributing
 
 The work is tracked in [docs/ROADMAP.md](docs/ROADMAP.md), which states each
@@ -164,81 +182,47 @@ and the [design notes] so you understand the big picture and prior art.
 
 ## What works today
 
-The concise, checkable current-state summary lives in
-[docs/STATUS.md](docs/STATUS.md). The milestone criteria and open work remain in
-[docs/ROADMAP.md](docs/ROADMAP.md), and the version/tag distinction is in the
-[release policy](docs/RELEASE_POLICY.md).
+[docs/STATUS.md](docs/STATUS.md) says what is tested and what is refused.
 
 `0.1` and `0.2`, the two milestones this project inherited, are complete.
 
-`0.1` - correctness. A CMake project builds end to end through the driver, and
-phony targets are supported past the original scope: aliases expand
-transitively, a phony over no file is tolerated the way a header-only CMake
-project emits it, and a source file that the generator also marks as a phony
-output still reaches the task that needs it.
+`0.1` is correctness. A CMake project builds end to end through the driver.
+Phony aliases expand transitively, a phony over no file is tolerated, and a
+source file that the generator also marks as a phony output still reaches the
+task that needs it.
 
-`0.2` - performance. The benchmarks exist for both generation and end-to-end
-compilation, and a configure step can be cached in its own derivation rather
-than re-run per build. A task's depfile is a declared output and the driver
-reads that list back, so a compiled translation unit reports the headers it
-actually opened instead of the ones a scanner inferred.
+`0.2` is performance. Benchmarks cover generation and end-to-end compilation,
+and a configure step can be cached in its own derivation. A task's depfile is a
+declared output that the driver reads back, so a compile reports the headers it
+opened and not only those a scanner inferred. Files are added to the store
+concurrently, and a file whose path, length and mtime are unchanged is not sent
+again. On a 345-task project that skipped 34,412 of 35,569 files;
+[the record](bench/records/README.md) has the run.
 
-The last of the five issues asked for the store-add path to come off the
-critical path, since generating derivations meant adding almost every input file
-to the store one at a time. Uploads now run concurrently against a connection
-pool rather than serially, a NAR streams instead of being built in memory, and a
-stamp map keyed on path, length and mtime skips a file already known, persisting
-across runs in the same build directory.
-
-The instrument that says what those are worth arrived after them, and the split
-it measures is in `bench/records/`, alongside the run it came from. On a 345 task
-project the driver offers 35,569 files to the store and the stamp map answers
-34,412 of them, because that path stats the file and reads an in-process map
-without ever reaching the daemon. The measurable time belongs to the 1,157 files
-that genuinely upload, and what they cost depends on the state of the store
-rather than on the shape of the call.
-
-The figures that stand behind the store-add close, measured on the same project
-in September, are a distinct-call reading of the same runs: 35,435 store adds,
-34,371 answered from the cache, 1,064 uploaded. They are stated in the commit
-that corrected them, `7540642`, and not in a record here, so they are checkable
-but not reproducible from this repository.
-
-That split is worth more than the total it comes from, because it says where
-further effort would go and where it would not. Roughly 97 percent of the calls
-are already a memo lookup, so moving them off the critical path buys the second
-they cost between them; the residue is real uploads that have to happen once
-each, and they already stream and already run concurrently.
+`0.3`, building packages the driver was not written against, is in progress.
 
 ## Beyond the inherited milestones
 
-Most of what this project has built sits outside the two milestones it
-inherited. Driving real packages surfaced failure classes that no roadmap
-anticipated: headers a package stages into its own output, soname aliases whose
-targets never reach the sandbox, generated files adopted as sources by a later
-pass, linker scripts written by one edge and named by another, and manifests that
-declare their inputs in their own markup. Each is closed against a gate that
-fails on the revision before its fix, and the gates run as two corpora, one
-outside any derivation and one inside an ordinary recursive-nix build, since a
-verification is a claim about the configuration it was taken on.
+Most of the work here came from driving real packages, which showed failures no
+roadmap had listed: headers a package stages into its own output, soname aliases
+whose targets never reach the sandbox, linker scripts written by one step and
+named by another, manifests that list their inputs in their own markup. Each is
+closed against a gate, a script that fails on the revision before the fix. The
+gates run both outside any derivation and inside an ordinary recursive-nix
+build, because a result on one says nothing about the other.
 
-The direction from here is the cost of a change rather than its correctness.
-Every task derivation is a cache key, so an edit to the driver is free only when
-it emits the same bytes for the work it was not aimed at, and that is measured
-before anything lands rather than argued.
+Every task derivation is a cache key, so an edit to the driver costs nothing
+only when it emits the same bytes for work it was not aimed at. That is measured
+before a change lands.
 
-Both binaries sit in every task derivation, as the builder string and again
-among the inputs, while neither is an ingredient of the result: the same compile
-driven at two revisions of the task binary yields the same object byte for byte.
-Three environment variables key a task on a declared generation instead, the way
-`sandbox-paths` already maps `/bin/sh` so that a busybox upgrade re-keys nothing.
-A fix to either binary then costs no rebuild unless the generation moves, which
-is the whole point: most fixes here repair a task that failed, and a task that
-failed banked no output to invalidate. Unset, every emitted derivation is
-unchanged. Set, they need a matching sandbox path entry in the daemon's own
-configuration, and a builder path given without a generation, or spelled without
-a leading slash, is refused rather than allowed to key on a generation that does
-not exist. The contract is in the [design notes].
+Both of this project's binaries are part of every task's key, although the same
+compile driven by two revisions of the task binary gives the same object, byte
+for byte. Three environment variables replace them in the key with a declared
+generation, so that an update of either binary rebuilds nothing until the
+generation moves. They need a matching `sandbox-paths` entry in the daemon's
+configuration; unset, nothing changes. The
+[design notes](docs/design.md#keying-a-task-on-a-generation-rather-than-on-the-builder)
+have the contract.
 
 ## Layout
 
@@ -251,28 +235,15 @@ not exist. The contract is in the [design notes].
 - `crates/nix-builder-rpc-client` speaks the daemon's `builder-rpc-v0` protocol.
 - `vendor-n2/` is n2, by Evan Martin, vendored rather than depended on. It
   carries its own Apache-2.0 `LICENSE`, and `vendor-n2/VENDORING.md` records the
-  revision it was taken from and the four changes made to it.
-- `gates/` holds the published gate scripts. Most are per-class arms: each
-  reproduces one driver defect and fails on the revision before its fix, so
-  it needs the experimental features, a store and minutes. Some run against
-  a clone with nothing installed, and CI runs those on every push. Among
-  them, `stdout-contract-sweep.sh` reads every stdout write in both binaries
-  and classifies it against the logging contract,
-  `duplicate-predicate-sweep.sh` reports any predicate implemented twice, and
-  `cmake-byproducts-target-expression.sh` asks the cmake on PATH whether a
-  generator expression is legal in `BYPRODUCTS`.
-  [docs/STATUS.md](docs/STATUS.md) lists the CI set and counts the directory. `daemon-gap-cpu-probe.sh` also
-  lives here and samples live nix-daemon workers; it is a diagnostic that
-  prints no verdict, so it is run by hand. The gates still private are the
-  ones tied to one machine or to the consumer; the roadmap's work item 1
-  says which and why.
+  revision it was taken from and the changes made to it.
+- `gates/` holds the gate scripts. Most reproduce one driver defect each and
+  need Nix with the experimental features. Some run against a clone with nothing
+  installed, and CI runs those on every push. [gates/README.md](gates/README.md)
+  lists each one with what it asks. A few more stay private because they are
+  tied to one machine or to the consumer; the roadmap's work item 1 says which.
 - `bench/` holds the end-to-end and generation benchmarks, the comparison with
-  plain ninja, and the records they wrote. The measured figures this README quotes trace to a run under
-  `bench/records/`, whose README names what each record is and which figures it
-  cannot account for. Not every number in the project does: the roadmap's two
-  scaling slopes and its 30,000-unit projection come from distribution builds
-  recorded in `docs/todo.md`, which is a development note rather than a bench
-  record.
+  plain ninja, and the records they wrote. `bench/records/README.md` says what
+  each record is and which published figures have none.
 - `contrib/` holds a throwaway-store development script, which `CONTRIBUTING.md`
   describes.
 

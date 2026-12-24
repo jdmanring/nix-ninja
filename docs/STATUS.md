@@ -37,7 +37,7 @@ the evidence a closed class carries rather than prose about it. They build
 what they need, so they take minutes and a working nix, and they are meant to
 be run for the class being changed rather than all at once.
 
-Eight run in CI, on a clone with nothing installed, and print a verdict:
+Nine run in CI, on a clone with nothing installed, and print a verdict:
 
 - `gates/stdout-contract-sweep.sh` checks the logging contract.
 - `gates/duplicate-predicate-sweep.sh` reports predicates implemented twice.
@@ -49,7 +49,9 @@ Eight run in CI, on a clone with nothing installed, and print a verdict:
 - `gates/gate-repo-lookup.sh` checks that every published gate finds the
   repository from any working directory.
 - `gates/doc-paths.sh` checks that every repository path a tracked document
-  names still exists.
+  names exists, that another document links every page in `docs/`, and that the
+  design notes name every `NIX_NINJA_*` variable the code reads.
+- `gates/inventory.sh` checks that `gates/README.md` lists every gate.
 
 `gates/daemon-gap-cpu-probe.sh` is a diagnostic rather than a gate: it samples
 live daemon workers, prints no verdict, and is run by hand during a watchdog

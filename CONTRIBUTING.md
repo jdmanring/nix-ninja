@@ -26,6 +26,10 @@ name the private development half (round logs, price records); they are
 never required to verify a public claim, which always cites a commit and a
 gate or test in this repository.
 
+The words these documents use in a sense of their own (configuration A, B and C,
+the consumer, re-key, knob, reader) are defined in
+[the design notes](./docs/design.md#terms).
+
 ## Project Structure
 
 The implementation is split into four crates, plus a vendored dependency:
@@ -77,6 +81,8 @@ gates/changelog-citations.sh                 # cited commits reachable from the 
 gates/status-contract.sh                     # the status page against the tree
 gates/changelog-versions.sh                  # the changelog's version sequence
 gates/gate-repo-lookup.sh                    # every gate finds the repository from any directory
+gates/doc-paths.sh                           # the paths, pages and settings the documents name
+gates/inventory.sh                           # gates/README.md lists every gate
 ```
 
 Each prints a verdict line. `duplicate-predicate-sweep.sh` exits non-zero when
