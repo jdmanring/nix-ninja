@@ -55,7 +55,7 @@ fi
 pages=0 bad=0
 while IFS= read -r page; do
   pages=$((pages+1))
-  if ! git grep -qE "(\]\(|\]: )([^) ]*/)?${page##*/}([#)]|$)" -- '*.md' ":(exclude,literal)$page"; then
+  if ! git grep -qE "(\]\(|\]: )([^) ]*/)?${page##*/}([#) ]|$)" -- '*.md' ":(exclude,literal)$page"; then
     echo "  no document links $page"
     bad=$((bad+1))
   fi

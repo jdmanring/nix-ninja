@@ -330,8 +330,8 @@ are described above and are not repeated here.
 | `NIX_NINJA_DIAG`, `NIX_NINJA_DEBUG_DISCOVERY`, `NIX_NINJA_DEBUG_DEFER` | Set to anything, print on stderr where each output is placed from, how each compile's includes were found, and why a compile waited for a generated header. |
 | `NIX_NINJA_SYSTEM` | Overrides the system string emitted into task derivations when set and non-empty. `--system` overrides both it and the host platform. Linux and darwin (`macos` maps to `darwin`) are mapped; any other platform answers a value naming the override. |
 
-`NIX_NINJA_IMPLICIT_INPUTS_LIMIT`, `NIX_NINJA_PLACEMENT_WIDTH` and the two
-lists of names refuse a value they cannot use rather than replace it by the
+`NIX_NINJA_IMPLICIT_INPUTS_LIMIT`, `NIX_NINJA_PLACEMENT_WIDTH`,
+`NIX_NINJA_INPUTS_PER_WEIGHT` and the two lists of names refuse a value they cannot use rather than replace it by the
 default. The distinction matters most for the blanket limit: a mistyped value
 that fell back to the default ran with the blanket on, so a gate that sets it
 to `0` to test a discovery mechanism would exercise the blanket instead and
@@ -345,7 +345,9 @@ the task binary reads them back inside the sandbox: `NIX_NINJA_ALIASES`,
 `NIX_NINJA_COPY_INPUTS`, `NIX_NINJA_DEPFILE`, `NIX_NINJA_INPUTS`,
 `NIX_NINJA_MAKE_DIRS`, `NIX_NINJA_MKDIRS`, `NIX_NINJA_OUTER_LINKS`,
 `NIX_NINJA_OUTPUTS`, `NIX_NINJA_REQUIRED_OUTPUTS`, `NIX_NINJA_RSPFILE_CONTENT`,
-`NIX_NINJA_RSPFILE_PATH` and `NIX_NINJA_VERBOSE_LOG`. A driver sets
+`NIX_NINJA_RSPFILE_PATH` and `NIX_NINJA_VERBOSE_LOG`. A value too long for the
+environment travels in a file, which Nix names in a variable ending in `Path`
+(`NIX_NINJA_INPUTSPath`). A driver sets
 `NIX_NINJA_LOCAL_EDGE_JOBS` for a driver it starts, and
 `NIX_NINJA_HANDED_TO_REAL_NINJA` for a real ninja, to notice a loop.
 
