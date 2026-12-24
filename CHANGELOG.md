@@ -2,17 +2,12 @@
 
 Every milestone the tree has reached, newest first, each pinned to the commits
 that delivered it and to the gate that verified it. A row is added when a
-deliverable is VERIFIED, not when work starts.
+deliverable is verified, not when work starts.
 
-"Newest first" orders by VERSION, then by date within a version: the rows run
-the newest point release down to `0.3.1`, then `0.2.0`, then `0.1.0`, and each
-block newest date first. So a `0.1.0` row can carry a later date than the
-`0.2.0` block above it, because the version is the milestone the work satisfies
-and the date is when that work landed. The same holds inside `0.3`: rows
-`0.3.108` to `0.3.138` were numbered after `0.3.106` and `0.3.107` although most
-of their work landed earlier, so a higher point release can carry an earlier
-date. Reading the table as date-ordered is the one mistake this
-sentence exists to prevent.
+"Newest first" orders by version, then by date within a version. A row can
+therefore carry an earlier date than the row below it: `0.3.108` to `0.3.138`
+were numbered after `0.3.107` although most of their work landed before it, and
+work on a `0.1` criterion that finished later is still a `0.1.0` row.
 
 The date is the day the row's work was last delivered, which is the date of the
 latest commit the row cites. It is not the day the work began and not the day
@@ -20,43 +15,26 @@ the row was written.
 
 Versions are milestones, not calendar releases. The first two numbers say how
 far along [the roadmap](docs/ROADMAP.md) the tree is and say nothing about
-stability before 1.0. The third number is a POINT RELEASE: it counts
-deliverables inside the milestone, so every row here carries its own version
-and a row can be found by it.
-
-THE THIRD NUMBER IS `Cargo.toml`'s TOO, and the two move together. Keeping the
-manifest behind the table cost more than it saved: a reader checking
-`Cargo.toml` got a stale answer about where the tree is, and the "deliberately
-different" state needed a paragraph of explanation everywhere it was mentioned.
-`Cargo.{toml,lock}` sit inside both binaries' sources, so without the
-stable-builder knob the bump is not free: MEASURED 2026-11-17 and again
-2026-11-18 by `emission-price.sh`, a claim about configuration A (local mode
-outside any derivation), `GLOBAL RE-KEY` with the task `drvPath` moving from
-`wn9raz1m` to `zhb1yhdr` while all five emission shapes stayed byte identical
-and the three control arms passed. The consumer sets the knob, under which the
-bump itself re-keys no banked compile, so it lands with its row and is priced
-under the knob each time, as `docs/RELEASE_POLICY.md` says.
+stability before 1.0. The third counts deliverables inside the milestone, so
+every row has its own version, and `Cargo.toml` always carries the newest row's.
+[The release policy](docs/RELEASE_POLICY.md) has the full rule and what a version
+bump costs a consumer.
 
 `0.1` and `0.2` are `pdtpartners/nix-ninja`'s, defined as correctness and as
 performance in that repository's README. `0.3` and after are this project's own.
 
 A row's milestone is the one whose criterion its work advances, not the date it
-landed: work on a `0.1` criterion finished in September is a `0.1.0` row, and
-the roadmap's criterion text is what decides it. Within the milestone currently
-in progress, each deliverable takes the next point release, oldest first, so
-`0.3.1` is the first `0.3` deliverable and the highest number here is the
-newest. That placement says where the work belongs, not that the `0.3`
-criterion is met. The roadmap says the same, and names the classes still open.
+landed. That says where the work belongs and not that the milestone's criterion
+is met.
 
 Every row pins a commit whose subject still matches it. A row naming the wrong
 commit is worse than no row, because it reads as checked.
 
-A cell that says "a gate" names an instrument kept beside this project's
-development rather than in this repository, which is why it describes what the
-gate DOES rather than naming its file. The instruments that live in the tree are
-the tests `nix flake check` runs. Publishing the rest is tracked in
-[docs/ROADMAP.md](docs/ROADMAP.md), with the current public-checkout status in
-[docs/STATUS.md](docs/STATUS.md).
+Terms such as configuration A, B and C, re-key, the knob and the consumer are
+defined in [the design notes](docs/design.md#terms). A cell that says only "a
+gate" was written before the gates were published; most are in
+[gates/](gates/README.md) now, and [docs/STATUS.md](docs/STATUS.md) says what is
+still private.
 
 | version | date | delivered | verified by |
 |---|---|---|---|
@@ -241,14 +219,13 @@ the tests `nix flake check` runs. Publishing the rest is tracked in
 
 ## How a row is written
 
-- Pin the commit that DELIVERED the work, and name the gate that verified it. A
+- Pin the commit that delivered the work, and name the gate that verified it. A
   row whose text names a symbol must still describe that symbol.
 - The text says what changed and what was measured, not that work happened.
-- A row is a JUDGMENT, not a per-commit obligation. Forcing one row per commit
+- A row is a judgment, not a per-commit obligation. Forcing one row per commit
   would make the table meaningless, so an unrowed commit touching the source is
   a prompt to look rather than a failure.
 - This fork's history begins at the upstream fork point `9a07e673db`,
   2026-05-07, and its first commit is `a506a5a`.
-- The version is a MILESTONE, so it moves when the criterion in
-  [the roadmap](docs/ROADMAP.md) is met, never because time passed, and never on
-  its own while a re-key would land on a running build.
+- The first two numbers move when the criterion in
+  [the roadmap](docs/ROADMAP.md) is met, never because time passed.

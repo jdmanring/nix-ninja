@@ -56,40 +56,38 @@ dependencies.
 
 ## Architecture
 
-nix-ninja solves this problem through **dynamic task derivations** - a two-phase
-approach that handles dependency discovery for tasks with `deps = gcc`. The
-implementation is conditional and operates differently depending on whether
-nix-ninja is running inside a Nix derivation (via `mkMesonPackage`) or
-interactively outside Nix.
+nix-ninja discovers such dependencies in a second phase, after the generated
+source is built. Where the phase runs depends on the mode: in a derivation of
+its own, a **dynamic task derivation**, or in the driver.
 
 ### Two execution modes
 
-**Derivation mode (`is_output_derivation = true`):**
-- Tasks with built inputs and `deps = gcc` generates a wrapper derivation
-  known as a **dynamic task derivations**.
-- They are passed a mostly complete derivation in JSON form and built inputs
-  that require dependency discovery.
+**Derivation mode (`is_output_derivation = true`), called DRV mode elsewhere:**
+- A task that needs discovery and has built inputs gets a wrapper derivation,
+  known as a **dynamic task derivation**.
+- The wrapper is given the task derivation as JSON, complete but for the
+  discovered inputs, and the built inputs to scan.
 - In the dynamic task derivation, `nix-ninja -t dynamic-task` (a subtool) is
   executed to perform dependency discovery.
-- Update task derivation to include all discovered dependencies.
+- The wrapper's output is the task derivation with the discovered inputs added.
 
-**Interactive mode (`is_output_derivation = false`):**
-- Tasks with built inputs and `deps = gcc` trigger local dynamic dependency
-  discovery.
-- `nix-ninja` builds these inputs locally, symlinks them to the build
-  directory, and discovers dependencies.
+**Interactive mode (`is_output_derivation = false`), called local mode elsewhere:**
+- A task that needs discovery and has built inputs is scanned by the driver.
+- `nix-ninja` has the daemon build these inputs, reads them at their store
+  paths, and discovers dependencies.
   - This is different than derivation mode because we have no access to a
     `$src` attribute. Just like how `nix-ninja` in interactive mode has direct
     access to source files, so should dynamic dependency discovery.
-- Update task derivation to include all discovered dependencies.
+- The driver adds the discovered inputs to the task derivation before it hands
+  the derivation to the daemon.
 
 ### Key insight: when dynamic dependencies are needed
 
 Dynamic dependency handling is triggered when **both** conditions are met:
-1. The task wants discovery (`wants_dependency_discovery`): it is a compile
-   (its outputs are not link-shaped, or `command_is_compile` reads its command
-   as one) and carries `deps = gcc` or a declared `depfile`, or it consumes
-   preprocessed Fortran (`consumes_preprocessed_fortran`)
+1. The task wants discovery (`wants_dependency_discovery`), for any of three
+   reasons: it carries `deps = gcc` or a declared `depfile` and is not a link;
+   its command runs a C-family compiler with `-c`, whatever the edge declares;
+   or it consumes preprocessed Fortran (`consumes_preprocessed_fortran`)
 2. The task depends on outputs from built derivations (`SingleDerivedPath::Built`)
 
 Static tasks with only opaque file inputs (`SingleDerivedPath::Opaque`) can perform
@@ -98,9 +96,9 @@ need the two-phase approach because their inputs are not available until build t
 
 ## Implementation details
 
-### Core functions: `build_task_derivation` and `handle_derivation_result`
+### Core functions
 
-The implementation centers around two key functions in `crates/nix-ninja/src/task.rs`:
+Three functions in `crates/nix-ninja/src/task.rs` do the work:
 
 1. **`build_task_derivation`** - Generates the base task derivation with static
    dependencies and discovered dependencies for opaque inputs.
@@ -187,10 +185,10 @@ generated.c.o.drv.json (same as derivation mode)
 
 **Step 2:** Local dependency discovery
 
-1. nix-ninja builds `generated.c.drv` and symlinks result to local build directory
+1. nix-ninja has the daemon build `generated.c.drv`
 2. Scans `generated.c` → discovers dependency on `config.h`
 3. Updates `generated.c.o.drv` JSON with `config.h` dependency
-4. Resume building task derivation out of modified JSON
+4. Submits the updated task derivation
 
 ### Key differences
 

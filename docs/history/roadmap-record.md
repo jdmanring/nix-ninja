@@ -294,6 +294,49 @@ configuration B gained a shape it drives for real. A blind spot is closed by
 a fixture of the shape that production has, with a control that reads
 identical on the revision before.
 
+### 10. Make an install pass reuse the build pass
+
+A ninja-route package whose install phase runs the driver a second time
+(`ninja install` over `all` with every output materialized) should find every
+task it emitted in the build pass already realised. On qtbase 6.11.2 it does
+not: the second pass emits a different derivation for every edge and rebuilds
+the package. Read from one edge (the Xml precompiled header), three fields
+differ between the passes:
+
+- `NIX_NINJA_ALIASES` appears, because the build-dir walk reads the soname
+  links the first pass PLACED as configure-time aliases (`read_build_dir`
+  checks produced nodes for uploads only, not for aliases).
+- `NIX_NINJA_INPUTS` grows from 510 to 852 entries, mostly headers under
+  `include/QtCore/` uploaded from the first pass's placed copies where the
+  first pass bound them through the producing edges' directories.
+- `NIX_NINJA_MAKE_DIRS` gains the versioned private include dirs.
+
+Two more fields followed on the real package: an output placed over a file
+configure left (a 0-byte `qt6core_metatypes.json` that syncqt's
+`-binaryDir` directory upload carries), and files written into the tree
+between phases.
+
+Where it stands: met, by a qtbase 6.11.2 round on `fb8c2d7` (driver only,
+priced free on the corpus's five shapes). `5de3682` onward record what
+configure left, journal what placement wrote, and make a later pass set that
+aside, put back configure's version of a path placement replaced, and answer
+the build-dir walk, include dirs and directory listings from configure's
+record; `a92cdad` onward make a later pass inside a build reuse the task
+derivation each edge recorded and derive unrecorded edges, edges whose
+recorded inputs changed (`87d6c6b`), and consumers of a replaced edge's
+outputs (`20cde62`, the meson-python reentrant leaf: the compile re-derived
+while the link reused its recorded drv).
+Every later pass prints how many tasks it reused, derived fresh, fell back on
+(a recorded task gone from the store) and counted stale (a hook changed what
+an edge read), so a round can stop on the last two. The placeholder residue
+that used to re-run the whole build is refused at placement; a repair of its
+pieces in place was tried and withdrawn when real compiler output placed
+files naming neither path. In the round, the build pass built its 5
+configure probes and no task, and the install pass reused all 2150 of its
+tasks with none derived fresh, fallen back on or stale. Not covered: a file
+written between phases that a command names directly, and a pass that
+places only its targets can hide a hook's edit to a file it journals.
+
 ### 11. Cache discovery outputs across retries (qtwebengine priority)
 
 LANDED. Each retry of the outer qtwebengine derivation re-walked every

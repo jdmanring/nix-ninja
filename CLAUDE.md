@@ -614,7 +614,8 @@ demands `--run`. Indexed only here: `stdout-contract-sweep.sh`,
 `relative-include-base-repro.sh` (scipy `_zeros.pyx`). Controls are in the
 detail file. After editing this file run `local/gates/claude-md-citations.sh`
 (cite symbols, not lines); after editing `docs/ROADMAP.md`, `CHANGELOG.md`
-or the status table run `local/gates/roadmap-numbers.sh`. Nothing lands on
+or the status table run `local/gates/roadmap-numbers.sh`. After editing any
+published page, or adding a `NIX_NINJA_*` variable, run `gates/doc-paths.sh`. Nothing lands on
 `main` unless `local/gates/land-ready.sh VERIFY_DIR AUDIT_REPORT`, run from
 the tree that lands, PASSes. The tools for a
 series (`round-status.py`, `per-commit.sh`, `mutate-series.sh`,
@@ -754,6 +755,7 @@ handles or depsets are refuted fixes.
 | history | the three full records above; `local/incidents/`; `local/daemon-wedge.md` |
 | n2 patches, ledger | `local/upstream/`, `local/upstream-ledger.py` (run on `main`) |
 | fixture-shape sweep; opt-out triage | `local/audits/2026-09-03-fixture-shape-sweep.md`; `local/opt-out-triage.md` |
-| upstream todo (theirs); conventions; benchmarks | `docs/todo.md`; CONTRIBUTING's Conventions section; `bench/e2e.sh`, `crates/nix-ninja/benches/generate.rs` |
+| inherited issues; conventions; benchmarks | `docs/todo.md`; CONTRIBUTING's Conventions section; `bench/e2e.sh`, `crates/nix-ninja/benches/generate.rs` |
+| terms (A/B/C, re-key, knob, reader), every `NIX_NINJA_*` variable | `docs/design.md` (Terms; Environment variables) |
 | Saxum's record | `~/Projects/saxum/docs/hand-run-ledger.md`; the recovery ledger moved here as `local/history/nix-ninja-recovery.md` |
-| nix daemon patch stack (record: the consumer's `daemon.nix` order; the consumer builds it) | `local/pending/nix-daemon-stack-9938140/`: byte mirrors of the 2.37 patches with order and source commits in `STACK.md`; the 2.36 stack's record and its `compile/` (the boundary drv), `vmtest/`, `upstream-findings.md` stay in `local/pending/nix-daemon-stack-4d4c7633ab/` |
+| nix daemon patches | `~/Projects/saxum/patches/nix-*.patch`, applied in the order `workstation/nix-multiuser-setup/daemon.nix` lists there; never a copy here. Patches not yet in Saxum, with their measurements: `local/pending/nix-patches/`. The 2.36 stack's record: `local/pending/nix-daemon-stack-4d4c7633ab/` |
