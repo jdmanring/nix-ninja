@@ -28,7 +28,8 @@
 #              shows the class
 #   PASS       control ships residue silently; head compiles the object again,
 #              once, and two programs that link it print the real path, which
-#              0.3.174 refuses to place
+#              0.3.174 refuses to place; a compile's derivation is the same
+#              under two output paths when only a link's name holds them
 #
 # A response-file arm tested the fallback's re-exec (c6040a0) and was retired
 # with it.
@@ -188,6 +189,37 @@ for kind in static made; do
   fi
 done
 
+# ---- THE OUTER PATH INSIDE A CONFIGURE-TIME LINK'S OWN NAME ----------------
+# qemu's configure fills qemu-bundle/<prefix> with links, and every step carries
+# the link list, so all 5,950 steps of qemu 11.1.2 keyed on the package's output
+# path. One edge emitted under two output paths must be one derivation, unless
+# its command keeps the path: `./bundle/nix/store/...` does, because a path
+# inside the build tree is not rewritten (`occurrence_names_the_path`).
+# Control: the driver above, which emits two.
+nkey() { # $1 driver $2 target $3 outer path; prints the emitted derivation path
+  rm -r "$D/nkey" 2>/dev/null; mkdir -p "$D/nkey/build/bundle$3/share"
+  printf 'int f(void) { return 0; }\n' > "$D/nkey/a.c"; : > "$D/nkey/icon"
+  ln -s ../../../../../../icon "$D/nkey/build/bundle$3/share/icon"
+  printf 'rule cc\n  command = %s/bin/gcc -c $in -o $out\n  deps = gcc\nrule name\n  command = echo ./bundle%s/share > $out\nbuild a.o: cc ../a.c\nbuild named: name\n' \
+    "$CC" "$3" > "$D/nkey/build/build.ninja"
+  ( cd "$D/nkey/build" && out=$3 PATH="$1/bin:$PATH" nix-ninja -t drv "$2" ) > "$D/nkey.json" 2> "$D/nkey.err" || return 1
+  command grep -q 'NIX_NINJA_ALIASES' "$D/nkey.json" || return 1
+  "$PY" -c 'import json, sys; (k,) = json.load(open(sys.argv[1])); print(k)' "$D/nkey.json"
+}
+OTHER_OUT=${FAKE_OUT/aaaaaaaa/cccccccc}
+for w in "ctl $NN_LCTL" "head $NN_HEAD"; do
+  read -r l drv <<< "$w"
+  one=$(nkey "$drv" a.o "$FAKE_OUT") && two=$(nkey "$drv" a.o "$OTHER_OUT") && [ -n "$one" ] && [ -n "$two" ] || {
+    echo "NO ANSWER: $l emitted no derivation with a link list for a.o"; tail -5 "$D/nkey.err"; exit 2; }
+  if [ "$one" = "$two" ]; then eval "k_$l=one"; else eval "k_$l=two"; fi
+done
+nkey "$NN_HEAD" named "$FAKE_OUT" > /dev/null || { echo "NO ANSWER: head emitted no derivation with a link list for named"; tail -5 "$D/nkey.err"; exit 2; }
+kept=$(command grep -c "bundle$FAKE_OUT/share/icon=" "$D/nkey.json")
+echo "link names, derivations under two output paths: control=$k_ctl head=$k_head; kept by the step that names the path: $kept"
+[ "$k_ctl" = two ] || { echo "NO ANSWER: the control does not key on the link names"; exit 2; }
+[ "$k_head" = one ] || { echo "FAIL: a compile keys on the output path through a configure-time link's name"; exit 1; }
+[ "$kept" -ge 1 ] || { echo "FAIL: a step that names the output path lost it from its links"; exit 1; }
+
 # ---- A WHOLE PLACEHOLDER INSIDE A COMPRESSED DEBUG SECTION -----------------
 # gstreamer 1.28.9 (B, 2026-12-14): config.h's LIBDIR literal reached
 # `.debug_info` whole, `--compress-debug-sections=zlib` hid it from the
@@ -234,4 +266,4 @@ fi
 if [ "$zhead_z" -lt 1 ] || [ "$zhead_w" -ne 0 ] || [ "$zhead_real" -lt 1 ]; then
   echo "FAIL: head's placed object: compressed sections=$zhead_z, placeholder windows=$zhead_w, real path=$zhead_real"; exit 1
 fi
-echo "PASS: the control ships $control_w placeholder windows silently; head compiles the object again and ships none; two programs that link it print the real path where $LREV refuses them; a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"
+echo "PASS: the control ships $control_w placeholder windows silently; head compiles the object again and ships none; two programs that link it print the real path where $LREV refuses them; a compile does not key on the output path in a configure-time link's name; a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"

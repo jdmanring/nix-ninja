@@ -481,6 +481,11 @@ and in the files uploaded for it. When a file is placed in the build directory
 the real path is written over the stand-in, byte for byte (`restore_placed`),
 inside compressed debug sections as well.
 
+Links that configure left in the build directory go to every step, and qemu puts
+the install path into their names. Those names take the stand-in too, unless the
+step names the real path elsewhere and so depends on it already
+(`alias_names_take_the_placeholder`).
+
 A swap needs the path in one piece, and three kinds of step do not leave it so:
 
 - A link-time optimized compile stores its strings compressed and checksummed.
