@@ -318,7 +318,7 @@ are described above and are not repeated here.
 | `NIX_NINJA_PLACEMENT_WIDTH` | How many requests for finished outputs the driver has open at once when it places them. Each can cost the daemon a worker's memory, so a build under a memory limit lowers it. Default: the size of the connection pool. |
 | `NIX_NINJA_MEMORY_CGROUP` | The cgroup directory whose limit kills the builders, such as `/sys/fs/cgroup/nixbuild`. The driver then admits work by what that limit has left as well as by the machine's free memory, caps its heap limit at it, and names a kill it recorded. It works only where the driver can read the directory, which is outside a derivation: a build sandbox has no `/sys/fs/cgroup`, and there the driver warns once and goes on as if the variable were unset. |
 | `NIX_NINJA_KEEP_GOING` | `1` continues past a failed edge instead of stopping at the first. The run still exits nonzero, carrying the failure count. |
-| `NIX_NINJA_ASSUME_LTO` | `1` treats a link as LTO even where no flag on the command line says so. Any other value reads as unset. |
+| `NIX_NINJA_ASSUME_LTO` | `1` treats a compile and a link as link-time optimized unless `-fno-lto` is the last such flag on the command line or in `NIX_CFLAGS_COMPILE`, for a compiler wrapper that adds `-flto` out of the driver's sight. Such a compile is given the outer derivation's real output paths where it names them, so it is built again when they change. Any other value reads as unset. |
 | `NIX_NINJA_MATERIALIZE_ALL` | Set to anything, a run places every step's output in the build directory and not only the targets', as an install that copies from there needs. |
 | `NIX_NINJA_INPUTS_PER_WEIGHT` | How many inputs a step may have for each unit of the job budget it takes. Default 512. |
 | `NIX_NINJA_DISCOVERY_CACHE_DIR` | A directory kept between runs. The driver stores in it what include discovery found and the derivations a run recorded, so a retry of a killed build repeats neither. Unset, both are off. |
@@ -331,14 +331,14 @@ are described above and are not repeated here.
 | `NIX_NINJA_SYSTEM` | Overrides the system string emitted into task derivations when set and non-empty. `--system` overrides both it and the host platform. Linux and darwin (`macos` maps to `darwin`) are mapped; any other platform answers a value naming the override. |
 
 `NIX_NINJA_IMPLICIT_INPUTS_LIMIT`, `NIX_NINJA_PLACEMENT_WIDTH`,
-`NIX_NINJA_INPUTS_PER_WEIGHT` and the two lists of names refuse a value they cannot use rather than replace it by the
-default. The distinction matters most for the blanket limit: a mistyped value
+`NIX_NINJA_INPUTS_PER_WEIGHT` and the two lists of names refuse a value they
+cannot use rather than replace it by the default. The distinction matters most for the blanket limit: a mistyped value
 that fell back to the default ran with the blanket on, so a gate that sets it
 to `0` to test a discovery mechanism would exercise the blanket instead and
 report a pass either way.
 
-Four more select a mode and are described where the mode is: `NIX_NINJA_DRV`,
-`NIX_NINJA_COLLECT`, `NIX_NINJA_INSTALL` and the generation's three.
+`NIX_NINJA_DRV`, `NIX_NINJA_COLLECT` and `NIX_NINJA_INSTALL` select a mode. The
+package builders set them ([Packaging](packaging.md)).
 
 The rest are not settings. The driver writes these into a task's environment and
 the task binary reads them back inside the sandbox: `NIX_NINJA_ALIASES`,
@@ -360,8 +360,8 @@ carry the compiler wrapper, those that run one named tool, or all of them. The
 store paths a value names become inputs of the step.
 
 A step that is one compiler run with `-c` that loads no other code (a plugin, a
-`-wrapper`, a specs file, a response file, a clang configuration file) gets none of the
-variables a compiler does not read: `XDG_DATA_DIRS`, `PYTHONPATH`,
+`-wrapper`, a specs file, a response file, a clang configuration file) gets none
+of the variables a compiler does not read: `XDG_DATA_DIRS`, `PYTHONPATH`,
 `XML_CATALOG_FILES`, `PKG_CONFIG_PATH`, g-ir-scanner's library path, and
 `NIX_LDFLAGS`, which the wrapper reads only to link. Each of them would put its
 store paths into the compile's sandbox and into its key, so an update of CMake
