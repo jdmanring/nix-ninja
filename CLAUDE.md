@@ -505,7 +505,9 @@ binding rule; the long form is the detail file's mechanism notes.
   the INPUT side, or every real input resolves one name too deep.
 - **Response files**: `@rsp` positions count from the argv END
   (`respell_rsp_args`). **`-v`** writes task output to stdout via an extra
-  declared output (CMake's ABI detection parses it).
+  declared output (CMake's ABI detection parses it). A failed step has no
+  outputs: where Nix's quote is short, `failed_output.rs` runs the command
+  once more for its transcript, with an exit trap in the prelude.
 - **Ninja state** (`ninja_state`): edges with ALL outputs placed are
   recorded (`.ninja_log` v7, `.ninja_deps` v4), stamped with the run START
   (`mark_start`); errors read DIRTY, never clean.

@@ -193,6 +193,12 @@ together at `2e048f6`, after every fix.
   `ea7b6bc`. nixpkgs' NetworkManager links `$out/lib/libnm.so.0` before
   building, for a typelib its documentation generators load.
 
+#### Closed in 0.3.174
+
+- **What a failed test compile prints.** CLOSED, `92cc6a8`. A step that fails
+  has no outputs, so its text came only from Nix's error, which quotes 25
+  lines or none. z3 without a daemon never read its processor's name.
+
 #### Closed in 0.3.173
 
 - **A QML compile and the types it uses.** CLOSED, `e792057`. The step now
