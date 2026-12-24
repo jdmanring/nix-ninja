@@ -302,6 +302,9 @@ struct Task {
     /// Local mode (configurations A and B), where discovery may realise a
     /// carried tree to show the confirming preprocessor what the task sees.
     local_mode: bool,
+    /// Compile with the real outer output paths, as an LTO compile does. Set
+    /// for the second compile of an object `carries_split_placeholder` found.
+    raw_outer: bool,
     // Why resolving this edge failed, for a task built only to place an
     // earlier pass's derivation (`reused_task`): if that derivation cannot
     // be reused after all, the edge fails with it instead of deriving from
@@ -3287,7 +3290,7 @@ impl Runner {
             let mut err = err;
             let mut undeclared_dirs: Vec<PathBuf> = Vec::new();
             let mut undeclared_files: Vec<PathBuf> = Vec::new();
-            let derived_files = if let Some(ref final_derived_path) = derived_path.clone() {
+            let mut derived_files = if let Some(ref final_derived_path) = derived_path.clone() {
                 let names: Vec<String> = task
                     .outs()
                     .iter()
@@ -3399,10 +3402,13 @@ impl Runner {
                     .cloned()
                     .chain(depfile)
                     .collect();
-                if !built.is_empty() {
-                    if let Err(e) =
-                        local::build_derived_files(&rpc_client, &config.store_dir, &built)
-                    {
+                let realised = if built.is_empty() {
+                    Ok(HashMap::new())
+                } else {
+                    local::build_derived_files(&rpc_client, &config.store_dir, &built)
+                };
+                match realised {
+                    Err(e) => {
                         if let Some(drv) = derived_path.as_ref().filter(|_| task.verbose) {
                             if let Err(why) = failed_output::print_if_cut_short(
                                 &rpc_client,
@@ -3419,6 +3425,22 @@ impl Runner {
                         }
                         err = Some(e.context(format!("building {label}")));
                     }
+                    Ok(paths) if task.is_gcc_task => {
+                        match compile_split_again(
+                            &tools,
+                            &rpc_client,
+                            &task,
+                            &config,
+                            &label,
+                            &paths,
+                            &mut derived_files,
+                        ) {
+                            Ok(Some(raw)) => derived_path = Some(raw),
+                            Ok(None) => {}
+                            Err(e) => err = Some(e),
+                        }
+                    }
+                    Ok(_) => {}
                 }
             }
 
@@ -4009,6 +4031,7 @@ impl Runner {
             is_gcc_task: false,
             qrc_defer: None,
             local_mode: !self.config.is_output_derivation,
+            raw_outer: false,
             unresolved: Some(format!("{why:#}")),
         })
     }
@@ -7318,6 +7341,7 @@ impl Runner {
             is_gcc_task,
             qrc_defer: qrc_defer_out,
             local_mode: !self.config.is_output_derivation,
+            raw_outer: false,
             unresolved: None,
         })
     }
@@ -8608,6 +8632,44 @@ fn verbose_log_path(task: &Task) -> PathBuf {
 
 const VERBOSE_LOG_SUFFIX: &str = ".nn-verbose-log";
 
+/// Compiles a step again with the real outer paths when its object holds a
+/// placeholder in pieces, before any step can link it. `outputs` then name
+/// the second derivation, which is returned. The step keys on the real paths,
+/// so it is built again whenever the outer derivation changes; every other
+/// step keeps its key.
+fn compile_split_again(
+    tools: &Tools,
+    rpc_client: &Arc<BuilderRpcClient>,
+    task: &Task,
+    config: &RunnerConfig,
+    label: &str,
+    built: &HashMap<PathBuf, PathBuf>,
+    outputs: &mut [DerivedFile],
+) -> Result<Option<SingleDerivedPath>> {
+    if !carries_split_placeholder(built.values(), &outer_restore_map())? {
+        return Ok(None);
+    }
+    eprintln!(
+        "nix-ninja: {label}: the compiler split an outer output's path; \
+         rebuilding with real outer paths"
+    );
+    let mut task = task.clone();
+    task.raw_outer = true;
+    let raw = build_task_derivation(tools.clone(), rpc_client, task.clone())
+        .and_then(|drv| handle_derivation_result(tools.clone(), rpc_client, task, drv, config))
+        .and_then(|raw| {
+            for file in outputs.iter_mut() {
+                if let SingleDerivedPath::Built { drv_path, .. } = &mut file.derived_path {
+                    *drv_path = Arc::new(raw.clone());
+                }
+            }
+            local::build_derived_files(rpc_client, &config.store_dir, outputs)?;
+            Ok(raw)
+        })
+        .with_context(|| format!("building {label} with real outer paths"))?;
+    Ok(Some(raw))
+}
+
 /// The one place an edge becomes a task derivation, so the place the
 /// emission test is about: the inputs, the emitted `PATH`, `passAsFile` and
 /// the forwarded environment it writes are the derivation's key. It uploads
@@ -8658,6 +8720,7 @@ fn build_task_derivation(
     // occurrences elsewhere still take the placeholder.
     let lto_raw = (task.deps.as_deref() == Some("gcc") && task_is_lto(cmdline, &task.wrapper_vars))
         || raw_outer_paths_forced()
+        || task.raw_outer
         || define_names_outer_path(cmdline, &outer_output_paths())
         || wrapper_defines_outer_path(&task.wrapper_vars_raw, &outer_output_paths());
     // Mirror any include directory the command names inside the outer
@@ -9239,42 +9302,31 @@ fn build_task_derivation(
     // uploaded with the placeholder substituted is re-uploaded raw and
     // swapped in, because an LTO task must see the real outer paths.
     if lto_raw {
-        let rewritten = rewritten_uploads().lock().unwrap().clone();
-        if !rewritten.is_empty() {
-            let mut swapped = 0usize;
-            let mut real_paths: Vec<String> = Vec::new();
-            for i in task.inputs.iter().chain(discovered_inputs.iter()) {
-                if !matches!(i.derived_path, SingleDerivedPath::Opaque(_)) {
-                    continue;
-                }
-                let abs = task.build_dir.join(&i.build_path);
-                let Ok(canonical) = fs::canonicalize(&abs) else {
-                    continue;
-                };
-                if !rewritten.contains(&canonical) {
-                    continue;
-                }
-                let fresh = new_opaque_file_raw(rpc_client, &task.build_dir, abs)?;
-                input_set.remove(&i.to_encoded(&task.store_dir));
-                drv.inputs.remove(&i.derived_path);
-                input_set.insert(fresh.to_encoded(&task.store_dir));
-                drv.inputs.insert(fresh.derived_path.clone());
-                real_paths.push(canonical.to_string_lossy().into_owned());
-                swapped += 1;
-            }
-            if swapped > 0 {
-                // NAME THE PATHS, NOT JUST THE COUNT. The count alone leaves the
-                // consumer's resumability gate refusing a whole family on a
-                // number it cannot act on; the names say which outer outputs
-                // impose the condition, so they can classify per path. Sorted
-                // because the walk order is not stable across runs and an
-                // unsorted list makes two runs of one edge incomparable.
-                real_paths.sort();
-                let listed = real_paths.join(" ");
-                eprintln!(
-                    "nix-ninja: LTO task keeps real outer paths in {swapped} input(s) (resumable only while $out is unchanged): {listed}"
-                );
-            }
+        let mut swapped = 0usize;
+        let mut real_paths: Vec<String> = Vec::new();
+        for i in task.inputs.iter().chain(discovered_inputs.iter()) {
+            let Some((canonical, fresh)) = raw_input(rpc_client, &task.build_dir, i)? else {
+                continue;
+            };
+            input_set.remove(&i.to_encoded(&task.store_dir));
+            drv.inputs.remove(&i.derived_path);
+            input_set.insert(fresh.to_encoded(&task.store_dir));
+            drv.inputs.insert(fresh.derived_path.clone());
+            real_paths.push(canonical.to_string_lossy().into_owned());
+            swapped += 1;
+        }
+        if swapped > 0 && !task.raw_outer {
+            // NAME THE PATHS, NOT JUST THE COUNT. The count alone leaves the
+            // consumer's resumability gate refusing a whole family on a
+            // number it cannot act on; the names say which outer outputs
+            // impose the condition, so they can classify per path. Sorted
+            // because the walk order is not stable across runs and an
+            // unsorted list makes two runs of one edge incomparable.
+            real_paths.sort();
+            let listed = real_paths.join(" ");
+            eprintln!(
+                "nix-ninja: LTO task keeps real outer paths in {swapped} input(s) (resumable only while $out is unchanged): {listed}"
+            );
         }
     }
 
@@ -10687,7 +10739,7 @@ fn handle_derivation_result(
             let t_discover = std::time::Instant::now();
             let (
                 Discovered {
-                    deps: discovered_deps,
+                    deps: mut discovered_deps,
                     store_paths: discovered_store_paths,
                     dotdot_dirs,
                 },
@@ -10723,6 +10775,13 @@ fn handle_derivation_result(
                 return Err(anyhow::Error::new(Deferred(d)));
             }
             declare_dotdot_dirs(&mut drv, &config.build_dir, &dotdot_dirs);
+            if task.raw_outer {
+                for dep in &mut discovered_deps {
+                    if let Some((_, raw)) = raw_input(rpc_client, &config.build_dir, dep)? {
+                        *dep = raw;
+                    }
+                }
+            }
             DYN_DISCOVER_MS.fetch_add(
                 t_discover.elapsed().as_millis() as u64,
                 std::sync::atomic::Ordering::Relaxed,
@@ -12350,6 +12409,53 @@ fn new_opaque_file_raw(
         build_path: relative_path,
         rel_path: None,
     })
+}
+
+/// The raw upload of an input that `new_opaque_file` uploaded with a
+/// placeholder in it, beside the file's canonical path. None for any other.
+fn raw_input(
+    rpc_client: &Arc<BuilderRpcClient>,
+    build_dir: &Path,
+    input: &DerivedFile,
+) -> Result<Option<(PathBuf, DerivedFile)>> {
+    if !matches!(input.derived_path, SingleDerivedPath::Opaque(_))
+        || rewritten_uploads().lock().unwrap().is_empty()
+    {
+        return Ok(None);
+    }
+    let abs = build_dir.join(&input.build_path);
+    let Ok(canonical) = fs::canonicalize(&abs) else {
+        return Ok(None);
+    };
+    if !rewritten_uploads().lock().unwrap().contains(&canonical) {
+        return Ok(None);
+    }
+    let raw = new_opaque_file_raw(rpc_client, build_dir, abs)?;
+    Ok(Some((canonical, raw)))
+}
+
+/// Whether one of these built files holds a placeholder in pieces, which
+/// placement would refuse (`restore_placed`).
+///
+/// gcc expands `memcmp (dir, CONFIG_PREFIX, n)` into comparisons with 8-byte
+/// constants, so the path a header defines is in the object and never whole.
+/// Asked of a compile as soon as it is built, one object is compiled again.
+/// Found at placement, every program that links it is refused: 333 files of
+/// qemu 11.1.2, all from `util/cutils.c`.
+pub fn carries_split_placeholder<'a>(
+    files: impl IntoIterator<Item = &'a PathBuf>,
+    restore: &[(String, String)],
+) -> Result<bool> {
+    if restore.is_empty() {
+        return Ok(false);
+    }
+    for file in files.into_iter().filter(|f| f.is_file()) {
+        let data = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+        if restore_placed(&data, restore).is_err() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Does this compile emit LTO bytecode? The last of `-flto*` / `-fno-lto`

@@ -12,21 +12,23 @@
 # 5f0fe07 (`--bindir` printed the placeholder; the real hash was absent) and
 # rustc's x.py then failed on a FileCheck path that does not exist.
 #
-# THE FIX WAS DETECT-THEN-FALL-BACK (a re-exec with NIX_NINJA_RAW_OUTER_PATHS=1)
-# and is now DETECT-THEN-REFUSE: `placeholder_residue` scans the restored
-# bytes for any 8-char window of a placeholder hash, and on a hit placement
-# refuses the file and nothing is built again (79e1d51, 6e558ef).
+# The driver reads each compile's object as soon as it is built, before a step
+# links it (`carries_split_placeholder`). One that holds a placeholder in
+# pieces is compiled again with the real outer paths; every other step keeps
+# its key. Placement still refuses a file in which a piece is left.
 #
 # Configuration A, a REAL one-task build (the defect lives in a placed object,
 # which `-t drv` never produces). Needs a builder-rpc-v0 daemon.
 #
 #   NO ANSWER  plain gcc keeps the path whole (fixture cannot split), or the
 #              control driver placed no object, or NN_PIN_REV is unset
-#   FAIL       head placed an object carrying placeholder windows, or did not
-#              announce the fallback; or the CONTROL placed a clean object,
-#              which means the fixture no longer reproduces the class
-#   PASS       control ships residue silently, head ships none (it refuses
-#              with the residue named; see the verdict below)
+#   FAIL       head placed an object carrying placeholder windows, or none, or
+#              did not announce the second compile; a program that links the
+#              object does not print the real path; or a CONTROL no longer
+#              shows the class
+#   PASS       control ships residue silently; head compiles the object again,
+#              once, and two programs that link it print the real path, which
+#              0.3.174 refuses to place
 #
 # A response-file arm tested the fallback's re-exec (c6040a0) and was retired
 # with it.
@@ -130,19 +132,61 @@ fi
 if [ "$control_w" -eq 0 ]; then
   echo "FAIL: the control placed a clean object, so the fixture no longer reproduces the class"; exit 1
 fi
-# HEAD REFUSES, IT DOES NOT FALL BACK. 79e1d51 then 6e558ef withdrew the
-# re-exec fallback and the in-place repair: placement swaps whole paths and
-# refuses any file still carrying residue, and nothing is built again. The
-# property this gate protects is unchanged, no placed object carries a
-# placeholder piece, so head passes by refusing with the residue named, or by
-# placing an object with no window. The response-file arm tested the
-# fallback's re-exec, which no longer exists, and is retired with it.
 if [ "$head_w" != none ] && [ "$head_w" -ne 0 ]; then
   echo "FAIL: head placed an object carrying $head_w placeholder windows"; tail -8 "$D/head.err"; exit 1
 fi
-if [ "$head_rc" -ne 0 ] && ! grep -q 'placeholder survived the restore' "$D/head.err"; then
-  echo "FAIL: head failed (rc=$head_rc) without naming the residue"; tail -8 "$D/head.err"; exit 1
+if [ "$head_rc" -ne 0 ] || [ "$head_w" = none ] || [ "$head_fb" -ne 1 ]; then
+  echo "FAIL: head did not compile the object again once and place it (rc=$head_rc, $head_fb announcement(s))"; tail -8 "$D/head.err"; exit 1
 fi
+
+# ---- A PROGRAM THAT LINKS THE OBJECT ---------------------------------------
+# qemu 11.1.2 (B, 2026-12-23): `util/cutils.c` compares with CONFIG_PREFIX from
+# config-host.h, and placement refused all 333 files that link the one object.
+# `static` includes the header on disk that holds the path. `made` includes a
+# header another step writes, and only that one includes config.h, so config.h
+# is found once the step is built: a different route to the raw inputs. No edge
+# declares config.h, as none of qemu's declares config-host.h. Control: b4cfc3c, 0.3.174.
+LREV=${NN_LINK_CONTROL_REV:-b4cfc3c05acde9ae3f37cab17558644f9e782996}
+NN_LCTL=$(b "git+file://$REPO?rev=$LREV#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for $LREV"; exit 2; }
+larm() { # $1 label $2 driver $3 static|made
+  mkdir -p "$D/$1/build"
+  printf '#define TOOLS_DIR "%s/bin"\n' "$FAKE_OUT" > "$D/$1/build/config.h"
+  header=config.h ; dep='' ; made=''
+  if [ "$3" = made ]; then
+    header=made.h ; dep=' | made.h'
+    made="rule gen
+  command = echo '#include \"config.h\"' > \$out
+build made.h: gen
+"
+  fi
+  cat > "$D/$1/tools.c" <<EOF
+#include <string.h>
+#include "$header"
+void sink(char *);
+void bindir(void) { char buf[256]; memcpy(buf, TOOLS_DIR, sizeof(TOOLS_DIR)); sink(buf); }
+EOF
+  printf '#include <stdio.h>\nvoid bindir(void);\nvoid sink(char *s) { puts(s); }\nint main(void) { bindir(); return 0; }\n' > "$D/$1/main.c"
+  { printf 'rule cc\n  command = %s/bin/gcc %s -I. -c $in -o $out -MD -MF $out.d\n  depfile = $out.d\n  deps = gcc\n' "$CC" "$CFLAGS"
+    printf 'rule link\n  command = %s/bin/gcc $in -o $out\n%s' "$CC" "$made"
+    printf 'build tools.o: cc ../tools.c%s\nbuild main.o: cc ../main.c\nbuild app: link main.o tools.o\n' "$dep"
+  } > "$D/$1/build/build.ninja"
+  ( cd "$D/$1/build" && PATH="$2/bin:$PATH" nix-ninja app ) > "$D/$1.out" 2> "$D/$1.err"; rc=$?
+  said=$("$D/$1/build/app" 2>/dev/null)
+  again=$(command grep -c 'rebuilding with real outer paths' "$D/$1.err")
+  echo "$1: rc=$rc said='$said' compiled-again=$again"
+  eval "${1}_rc=$rc ${1}_again=$again"; eval "${1}_said=\$said"
+}
+for kind in static made; do
+  larm "ctl_$kind" "$NN_LCTL" "$kind"
+  larm "head_$kind" "$NN_HEAD" "$kind"
+  eval "crc=\$ctl_${kind}_rc hrc=\$head_${kind}_rc hsaid=\$head_${kind}_said hagain=\$head_${kind}_again"
+  if [ "$crc" -eq 0 ] || ! command grep -q 'placeholder survived the restore' "$D/ctl_$kind.err"; then
+    echo "NO ANSWER: the control did not refuse the $kind program (rc=$crc)"; tail -8 "$D/ctl_$kind.err"; exit 2
+  fi
+  if [ "$hrc" -ne 0 ] || [ "$hsaid" != "$FAKE_OUT/bin" ] || [ "$hagain" -ne 1 ]; then
+    echo "FAIL: the $kind program: rc=$hrc, printed '$hsaid', compiled again $hagain time(s)"; tail -8 "$D/head_$kind.err"; exit 1
+  fi
+done
 
 # ---- A WHOLE PLACEHOLDER INSIDE A COMPRESSED DEBUG SECTION -----------------
 # gstreamer 1.28.9 (B, 2026-12-14): config.h's LIBDIR literal reached
@@ -190,4 +234,4 @@ fi
 if [ "$zhead_z" -lt 1 ] || [ "$zhead_w" -ne 0 ] || [ "$zhead_real" -lt 1 ]; then
   echo "FAIL: head's placed object: compressed sections=$zhead_z, placeholder windows=$zhead_w, real path=$zhead_real"; exit 1
 fi
-echo "PASS: the control ships $control_w placeholder windows silently; head ships none (rc=$head_rc, refusing with the residue named when nonzero); a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"
+echo "PASS: the control ships $control_w placeholder windows silently; head compiles the object again and ships none; two programs that link it print the real path where $LREV refuses them; a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"

@@ -345,3 +345,38 @@ fn a_placed_file_is_left_restored_or_refused() {
         "a piece beside a whole path is still refused"
     );
 }
+
+/// qemu 11.1.2's `util/cutils.c` compares a directory with `CONFIG_PREFIX`,
+/// and gcc 16 at -O2 writes the path as 8-byte constants between opcodes.
+/// The object is found by itself, before a program links it; one that holds
+/// the path whole, or not at all, is not.
+#[test]
+fn a_built_object_with_a_split_placeholder_is_found() {
+    let dir = std::env::temp_dir().join(format!("nn-split-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, data: &[u8]| {
+        let p = dir.join(name);
+        std::fs::write(&p, data).unwrap();
+        p
+    };
+    let mut split = Vec::new();
+    for piece in FAKE.as_bytes().chunks(8) {
+        split.extend_from_slice(&[0x49, 0x33, 0x44, 0x24, 0x10, 0x48, 0xba]);
+        split.extend_from_slice(piece);
+    }
+    let split = file("split.o", &split);
+    let whole = file("whole.o", format!("a {FAKE}/bin b").as_bytes());
+    let clean = file("clean.o", b"nothing here");
+    let tree = dir.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let found = |f: &[&std::path::PathBuf], map: &[(String, String)]| {
+        super::carries_split_placeholder(f.iter().copied(), map).unwrap()
+    };
+    let answers = [
+        found(&[&clean, &whole, &tree, &split], &restore()),
+        found(&[&clean, &whole, &tree], &restore()),
+        found(&[&split], &[]),
+    ];
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(answers, [true, false, false]);
+}
