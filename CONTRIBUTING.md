@@ -96,6 +96,17 @@ verdict, so it is run by hand.
 The gates that stay private are tied to one machine or to the consumer; the
 roadmap's work item 1 says which.
 
+To add a gate:
+
+1. Put the script in `gates/`. Its first comment line is the question it
+   answers, and it exits 0 for PASS, 1 for FAIL and 2 for NO ANSWER.
+2. Show that it fails on the revision before the fix, and say in the pull
+   request which revision that was.
+3. Run `gates/inventory.sh --write`, which adds it to `gates/README.md`.
+4. Raise the number of scripts in `docs/STATUS.md`; `gates/status-contract.sh`
+   compares it with the directory. If the gate needs only a clone, add it to the
+   list there and to `.github/workflows/ci.yml`.
+
 ### A daemon to develop against
 
 The examples and most gates need a daemon that carries `dynamic-derivations`,

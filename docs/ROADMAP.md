@@ -48,6 +48,18 @@ two disagree the heading is right and the table is stale.
 | `0.8` | Scale | does it hold at distribution size and across machines | `0.7`'s axes on a real distribution over two machines | open: item 9 is its first measurement |
 | `0.9` | The ecosystem | does anyone else depend on it | an adopter outside this project, checkable by a third party | open |
 
+`v0.4.0` is the release that declares `0.3` met, not one that finishes `0.4`.
+Before it is tagged, at the revision to be tagged:
+
+1. every package that the consumer routes around the driver is built through it
+   on configuration B, and its files are compared with those of the same package
+   built with ninja;
+2. a failure that shows a defect of the driver is fixed, with a gate, and what
+   the fix touches is built again;
+3. the corpus passes on configurations A and B.
+
+The maintainer then tags it.
+
 The state of the tree today, class by class, is a table of 310 rows. It remains
 in the private development repository, and the gate inventory beyond the published 109 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
@@ -888,8 +900,8 @@ rather than work. Nix distributes ordinary derivations to remote builders and
 substitutes them through a binary cache; every task here is an ordinary
 derivation; so the capability is either already present or blocked by something
 specific. First action: run one real build with a `builders` line naming a second
-machine and read whether the tasks are scheduled there or refused. The failure
-mode is specific, and the answer decides whether `0.8`'s
+machine and read whether the tasks are scheduled there or refused. The answer
+decides whether `0.8`'s
 third axis is a feature to build or a claim to verify.
 
 ### 10. Make an install pass reuse the build pass, then cut the re-check
@@ -1020,14 +1032,11 @@ Every milestone above assumes the project keeps moving. These are the ways it
 might not, named so that a stall is visible as one rather than as slow progress.
 
 - **The dependency is experimental and moves under the project.** `0.4` exists
-  precisely because an edit anywhere can re-key everything; the same is true of a
-  Nix change the project does not control. This is not hypothetical: `docs/todo.md`
-  records a nixpkgs boost/context patch that blocked all six NixOS VM checks from
-  2026-08-29 until the nixpkgs pin moved in October, at which point they passed
-  again without a change here. A single upstream decision cost six weeks of green
-  checks and could as easily have cost a milestone's worth of work. The only
-  hedge is tracking master closely and reading the failure as its own class
-  rather than as a defect here, which the entry does.
+  because an edit anywhere can re-key everything, and a change in Nix can do the
+  same without the project's say. It has happened: a boost patch in Nix and
+  nixpkgs blocked every VM check from 2026-08-29 until the nixpkgs pin moved in
+  October ([the last entry](todo.md#done)). The hedge is to follow Nix master
+  closely, and to look for the cause of such a failure outside this tree first.
 - **The bus factor is one.** There is one developer and one consumer
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem

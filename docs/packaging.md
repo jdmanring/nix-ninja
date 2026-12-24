@@ -132,6 +132,19 @@ Settings the driver reads from the environment are derivation attributes here:
 it. [The design notes](design.md#environment-variables-the-driver-reads) list
 them.
 
+## When a build is killed
+
+Run the same command again. Each finished step is already in the store, so Nix
+does not build it again; only the steps that were running are lost. The package
+itself starts over: it unpacks, configures and writes its steps again, which on
+a large project takes minutes. A garbage collection in between can delete the
+finished steps, since nothing refers to them until the package is built.
+
+`NIX_NINJA_DISCOVERY_CACHE_DIR` shortens that second start. It names a directory
+that outlives the build, where the driver keeps the headers it found and the
+steps it wrote. Inside a Nix build the directory has to be one the daemon maps
+into the sandbox.
+
 ## When it fails
 
 - **`does not provide attribute`** for a name under `legacyPackages`: the
