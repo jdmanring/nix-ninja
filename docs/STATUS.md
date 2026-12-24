@@ -112,6 +112,10 @@ cache.
   here is from `x86_64-linux`. macOS is outside the current scope.
 - `example-nix` builds in DRV mode. No pull request builds it; a weekly job
   does.
+- From scratch it is slower than ninja on each of the three small projects
+  measured, by 6.3, 2.1 and 1.5 times; a killed build in a sandbox loses no
+  finished step, where ninja starts again. [The
+  comparison](ROADMAP.md#07-the-comparison) has the table.
 - Real-package and distribution-scale measurements remain limited. The roadmap
   distinguishes measured results from projections.
 - The private corpus and status table are development evidence, not public

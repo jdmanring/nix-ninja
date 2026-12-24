@@ -195,73 +195,35 @@ everything reports the directories an install copies that hold no file.
 
 ### Two modes of `nix-ninja`
 
-It is a waste to do dependency inference whenever almost any file is changed,
-and generating all the derivations for compiling Nix itself does take a long
-time (~2 minutes when this was written). There's still a lot of low hanging fruit to
-optimize this but I've been thinking how we can avoid throwing that work away.
+Inferring dependencies and writing every derivation takes time on a large graph
+(about two minutes for Nix itself when this was first measured), so the driver
+avoids doing it twice. How it can depends on where it runs.
 
-My current thought is that we can support two modes of running `nix-ninja`:
+In DRV mode, inside a derivation such as `mkMesonPackage` makes, the driver
+writes the tasks and ends. It may not build anything, so a task whose inputs are
+known only after another has run becomes a dynamic derivation. Nothing is kept
+from one run to the next except what is in the store.
 
-1. Inside a Nix derivation like mkMesonPackage producing dynamic derivations.
-
-2. Outside a Nix derivation producing dynamic derivations and calling
-   `nix build`.
-
-In (2), we can keep depfiles and then upon a second run, `nix-ninja` can
-see if the corresponding depfile exist and skip dependency inference. We can
-do the same with caching generated derivations the same way regular `ninja`
-tracks mtime so we can get derivation generation incrementality as well.
-
-I'm imagining that CI in your out-of-nixpkgs repository can keep these caches
-persisted between runs, but then inside nixpkgs it'll just use `mkMesonPackage`.
-
-NOTE: As built, only mode (1), DRV mode, produces dynamic derivations. Mode (2),
-local mode (`NIX_NINJA_DRV` unset or false), discovers a task's generated inputs in the
-driver and updates the plain task derivation before submitting it; see
-[dynamic dependencies]. The depfile skip proposed here exists as
-`depfile_read_back`, and a later pass reuses each recorded derivation whose
-inputs are unchanged (`configure_state`).
+In local mode the driver builds each task through the daemon as it goes. It has
+a build directory that can outlive the run. It copies each depfile there and
+reads it back in place of the scan while it is current (`depfile_read_back`), and
+a later pass reuses the derivation recorded for each step whose inputs have not
+changed (`configure_state`).
 
 ### Dependency inference on generated source files
 
-NOTE: This is now done and we have removed `$NIX_NINJA_EXTRA_INPUTS`, please
-see [dynamic dependencies] for how this is solved.
-
-In `NixOS/nix`, `bison` is used to generate a `parser-tab.cc` and
-`parser.tab.hh` file. These files include other headers so there's a need to
-do dependency inference then too.
+A generated source includes headers of its own. `NixOS/nix`, for one, runs
+`bison` to write `parser-tab.cc`, and the includes of that file are not known
+until `bison` has run:
 
 ```build.ninja
-build src/libexpr/parser-tab.cc src/libexpr/parser-tab.hh: CUSTOM_COMMAND ../src/libexpr/parser.y | /nix/store/p4zm691nhs5ldz5c8rfcnks7xfnjv9lb-bison-3.8.2/bin/bison
- COMMAND = /nix/store/p4zm691nhs5ldz5c8rfcnks7xfnjv9lb-bison-3.8.2/bin/bison -v -o src/libexpr/parser-tab.cc ../src/libexpr/parser.y -d
- description = Generating$ src/libexpr/parser-tab.cc$ with$ a$ custom$ command
-
-build src/libexpr/libnixexpr.so.p/meson-generated_.._parser-tab.cc.o: cpp_COMPILER src/libexpr/parser-tab.cc || src/libexpr/lexer-tab.hh src/libexpr/libnixexpr.so.p/call-flake.nix.gen.hh src/libexpr/libnixexpr.so.p/fetchurl.nix.gen.hh src/libexpr/libnixexpr.so.p/imported-drv-to-derivation.nix.gen.hh src/libexpr/libnixexpr.so.p/primops/derivation.nix.gen.hh src/libexpr/parser-tab.hh src/libstore/libnixstore.so.p/ca-specific-schema.sql.gen.hh src/libstore/libnixstore.so.p/schema.sql.gen.hh
- DEPFILE = src/libexpr/libnixexpr.so.p/meson-generated_.._parser-tab.cc.o.d
- DEPFILE_UNQUOTED = src/libexpr/libnixexpr.so.p/meson-generated_.._parser-tab.cc.o.d
- ARGS = -Isrc/libexpr/libnixexpr.so.p -Isrc/libexpr -I../src/libexpr -Isrc/libutil -I../src/libutil -I../src/libutil/widecharwidth -Isrc/libutil/linux -I../src/libutil/linux -Isrc/libutil/unix -I../src/libutil/unix -Isrc/libstore -I../src/libstore -I../src/libstore/build -Isrc/libstore/linux -I../src/libstore/linux -Isrc/libstore/unix -I../src/libstore/unix -I../src/libstore/unix/build -Isrc/libfetchers -I../src/libfetchers -I/nix/store/c303g1m646jv9rir4zv49q1ggphsh9b5-nlohmann_json-3.11.3/include -I/nix/store/6mn1mdcvv6rgyj8q2wh5q3v0riv3z3z1-boehm-gc-8.2.8-dev/include -I/nix/store/47zbszclyyy55nb5z7dvpcki4x5g99v4-libarchive-3.7.7-dev/include -flto=auto -fdiagnostics-color=always -D_GLIBCXX_ASSERTIONS=1 -D_FILE_OFFSET_BITS=64 -Wall -Winvalid-pch -std=c++2a -O3 -include config-util.hh -include config-store.hh -include config-expr.hh -Wdeprecated-copy -Werror=suggest-override -Werror=switch -Werror=switch-enum -Werror=unused-result -Wignored-qualifiers -Wimplicit-fallthrough -Wno-deprecated-declarations -fPIC -DBOOST_CONTAINER_DYN_LINK=1 -DBOOST_CONTEXT_DYN_LINK=1 -DBOOST_ALL_NO_LIB -std=c++2a -std=c++2a -std=c++2a -pthread
+build src/libexpr/parser-tab.cc src/libexpr/parser-tab.hh: CUSTOM_COMMAND ../src/libexpr/parser.y
+build src/libexpr/libnixexpr.so.p/meson-generated_.._parser-tab.cc.o: cpp_COMPILER src/libexpr/parser-tab.cc
 ```
 
-When this was written it had not been implemented; the NOTE above points to
-how it now is. It requires `nix-ninja` to generate a
-derivation that depends on `src/libexpr/parser-tab.cc` derivation output. That
-derivation needs to do dependency inference and write out another derivation
-that finally runs the ninja build rule with the discovered inputs. Note that
-this can be arbitrarily deep.
-
-The temporary `$NIX_NINJA_EXTRA_INPUTS` workaround this section described is
-REMOVED (see the NOTE above) and appears nowhere in the code today. Its shape
-is kept below only as the historical record of what it replaced:
-
-```nix
-nixNinjaExtraInputs = [
- "src/libexpr/libnixexpr.so.p/meson-generated_.._parser-tab.cc.o:../src/libexpr/parser.y"
- "src/libexpr/libnixexpr.so.p/meson-generated_.._lexer-tab.cc.o:../src/libexpr/parser.y"
- "src/libexpr/libnixexpr.so.p/meson-generated_.._lexer-tab.cc.o:../src/libexpr/lexer.l"
- "src/libexpr/libnixexpr.so.p/eval.cc.o:../src/libexpr/parser.y"
- "src/libexpr/libnixexpr.so.p/lexer-helpers.cc.o:../src/libexpr/parser.y"
-];
-```
+The compile's inputs are therefore found in a second phase, after the source is
+built, and this can nest as deep as the generation does. [Dynamic
+dependencies] describes how each mode does it.
 
 ### Keying a task on a generation rather than on the builder
 

@@ -24,6 +24,8 @@ A name ending in `-b.sh` runs inside a derivation with `recursive-nix`, the
 others outside any derivation unless their header says otherwise. A gate takes
 its subject from the revision checked out, so commit first.
 
+[CONTRIBUTING](../CONTRIBUTING.md#the-gates) has the steps for adding a gate.
+
 ## Inventory
 
 Written by `gates/inventory.sh --write` from the scripts themselves. CI runs the

@@ -55,16 +55,14 @@ fi
 pages=0 bad=0
 while IFS= read -r page; do
   pages=$((pages+1))
-  others=$(git ls-files '*.md' | command grep -vxF "$page")
-  # shellcheck disable=SC2086 # one word a document, none with a space
-  if ! command grep -qE "(\]\(|\]: )([^) ]*/)?${page##*/}([#)]|$)" $others; then
+  if ! git grep -qE "(\]\(|\]: )([^) ]*/)?${page##*/}([#)]|$)" -- '*.md' ":(exclude,literal)$page"; then
     echo "  no document links $page"
     bad=$((bad+1))
   fi
 done < <(git ls-files 'docs/*.md')
 
-names=$(git ls-files 'crates/*/src/*.rs' | command grep -vE '/tests/|_tests\.rs$' \
-  | xargs grep -hoE '"NIX_NINJA_[A-Z_]+"' | tr -d '"' | sort -u)
+names=$(git grep -hoE '"NIX_NINJA_[A-Z_]+"' -- 'crates/*/src/*.rs' ':!*/tests/*' ':!*_tests.rs' \
+  | tr -d '"' | sort -u)
 vars=$(printf '%s\n' "$names" | command grep -c .)
 [ "$pages" -gt 0 ] && [ "$vars" -gt 0 ] \
   || { echo "NO ANSWER: read $pages page(s) and $vars variable(s)"; exit 2; }

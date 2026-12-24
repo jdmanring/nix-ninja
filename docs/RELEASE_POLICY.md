@@ -63,7 +63,8 @@ The one tag that exists, `v0.3.0` (2026-10-13, on `c96031f`), predates this
 rule. It was placed when the tree was first published, on a documentation
 commit, names no changelog row, and marks the start of the `0.3` work rather
 than `0.3` met. It stays where it is, because a pushed tag is never moved; the
-first tag made under this rule is `v0.4.0`.
+first tag made under this rule is `v0.4.0`, and
+[the roadmap](ROADMAP.md#milestones-at-a-glance) lists what it waits for.
 
 ## Which versions receive fixes
 

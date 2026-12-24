@@ -161,11 +161,12 @@ schedules, which DRV mode refuses and an ordinary recursive-nix build allows.
 | how the driver works, and the variables it reads | [Design notes][design notes] |
 | how headers of generated sources are found | [Dynamic dependency inference](docs/dynamic-deps.md) |
 | what a Nix dynamic derivation is | [Dynamic derivations][dynamic-derivations] |
-| what is open, and what comes next | [Roadmap](docs/ROADMAP.md) |
+| whether it is faster than ninja, with the measurements | [The comparison](docs/ROADMAP.md#07-the-comparison) |
+| what is open, what comes next, and what `v0.4.0` waits for | [Roadmap](docs/ROADMAP.md#milestones-at-a-glance) |
 | what each version changed | [Changelog](CHANGELOG.md) |
 | what a version number promises | [Release policy](docs/RELEASE_POLICY.md) |
-| which gate to run for a change | [The gates](gates/README.md) |
-| how to report a vulnerability | [Security policy](SECURITY.md) |
+| which gate to run for a change, and how to add one | [The gates](gates/README.md) |
+| what a source tree you do not trust can do, and how to report a vulnerability | [Security policy](SECURITY.md) |
 
 ## Contributing
 
