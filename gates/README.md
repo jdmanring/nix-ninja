@@ -68,6 +68,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `external-project-configure-b.sh` | An ExternalProject's download step extracts into SOURCE_DIR and declares only its stamp, on configuration B (the consumer's route) | Nix |
 | `external-project-shared-install-b.sh` | Several ExternalProjects install into one directory, and a later step reads all of them, on configuration B (the consumer's route) | Nix |
 | `external-project-source-dir-b.sh` | An ExternalProject's download step extracts into SOURCE_DIR and declares only its stamp, on configuration B (the consumer's route) | Nix |
+| `failed-command-output-b.sh` | What a failed command printed reaches a `-v` run whole, on configuration B | Nix |
 | `forced-include-source-header-repro.sh` | A compile forced to include a source header with `-include` | Nix |
 | `forwarded-env-price.sh` | What does a forwarded environment variable cost? | Nix |
 | `forwarded-environment-repro.sh` | The forwarded environment travels as one reference | Nix |

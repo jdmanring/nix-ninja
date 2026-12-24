@@ -344,6 +344,53 @@ fn invocation(cli: &Cli) -> String {
     .replace('\n', " ")
 }
 
+/// Prints what each finished step's command wrote, collected under `-v`.
+fn print_transcripts(rpc_client: &BuilderRpcClient, store_dir: &StoreDir, build_dir: &Path) {
+    let verbose_logs = task::take_collected_verbose_logs();
+    if !verbose_logs.is_empty() {
+        // ESCALATING: a generator PARSES this output. An empty transcript is
+        // not a slower next run, it is a wrongly configured project.
+        match local::copy_derived_files(
+            rpc_client,
+            store_dir,
+            build_dir,
+            &verbose_logs,
+            nix_builder_rpc_client::Patience::Escalating,
+        ) {
+            Ok(_) => {
+                for log in &verbose_logs {
+                    let path = build_dir.join(&log.build_path);
+                    match std::fs::read(&path) {
+                        // STDOUT, which is where ninja puts a command's
+                        // output and where a generator looks for it. The
+                        // data-channel rule this tree keeps is about the
+                        // three subcommands whose stdout is parsed, and a
+                        // build invocation is not one of them.
+                        Ok(bytes) => print!("{}", String::from_utf8_lossy(&bytes)),
+                        Err(e) => eprintln!(
+                            "nix-ninja: -v asked for command output and the \
+                             transcript {} could not be read: {e}",
+                            path.display()
+                        ),
+                    }
+                    // The transcript is a diagnostic, not a build product,
+                    // and leaving it in the build directory would offer a
+                    // file the graph never declared to whatever scans that
+                    // directory next.
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+            Err(e) => eprintln!(
+                "nix-ninja: -v asked for command output and {} transcript(s) \
+                 could not be materialized ({e}). A generator that parses \
+                 this output, CMake's compiler ABI detection among them, \
+                 will read an empty string and record an empty result.",
+                verbose_logs.len()
+            ),
+        }
+    }
+}
+
 /// What a pass reports at exit (`configure_state::pass_report`), printed
 /// whether the run succeeded or not; an error recording pass 1's tasks is
 /// returned.
@@ -546,7 +593,12 @@ pub fn run() -> Result<()> {
     )?);
     // Before any input is read: ninja's records are stamped with it.
     let start = crate::ninja_state::mark_start(&build_dir);
-    let (derived_files, all_outputs, depths, failed) = build(&cli, &build_dir, &rpc_client)?;
+    let built = build(&cli, &build_dir, &rpc_client);
+    if built.is_err() && !cli.is_output_derivation {
+        // Ninja has printed what the steps before the failed one wrote.
+        print_transcripts(&rpc_client, &cli.store_dir, &build_dir);
+    }
+    let (derived_files, all_outputs, depths, failed) = built?;
     if cli.is_output_derivation {
         let system = build::selected_system(cli.system.as_deref());
         let final_drv = if let Some(command) = &cli.install {
@@ -635,6 +687,7 @@ pub fn run() -> Result<()> {
             });
             record_placement(&build_dir, &[], start, journal, rewind.is_some())
                 .context("recording what a failed run placed")?;
+            print_transcripts(&rpc_client, &cli.store_dir, &build_dir);
             return build::failed_tasks(failed + unplaced);
         }
 
@@ -692,49 +745,7 @@ pub fn run() -> Result<()> {
         // ABI detection parses the WHOLE captured output of the build command
         // for the link line, so where in that text the transcript sits does
         // not matter to it.
-        let verbose_logs = task::take_collected_verbose_logs();
-        if !verbose_logs.is_empty() {
-            // ESCALATING: a generator PARSES this output. An empty transcript is
-            // not a slower next run, it is a wrongly configured project.
-            match local::copy_derived_files(
-                &rpc_client,
-                &cli.store_dir,
-                &build_dir,
-                &verbose_logs,
-                nix_builder_rpc_client::Patience::Escalating,
-            ) {
-                Ok(_) => {
-                    for log in &verbose_logs {
-                        let path = build_dir.join(&log.build_path);
-                        match std::fs::read(&path) {
-                            // STDOUT, which is where ninja puts a command's
-                            // output and where a generator looks for it. The
-                            // data-channel rule this tree keeps is about the
-                            // three subcommands whose stdout is parsed, and a
-                            // build invocation is not one of them.
-                            Ok(bytes) => print!("{}", String::from_utf8_lossy(&bytes)),
-                            Err(e) => eprintln!(
-                                "nix-ninja: -v asked for command output and the \
-                                 transcript {} could not be read: {e}",
-                                path.display()
-                            ),
-                        }
-                        // The transcript is a diagnostic, not a build product,
-                        // and leaving it in the build directory would offer a
-                        // file the graph never declared to whatever scans that
-                        // directory next.
-                        let _ = std::fs::remove_file(&path);
-                    }
-                }
-                Err(e) => eprintln!(
-                    "nix-ninja: -v asked for command output and {} transcript(s) \
-                     could not be materialized ({e}). A generator that parses \
-                     this output, CMake's compiler ABI detection among them, \
-                     will read an empty string and record an empty result.",
-                    verbose_logs.len()
-                ),
-            }
-        }
+        print_transcripts(&rpc_client, &cli.store_dir, &build_dir);
 
         let depfiles = task::take_collected_depfiles();
         if !depfiles.is_empty() {

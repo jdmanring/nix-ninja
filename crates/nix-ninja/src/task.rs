@@ -41,6 +41,7 @@ pub use rust::*;
 mod external_project;
 pub use external_project::*;
 mod docs;
+mod failed_output;
 use docs::*;
 mod typescript;
 pub use typescript::*;
@@ -3402,6 +3403,20 @@ impl Runner {
                     if let Err(e) =
                         local::build_derived_files(&rpc_client, &config.store_dir, &built)
                     {
+                        if let Some(drv) = derived_path.as_ref().filter(|_| task.verbose) {
+                            if let Err(why) = failed_output::print_if_cut_short(
+                                &rpc_client,
+                                &config.store_dir,
+                                &task,
+                                drv,
+                                &e,
+                            ) {
+                                eprintln!(
+                                    "nix-ninja: {label}: what the failed command printed is \
+                                     incomplete above, and could not be fetched: {why:#}"
+                                );
+                            }
+                        }
                         err = Some(e.context(format!("building {label}")));
                     }
                 }
