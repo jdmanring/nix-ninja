@@ -468,6 +468,34 @@ Where the driver runs inside the outer derivation, the refusal stands: the
 output is submitted as a derivation output rather than held on disk, so a
 staged write has nowhere to be copied back to.
 
+#### A stand-in for the outer output's path
+
+Many packages write their install path into what they compile, from a `-D` flag
+or a `config.h`. The path holds the hash of the outer derivation, so a step that
+saw it would be built again for every change to the package, one line in one
+source file included.
+
+A step therefore sees a stand-in of the same length, whose hash is computed from
+the output's name (`outer_rewrite_map`): on its command line, in its environment
+and in the files uploaded for it. When a file is placed in the build directory
+the real path is written over the stand-in, byte for byte (`restore_placed`),
+inside compressed debug sections as well.
+
+A swap needs the path in one piece, and three kinds of step do not leave it so:
+
+- A link-time optimized compile stores its strings compressed and checksummed.
+- A compile whose `-D` names the path can have it split by the compiler into
+  constants between instructions.
+- So can one that reads the path from a header, which its command line does not
+  show.
+
+The first two are given the real path from the start. For the third, in local
+mode, each object is read as soon as it is built, and one that holds the
+stand-in in pieces is compiled again with the real path before anything links it
+(`carries_split_placeholder`). Those steps depend on the outer derivation; the
+rest do not. A file in which a piece is still left is not placed: the run stops
+and names it.
+
 ### When a step is built
 
 In local mode the driver writes a step's derivation and asks the daemon to

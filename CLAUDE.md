@@ -471,9 +471,11 @@ binding rule; the long form is the detail file's mechanism notes.
   or the outer-stage copy, never in the task; audit residue only where a
   path is FINAL. `placeholder_residue` scans `RESIDUE_WINDOW` (8 chars),
   inflating `SHF_COMPRESSED` sections; placement refuses residue after the
-  whole-path swap and nothing re-runs the build (a piece repair was
-  withdrawn). Scan by hand with the same window on stand-in and control;
-  the `out` stand-in is `hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx`.
+  whole-path swap (a piece repair was withdrawn). In local mode a compile's
+  object is asked first, once it is built (`carries_split_placeholder`), and
+  one in pieces is compiled again on the raw arm (`Task::raw_outer`). Scan by
+  hand with the same window on stand-in and control; the `out` stand-in is
+  `hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx`.
 - **Outer-output staging**: `-I$out/...` and outputs inside the outer
   output are staged under `.nn-outer` (`outer_stage_outputs`) and copied
   out via `copy_restoring`; `new_task`, `normalized_task_outputs` and
