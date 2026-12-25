@@ -1160,7 +1160,8 @@ impl<'a> Scheduler<'a> {
                         &dirtying,
                     )?;
                 } else {
-                    self.runner.start(&mut self.graph.files, bid, build)?;
+                    self.runner
+                        .start(&mut self.graph.files, &self.graph.builds, bid)?;
                 }
                 running += 1;
                 made_progress = true;

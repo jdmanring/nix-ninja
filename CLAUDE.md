@@ -517,9 +517,13 @@ binding rule; the long form is the detail file's mechanism notes.
   earlier placements (`Rewind`, `placed.v1`) and REUSES each recorded
   derivation (`emitted.v1`), deriving unrecorded edges, those whose
   inputs changed (`inputs_changed`), and consumers of replaced outputs
-  (`replaced_outputs`). Every later-pass exit prints `nix-ninja:
-  later-pass reused R task(s), derived M fresh, F fallback, S stale: ...;
-  re-derived N: ...`, counting recorded edges derived AGAIN (in neither R
+  (`replaced_outputs`). A reused edge is not prepared where the record says
+  what it left beside its declared outputs (`left.v1`, `Left`); the first edge
+  that has to be derived prepares all of them first (`prepare_skipped`), since
+  preparing teaches the runner about files the graph does not declare. An edge
+  that edits a tree in place has no such record. Every later-pass exit prints
+  `nix-ninja: later-pass reused R task(s), derived M fresh, F fallback, S
+  stale: ...; re-derived N: ...`, counting recorded edges derived AGAIN (in neither R
   nor M). The tripwire stops on F>0 or S>0. A corrupt or other-configure
   record, or another invocation (`-v`, builder knobs), is a hard error; a
   record differing ONLY in `driver=` reuses NOTHING (`driver_moved`);

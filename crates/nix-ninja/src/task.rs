@@ -11,7 +11,7 @@ use harmonia_store_derivation::placeholder::{Placeholder, StorePathOrPlaceholder
 use harmonia_store_path::{StoreDir, StorePath};
 use n2::{
     canon,
-    densemap::Index,
+    densemap::{DenseMap, Index},
     graph::{self, Build, BuildDependencies, BuildId, FileId, Graph},
 };
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
@@ -1926,6 +1926,9 @@ pub struct Runner {
     /// a consumer depending on ONE of them gets the co-outputs too, since
     /// tools follow a declared output to files written beside it.
     co_outputs: CoOutputs,
+    /// The edges a later pass reused without preparing them
+    /// (`prepare_skipped`).
+    unprepared: std::collections::VecDeque<BuildId>,
     /// Each produced `.pch`, with the explicit inputs of the edge producing
     /// it: the header a `-include-pch` compile is validated against.
     pch_sources: HashMap<FileId, Vec<FileId>>,
@@ -2175,6 +2178,7 @@ impl Runner {
             configure_record: None,
             producer_index: None,
             no_defer: HashSet::new(),
+            unprepared: Default::default(),
             phony_aliases: HashMap::new(),
             command_read: HashSet::new(),
             stamp_inputs: HashMap::new(),
@@ -2766,9 +2770,10 @@ impl Runner {
     pub fn start(
         &mut self,
         files: &mut graph::GraphFiles,
+        builds: &DenseMap<BuildId, Build>,
         bid: BuildId,
-        build: &Build,
     ) -> Result<()> {
+        let build = &builds[bid];
         let tx = self.tx.clone();
 
         // A phony rule has no command: record the alias and complete the
@@ -3006,15 +3011,33 @@ impl Runner {
         // is always on because its cost is two atomics per task.
         use std::sync::atomic::Ordering;
         let t0 = std::time::Instant::now();
-        let mut task = match self.new_task(files, build) {
-            Ok(task) => task,
-            // A LATER PASS DOES NOT NEED TO RESOLVE AN EDGE IT REUSES: the
-            // tree hooks and placement changed can fail a resolution that
-            // pass 1 completed, and the derivation pass 1 wrote stands.
+        // A LATER PASS TAKES THE DERIVATION AN EARLIER PASS WROTE for an
+        // edge with these outputs, rather than deriving it again from a
+        // tree hooks and placement have changed since: the build is
+        // already done, and deriving it again is how a pass rebuilt it.
+        // EXCEPT when that pass's edge read different bytes than the tree
+        // holds now (a source edited between passes, like plat.c in
+        // meson-python): `reuse` refuses it, and the edge derives again.
+        let reused = self.earlier_derivation(files, build);
+        let left = reused.as_ref().and_then(|(_, left)| left.clone());
+        let prepared = if left.is_some() {
+            // What the edge left is on record, so nothing asks for its inputs.
+            self.unprepared.push_back(bid);
+            Ok(None)
+        } else {
+            self.prepare_skipped(files, builds)
+                .and_then(|()| self.new_task(files, build))
+                .map(Some)
+        };
+        let mut task = match prepared {
+            Ok(Some(task)) => task,
+            Ok(None) => self
+                .reused_task(files, build, None)
+                .expect("an edge with a record has one"),
             // Named, because `-t drv` resolves a target's whole closure and a
             // refusal deep in it otherwise names no edge.
             Err(e) => self
-                .reused_task(files, build, &e)
+                .reused_task(files, build, Some(&e))
                 .ok_or(e)
                 .with_context(|| {
                     format!(
@@ -3027,6 +3050,8 @@ impl Runner {
                     )
                 })?,
         };
+        // Resolving it was the only way to learn what it left.
+        let reused = reused.filter(|_| task.unresolved.is_none());
         if self.no_defer.contains(&bid) {
             task.producer_index = None;
             task.qrc_defer = None;
@@ -3066,49 +3091,8 @@ impl Runner {
             }
         }
 
-        // Stamp-tool edges also record the task's RESOLVED inputs (the
-        // fid map above records only edge-declared ones): generate_grd
-        // names its static files in cmdline manifests that appear on no
-        // edge, and the grit consumer needs them.
-        if build.cmdline.as_deref().is_some_and(|c| {
-            c.contains("touch_file.py")
-                || c.contains("ts_library.py")
-                || c.contains("generate_grd.py")
-        }) {
-            let mut record = task.inputs.clone();
-            // generate_grd's SOURCE files exist only on its cmdline, as
-            // bare names relative to --input-files-base-dir under the
-            // repo root (never as edge inputs - the tool only writes a
-            // manifest naming them). grit reads their CONTENT two edges
-            // downstream (grd -> grdp -> file), so resolve and upload
-            // them into the record here; the consumer's worklist walks
-            // grd -> stamp_inputs -> grdp fids -> this record.
-            if build
-                .cmdline
-                .as_deref()
-                .is_some_and(|c| c.contains("generate_grd.py"))
-            {
-                for p in generate_grd_input_files(build.cmdline.as_deref().unwrap()) {
-                    let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, p)?;
-                    record.push(up);
-                }
-            }
-            let record: std::sync::Arc<[std::sync::Arc<DerivedFile>]> = record
-                .into_iter()
-                .map(|df| intern_derived_file(&mut self.stamp_files, df))
-                .collect();
-            let covers = stamp_record_covers(
-                &record,
-                std::mem::take(&mut self.stamp_records_merged),
-                &self.stamp_input_files,
-            );
-            let rec = StampRecord {
-                files: record,
-                covers: std::sync::Arc::new(covers),
-            };
-            for fid in build.outs() {
-                self.stamp_input_files.insert(*fid, rec.clone());
-            }
+        if left.is_none() {
+            self.record_stamp_inputs(build, &task)?;
         }
 
         // Acquire before spawning: bounds thread count AND daemon load.
@@ -3194,25 +3178,8 @@ impl Runner {
             // writing anything; no derived path, no derived files, and the
             // scheduler makes the implicit-input edit and re-queues the edge.
             let mut defer_out: Option<DeferMiss> = None;
-            // A LATER PASS TAKES THE DERIVATION AN EARLIER PASS WROTE for an
-            // edge with these outputs, rather than deriving it again from a
-            // tree hooks and placement have changed since: the build is
-            // already done, and deriving it again is how a pass rebuilt it.
-            // Its outer-stage outputs are copied as a fresh one's are.
-            // EXCEPT when the task has an unresolved error, or an earlier
-            // pass's edge read different bytes than the tree holds now (a
-            // source edited between passes, like plat.c in meson-python):
-            // the first never reaches reuse, and `reuse` itself refuses the
-            // second, so the edge derives again.
-            let reused = (!config.is_output_derivation && task.unresolved.is_none())
-                .then(|| {
-                    crate::configure_state::reuse(&task.outputs, |d| {
-                        config.store_dir.parse::<StorePath>(d).is_ok() && Path::new(d).exists()
-                    })
-                })
-                .flatten()
-                .and_then(|d| config.store_dir.parse::<StorePath>(&d).ok());
-            let (derived_path, err) = if let Some(drv_path) = reused {
+            let (derived_path, err) = if let Some((drv_path, _)) = reused {
+                // Its outer-stage outputs are copied as a fresh one's are.
                 let shown = config.store_dir.display(&drv_path).to_string();
                 nix_builder_rpc_client::watch_built(shown);
                 match place_outer_stage_outputs(&rpc_client, &config, &task, &drv_path) {
@@ -3294,6 +3261,10 @@ impl Runner {
             let mut err = err;
             let mut undeclared_dirs: Vec<PathBuf> = Vec::new();
             let mut undeclared_files: Vec<PathBuf> = Vec::new();
+            let depfile = match &left {
+                Some(left) => left.depfile.clone(),
+                None => accepted_depfile_output(&task),
+            };
             let mut derived_files = if let Some(ref final_derived_path) = derived_path.clone() {
                 let names = &task.output_names;
                 let mut drv_outputs = match normalized_task_outputs(
@@ -3316,16 +3287,20 @@ impl Runner {
                 // graph DOES know, which is what the caller does below.
                 let paths: Vec<PathBuf> =
                     drv_outputs.iter().map(|d| d.build_path.clone()).collect();
-                for dir in undeclared_outputs(&paths, task.cmdline.as_deref(), &config.build_dir)
-                    .into_iter()
-                    .chain(copy_writes_not_inputs(
-                        &paths,
-                        task.cmdline.as_deref(),
-                        &config.build_dir,
-                        &task.inputs,
-                    ))
-                    .chain(task.adopted_outputs.iter().cloned())
-                {
+                let undeclared = match &left {
+                    Some(left) => left.undeclared.clone(),
+                    None => undeclared_outputs(&paths, task.cmdline.as_deref(), &config.build_dir)
+                        .into_iter()
+                        .chain(copy_writes_not_inputs(
+                            &paths,
+                            task.cmdline.as_deref(),
+                            &config.build_dir,
+                            &task.inputs,
+                        ))
+                        .chain(task.adopted_outputs.iter().cloned())
+                        .collect(),
+                };
+                for dir in undeclared {
                     if !paths.contains(&dir) && !drv_outputs.iter().any(|d| d.build_path == dir) {
                         drv_outputs.push(new_built_file(final_derived_path.clone(), dir));
                     }
@@ -3353,6 +3328,9 @@ impl Runner {
                         undeclared_files.push(a.clone());
                     }
                 }
+                if let Some(left) = &left {
+                    undeclared_files.clone_from(&left.riding);
+                }
                 if err.is_some() {
                     Vec::new()
                 } else {
@@ -3370,7 +3348,8 @@ impl Runner {
             if err.is_none() && realise_at_task_enabled(&config) {
                 // With the depfile, which the end of the run would otherwise
                 // ask for in a request of its own.
-                let depfile = accepted_depfile_output(&task)
+                let depfile = depfile
+                    .clone()
                     .zip(derived_path.clone())
                     .map(|(at, drv)| new_built_file(drv, at));
                 let built: Vec<DerivedFile> = derived_files
@@ -3402,7 +3381,9 @@ impl Runner {
                         }
                         err = Some(e.context(format!("building {label}")));
                     }
-                    Ok(paths) if task.is_gcc_task => {
+                    // A step reused on its record has no command to run again;
+                    // what an earlier pass could not repair, placement refuses.
+                    Ok(paths) if task.is_gcc_task && task.cmdline.is_some() => {
                         match compile_split_again(
                             &tools,
                             &rpc_client,
@@ -3433,7 +3414,7 @@ impl Runner {
                 derived_path
                     .as_ref()
                     .filter(|_| err.is_none() && !config.is_output_derivation),
-                accepted_depfile_output(&task),
+                depfile.clone(),
             ) {
                 COLLECTED_DEPFILES
                     .lock()
@@ -3457,6 +3438,25 @@ impl Runner {
                 .filter(|i| undeclared_dirs.contains(&i.build_path))
                 .cloned()
                 .collect();
+            // For the next pass, which then need not prepare this step. A
+            // tree a step edits in place is left out: what a reader of one is
+            // given depends on every step that wrote it.
+            if let Some(SingleDerivedPath::Opaque(drv)) = derived_path
+                .as_ref()
+                .filter(|_| err.is_none() && undeclared_dirs.is_empty())
+                .filter(|_| !config.is_output_derivation)
+            {
+                let extra = derived_files.iter().skip(task.output_names.len());
+                crate::configure_state::note_step_left(
+                    &task.outputs,
+                    &config.store_dir.display(drv).to_string(),
+                    &crate::configure_state::Left {
+                        undeclared: extra.map(|d| d.build_path.clone()).collect(),
+                        riding: undeclared_files.clone(),
+                        depfile,
+                    },
+                );
+            }
             let result = BuildResult {
                 bid,
                 label,
@@ -3958,15 +3958,14 @@ impl Runner {
         wl_produced_output(&self.config.build_dir, files, &self.derived_files, cand)
     }
 
-    /// The task for an edge an earlier pass wrote a derivation for, as far
-    /// as placing that derivation's outputs needs it, without resolving its
-    /// inputs. None when no earlier pass recorded one.
-    fn reused_task(
+    /// The edge's outputs as a task names them, and those written inside the
+    /// outer output with where they are staged.
+    #[allow(clippy::type_complexity)]
+    fn placed_outputs(
         &self,
         files: &graph::GraphFiles,
         build: &Build,
-        why: &anyhow::Error,
-    ) -> Option<Task> {
+    ) -> Option<(Vec<PathBuf>, Vec<(PathBuf, PathBuf)>)> {
         let mut outputs = Vec::new();
         let mut outer_stage_outputs = Vec::new();
         for fid in build.outs() {
@@ -3982,6 +3981,113 @@ impl Runner {
             }
             outputs.push(placed);
         }
+        Some((outputs, outer_stage_outputs))
+    }
+
+    /// The derivation an earlier pass wrote for the edge, where this pass can
+    /// take it, and what its step left if that pass recorded it.
+    fn earlier_derivation(
+        &self,
+        files: &graph::GraphFiles,
+        build: &Build,
+    ) -> Option<(StorePath, Option<crate::configure_state::Left>)> {
+        if self.config.is_output_derivation || !crate::configure_state::later_pass() {
+            return None;
+        }
+        let store_dir = &self.config.store_dir;
+        let (outputs, _) = self.placed_outputs(files, build)?;
+        let drv = crate::configure_state::reuse(&outputs, |d| {
+            store_dir.parse::<StorePath>(d).is_ok() && Path::new(d).exists()
+        })?;
+        let left = crate::configure_state::step_left(&outputs, &drv);
+        Some((store_dir.parse(&drv).ok()?, left))
+    }
+
+    /// Prepares the edges a later pass reused unprepared, before the first one
+    /// it has to derive. Preparing an edge also teaches the runner about files
+    /// the graph does not declare, and an edge derived after it can depend on
+    /// that. The tasks themselves are not wanted.
+    fn prepare_skipped(
+        &mut self,
+        files: &mut graph::GraphFiles,
+        builds: &DenseMap<BuildId, Build>,
+    ) -> Result<()> {
+        // One that fails stays first in the list: no step is derived without
+        // what the ones before it teach.
+        while let Some(&bid) = self.unprepared.front() {
+            let build = &builds[bid];
+            let task = self.new_task(files, build).with_context(|| {
+                format!("resolving {:?}, reused before", output_names(files, build))
+            })?;
+            self.lto_seen |= command_is_lto(
+                task.cmdline.as_deref().unwrap_or_default(),
+                task.rspfile.as_ref().map(|(_, content)| content.as_str()),
+                &task.wrapper_vars,
+            );
+            self.record_stamp_inputs(build, &task)?;
+            self.unprepared.pop_front();
+        }
+        Ok(())
+    }
+
+    /// Stamp-tool edges also record the task's RESOLVED inputs (the
+    /// fid map records only edge-declared ones): generate_grd
+    /// names its static files in cmdline manifests that appear on no
+    /// edge, and the grit consumer needs them.
+    fn record_stamp_inputs(&mut self, build: &Build, task: &Task) -> Result<()> {
+        if build.cmdline.as_deref().is_some_and(|c| {
+            c.contains("touch_file.py")
+                || c.contains("ts_library.py")
+                || c.contains("generate_grd.py")
+        }) {
+            let mut record = task.inputs.clone();
+            // generate_grd's SOURCE files exist only on its cmdline, as
+            // bare names relative to --input-files-base-dir under the
+            // repo root (never as edge inputs - the tool only writes a
+            // manifest naming them). grit reads their CONTENT two edges
+            // downstream (grd -> grdp -> file), so resolve and upload
+            // them into the record here; the consumer's worklist walks
+            // grd -> stamp_inputs -> grdp fids -> this record.
+            if build
+                .cmdline
+                .as_deref()
+                .is_some_and(|c| c.contains("generate_grd.py"))
+            {
+                for p in generate_grd_input_files(build.cmdline.as_deref().unwrap()) {
+                    let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, p)?;
+                    record.push(up);
+                }
+            }
+            let record: std::sync::Arc<[std::sync::Arc<DerivedFile>]> = record
+                .into_iter()
+                .map(|df| intern_derived_file(&mut self.stamp_files, df))
+                .collect();
+            let covers = stamp_record_covers(
+                &record,
+                std::mem::take(&mut self.stamp_records_merged),
+                &self.stamp_input_files,
+            );
+            let rec = StampRecord {
+                files: record,
+                covers: std::sync::Arc::new(covers),
+            };
+            for fid in build.outs() {
+                self.stamp_input_files.insert(*fid, rec.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// The task for an edge an earlier pass wrote a derivation for, as far
+    /// as placing that derivation's outputs needs it, without resolving its
+    /// inputs. None when no earlier pass recorded one.
+    fn reused_task(
+        &self,
+        files: &graph::GraphFiles,
+        build: &Build,
+        why: Option<&anyhow::Error>,
+    ) -> Option<Task> {
+        let (outputs, outer_stage_outputs) = self.placed_outputs(files, build)?;
         if !crate::configure_state::recorded(&outputs) {
             return None;
         }
@@ -3997,7 +4103,7 @@ impl Runner {
             store_dir: self.config.store_dir.clone(),
             // No command: nothing below derives. What the command alone
             // names (its depfile, outputs it writes undeclared, copy-stamp
-            // writes) is not placed for this edge, which is counted stale.
+            // writes) comes from the record (`Left`).
             cmdline: None,
             desc: task_desc(build.desc.as_deref(), &self.config.build_dir),
             deps: build.deps.clone(),
@@ -4021,7 +4127,7 @@ impl Runner {
             qrc_defer: None,
             local_mode: !self.config.is_output_derivation,
             raw_outer: false,
-            unresolved: Some(format!("{why:#}")),
+            unresolved: why.map(|why| format!("{why:#}")),
         })
     }
 

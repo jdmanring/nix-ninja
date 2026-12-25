@@ -242,10 +242,13 @@ case $l in
   *"; re-derived "[1-9]*": "*) ;;
   *) echo "  ninja: an edited source re-derived no recorded edge: $l"; fails=$((fails + 1)) ;;
 esac
-# A DECLARED SOURCE REMOVED BETWEEN PHASES is counted too: its edge no
-# longer resolves, and the derivation pass 1 wrote is placed and counted.
+# A DECLARED SOURCE REMOVED BETWEEN PHASES is counted too: its edge cannot be
+# resolved, and the derivation pass 1 wrote is placed and counted. That the pass
+# succeeds is what shows a reused edge is not resolved at all: a driver that
+# resolves it first stops here, on the file that is gone.
 mv main.c main.c.away
-run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || true
+run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 \
+  || { echo "  ninja: a reused edge was resolved again: $(command grep -a 'nix-ninja:' "$D/ninja.log" | tail -1 | cut -c1-200)"; fails=$((fails + 1)); }
 mv main.c.away main.c
 read_pass
 # The count is READ, not matched for zero: a line of any other shape (no

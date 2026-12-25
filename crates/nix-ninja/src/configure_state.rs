@@ -177,6 +177,8 @@ struct Pass {
     /// Every directory prefix of every path in `managed`, so the hot
     /// membership test is two hash lookups rather than a scan.
     managed_ancestors: std::collections::HashSet<String>,
+    /// What each recorded step left (`Left`), keyed as `earlier` is.
+    left: std::collections::HashMap<String, String>,
     /// What `reuse` found at each of `files`, for the edges after it.
     seen: std::collections::HashMap<usize, Seen>,
 }
@@ -394,6 +396,11 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
         );
     }
     let managed_ancestors = managed_ancestors(&managed);
+    let left = if later {
+        load_left(&state, build_dir)?
+    } else {
+        Default::default()
+    };
     *PASS.lock().unwrap() = Some(Pass {
         state,
         build_dir: build_dir.to_path_buf(),
@@ -407,6 +414,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
         reused_edges: Vec::new(),
         managed,
         managed_ancestors,
+        left,
         seen: Default::default(),
     });
     Ok(())
@@ -612,6 +620,77 @@ pub fn reuse(outputs: &[PathBuf], present: impl Fn(&str) -> bool) -> Option<Stri
     pass.reused += 1;
     pass.reused_edges.push((key, drv.clone()));
     Some(drv)
+}
+
+/// What a step leaves beside its declared outputs, as an earlier pass worked it
+/// out from the command and the inputs: a later pass that reuses the step has
+/// it from the record and prepares nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Left {
+    /// Outputs the graph does not declare.
+    pub undeclared: Vec<PathBuf>,
+    /// Those that reach a reader through a declared one.
+    pub riding: Vec<PathBuf>,
+    pub depfile: Option<PathBuf>,
+}
+
+/// What the steps of this pass left, keyed as `EMITTED` is.
+static LEFT: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Notes what the step with `outputs` left, for the passes after this one. The
+/// derivation is part of the record, and one written for another is not read.
+/// A name no line can hold leaves no record, and the step is prepared again.
+pub fn note_step_left(outputs: &[PathBuf], drv: &str, left: &Left) {
+    let tagged = |tag: char, paths: &[PathBuf]| -> Option<String> {
+        paths
+            .iter()
+            .map(|p| {
+                let p = p.to_str().filter(|p| !p.contains(['\n', '\t']))?;
+                Some(format!("\t{tag}{p}"))
+            })
+            .collect()
+    };
+    let depfile = left.depfile.as_slice();
+    let line = tagged('u', &left.undeclared)
+        .zip(tagged('r', &left.riding))
+        .zip(tagged('d', depfile))
+        .map(|((u, r), d)| format!("{drv}{u}{r}{d}"));
+    if let Some((key, line)) = task_key(outputs).zip(line) {
+        LEFT.lock().unwrap().insert(key, line);
+    }
+}
+
+/// What an earlier pass recorded that `drv`, written for the edge with
+/// `outputs`, left.
+pub fn step_left(outputs: &[PathBuf], drv: &str) -> Option<Left> {
+    let pass = PASS.lock().unwrap();
+    let mut fields = pass.as_ref()?.left.get(&task_key(outputs)?)?.split('\t');
+    if fields.next() != Some(drv) {
+        return None;
+    }
+    let mut left = Left::default();
+    for f in fields {
+        match (f.get(..1)?, PathBuf::from(f.get(1..)?)) {
+            ("u", p) => left.undeclared.push(p),
+            ("r", p) => left.riding.push(p),
+            ("d", p) => left.depfile = Some(p),
+            _ => return None,
+        }
+    }
+    Some(left)
+}
+
+fn load_left(
+    state: &Path,
+    build_dir: &Path,
+) -> std::io::Result<std::collections::HashMap<String, String>> {
+    let lines = read_lines(&state.join("left.v1"), build_dir)?.unwrap_or_default();
+    Ok(lines
+        .iter()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(k, rest)| (k.to_string(), rest.to_string()))
+        .collect())
 }
 
 /// Whether an earlier pass's edge read a file whose bytes differ now: the
@@ -1128,6 +1207,14 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
             false,
         )?;
         write_lines(&path, &pass.build_dir, &lines, false)?;
+        // Without a step this pass did not reach, an earlier pass's line stands.
+        let noted = LEFT.lock().unwrap().clone();
+        let mut left = load_left(&pass.state, &pass.build_dir)?;
+        if noted.iter().any(|(k, l)| left.get(k) != Some(l)) {
+            left.extend(noted);
+            let lines: Vec<String> = left.iter().map(|(k, l)| format!("{k}\t{l}")).collect();
+            write_lines(&pass.state.join("left.v1"), &pass.build_dir, &lines, false)?;
+        }
         // The retry reads this merged record where the sandbox does not
         // survive: same bytes as the local one, so a change here re-prices.
         write_back_attempt(&pass.build_dir, &lines, &file_lines, &edge_lines);
@@ -1254,8 +1341,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
 
 /// Whether this process is a later pass (one that read earlier passes'
 /// task derivations).
-#[cfg(test)]
-fn later_pass() -> bool {
+pub fn later_pass() -> bool {
     PASS.lock()
         .unwrap()
         .as_ref()
@@ -3312,6 +3398,60 @@ mod tests {
     /// fallback, derived again) and records the edge it derived fresh; pass 3
     /// reuses that edge too. A configure record with no task record is a
     /// first pass killed before its exit, and the next pass runs as the first.
+    /// What a step left is read back whole by the next pass, for that
+    /// derivation only, and a name no line can hold leaves no record.
+    #[test]
+    fn what_a_step_left_reaches_the_next_pass() {
+        let _g = super::PASS_TEST_LOCK.lock().unwrap();
+        let d = scratch("left");
+        let bd = d.join("build");
+        write(&bd.join("build.ninja"), "default all\n");
+        let _ = std::fs::remove_dir_all(super::state_dir(&bd));
+        let out = |n: &str| vec![PathBuf::from(n)];
+        let reset = || {
+            super::EMITTED.lock().unwrap().clear();
+            super::EMITTED_INPUTS.lock().unwrap().clear();
+            super::LEFT.lock().unwrap().clear();
+            *super::NOW.lock().unwrap() = None;
+        };
+        reset();
+        super::begin_pass(&bd, true, "v=false").unwrap();
+        let left = super::Left {
+            undeclared: vec!["gen/a.h".into(), "gen/b c.h".into()],
+            riding: vec!["gen/a.h".into()],
+            depfile: Some("a.o.d".into()),
+        };
+        let none = super::Left::default();
+        super::note_task(&out("a.o"), "/nix/store/aaa-a.drv", vec![]);
+        super::note_task(&out("b.o"), "/nix/store/bbb-b.drv", vec![]);
+        super::note_task(&out("c.o"), "/nix/store/ccc-c.drv", vec![]);
+        super::note_step_left(&out("a.o"), "/nix/store/aaa-a.drv", &left);
+        super::note_step_left(&out("b.o"), "/nix/store/bbb-b.drv", &none);
+        let unwritable = super::Left {
+            depfile: Some("c\t.d".into()),
+            ..Default::default()
+        };
+        super::note_step_left(&out("c.o"), "/nix/store/ccc-c.drv", &unwritable);
+        save_in(&super::state_dir(&bd), &bd, &ConfigureState::default()).expect("saved");
+        super::pass_report().unwrap();
+
+        // Twice: a pass that notes nothing keeps the record.
+        for _ in 0..2 {
+            reset();
+            super::begin_pass(&bd, true, "v=false").unwrap();
+            let read = |n: &str, drv: &str| super::step_left(&out(n), drv);
+            assert_eq!(read("a.o", "/nix/store/aaa-a.drv"), Some(left.clone()));
+            assert_eq!(read("b.o", "/nix/store/bbb-b.drv"), Some(none.clone()));
+            assert_eq!(read("a.o", "/nix/store/zzz-a.drv"), None, "another step's");
+            assert_eq!(read("c.o", "/nix/store/ccc-c.drv"), None, "unwritable");
+            super::pass_report().unwrap();
+        }
+        reset();
+        super::STRICT.store(false, std::sync::atomic::Ordering::Relaxed);
+        *super::PASS.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn later_passes_reuse_what_earlier_passes_wrote() {
         let _g = super::PASS_TEST_LOCK.lock().unwrap();
