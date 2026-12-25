@@ -173,7 +173,9 @@ we write a preprocessor in Rust, we may have to stick with (1) for correctness.
 NOTE: As built, the scan (2) runs first and knows when it could not expand an
 include (`retrieve_c_includes_checked`). Only then does the driver run the
 compiler's preprocessor, and it adds what that lists to what the scan found
-(`discover_c_includes`).
+(`discover_c_includes`). An `#include MACRO` does not count when it sits in a
+branch that needs a macro no scanned file and no flag defines: the compiler
+never reaches it.
 
 ### Outputs no edge declares
 
@@ -364,11 +366,15 @@ store paths a value names become inputs of the step.
 A step that is one compiler run with `-c` that loads no other code (a plugin, a
 `-wrapper`, a specs file, a response file, a clang configuration file) gets none
 of the variables a compiler does not read: `XDG_DATA_DIRS`, `PYTHONPATH`,
-`XML_CATALOG_FILES`, `PKG_CONFIG_PATH`, g-ir-scanner's library path, and
-`NIX_LDFLAGS`, which the wrapper reads only to link. Each of them would put its
-store paths into the compile's sandbox and into its key, so an update of CMake
-alone would compile everything again. A compile behind a launcher or a shell
-keeps them all, since what else the command runs is not known.
+`PYTHONHASHSEED`, `XML_CATALOG_FILES`, `PKG_CONFIG_PATH`, g-ir-scanner's library
+path, and `NIX_LDFLAGS`, which the wrapper reads only to link. Each of them
+would put its store paths, or its value, into the compile's key, so an update of
+CMake alone would compile everything again. A compile behind a launcher or a
+shell keeps them all, since what else the command runs is not known.
+
+`PYTHONHASHSEED` is there for what a script writes: Python's setup hook pins it
+to 0, and without it a script that walks a set of strings writes them in an
+order that changes from run to run.
 
 ### What a step prints
 

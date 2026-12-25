@@ -36,11 +36,11 @@ Each row's state carries the date it was read. The criteria under each
 milestone's heading are the contract; this table is the summary, and where the
 two disagree the heading is right and the table is stale.
 
-| version | milestone | the question it answers | the gate that decides it | state, 2026-12-21 |
+| version | milestone | the question it answers | the gate that decides it | state, 2026-12-25 |
 |---|---|---|---|---|
 | `0.1` | Correctness (upstream) | does a CMake project build end to end through the driver | the VM tests in `nix flake check` | met |
 | `0.2` | Performance (upstream) | is the store-add path off the critical path, and is configure cached | `bench/e2e.sh`, with its record in `bench/records/` | met |
-| `0.3` | Real-package resilience | does the driver build packages it was not written against | `run-all.sh` on configurations A and B (private, item 1), and one configuration B build of each package the consumer routes around the driver | open: the two classes in item 2; criterion 3 is read again at the revision to be tagged |
+| `0.3` | Real-package resilience | does the driver build packages it was not written against | `run-all.sh` on configurations A and B (private, item 1), and one configuration B build of each package the consumer routes around the driver | no class open (item 2); criterion 3 is read again at the revision to be tagged |
 | `0.4` | The cost of a change | does an edit that emits nothing new leave banked outputs alone | `emission-price.sh`, `emission-price-b.sh` and `emission-price-knob.sh` | evidence recorded, not declared: the stable-builder knob (`6dc5137`, `1f97de2`) and its pricer exist; a milestone is declared only after the one before it |
 | `0.5` | Verification | is a regression caught by something a reader of this repository can run | `nix flake check` on a clean clone, with the corpus published | open: item 1 |
 | `0.6` | The destination | can someone who is not this project adopt it from the repository alone | the `0.5` checks on a stranger's clone, every closed class an arm | open: one distribution builds through the driver, and only by its author |
@@ -60,7 +60,7 @@ Before it is tagged, at the revision to be tagged:
 
 The maintainer then tags it.
 
-The state of the tree today, class by class, is a table of 310 rows. It remains
+The state of the tree today, class by class, is a table of 315 rows. It remains
 in the private development repository, and the gate inventory beyond the published 109 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
@@ -191,7 +191,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-310-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+315-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -941,9 +941,15 @@ before it is designed:
   is decided at a boundary. Header narrowing on the local discovery route is
   implemented behind `NIX_NINJA_NARROW_COMPILE_INPUTS` (0.3.150), off by
   default; turning it on is that boundary decision. Measured on one package
-  (kcoreaddons, 0.3.151), 57 of 60 compiles narrow with identical output; a
-  large tree is unmeasured. The static route and unread non-header inputs
-  remain.
+  (kcoreaddons, 0.3.151), 57 of 60 compiles narrow with identical output.
+  On qemu's `qemu-img` target (0.3.176, 1,032 steps on a host drive) 705 of
+  705 compiles narrow, each carrying 354 inputs fewer, and the 706 objects
+  are the same bytes; before that version all 705 were kept whole, for one
+  include of a macro in a header every compile reaches. The step program
+  then takes 28 ms around a compile's command where it took 84. The whole
+  package with every target, on configuration B: 5,022 compiles narrow, 13
+  are kept whole, and the installed output is the same 252 paths with and
+  without the switch. The static route and unread non-header inputs remain.
 - Materialization into the build tree: its share of a re-check, and whether
   placement can be lazy or use hard links (`copy_not_link` names what must
   stay a copy; hard links across the store are EXDEV).
@@ -1042,7 +1048,7 @@ might not, named so that a stall is visible as one rather than as slow progress.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 310-row class table and the
+- **The verification apparatus is private.** The 315-row class table and the
   20 of the gate corpus's 125 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, a claim that rests
   on them is checkable only by its author.
