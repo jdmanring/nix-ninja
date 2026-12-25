@@ -2285,7 +2285,7 @@ impl Runner {
         let _ = new_opaque_files_because(
             &self.rpc_client,
             &self.config.build_dir,
-            paths,
+            &paths,
             "sources before scheduling",
         );
     }
@@ -4922,7 +4922,7 @@ impl Runner {
                     for df in new_opaque_files_because(
                         &self.rpc_client,
                         &self.config.build_dir,
-                        content,
+                        &content,
                         "xkb rules data",
                     )? {
                         self.add_derived_file(files, df.clone());
@@ -6205,7 +6205,7 @@ impl Runner {
                             new_opaque_files_because(
                                 &self.rpc_client,
                                 &self.config.build_dir,
-                                v,
+                                &v,
                                 "autogen include closure",
                             )
                         })?;
@@ -6489,7 +6489,7 @@ impl Runner {
             for df in new_opaque_files_because(
                 &self.rpc_client,
                 build_dir,
-                configured_outputs,
+                &configured_outputs,
                 "configure-time output",
             )? {
                 let mut seeded = df.clone();
@@ -10785,7 +10785,7 @@ fn add_produced_qrc_members(
     if members.is_empty() {
         return Ok(());
     }
-    let deps = new_opaque_files_because(rpc_client, build_dir, members, "grd members")
+    let deps = new_opaque_files_because(rpc_client, build_dir, &members, "grd members")
         .context("uploading the files a produced qrc lists")?;
     dynamic_task::update_derivation_with_discoveries(drv, deps, Vec::new(), store_dir)?;
     Ok(())
@@ -12433,7 +12433,7 @@ pub(crate) fn new_opaque_files(
     build_dir: &std::path::Path,
     paths: Vec<PathBuf>,
 ) -> Result<Vec<DerivedFile>> {
-    new_opaque_files_because(rpc_client, build_dir, paths, "")
+    new_opaque_files_because(rpc_client, build_dir, &paths, "")
 }
 
 /// `new_opaque_files` naming WHY the batch exists, so a repeat is countable
@@ -12443,7 +12443,7 @@ pub(crate) fn new_opaque_files(
 pub(crate) fn new_opaque_files_because(
     rpc_client: &Arc<BuilderRpcClient>,
     build_dir: &std::path::Path,
-    paths: Vec<PathBuf>,
+    paths: &[PathBuf],
     what: &str,
 ) -> Result<Vec<DerivedFile>> {
     if paths.len() >= UPLOAD_ANNOUNCE_AT {
@@ -12461,7 +12461,7 @@ pub(crate) fn new_opaque_files_because(
         // silent for the round's whole length.
         resolve_section("upload");
     }
-    in_order_by_workers(&paths, PER_TASK_ADDS, |p| {
+    in_order_by_workers(paths, PER_TASK_ADDS, |p| {
         new_opaque_file(rpc_client, build_dir, p.clone())
     })
 }
@@ -21755,7 +21755,7 @@ fn walk_dir_capped_uncached(
     // attributed; this is its sibling, and it had none.
     let found_by = format!("the build-directory walk of {}", dir.display());
     upload_dropping_vanished(&found_by, paths, |p| {
-        new_opaque_files_because(rpc_client, build_dir, p, "build-dir walk")
+        new_opaque_files_because(rpc_client, build_dir, &p, "build-dir walk")
     })
     .map(Some)
 }
@@ -24051,9 +24051,6 @@ pub fn discover_c_includes(
     let mut to_upload: Vec<PathBuf> = Vec::new();
     // (absolute path under an outer output, where the task will stage it)
     let mut outer_files: Vec<(PathBuf, PathBuf)> = Vec::new();
-    // Discovered paths that are not on disk and were not recognized as
-    // declared. See the upload guard below.
-    let mut absent: Vec<PathBuf> = Vec::new();
 
     // Convert input files to a set for filtering. A forced-include seed is
     // NOT a declared input and must not be filtered as one; see above.
@@ -24145,22 +24142,6 @@ pub fn discover_c_includes(
             continue;
         }
 
-        // ABSENT AND NOT DECLARED IS THE ANOMALY, and the two ways of
-        // reaching it have different fixes. A path that is absent because it
-        // is a graph OUTPUT is skipped by the guard above; one that is absent
-        // and NOT declared virtual means the producing edge never became an
-        // input of this task, which is an input-assembly defect rather than a
-        // discovery defect. Uploading it fails with a canonicalize error that
-        // names neither condition, so the error says which it was.
-        let abs = if include.is_absolute() {
-            include.clone()
-        } else {
-            build_dir.join(&include)
-        };
-        if !abs.exists() {
-            absent.push(include.clone());
-        }
-
         // A HOST PATH IS NOT THIS BUILD'S TO CARRY, AND DECLARING IT COSTS
         // THE WHOLE SOURCE TREE. The scanner reads the BODIES of string
         // macros, so a header that names a host file declares one: c-ares'
@@ -24216,10 +24197,17 @@ pub fn discover_c_includes(
         new_opaque_files_because(
             rpc_client,
             build_dir,
-            to_upload,
+            &to_upload,
             &format!("discovered includes for {seed}{}", edge_clause(view.label)),
         )
         .with_context(|| {
+            // Absent and declared was skipped above. Absent and NOT declared
+            // means the step that writes the file never became an input of
+            // this task: a defect of the input set, not of discovery.
+            let absent: Vec<_> = to_upload
+                .iter()
+                .filter(|p| !build_dir.join(p).exists())
+                .collect();
             let absent_note = match absent.first() {
                 None => String::new(),
                 Some(first) => format!(
@@ -24246,7 +24234,7 @@ pub fn discover_c_includes(
     if !outer_files.is_empty() {
         let (sources, staged): (Vec<PathBuf>, Vec<PathBuf>) = outer_files.into_iter().unzip();
         let uploaded =
-            new_opaque_files_because(rpc_client, build_dir, sources, "outer-staged headers")
+            new_opaque_files_because(rpc_client, build_dir, &sources, "outer-staged headers")
                 .context("uploading headers staged in the outer derivation's own output")?;
         for (mut file, stage) in uploaded.into_iter().zip(staged) {
             file.build_path = stage;
