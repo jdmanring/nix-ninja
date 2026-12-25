@@ -119,6 +119,10 @@
         # The tests run in the `nix-ninja-nextest` check and in CI's `cargo
         # test`; here they compiled the crate a second time in every build.
         doCheck = false;
+        # Linked statically, as the step program below and for its reason: on
+        # the compiler route the driver starts once for every compile.
+        cargoBuildCommand = "cargoWithProfile rustc";
+        cargoBuildExtraArgs = "--bin nix-ninja -- -C target-feature=+crt-static -L native=${self.glibc.static}/lib";
       });
 
       nix-ninja-task = craneLib.buildPackage (commonArgs // {
