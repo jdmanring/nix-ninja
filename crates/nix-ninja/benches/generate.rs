@@ -3,12 +3,12 @@
 //! #4 asks for benchmarks of "nix-ninja generating derivations to compile
 //! NixOS/Nix". This covers the part of that which runs without a daemon: the
 //! ninja graph load and the include scan. Those are the two phases the
-//! driver's own `RESOLVE_MS` breakdown attributes its serial cost to, and
+//! driver's own `RESOLVE_US` breakdown attributes its serial cost to, and
 //! they are the phases a change to this crate can actually move.
 //!
 //! What it deliberately does NOT cover, so no reader mistakes the scope: the
 //! daemon round trip per task. That is `add_drv_to_store`, it is the cost
-//! `DYN_PLAIN_ADDDRV_MS` was added to measure, and it cannot be benchmarked
+//! `DYN_PLAIN_ADDDRV_US` was added to measure, and it cannot be benchmarked
 //! here because it needs a store and a daemon. Benchmarking it belongs with
 //! #7's end-to-end harness, not this file. A number from here is a claim
 //! about the driver's CPU, never about a build's wall clock.

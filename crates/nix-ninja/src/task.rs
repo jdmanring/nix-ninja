@@ -3039,8 +3039,9 @@ impl Runner {
             // Read by the install: no empty file may stand in for one.
             task.read_outputs.extend(installed.iter().cloned());
         }
-        let resolve_ms = t0.elapsed().as_millis() as u64;
-        RESOLVE_MS.fetch_add(resolve_ms, Ordering::Relaxed);
+        let resolve_us = t0.elapsed().as_micros() as u64;
+        let resolve_ms = resolve_us / 1000;
+        RESOLVE_US.fetch_add(resolve_us, Ordering::Relaxed);
         let n_tasks = TASKS.fetch_add(1, Ordering::Relaxed) + 1;
         if resolve_ms > 5_000 {
             eprintln!(
@@ -4085,7 +4086,7 @@ impl Runner {
         let mut lap = |bucket: &std::sync::atomic::AtomicU64| {
             let now = std::time::Instant::now();
             bucket.fetch_add(
-                (now - sec_t).as_millis() as u64,
+                (now - sec_t).as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
             sec_t = now;
@@ -4511,7 +4512,7 @@ impl Runner {
             outputs.push(placed);
         }
 
-        lap(&NT_WORKLIST_MS);
+        lap(&NT_WORKLIST_US);
         resolve_section("cmdline");
 
         // Meson resolves `files(...)` in custom_target commands to absolute
@@ -6398,7 +6399,7 @@ impl Runner {
             }
         }
 
-        lap(&NT_CMDLINE_MS);
+        lap(&NT_CMDLINE_US);
 
         // Post-pass, closing the class: a .py input must ALWAYS travel
         // with its same-directory siblings, no matter which of the input
@@ -6772,7 +6773,7 @@ impl Runner {
         // round 39 died at FileNotFound: address_input_strings.grdp. Same
         // worklist shape as the python-sibling pass; .grdp partials nest,
         // so found manifests re-enter the list.
-        lap(&NT_PY_MS);
+        lap(&NT_PY_US);
         resolve_section("grd");
 
         // The edge's own outputs, for the self-output guards below: a
@@ -7119,7 +7120,7 @@ impl Runner {
         }
 
         // Extract store paths from cmdline and add pre-extracted wrapper store paths
-        lap(&NT_GRD_MS);
+        lap(&NT_GRD_US);
         resolve_section("tail");
 
         // The @-argument itself resolves from the post-cd cwd; swap in the
@@ -10342,15 +10343,15 @@ fn report_progress(n_tasks: u64) {
          \"dyn_defer_confirm_calls\":{},\"dyn_classify_ms\":{},\"dyn_discover_calls\":{},\
          \"tree_sibling_readers\":{}}}",
         n_tasks,
-        RESOLVE_MS.load(Ordering::Relaxed),
-        DYN_MS.load(Ordering::Relaxed),
-        DYN_REALISE_MS.load(Ordering::Relaxed),
-        DYN_DISCOVER_MS.load(Ordering::Relaxed),
-        DYN_ADDDRV_MS.load(Ordering::Relaxed),
+        whole_ms(&RESOLVE_US),
+        whole_ms(&DYN_US),
+        whole_ms(&DYN_REALISE_US),
+        whole_ms(&DYN_DISCOVER_US),
+        whole_ms(&DYN_ADDDRV_US),
         DYN_ADDDRV_N.load(Ordering::Relaxed),
-        DYN_PLAIN_ADDDRV_MS.load(Ordering::Relaxed),
+        whole_ms(&DYN_PLAIN_ADDDRV_US),
         DYN_PLAIN_ADDDRV_N.load(Ordering::Relaxed),
-        DYN_SANDBOX_ADDDRV_MS.load(Ordering::Relaxed),
+        whole_ms(&DYN_SANDBOX_ADDDRV_US),
         DYN_SANDBOX_ADDDRV_N.load(Ordering::Relaxed),
         OUTER_STAGE_PLACED_N.load(Ordering::Relaxed),
         OUTER_STAGE_RESTORED_N.load(Ordering::Relaxed),
@@ -10360,19 +10361,19 @@ fn report_progress(n_tasks: u64) {
         nix_builder_rpc_client::REAPED.load(Ordering::Relaxed),
         nix_builder_rpc_client::RECYCLED.load(Ordering::Relaxed),
         TOTAL_TASKS.load(Ordering::Relaxed),
-        DYN_SCAN_MS.load(Ordering::Relaxed),
-        DYN_MACRO_ARM_MS.load(Ordering::Relaxed),
-        DYN_DEFER_WALK_MS.load(Ordering::Relaxed),
-        DYN_UPLOAD_MS.load(Ordering::Relaxed),
-        DYN_FALLBACK_MS.load(Ordering::Relaxed),
+        whole_ms(&DYN_SCAN_US),
+        whole_ms(&DYN_MACRO_ARM_US),
+        whole_ms(&DYN_DEFER_WALK_US),
+        whole_ms(&DYN_UPLOAD_US),
+        whole_ms(&DYN_FALLBACK_US),
         DYN_FALLBACK_OK_N.load(Ordering::Relaxed),
         DYN_FALLBACK_FAILED_N.load(Ordering::Relaxed),
-        DYN_SCAN_INPUTS_MS.load(Ordering::Relaxed),
-        DYN_THROUGH_TREES_MS.load(Ordering::Relaxed),
-        DYN_DEFER_FIND_MS.load(Ordering::Relaxed),
-        DYN_DEFER_CONFIRM_MS.load(Ordering::Relaxed),
+        whole_ms(&DYN_SCAN_INPUTS_US),
+        whole_ms(&DYN_THROUGH_TREES_US),
+        whole_ms(&DYN_DEFER_FIND_US),
+        whole_ms(&DYN_DEFER_CONFIRM_US),
         DYN_DEFER_CONFIRM_N.load(Ordering::Relaxed),
-        DYN_CLASSIFY_MS.load(Ordering::Relaxed),
+        whole_ms(&DYN_CLASSIFY_US),
         DYN_DISCOVER_N.load(Ordering::Relaxed),
         TREE_SIBLING_READERS_N.load(Ordering::Relaxed),
     );
@@ -10418,11 +10419,11 @@ fn report_progress(n_tasks: u64) {
     // here because "read as a pair" reads like atomicity and is not.
     // Raised by the specification session, addendum 734.
     let (upd_ms, upd_n) = (
-        DYN_UPDATE_MS.load(Ordering::Relaxed),
+        whole_ms(&DYN_UPDATE_US),
         DYN_UPDATE_N.load(Ordering::Relaxed),
     );
     let (add_ms, add_n) = (
-        DYN_ADDDRV_MS.load(Ordering::Relaxed),
+        whole_ms(&DYN_ADDDRV_US),
         DYN_ADDDRV_N.load(Ordering::Relaxed),
     );
     // Appended rather than given a fixed `{}` in the format string,
@@ -10482,21 +10483,21 @@ fn report_progress(n_tasks: u64) {
              scan {}/{} parsed, \
              discovery cache {}/{} hits, \
              rss {} MiB{}{}{}{}{}{}",
-        RESOLVE_MS.load(Ordering::Relaxed) / 1000,
-        NT_WORKLIST_MS.load(Ordering::Relaxed) / 1000,
-        NT_CMDLINE_MS.load(Ordering::Relaxed) / 1000,
-        NT_PY_MS.load(Ordering::Relaxed) / 1000,
-        NT_GRD_MS.load(Ordering::Relaxed) / 1000,
-        DYN_MS.load(Ordering::Relaxed) / 1000,
-        DYN_REALISE_MS.load(Ordering::Relaxed) / 1000,
-        DYN_DISCOVER_MS.load(Ordering::Relaxed) / 1000,
+        whole_ms(&RESOLVE_US) / 1000,
+        whole_ms(&NT_WORKLIST_US) / 1000,
+        whole_ms(&NT_CMDLINE_US) / 1000,
+        whole_ms(&NT_PY_US) / 1000,
+        whole_ms(&NT_GRD_US) / 1000,
+        whole_ms(&DYN_US) / 1000,
+        whole_ms(&DYN_REALISE_US) / 1000,
+        whole_ms(&DYN_DISCOVER_US) / 1000,
         upd_ms / 1000,
         upd_n,
         add_ms / 1000,
         add_n,
-        DYN_PLAIN_ADDDRV_MS.load(Ordering::Relaxed) / 1000,
+        whole_ms(&DYN_PLAIN_ADDDRV_US) / 1000,
         DYN_PLAIN_ADDDRV_N.load(Ordering::Relaxed),
-        DYN_SANDBOX_ADDDRV_MS.load(Ordering::Relaxed) / 1000,
+        whole_ms(&DYN_SANDBOX_ADDDRV_US) / 1000,
         DYN_SANDBOX_ADDDRV_N.load(Ordering::Relaxed),
         rl_sent,
         rl_asked,
@@ -10647,7 +10648,7 @@ fn handle_derivation_result(
     mut drv: Derivation,
     config: &RunnerConfig,
 ) -> Result<SingleDerivedPath> {
-    // This function sits OUTSIDE new_task and therefore outside RESOLVE_MS,
+    // This function sits OUTSIDE new_task and therefore outside RESOLVE_US,
     // and it blocks the serial resolve loop on a daemon realise per dynamic
     // task. Round 86 reported 142 s of "total resolve time" against ~43
     // minutes of wall clock at the same task count, and the whole gap was
@@ -10703,8 +10704,8 @@ fn handle_derivation_result(
             // the other two would report none of the three.
             let t_dyn_add = std::time::Instant::now();
             let dynamic_drv_path = rpc_client.add_drv_to_store(&config.store_dir, &dynamic_drv)?;
-            DYN_SANDBOX_ADDDRV_MS.fetch_add(
-                t_dyn_add.elapsed().as_millis() as u64,
+            DYN_SANDBOX_ADDDRV_US.fetch_add(
+                t_dyn_add.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
             DYN_SANDBOX_ADDDRV_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -10725,8 +10726,8 @@ fn handle_derivation_result(
             let t_realise = std::time::Instant::now();
             let built_paths =
                 local::build_derived_files(rpc_client, &config.store_dir, &built_inputs)?;
-            DYN_REALISE_MS.fetch_add(
-                t_realise.elapsed().as_millis() as u64,
+            DYN_REALISE_US.fetch_add(
+                t_realise.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
 
@@ -10782,8 +10783,8 @@ fn handle_derivation_result(
                     }
                 }
             }
-            DYN_DISCOVER_MS.fetch_add(
-                t_discover.elapsed().as_millis() as u64,
+            DYN_DISCOVER_US.fetch_add(
+                t_discover.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
             DYN_DISCOVER_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -10791,7 +10792,7 @@ fn handle_derivation_result(
             // THE REMAINDER OF dyn WAS UNNAMED, AND AT TASK 15,500 OF ROUND 90
             // IT WAS 33% OF IT: realise 3172 s + discover 750 s against dyn
             // 5869 s. That is addendum 721's shape arriving one level down -
-            // there, handle_derivation_result sat outside RESOLVE_MS and the
+            // there, handle_derivation_result sat outside RESOLVE_US and the
             // driver printed its smallest phase as the total. Two candidates
             // sit here and they have DIFFERENT fixes, which is the whole
             // reason for measuring rather than picking:
@@ -10840,8 +10841,8 @@ fn handle_derivation_result(
                 discovered_store_paths,
                 &config.store_dir,
             )?;
-            DYN_UPDATE_MS.fetch_add(
-                t_update.elapsed().as_millis() as u64,
+            DYN_UPDATE_US.fetch_add(
+                t_update.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
             DYN_UPDATE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -10865,8 +10866,8 @@ fn handle_derivation_result(
                 &config.store_dir.display(&drv_path).to_string(),
                 task_tree_inputs(&drv, &config.store_dir),
             );
-            DYN_ADDDRV_MS.fetch_add(
-                t_addrv.elapsed().as_millis() as u64,
+            DYN_ADDDRV_US.fetch_add(
+                t_addrv.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
             DYN_ADDDRV_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -10896,8 +10897,8 @@ fn handle_derivation_result(
             &config.store_dir.display(&drv_path).to_string(),
             task_tree_inputs(&drv, &config.store_dir),
         );
-        DYN_PLAIN_ADDDRV_MS.fetch_add(
-            t_add.elapsed().as_millis() as u64,
+        DYN_PLAIN_ADDDRV_US.fetch_add(
+            t_add.elapsed().as_micros() as u64,
             std::sync::atomic::Ordering::Relaxed,
         );
         DYN_PLAIN_ADDDRV_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -19349,7 +19350,7 @@ fn prune_line(declared: u64, kept: u64) -> String {
 use nix_ninja_task::derived_file::{confined_relative_dir, header_like};
 
 /// dyn's two expensive halves, separated because they have different fixes.
-// Hoisted with RESOLVE_MS, same reason: the end-of-run report needs the
+// Hoisted with RESOLVE_US, same reason: the end-of-run report needs the
 // task count and it is no longer read only from inside the loop.
 static TASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The schedule's own size: edges with a command the want phase reached,
@@ -19495,11 +19496,11 @@ fn check_heap_bound(n_tasks: u64) -> Result<()> {
 #[cfg(test)]
 mod heap_bound_tests;
 /// The run's serial phases outside the resolve loop, whose own sections
-/// `RESOLVE_MS` and its siblings already time. Parse and the build-dir walk
+/// `RESOLVE_US` and its siblings already time. Parse and the build-dir walk
 /// run before any task, sources ahead (`Runner::upload_sources_ahead`) just
 /// before the schedule; the scheduler's wait is the time the scheduler
 /// thread sat in `Runner::wait` with nothing to prepare. The clause prints
-/// preparation (`RESOLVE_MS`) in the same unit beside the wait, because the
+/// preparation (`RESOLVE_US`) in the same unit beside the wait, because the
 /// whole-second figure earlier in the line reads 0 for most packages.
 #[derive(Clone, Copy)]
 pub enum Phase {
@@ -19509,15 +19510,15 @@ pub enum Phase {
     SchedulerWait,
 }
 
-static PHASE_MS: [std::sync::atomic::AtomicU64; 4] =
+static PHASE_US: [std::sync::atomic::AtomicU64; 4] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// Runs `f`, adding its wall time to `phase`'s total.
 pub fn time_phase<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
     let t0 = std::time::Instant::now();
     let out = f();
-    PHASE_MS[phase as usize].fetch_add(
-        t0.elapsed().as_millis() as u64,
+    PHASE_US[phase as usize].fetch_add(
+        t0.elapsed().as_micros() as u64,
         std::sync::atomic::Ordering::Relaxed,
     );
     out
@@ -19525,22 +19526,22 @@ pub fn time_phase<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
 
 /// The phase clause of the stats line.
 fn phases_clause() -> String {
-    let ms = |p: Phase| PHASE_MS[p as usize].load(std::sync::atomic::Ordering::Relaxed);
+    let ms = |p: Phase| whole_ms(&PHASE_US[p as usize]);
     format!(
         ", phases parse {} ms, build-dir walk {} ms, sources ahead {} ms, prepare {} ms, \
          scheduler waited {} ms",
         ms(Phase::Parse),
         ms(Phase::BuildDirWalk),
         ms(Phase::SourcesAhead),
-        RESOLVE_MS.load(std::sync::atomic::Ordering::Relaxed),
+        whole_ms(&RESOLVE_US),
         ms(Phase::SchedulerWait)
     )
 }
 
 // Hoisted from inside the resolve loop so report_progress can read it: the
 // summary is now printed at the end of a run as well as every 500 tasks.
-static RESOLVE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_UPDATE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RESOLVE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_UPDATE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 // CALL COUNTS, not just totals, and the reason is a question the totals
 // cannot answer. Both calls fire once per DYNAMIC task rather than once per
 // task, so dividing either total by n_tasks understates it by whatever
@@ -19557,9 +19558,9 @@ static DYN_ADDDRV_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 // The in-sandbox dynamic arm's add_drv_to_store, which emits the dynamic task
 // derivation. Third of three, and the one that had no timer until a run showed
 // dyn time no sub-timer could account for.
-static DYN_SANDBOX_ADDDRV_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_SANDBOX_ADDDRV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_SANDBOX_ADDDRV_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_PLAIN_ADDDRV_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_PLAIN_ADDDRV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_PLAIN_ADDDRV_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 // OUTPUTS COPIED INTO THE OUTER OUTPUT, and how many of those needed a
 // placeholder restored. THE POPULATION OF THIS PATH WAS UNCOUNTABLE BEFORE
@@ -19572,9 +19573,9 @@ static DYN_PLAIN_ADDDRV_N: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 // zero means the staging path ran and no output carried an outer path.
 static OUTER_STAGE_PLACED_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static OUTER_STAGE_RESTORED_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_ADDDRV_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_REALISE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_DISCOVER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_ADDDRV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_REALISE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_DISCOVER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 // THE FOUR PHASES INSIDE THE DISCOVER SPAN, which had one timer over 674
 // lines and no breakdown. A round measured 773 s of `dyn_discover_ms` with
 // every candidate phase an inference from a cap: this says which of the
@@ -19593,10 +19594,10 @@ static DYN_DISCOVER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 // reports 0 both when it is cheap and when it did not run, so read
 // `dyn_scan_ms` beside `tasks`. Reported in the existing stats line, never a
 // new one, so a log stays one comparison.
-static DYN_SCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_MACRO_ARM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_DEFER_WALK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_UPLOAD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_SCAN_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_MACRO_ARM_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_DEFER_WALK_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_UPLOAD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 // THE REST OF `dyn_discover_ms` HAD NO NAME. On qtwebengine 6.14.0's core
 // graph (round 6fd3wbd5, 24,334 tasks) discover was 12,360 s of thread time
 // and the four timers above summed to 4,752 s. These name the three steps
@@ -19604,12 +19605,12 @@ static DYN_UPLOAD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 // because a failed run keeps the scan's answer and so bought nothing: 2,099
 // of that round's 2,576 runs failed), the input-map expansion and the walk
 // through carried trees with its upload.
-static DYN_FALLBACK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_FALLBACK_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_FALLBACK_OK_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_FALLBACK_FAILED_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(crate) static DYN_SCAN_INPUTS_MS: std::sync::atomic::AtomicU64 =
+pub(crate) static DYN_SCAN_INPUTS_US: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
-pub(crate) static DYN_THROUGH_TREES_MS: std::sync::atomic::AtomicU64 =
+pub(crate) static DYN_THROUGH_TREES_US: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 // AND THOSE THREE NAMED 1,547 s. On round 152907 (pin 32625b9, the first to
 // carry them) discover was 12,474 s and every timer above summed to about
@@ -19619,23 +19620,29 @@ pub(crate) static DYN_THROUGH_TREES_MS: std::sync::atomic::AtomicU64 =
 // per edge with candidates), and the per-include classification loop.
 // `dyn_discover_calls` counts discovery runs, so a deferred edge's second
 // run reads as a second call rather than as a heavier first one.
-static DYN_DEFER_FIND_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_DEFER_CONFIRM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_DEFER_FIND_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_DEFER_CONFIRM_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_DEFER_CONFIRM_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DYN_CLASSIFY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_CLASSIFY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_DISCOVER_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 // Tasks that received more than one task's tree at one build path
 // (`tree_heads_after`): the readers whose emission the shared-directory fix
 // changes, which no pricer shape reaches and only a run can count.
 static TREE_SIBLING_READERS_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-static DYN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DYN_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A phase clock that reports ONCE. `report` consumes it, so a second add of
 /// the same clock does not compile: the first version read one `Instant` at
 /// both upload sites, counted the first elapsed twice, and printed 35,261 ms
 /// inside a 13,277 ms span on a live round. The invariant the comment above
 /// states is the one this type enforces.
+/// Clocks are kept in microseconds and printed in milliseconds: a section that
+/// takes less than a millisecond a call, summed in milliseconds, reads zero.
+fn whole_ms(clock: &std::sync::atomic::AtomicU64) -> u64 {
+    clock.load(std::sync::atomic::Ordering::Relaxed) / 1000
+}
+
 pub(crate) struct PhaseTimer(std::time::Instant, &'static std::sync::atomic::AtomicU64);
 
 impl PhaseTimer {
@@ -19644,7 +19651,7 @@ impl PhaseTimer {
     }
     pub(crate) fn report(self) {
         self.1.fetch_add(
-            self.0.elapsed().as_millis() as u64,
+            self.0.elapsed().as_micros() as u64,
             std::sync::atomic::Ordering::Relaxed,
         );
     }
@@ -19654,8 +19661,8 @@ struct DynDiscoveryTimer(std::time::Instant);
 
 impl Drop for DynDiscoveryTimer {
     fn drop(&mut self) {
-        DYN_MS.fetch_add(
-            self.0.elapsed().as_millis() as u64,
+        DYN_US.fetch_add(
+            self.0.elapsed().as_micros() as u64,
             std::sync::atomic::Ordering::Relaxed,
         );
     }
@@ -19801,10 +19808,10 @@ impl Drop for ResolveWatch {
     }
 }
 
-static NT_WORKLIST_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static NT_CMDLINE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static NT_PY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static NT_GRD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NT_WORKLIST_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NT_CMDLINE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NT_PY_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NT_GRD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn generate_grd_input_files(cmdline: &str) -> Vec<PathBuf> {
     const TOOL_SUFFIX: &str = "ui/webui/resources/tools/generate_grd.py";
@@ -23282,7 +23289,7 @@ pub fn discover_c_includes(
             deps
         }
         None => {
-            let t_scan = PhaseTimer::new(&DYN_SCAN_MS);
+            let t_scan = PhaseTimer::new(&DYN_SCAN_US);
             let c_include_parser::Scan {
                 includes: scanned,
                 incomplete,
@@ -23367,7 +23374,7 @@ pub fn discover_c_includes(
                     );
                     scanned
                 } else {
-                    let t_fallback = PhaseTimer::new(&DYN_FALLBACK_MS);
+                    let t_fallback = PhaseTimer::new(&DYN_FALLBACK_US);
                     let preprocessed = deps_infer::gcc_depfile::retrieve_c_includes(cmdline);
                     t_fallback.report();
                     if preprocessed.is_ok() {
@@ -23516,7 +23523,7 @@ pub fn discover_c_includes(
             // process cwd here) exactly as the compiler resolves it, and the
             // path the reader emits from it stays relative.
             let dirs = macro_arm_include_dirs(cmdline, build_dir);
-            let t_macro = PhaseTimer::new(&DYN_MACRO_ARM_MS);
+            let t_macro = PhaseTimer::new(&DYN_MACRO_ARM_US);
             for extra in macro_arm_headers(build_dir, &dirs, &declaring) {
                 if !v.contains(&extra) {
                     v.push(extra);
@@ -23558,10 +23565,10 @@ pub fn discover_c_includes(
     // never saw them. Store paths are left out: a system header cannot spell
     // a header this project generates.
     let defer_miss = producer.as_ref().and_then(|idx| {
-        let t_walk = PhaseTimer::new(&DYN_DEFER_WALK_MS);
+        let t_walk = PhaseTimer::new(&DYN_DEFER_WALK_US);
         let walk = defer_walk(&files, &c_includes, store_dir.to_path());
         t_walk.report();
-        let t_find = PhaseTimer::new(&DYN_DEFER_FIND_MS);
+        let t_find = PhaseTimer::new(&DYN_DEFER_FIND_US);
         let candidates = find_unresolved_miss(
             idx,
             &walk,
@@ -23574,7 +23581,7 @@ pub fn discover_c_includes(
         if candidates.is_empty() {
             return None;
         }
-        let t_confirm = PhaseTimer::new(&DYN_DEFER_CONFIRM_MS);
+        let t_confirm = PhaseTimer::new(&DYN_DEFER_CONFIRM_US);
         DYN_DEFER_CONFIRM_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // NIX_NINJA_DEBUG_DEFER=1 names each candidate and what the
         // preprocessor confirmed; off, nothing is printed.
@@ -23639,7 +23646,7 @@ pub fn discover_c_includes(
     // past its denominator.
     let mut used_declared: HashSet<PathBuf> = HashSet::new();
 
-    let t_classify = PhaseTimer::new(&DYN_CLASSIFY_MS);
+    let t_classify = PhaseTimer::new(&DYN_CLASSIFY_US);
     for include in c_includes {
         // Skip input files - we only want to discover new dependencies
         if input_files.contains(&include) {
@@ -23786,7 +23793,7 @@ pub fn discover_c_includes(
     // upload line above names the size.
     t_classify.report();
     resolve_section("upload: discovered includes");
-    let t_upload = PhaseTimer::new(&DYN_UPLOAD_MS);
+    let t_upload = PhaseTimer::new(&DYN_UPLOAD_US);
     discovered_deps.extend(
         new_opaque_files_because(
             rpc_client,

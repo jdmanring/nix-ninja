@@ -3590,7 +3590,7 @@ pub fn nar_upload_stats() -> (u64, u64, u64) {
 /// almost nothing and the only route to the remaining time is making fewer
 /// real uploads. Microseconds, since a hit that took a whole millisecond
 /// would already be the answer.
-static ADD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ADD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ADD_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static ADD_HIT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -3599,7 +3599,7 @@ static ADD_HIT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// than separately because the pair alone is the reading that misleads.
 pub fn file_add_stats() -> (u64, u64, u64) {
     (
-        ADD_MS.load(std::sync::atomic::Ordering::Relaxed),
+        ADD_US.load(std::sync::atomic::Ordering::Relaxed) / 1000,
         ADD_CALLS.load(std::sync::atomic::Ordering::Relaxed),
         ADD_HIT_US.load(std::sync::atomic::Ordering::Relaxed) / 1000,
     )
@@ -3614,12 +3614,18 @@ pub fn file_add_stats() -> (u64, u64, u64) {
 fn timed_add<T>(f: impl FnOnce() -> T) -> T {
     let t0 = std::time::Instant::now();
     let out = f();
-    ADD_MS.fetch_add(
-        t0.elapsed().as_millis() as u64,
+    count_add(t0);
+    out
+}
+
+/// One file add that began at `t0`. In microseconds: most calls take less than
+/// a millisecond, and nss's 121,363 repeated uploads once totalled near zero.
+fn count_add(t0: std::time::Instant) {
+    ADD_US.fetch_add(
+        t0.elapsed().as_micros() as u64,
         std::sync::atomic::Ordering::Relaxed,
     );
     ADD_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    out
 }
 
 /// Bytes in flight per NAR upload.
