@@ -125,6 +125,12 @@
         inherit cargoArtifacts;
         pname = "nix-ninja-task";
         cargoExtraArgs = "-p nix-ninja-task";
+        # Linked statically: it starts once a step, and loading shared
+        # libraries was a third of the processor time of a start. The library
+        # is named to this one link and not as an input, or the tests would
+        # link against it too.
+        cargoBuildCommand = "cargoWithProfile rustc";
+        cargoBuildExtraArgs = "--bin nix-ninja-task -- -C target-feature=+crt-static -L native=${self.glibc.static}/lib";
         # Every task derivation refers to nix-ninja-task, so a change to its
         # store path rebuilds every task of every build: only the sources it
         # is built from belong here. It depends on no other workspace crate.
