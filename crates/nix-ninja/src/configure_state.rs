@@ -211,6 +211,16 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     ))
 }
 
+/// Whether a later edit is sure to move this stamp. Before Linux 6.13 a file
+/// system's clock advances by ticks of up to 10 ms, and two edits in one tick
+/// can leave the same stamp.
+fn settled(stamp: &FileStamp) -> bool {
+    let changed = std::time::Duration::new(stamp.5.max(0) as u64, stamp.6.max(0) as u32);
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .is_ok_and(|now| now.saturating_sub(changed) > std::time::Duration::from_millis(20))
+}
+
 /// The record's key for an edge: its outputs, joined on NUL, which no path
 /// holds (a space would make `a b` one output and two).
 fn task_key(outputs: &[PathBuf]) -> Option<String> {
@@ -724,7 +734,7 @@ fn inputs_changed(pass: &mut Pass, key: &str) -> bool {
         }
         // Taken before the content is read: an edit in between leaves a stamp
         // that no longer matches, and the file is read again.
-        let stamp = file_stamp(&pass.build_dir.join(p));
+        let stamp = file_stamp(&pass.build_dir.join(p)).filter(settled);
         if let (Some(stamp), Some((then, changed))) = (stamp, known.and_then(|s| s.file)) {
             if stamp == then {
                 if changed {
@@ -3858,6 +3868,12 @@ mod tests {
         };
         let reused = |o: &str| super::reuse(&[PathBuf::from(o)], |_| true).is_some();
         begin();
+        // Written a moment ago, a file can change again under the same stamp.
+        let settled = || super::file_stamp(&bd.join("h.h")).is_some_and(|s| super::settled(&s));
+        write(&bd.join("h.h"), "v1");
+        assert!(!settled());
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        assert!(settled());
         let before = super::TREE_HASHES.with(|n| n.get());
         assert!(reused("a.o") && reused("b.o"));
         let n = super::TREE_HASHES.with(|n| n.get()) - before;
