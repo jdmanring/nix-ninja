@@ -193,6 +193,18 @@ together at `2e048f6`, after every fix.
   `ea7b6bc`. nixpkgs' NetworkManager links `$out/lib/libnm.so.0` before
   building, for a typelib its documentation generators load.
 
+#### Closed in 0.3.176
+
+- **A split output path from a header a build step wrote.** CLOSED, `16c0db1`.
+  The header held the stand-in, so compiling again read it again. A step given
+  the real path now gets a copy of each built input that holds the stand-in,
+  with the real path written in.
+- **A split output path in an object whose rule has no `deps = gcc`.** CLOSED,
+  `16c0db1`. Every step that compiles a source is asked, an assembler and a
+  compile-and-link among them. Both were found by reading the code; no package
+  built so far has shown either. The arms `written`, `lto`, `nodeps` and
+  `whole` of `split-placeholder-restore-repro.sh` hold them.
+
 #### Closed in 0.3.175
 
 - **An output path the compiler cut into pieces.** CLOSED in local mode,

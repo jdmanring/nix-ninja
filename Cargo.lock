@@ -356,7 +356,7 @@ checksum = "a4ae5f15dda3c708c0ade84bfee31ccab44a3da4f88015ed22f63732abe300c8"
 
 [[package]]
 name = "deps-infer"
-version = "0.3.175"
+version = "0.3.176"
 dependencies = [
  "anyhow",
  "clang-sys",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "nix-builder-rpc-client"
-version = "0.3.175"
+version = "0.3.176"
 dependencies = [
  "futures",
  "harmonia-protocol",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "nix-ninja"
-version = "0.3.175"
+version = "0.3.176"
 dependencies = [
  "anyhow",
  "clap",
@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "nix-ninja-task"
-version = "0.3.175"
+version = "0.3.176"
 dependencies = [
  "anyhow",
  "clap",

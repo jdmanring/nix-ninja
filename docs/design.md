@@ -208,7 +208,9 @@ In local mode the driver builds each task through the daemon as it goes. It has
 a build directory that can outlive the run. It copies each depfile there and
 reads it back in place of the scan while it is current (`depfile_read_back`), and
 a later pass reuses the derivation recorded for each step whose inputs have not
-changed (`configure_state`).
+changed (`configure_state`). Such a step is not prepared again: what preparing it
+left for the steps after it is in the record too (`left.v1`). A step that failed,
+or that has no record, is prepared as in a first pass.
 
 ### Dependency inference on generated source files
 
@@ -495,19 +497,17 @@ A swap needs the path in one piece, and three kinds of step do not leave it so:
   show.
 
 The first two are given the real path from the start. For the third, in local
-mode, the object of every compile with `deps = gcc` is read as soon as it is
-built, and one that holds the stand-in in pieces is compiled again with the real
-path before anything links it (`carries_split_placeholder`). Those steps depend
-on the outer derivation; the rest do not. A file in which a piece is still left
-is not placed: the run stops and names it. That still happens to an object whose
-header a build step wrote, because the step wrote the stand-in, and to one whose
-rule has no `deps = gcc`.
+mode, what a step compiles from source is read as soon as it is built, whether
+its rule has `deps = gcc` or not, and a step whose output holds the stand-in in
+pieces is run again with the real path before anything links it
+(`carries_split_placeholder`). A header that a build step wrote holds the
+stand-in itself, so a step given the real path gets a copy of such an input with
+the real path written in (`with_outer_paths`). Those steps depend on the outer
+derivation; the rest do not. A file in which a piece is still left is not
+placed: the run stops and names it.
 
-Inside an output derivation (`NIX_NINJA_DRV`) nothing is placed, so no path is
-swapped back and no file is searched for what is left. `mkMesonPackage` and
-`mkCMakePackage` set `out` to `/nonexistent` there, which has no stand-in. A
-derivation wired by hand that sets a store path instead gets files that hold the
-stand-in, and no error.
+Inside an output derivation (`NIX_NINJA_DRV`) nothing is placed, so nothing
+could swap a path back, and every step sees the real one.
 
 ### When a step is built
 

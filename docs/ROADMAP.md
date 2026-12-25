@@ -17,14 +17,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.175** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.176** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 175 says how much of `0.3`
+counts verified deliverables inside the milestone, so 176 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished. The full rule, with
 what a tag means and what is and is not a stable interface, is
@@ -578,12 +578,11 @@ The known gaps, each with the item that carries it where there is one.
   return is measured too: no finished work is lost to a kill, and another store
   fetches what it would have compiled. No project of distribution size has been
   compared.
-- **Two open classes in `0.3`, and `0.3` is not declared.** Item 2 lists them;
-  no package built so far has shown either. On 2026-12-20 the
-  packages the consumer routes around the driver were built on configuration B
-  against `0.3.166` and showed fifteen classes; `0.3.167` closed them. Until
-  that measurement this line read "no open class", because the class
-  table counted what had been found and nothing counted the reroutes. `0.3`'s
+- **No open class in `0.3`, and `0.3` is not declared.** This line said the
+  same before 2026-12-20, when the packages the consumer routes around the
+  driver were built on configuration B against `0.3.166` and showed fifteen
+  classes; `0.3.167` closed them. The class table counted what had been found,
+  and nothing counted the reroutes. `0.3`'s
   third criterion now does, and it has to be read again, every rerouted
   package built, at the revision to be tagged. Item 6 carries
   **three inherited items** with no diagnosis.
@@ -672,7 +671,6 @@ that measurement opened. The rest, in the order that unblocks the most:
    waits on that declaration. The rerouted packages are built on B again at the
    head to be tagged, and a class one of them shows is closed in item 2 before
    the tag, with a gate arm that fails on the revision before its fix.
-   Item 2's two open classes are closed before the tag as well.
 3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
    witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
    also retires the risk that only the author can check a claim here.
@@ -781,7 +779,7 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the open classes (two open)
+### 2. Close the open classes (none open)
 
 A class is named by what the driver has to learn, then by the package that
 showed it. Real ninja builds each of these packages, because it reads and
@@ -790,15 +788,8 @@ package. [The roadmap record](history/roadmap-record.md#2-closed-classes) has
 each closed class with its evidence. Members are found by building real
 packages, and a new one is added here.
 
-- **A split output path from a header a build step wrote.** The step sees the
-  stand-in for the package's output path and writes it into the header, so
-  compiling again with the real path does not help an object whose compiler cut
-  it into pieces. Placement refuses the object and names it. Found by reading
-  the code; no package built so far has shown it.
-- **A split output path in an object whose rule has no `deps = gcc`.** Only a
-  compile with `deps = gcc` has its object read and compiled again. Placement
-  refuses the other and names it. Found by reading the code; no package built so
-  far has shown it.
+None is open: `0.3.176` closed the last two, both about an output path that the
+compiler cut into pieces.
 
 One reading is owed, which is not a class: the static musl set, witnessed by one
 build of the consumer's wired static package.
