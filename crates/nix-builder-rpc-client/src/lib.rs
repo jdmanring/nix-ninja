@@ -2588,7 +2588,17 @@ impl BuilderRpcClient {
     /// counted as that call. None where it would upload.
     pub fn nar_uploaded(&self, key: &Path) -> Option<StorePath> {
         let t0 = std::time::Instant::now();
-        let sp = nar_stamp_hit(&self.nar_uploads, key, file_stamp(key))?;
+        self.nar_uploaded_as(key, &std::fs::metadata(key).ok()?, t0)
+    }
+
+    /// `nar_uploaded` for a file whose metadata the caller read after `t0`.
+    pub fn nar_uploaded_as(
+        &self,
+        key: &Path,
+        md: &std::fs::Metadata,
+        t0: std::time::Instant,
+    ) -> Option<StorePath> {
+        let sp = nar_stamp_hit(&self.nar_uploads, key, stamp_of(md))?;
         count_nar_hit(t0);
         count_add(t0);
         Some(sp)
@@ -3671,7 +3681,10 @@ fn count_nar_hit(t0: std::time::Instant) {
 
 /// The size and modification time an upload is remembered under.
 fn file_stamp(key: &Path) -> Option<(u64, u128)> {
-    let md = std::fs::metadata(key).ok()?;
+    stamp_of(&std::fs::metadata(key).ok()?)
+}
+
+fn stamp_of(md: &std::fs::Metadata) -> Option<(u64, u128)> {
     let mtime = md
         .modified()
         .ok()?

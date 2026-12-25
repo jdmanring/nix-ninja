@@ -11592,6 +11592,9 @@ fn lto_needs_make(cmdline: &str, cc_dir: Option<&Path>) -> bool {
 #[cfg(test)]
 mod lto_make_gate_tests;
 
+#[cfg(test)]
+mod asked_file_tests;
+
 /// Whether `NIX_NINJA_DIAG` is set, read once: the questions that ask run for
 /// every registered file and every entry of the build-dir walk.
 pub(crate) fn diag_on() -> bool {
@@ -12483,9 +12486,23 @@ pub(crate) fn new_opaque_files_because(
         // silent for the round's whole length.
         resolve_section("upload");
     }
-    in_order_by_workers(paths, PER_TASK_ADDS, |p| {
-        new_opaque_file(rpc_client, build_dir, p.clone())
-    })
+    // A file asked about before is answered on this thread; workers start
+    // only for the rest, and a compile's headers are nearly all repeats.
+    let mut files: Vec<Option<DerivedFile>> = paths
+        .iter()
+        .map(|p| match relative_from(p, build_dir) {
+            Some(relative) => asked_again(rpc_client, &relative),
+            None => asked_again(rpc_client, p),
+        })
+        .collect();
+    let rest: Vec<usize> = (0..paths.len()).filter(|&i| files[i].is_none()).collect();
+    let added = in_order_by_workers(&rest, PER_TASK_ADDS, |&i| {
+        new_opaque_file_first(rpc_client, build_dir, paths[i].clone())
+    })?;
+    for (i, file) in rest.into_iter().zip(added) {
+        files[i] = Some(file);
+    }
+    Ok(files.into_iter().flatten().collect())
 }
 
 /// `f` over `items` on at most `width` threads, results in input order and
@@ -12567,6 +12584,83 @@ fn new_opaque_file(
     build_dir: &std::path::Path,
     path: PathBuf,
 ) -> Result<DerivedFile> {
+    let again = match relative_from(&path, build_dir) {
+        Some(relative) => asked_again(rpc_client, &relative),
+        None => asked_again(rpc_client, &path),
+    };
+    match again {
+        Some(file) => Ok(file),
+        None => new_opaque_file_first(rpc_client, build_dir, path),
+    }
+}
+
+/// Where a path `new_opaque_file` has answered for led: the spelling it
+/// resolved, the file that named, and that file's device and inode.
+struct Asked {
+    resolved_as: String,
+    canonical: PathBuf,
+    file: (u64, u64),
+}
+
+type AskedPaths = std::sync::RwLock<rustc_hash::FxHashMap<PathBuf, Arc<Asked>>>;
+
+/// By the path relative to the build directory, as `DerivedFile` carries it.
+static ASKED: LazyLock<AskedPaths> = LazyLock::new(Default::default);
+
+/// The answer `new_opaque_file` gave for this path before, where it still
+/// leads to the same file and that file is as it was uploaded: one question
+/// to the filesystem where resolving the path again asks one per directory
+/// of it. A compile names well over a hundred headers and nearly all of them
+/// were named by the compile before it.
+fn asked_again(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
+    let t0 = std::time::Instant::now();
+    let (asked, md) = asked_file(relative_path)?;
+    let store_path = rpc_client.nar_uploaded_as(&asked.canonical, &md, t0)?;
+    Some(DerivedFile {
+        derived_path: SingleDerivedPath::Opaque(store_path),
+        build_path: relative_path.to_path_buf(),
+        rel_path: None,
+    })
+}
+
+/// What was recorded for this path, and the metadata of the file it leads to
+/// now, where that is still the file recorded and the recorded name still
+/// names it. A placed link made into a copy, or a link pointed elsewhere, is
+/// another file and has no answer here; so is a path whose file was moved
+/// aside and replaced.
+fn asked_file(relative_path: &Path) -> Option<(Arc<Asked>, fs::Metadata)> {
+    use std::os::unix::fs::MetadataExt;
+    let asked = ASKED.read().unwrap().get(relative_path)?.clone();
+    let same = |md: &fs::Metadata| (md.dev(), md.ino()) == asked.file;
+    let md = fs::metadata(&asked.resolved_as).ok()?;
+    let named = fs::symlink_metadata(&asked.canonical).ok()?;
+    (same(&md) && same(&named)).then_some((asked, md))
+}
+
+/// Records where `relative_path` led, once its file has been through
+/// `new_opaque_file_first` in this process.
+fn remember_asked(relative_path: &Path, resolved_as: &str, canonical: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(md) = fs::metadata(canonical) else {
+        return;
+    };
+    let asked = Asked {
+        resolved_as: resolved_as.to_string(),
+        canonical: canonical.to_path_buf(),
+        file: (md.dev(), md.ino()),
+    };
+    ASKED
+        .write()
+        .unwrap()
+        .insert(relative_path.to_path_buf(), Arc::new(asked));
+}
+
+/// `new_opaque_file` for a path `asked_again` has no answer for.
+fn new_opaque_file_first(
+    rpc_client: &Arc<BuilderRpcClient>,
+    build_dir: &std::path::Path,
+    path: PathBuf,
+) -> Result<DerivedFile> {
     let relative_path = relative_from(&path, build_dir).unwrap_or(path);
     let mut path = relative_path
         .to_str()
@@ -12582,6 +12676,7 @@ fn new_opaque_file(
     // filled in this one.
     if checked_uploads().lock().unwrap().contains(&canonical_path) {
         if let Some(store_path) = rpc_client.nar_uploaded(&canonical_path) {
+            remember_asked(&relative_path, &path, &canonical_path);
             return Ok(DerivedFile {
                 derived_path: SingleDerivedPath::Opaque(store_path),
                 build_path: relative_path,
@@ -12711,6 +12806,7 @@ fn new_opaque_file(
     );
     upload_temp_done(upload_src);
     let store_path = store_path?;
+    remember_asked(&relative_path, &path, &canonical_path);
     checked_uploads().lock().unwrap().insert(canonical_path);
 
     Ok(DerivedFile {
