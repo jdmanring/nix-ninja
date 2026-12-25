@@ -220,7 +220,7 @@ fn unmodelled_kind(text: &[u8], settled: &[&str]) -> Option<&'static str> {
         return Some("spliced include");
     }
     let text = &phase2(text);
-    if text.windows(13).any(|w| w == b"__has_include") {
+    if has_include_operands(text).is_none() {
         return Some("__has_include");
     }
     // `??=` spells `#` and `??/` a backslash where the compiler reads
@@ -518,12 +518,68 @@ fn phase2(text: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The operand of every `__has_include` and `__has_include_next` in `text`
+/// (already spliced), each without its leading `.` and `..` components, or
+/// None when one is not a quoted or angled name written out: a macro's
+/// argument, or the word in a comment. The word as the name a directive
+/// defines or tests (`#ifndef __has_include`, `defined(__has_include)`,
+/// `#define __has_include(x) 0`) asks about no file and is passed over.
+///
+/// A name asked about is a spelling like an included one: with every carried
+/// header of that name kept, the question has the answer it had with all of
+/// them carried.
+fn has_include_operands(text: &[u8]) -> Option<Vec<PathBuf>> {
+    const WORD: &[u8] = b"__has_include";
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..]
+        .windows(WORD.len())
+        .position(|w| w == WORD)
+        .map(|i| i + from)
+    {
+        let mut end = at + WORD.len();
+        if text[end..].starts_with(b"_next") {
+            end += 5;
+        }
+        from = end;
+        if at > 0 && ident(text[at - 1]) || text.get(end).is_some_and(|b| ident(*b)) {
+            return None;
+        }
+        // The word before, over spaces and one opening parenthesis.
+        let before = text[..at].trim_ascii_end();
+        let before = before.strip_suffix(b"(").unwrap_or(before).trim_ascii_end();
+        let prev_len = before.iter().rev().take_while(|b| ident(**b)).count();
+        let prev = &before[before.len() - prev_len..];
+        if [&b"define"[..], b"undef", b"ifdef", b"ifndef", b"defined"].contains(&prev) {
+            continue;
+        }
+        let rest = text[end..].trim_ascii_start().strip_prefix(b"(")?;
+        let rest = rest.trim_ascii_start();
+        let close = match rest.first()? {
+            b'"' => b'"',
+            b'<' => b'>',
+            _ => return None,
+        };
+        let len = rest[1..].iter().position(|b| *b == close || *b == b'\n')?;
+        if rest[1 + len] != close || !rest[2 + len..].trim_ascii_start().starts_with(b")") {
+            return None;
+        }
+        let name = plain_tail(std::str::from_utf8(&rest[1..1 + len]).ok()?);
+        if !name.as_os_str().is_empty() {
+            out.push(name);
+        }
+    }
+    Some(out)
+}
+
 /// The quoted and angled operands of the file's `#include`, `#include_next`,
-/// `#import` and `#embed` lines, with leading `.` and `..` components
-/// removed, so `../gen/g.h` matches any build path ending in `gen/g.h`.
+/// `#import` and `#embed` lines and of its `__has_include` questions, with
+/// leading `.` and `..` components removed, so `../gen/g.h` matches any
+/// build path ending in `gen/g.h`.
 pub fn include_spellings(text: &[u8]) -> Vec<PathBuf> {
     let text = &phase2(text);
-    let mut out = Vec::new();
+    let mut out = has_include_operands(text).unwrap_or_default();
     for line in text.split(|b| *b == b'\n') {
         let Some(d) = line.trim_ascii_start().strip_prefix(b"#") else {
             continue;

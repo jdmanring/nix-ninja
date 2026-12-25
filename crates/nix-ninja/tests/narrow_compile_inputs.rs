@@ -412,7 +412,11 @@ fn unmodelled_directives_are_recognised() {
         b"#include HEADER\n",
         b"#define H \"a.h\"\n#include H\n",
         b"#embed DATA\n",
-        b"#if __has_include(\"gen_feature.h\")\n#endif\n",
+        b"#if __has_include(GEN_FEATURE_H)\n#endif\n",
+        b"#define HAS(x) __has_include(x)\n",
+        b"#if my__has_include(<x.h>)\n#endif\n",
+        b"#if __has_include(<x.h\n#endif\n",
+        b"int x; // probes with __has_include where it can\n",
         b"export module m;\n",
         b"import std;\n",
         b"module;\n",
@@ -424,7 +428,7 @@ fn unmodelled_directives_are_recognised() {
         b"\xEF\xBB\xBF#inc\\\nlude \"a.h\"\n",
         b"#include \\\n \"a.h\"\n",
         b"#include \\\r\n \"a.h\"\n",
-        b"#if __has_\\\ninclude(<x.h>)\n#endif\n",
+        b"#if __has_\\\ninclude(X_H)\n#endif\n",
         b"/* c */ #include \"a.h\"\n",
         b"#/* c */include \"a.h\"\n",
         b"/* a\n */ #include \"a.h\"\n",
@@ -451,6 +455,12 @@ fn unmodelled_directives_are_recognised() {
         b"int important; // import is a word\n",
         b"%:include \"a.h\"\n%: include <b.h>\n",
         b"int r = a % b; // %: in a comment\n",
+        b"#if __has_include(\"gen_feature.h\")\n#endif\n",
+        b"#if __has_\\\ninclude(<x.h>)\n#endif\n",
+        b"#if __has_include_next( <x.h> )\n#endif\n",
+        b"#ifndef __has_include\n#define __has_include(x) 0\n#endif\n",
+        b"#if defined(__has_include) && __has_include(<sys/auxv.h>)\n#endif\n",
+        b"#if defined __has_include\n#endif\n#ifdef __has_include\n#endif\n",
     ] {
         assert!(!unmodelled_directive(no), "{}", String::from_utf8_lossy(no));
     }
@@ -566,10 +576,11 @@ fn an_absolute_include_dir_reaches_a_generated_header() {
 #[test]
 fn include_spellings_reads_every_include_form() {
     let text = b"#include \"../gen/a.h\"\n#include_next <b.h>\n#import \"c.h\"\n\
-#embed <d.bin>\n#  include \\\n \"./e.h\"\n#define F \"f.h\"\n";
+#embed <d.bin>\n#  include \\\n \"./e.h\"\n#define F \"f.h\"\n\
+#if __has_include(<../g/h.h>) || __has_include_next(\"i.h\")\n#endif\n";
     let mut got = include_spellings(text);
     got.sort();
-    let want: Vec<PathBuf> = ["b.h", "c.h", "d.bin", "e.h", "gen/a.h"]
+    let want: Vec<PathBuf> = ["b.h", "c.h", "d.bin", "e.h", "g/h.h", "gen/a.h", "i.h"]
         .iter()
         .map(PathBuf::from)
         .collect();
@@ -637,6 +648,30 @@ fn both_copies_of_a_header_are_kept_with_what_each_includes() {
     );
 }
 
+/// A HEADER A REACHED FILE ONLY ASKS ABOUT STAYS. `unread.h` is included by
+/// nothing; with it dropped, `__has_include("unread.h")` would turn false and
+/// the compile would take the other branch with no error. The subject test
+/// is the control: the same inputs with no question, and `unread.h` goes.
+#[test]
+fn a_header_has_include_asks_about_is_kept() {
+    let (_, drv, _) = run_with(
+        "asked",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            write(
+                &root.join("build/asked/a.h"),
+                "#if defined(__has_include) && __has_include(\"unread.h\")\n#define HAVE 1\n#endif\nint a;\n",
+            )
+        },
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "unit.cc", "unread.h"]
+    );
+}
+
 /// THE STATS LINE NAMES WHY. A compile kept whole for a reached
 /// `__has_include` is counted under that reason, beside the total.
 #[test]
@@ -648,7 +683,7 @@ fn the_stats_clause_names_the_reason_a_compile_was_kept_whole() {
         |root| {
             std::fs::write(
                 root.join("build/why/a.h"),
-                "#if __has_include(<x.h>)\n#endif\nint a;\n",
+                "#if __has_include(X_H)\n#endif\nint a;\n",
             )
             .unwrap();
         },
