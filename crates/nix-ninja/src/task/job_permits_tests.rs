@@ -991,3 +991,23 @@ fn the_holder_line_names_subtree_cpu_and_whether_it_moved() {
         "a task holder has no child and must carry no CPU clause, got: {line}"
     );
 }
+
+/// A wave of steps asking together shares one reading of the machine, and a
+/// reading older than `READINGS_FRESH` is taken again. Fifty acquires, so a
+/// loaded host that stalls one of them still leaves a shared reading to see.
+#[test]
+fn a_fresh_machine_reading_is_shared() {
+    let permits = JobPermits::new(4);
+    let read_at = || permits.inner.0.lock().unwrap().machine.map(|(at, _)| at);
+    assert!(read_at().is_none());
+    let mut readings = std::collections::HashSet::new();
+    for _ in 0..50 {
+        drop(permits.acquire_weighted(1, "a").unwrap());
+        readings.insert(read_at().expect("an acquire reads the machine"));
+    }
+    assert!(readings.len() < 50, "no acquire reused a reading");
+    let last = read_at().unwrap();
+    std::thread::sleep(JobPermits::READINGS_FRESH);
+    drop(permits.acquire_weighted(1, "b").unwrap());
+    assert!(read_at().unwrap() > last, "a stale reading is replaced");
+}

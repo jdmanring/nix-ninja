@@ -1468,6 +1468,10 @@ struct PermitState {
     /// recorded.
     held: Vec<Holder>,
     next_id: u64,
+    /// The machine as last read, and when. A reading costs four files under
+    /// this lock, and a wave of steps asking within one `READINGS_FRESH`
+    /// would each read the same figures.
+    machine: Option<(std::time::Instant, Readings)>,
 }
 
 struct JobPermits {
@@ -1561,6 +1565,9 @@ impl JobPermits {
     const PERMIT_FIRST_ANNOUNCE: std::time::Duration = std::time::Duration::from_secs(30);
     const PERMIT_REANNOUNCE: std::time::Duration = std::time::Duration::from_secs(60);
     const PERMIT_WAIT_TICK: std::time::Duration = std::time::Duration::from_secs(2);
+    /// How long a reading of the machine answers for. Far below the tick, so
+    /// a parked waiter still reads afresh each time it wakes on the clock.
+    const READINGS_FRESH: std::time::Duration = std::time::Duration::from_millis(100);
 
     fn new(cap: usize) -> Self {
         JobPermits {
@@ -1570,6 +1577,7 @@ impl JobPermits {
                     heavy: 0,
                     held: Vec::new(),
                     next_id: 0,
+                    machine: None,
                 }),
                 Condvar::new(),
             )),
@@ -1730,16 +1738,22 @@ impl JobPermits {
             state.heavy += 1;
         }
         loop {
-            let r = self.readings.unwrap_or_else(|| {
-                let (reserve_gib, full_gib) = memory_bounds_gib();
-                Readings {
-                    avail_gib: available_gib(),
-                    cgroup_avail_gib: live_cgroup_avail_gib(),
-                    load: load_average(),
-                    reserve_gib,
-                    full_gib,
+            let r = match (self.readings, state.machine) {
+                (Some(r), _) => r,
+                (None, Some((at, r))) if at.elapsed() < Self::READINGS_FRESH => r,
+                (None, _) => {
+                    let (reserve_gib, full_gib) = memory_bounds_gib();
+                    let r = Readings {
+                        avail_gib: available_gib(),
+                        cgroup_avail_gib: live_cgroup_avail_gib(),
+                        load: load_average(),
+                        reserve_gib,
+                        full_gib,
+                    };
+                    state.machine = Some((std::time::Instant::now(), r));
+                    r
                 }
-            });
+            };
             let budget = budget_for_memory(
                 self.cap,
                 capped_available_gib(r.avail_gib, r.cgroup_avail_gib),
