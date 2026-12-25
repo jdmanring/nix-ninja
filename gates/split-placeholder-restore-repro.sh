@@ -142,7 +142,8 @@ fi
 
 # ---- A PROGRAM THAT LINKS THE OBJECT ---------------------------------------
 # qemu 11.1.2 (B, 2026-12-23): `util/cutils.c` compares with CONFIG_PREFIX from
-# config-host.h, and placement refused all 333 files that link the one object.
+# config-host.h, and placement refused the object and the 332 programs that
+# link it.
 # `static` includes the header on disk that holds the path. `made` includes a
 # header another step writes, and only that one includes config.h, so config.h
 # is found once the step is built: a different route to the raw inputs. No edge

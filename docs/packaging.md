@@ -135,9 +135,11 @@ them.
 ## When a build is killed
 
 Run the same command again. Each finished step is already in the store, so Nix
-does not build it again; only the steps that were running are lost. The package
-itself starts over: it unpacks, configures and writes its steps again, which on
-a large project takes minutes. A garbage collection in between can delete the
+does not build it again; only the steps that were running are lost. A package
+that was still open starts over: it unpacks, configures and writes its steps
+again, which on a large project takes minutes. `mkRecursivePackage` stays open
+until its last step is built, the other two only until their steps are written.
+A garbage collection in between can delete the
 finished steps, since nothing refers to them until the package is built.
 
 `NIX_NINJA_DISCOVERY_CACHE_DIR` shortens that second start. It names a directory

@@ -40,7 +40,7 @@ two disagree the heading is right and the table is stale.
 |---|---|---|---|---|
 | `0.1` | Correctness (upstream) | does a CMake project build end to end through the driver | the VM tests in `nix flake check` | met |
 | `0.2` | Performance (upstream) | is the store-add path off the critical path, and is configure cached | `bench/e2e.sh`, with its record in `bench/records/` | met |
-| `0.3` | Real-package resilience | does the driver build packages it was not written against | `run-all.sh` on configurations A and B (private, item 1), and one configuration B build of each package the consumer routes around the driver | open: no class is open; criterion 3 is read again at the revision to be tagged |
+| `0.3` | Real-package resilience | does the driver build packages it was not written against | `run-all.sh` on configurations A and B (private, item 1), and one configuration B build of each package the consumer routes around the driver | open: the two classes in item 2; criterion 3 is read again at the revision to be tagged |
 | `0.4` | The cost of a change | does an edit that emits nothing new leave banked outputs alone | `emission-price.sh`, `emission-price-b.sh` and `emission-price-knob.sh` | evidence recorded, not declared: the stable-builder knob (`6dc5137`, `1f97de2`) and its pricer exist; a milestone is declared only after the one before it |
 | `0.5` | Verification | is a regression caught by something a reader of this repository can run | `nix flake check` on a clean clone, with the corpus published | open: item 1 |
 | `0.6` | The destination | can someone who is not this project adopt it from the repository alone | the `0.5` checks on a stranger's clone, every closed class an arm | open: one distribution builds through the driver, and only by its author |
@@ -98,7 +98,7 @@ And the supporting sections:
 ## Where this file comes from
 
 This project continues `pdtpartners/nix-ninja`: the tree is
-more than 1600 commits past the upstream commit it forked from, and the
+more than 1700 commits past the upstream commit it forked from, and the
 milestone numbering above two is new. [Inherited issues](todo.md) records the state
 of the issues that came with the project; this file is what comes after them.
 
@@ -578,10 +578,11 @@ The known gaps, each with the item that carries it where there is one.
   return is measured too: no finished work is lost to a kill, and another store
   fetches what it would have compiled. No project of distribution size has been
   compared.
-- **No open class in `0.3`, and `0.3` is not declared.** On 2026-12-20 the
+- **Two open classes in `0.3`, and `0.3` is not declared.** Item 2 lists them;
+  no package built so far has shown either. On 2026-12-20 the
   packages the consumer routes around the driver were built on configuration B
   against `0.3.166` and showed fifteen classes; `0.3.167` closed them. Until
-  that measurement this line read "no open class" as well, because the class
+  that measurement this line read "no open class", because the class
   table counted what had been found and nothing counted the reroutes. `0.3`'s
   third criterion now does, and it has to be read again, every rerouted
   package built, at the revision to be tagged. Item 6 carries
@@ -671,6 +672,7 @@ that measurement opened. The rest, in the order that unblocks the most:
    waits on that declaration. The rerouted packages are built on B again at the
    head to be tagged, and a class one of them shows is closed in item 2 before
    the tag, with a gate arm that fails on the revision before its fix.
+   Item 2's two open classes are closed before the tag as well.
 3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
    witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
    also retires the risk that only the author can check a claim here.
@@ -765,8 +767,8 @@ A script is published unless its code names a consumer path, a home path, a
 private-run path or a store path that has been collected. Naming a package is no
 reason to hold one back. `emission-price-knob.sh` is published as a copy that
 requires its base revision; the private file is a wrapper that keeps this
-machine's lock on Nix work and supplies the consumer's pin. For every other
-published gate the private corpus holds a link, so there is one copy of it.
+machine's lock on Nix work and supplies the consumer's pin. The private corpus
+holds a link to each of the others it runs, so there is one copy of it.
 
 The coupled scripts that remain are about the consumer or one
 machine by design, so a fixture would change their subject: two test the
@@ -779,7 +781,7 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the open classes (one open)
+### 2. Close the open classes (two open)
 
 A class is named by what the driver has to learn, then by the package that
 showed it. Real ninja builds each of these packages, because it reads and
@@ -793,6 +795,10 @@ packages, and a new one is added here.
   compiling again with the real path does not help an object whose compiler cut
   it into pieces. Placement refuses the object and names it. Found by reading
   the code; no package built so far has shown it.
+- **A split output path in an object whose rule has no `deps = gcc`.** Only a
+  compile with `deps = gcc` has its object read and compiled again. Placement
+  refuses the other and names it. Found by reading the code; no package built so
+  far has shown it.
 
 One reading is owed, which is not a class: the static musl set, witnessed by one
 build of the consumer's wired static package.

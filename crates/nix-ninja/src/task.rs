@@ -12475,8 +12475,8 @@ fn raw_input(
 /// gcc expands `memcmp (dir, CONFIG_PREFIX, n)` into comparisons with 8-byte
 /// constants, so the path a header defines is in the object and never whole.
 /// Asked of a compile as soon as it is built, one object is compiled again.
-/// Found at placement, every program that links it is refused: 333 files of
-/// qemu 11.1.2, all from `util/cutils.c`.
+/// Found at placement, it is refused with every program that links it: 333
+/// files of qemu 11.1.2, all from `util/cutils.c`.
 pub fn carries_split_placeholder<'a>(
     files: impl IntoIterator<Item = &'a PathBuf>,
     restore: &[(String, String)],
