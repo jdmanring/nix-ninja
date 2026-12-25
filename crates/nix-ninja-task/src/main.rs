@@ -1782,8 +1782,7 @@ fn spawn_process(dir: &Path, cmdline: &str, prelude: Option<&str>) -> Result<i32
     cmd.args(["-c", cmdline])
         .current_dir(dir)
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .envs(env::vars());
+        .stderr(Stdio::inherit());
     if let Some(p) = prelude {
         cmd.env(prelude::TASK_PRELUDE_VAR, p);
     }
@@ -1820,33 +1819,22 @@ fn spawn_process_teed(
             )
         })?;
     }
+    let (mut from_command, to_command) = std::io::pipe()?;
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", cmdline])
         .current_dir(dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .envs(env::vars());
+        .stdout(to_command.try_clone()?)
+        .stderr(to_command);
     if let Some(p) = prelude {
         cmd.env(prelude::TASK_PRELUDE_VAR, p);
     }
     let mut child = cmd.spawn()?;
-
-    // One draining thread per pipe, so a command that fills one while the
-    // reader waits on the other cannot deadlock.
-    let out = child.stdout.take().expect("stdout was piped");
-    let err = child.stderr.take().expect("stderr was piped");
-    let drain = |mut src: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = src.read_to_end(&mut buf);
-            buf
-        })
-    };
-    let out_t = drain(Box::new(out));
-    let err_t = drain(Box::new(err));
+    // It holds this process's writing ends, and the read ends only when every
+    // one is closed.
+    drop(cmd);
+    let mut text = Vec::new();
+    from_command.read_to_end(&mut text)?;
     let status = child.wait()?;
-    let mut text = out_t.join().unwrap_or_default();
-    text.extend(err_t.join().unwrap_or_default());
 
     let _ = std::io::stdout().write_all(&text);
     let _ = std::io::stdout().flush();
@@ -1892,6 +1880,16 @@ mod cd_prologue_tests {
         let run = |c| super::spawn_process(std::path::Path::new("."), c, None).unwrap();
         assert_eq!(run("kill -9 $$"), 137);
         assert_eq!(run("exit 3"), 3);
+    }
+
+    #[test]
+    fn a_transcript_keeps_the_order_of_both_streams() {
+        let log = std::env::temp_dir().join(format!("nn-teed-{}", std::process::id()));
+        let cmd = "echo one; echo two >&2; echo three; exit 3";
+        let rc = super::spawn_process_teed(std::path::Path::new("."), cmd, None, &log).unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        assert_eq!((rc, text.as_str()), (3, "one\ntwo\nthree\n"));
     }
 
     /// A prelude is composed in FRONT of the command, so a prologue read from
