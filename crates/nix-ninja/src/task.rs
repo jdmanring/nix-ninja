@@ -3931,7 +3931,7 @@ impl Runner {
         // NIX_NINJA_DIAG: an OPAQUE registration for a node an edge produces
         // is the shape every placed-copy defect has had: something uploaded
         // a file the graph builds and won the node before its task did.
-        if std::env::var_os("NIX_NINJA_DIAG").is_some()
+        if diag_on()
             && matches!(derived_file.derived_path, SingleDerivedPath::Opaque(_))
             && files.by_id[fid].input.is_some()
             && !self.derived_files.contains_key(&fid)
@@ -8079,7 +8079,7 @@ pub fn plan_build_dir_walk(
             }
         }
         let produced = matches!(disposition, BuildDirDisposition::Upload) && is_produced(&rel);
-        if std::env::var_os("NIX_NINJA_DIAG").is_some() {
+        if diag_on() {
             let d = match &disposition {
                 BuildDirDisposition::Alias(l, t) => format!("alias {l} -> {t}"),
                 BuildDirDisposition::AliasAndUpload(l, t) => {
@@ -11591,6 +11591,14 @@ fn lto_needs_make(cmdline: &str, cc_dir: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod lto_make_gate_tests;
+
+/// Whether `NIX_NINJA_DIAG` is set, read once: the questions that ask run for
+/// every registered file and every entry of the build-dir walk.
+pub(crate) fn diag_on() -> bool {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("NIX_NINJA_DIAG").is_some());
+    *ON
+}
 
 /// Set at startup for a run that submits its build as an output derivation
 /// (`NIX_NINJA_DRV`): the results never pass through the driver.
