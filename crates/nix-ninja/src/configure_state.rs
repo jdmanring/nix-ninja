@@ -177,6 +177,36 @@ struct Pass {
     /// Every directory prefix of every path in `managed`, so the hot
     /// membership test is two hash lookups rather than a scan.
     managed_ancestors: std::collections::HashSet<String>,
+    /// What `reuse` found at each of `files`, for the edges after it.
+    seen: std::collections::HashMap<usize, Seen>,
+}
+
+/// A recorded input as `reuse` last looked at it.
+#[derive(Clone)]
+struct Seen {
+    /// Where the spelling leads (`written_at`).
+    at: String,
+    managed: bool,
+    /// The file's stamp and whether its content differs from the record. None
+    /// for a directory, whose own stamp says nothing about the files in it.
+    file: Option<(FileStamp, bool)>,
+}
+
+/// Device, inode, length, and modification and change times: an edit, a
+/// replacement or a repointed link moves one of them.
+type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    Some((
+        m.dev(),
+        m.ino(),
+        m.len(),
+        m.mtime(),
+        m.mtime_nsec(),
+        m.ctime(),
+        m.ctime_nsec(),
+    ))
 }
 
 /// The record's key for an edge: its outputs, joined on NUL, which no path
@@ -377,6 +407,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
         reused_edges: Vec::new(),
         managed,
         managed_ancestors,
+        seen: Default::default(),
     });
     Ok(())
 }
@@ -557,20 +588,20 @@ pub fn reuse(outputs: &[PathBuf], present: impl Fn(&str) -> bool) -> Option<Stri
     // A replaced edge's output rebuilt this pass: a derivation recorded
     // against the pre-pass bytes is stale even though the entry-time read
     // matched (the producer rebuilds after this check runs).
-    let consumed_replaced = pass.edge_inputs.get(&key).into_iter().flatten().any(|&i| {
-        pass.files.get(i).is_some_and(|(p, _)| {
-            let rel = std::path::Path::new(p)
-                .strip_prefix(&pass.build_dir)
-                .map(|r| r.to_path_buf())
-                .unwrap_or_else(|_| std::path::Path::new(p).to_path_buf());
-            let q = written_at(&pass.build_dir, &rel).unwrap_or_else(|| p.clone());
-            pass.replaced_outputs.contains(&q)
-                || pass
-                    .replaced_outputs
-                    .iter()
-                    .any(|o| q.starts_with(&format!("{o}/")) || o.starts_with(&format!("{q}/")))
-        })
-    });
+    let consumed_replaced = !pass.replaced_outputs.is_empty()
+        && pass.edge_inputs.get(&key).into_iter().flatten().any(|&i| {
+            pass.files.get(i).is_some_and(|(p, _)| {
+                let q = match pass.seen.get(&i) {
+                    Some(seen) => seen.at.clone(),
+                    None => input_written_at(&pass.build_dir, p),
+                };
+                pass.replaced_outputs.contains(&q)
+                    || pass
+                        .replaced_outputs
+                        .iter()
+                        .any(|o| q.starts_with(&format!("{o}/")) || o.starts_with(&format!("{q}/")))
+            })
+        });
     if consumed_replaced {
         pass.replaced.insert(key.clone());
         for o in key.split('\0') {
@@ -592,32 +623,68 @@ pub fn reuse(outputs: &[PathBuf], present: impl Fn(&str) -> bool) -> Option<Stri
 /// exit comparison from settled state, and a mid-pass read cached there
 /// would poison it (an input set aside now but placed by exit would read
 /// stale at exit and trip the round).
-fn inputs_changed(pass: &Pass, key: &str) -> bool {
-    pass.edge_inputs.get(key).into_iter().flatten().any(|&i| {
+///
+/// Each input is looked at once and remembered. qemu 11.1.2 names 15,049 files
+/// 2,778,993 times, and a later pass resolved and hashed them again for each. A
+/// remembered file is stamped again through the path the step was given, so an
+/// edit or a repointed link in the middle of a pass is seen.
+fn inputs_changed(pass: &mut Pass, key: &str) -> bool {
+    let Some(inputs) = pass.edge_inputs.get(key) else {
+        return false;
+    };
+    for &i in inputs {
         let Some((p, then)) = pass.files.get(i) else {
-            return false;
+            continue;
         };
         if then == UNKNOWN {
-            return false;
+            continue;
         }
-        // Placed paths are journaled build-relative as the kernel spells them
-        // (through any link), while an input keeps the spelling the task was
-        // given (an absolute path, a `./` prefix); compare the same
-        // normalization, or every spelling but the journal's reads as
-        // unmanaged. An input outside the tree never matches: placement only
-        // writes inside it.
-        let rel = std::path::Path::new(p)
-            .strip_prefix(&pass.build_dir)
-            .map(|r| r.to_path_buf())
-            .unwrap_or_else(|_| std::path::Path::new(p).to_path_buf());
-        let p = written_at(&pass.build_dir, &rel).unwrap_or_else(|| p.clone());
-        if placement_managed(&pass.managed, &pass.managed_ancestors, &p) {
-            return false;
+        let known = pass.seen.get(&i);
+        if known.is_some_and(|s| s.managed) {
+            continue;
         }
+        // Taken before the content is read: an edit in between leaves a stamp
+        // that no longer matches, and the file is read again.
+        let stamp = file_stamp(&pass.build_dir.join(p));
+        if let (Some(stamp), Some((then, changed))) = (stamp, known.and_then(|s| s.file)) {
+            if stamp == then {
+                if changed {
+                    return true;
+                }
+                continue;
+            }
+        }
+        let at = input_written_at(&pass.build_dir, p);
+        let managed = placement_managed(&pass.managed, &pass.managed_ancestors, &at);
         // Present now and different: changed. Absent now: reuse as before;
         // the exit counts it stale exactly as it always has.
-        tree_hash(&pass.build_dir.join(p)).is_some_and(|now| &now != then)
-    })
+        let changed =
+            !managed && tree_hash(&pass.build_dir.join(&at)).is_some_and(|now| &now != then);
+        pass.seen.insert(
+            i,
+            Seen {
+                at,
+                managed,
+                file: stamp.map(|s| (s, changed)),
+            },
+        );
+        if changed {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where a recorded input leads, build-relative.
+///
+/// Placed paths are journaled build-relative as the kernel spells them
+/// (through any link), while an input keeps the spelling the task was given
+/// (an absolute path, a `./` prefix); compare the same normalization, or every
+/// spelling but the journal's reads as unmanaged. An input outside the tree
+/// never matches: placement only writes inside it.
+fn input_written_at(build_dir: &Path, p: &str) -> String {
+    let rel = Path::new(p).strip_prefix(build_dir).unwrap_or(Path::new(p));
+    written_at(build_dir, rel).unwrap_or_else(|| p.to_string())
 }
 
 /// Whether placement manages `p`: it is a recorded output, or a directory
@@ -3593,6 +3660,43 @@ mod tests {
             ),
             "{line}"
         );
+        end_passes(&d, &bd);
+    }
+
+    /// ONE LOOK PER INPUT, and a change in the middle of a pass is still seen:
+    /// steps run while later ones are being decided.
+    #[test]
+    fn an_input_many_edges_read_is_hashed_once_until_it_changes() {
+        let _g = super::PASS_TEST_LOCK.lock().unwrap();
+        let (d, bd) = pass_dir("seen");
+        write(&bd.join("h.h"), "v1");
+        write(&bd.join("one/l.h"), "l1");
+        write(&bd.join("two/l.h"), "l2");
+        write(&bd.join("data/x.txt"), "x1");
+        std::os::unix::fs::symlink("one", bd.join("way")).unwrap();
+        let read: &[&str] = &["h.h", "way/l.h", "data"];
+        let names = ["a.o", "b.o", "c.o", "e.o", "f.o"];
+        let edges = names.map(|o| -> Edge { (o, "/nix/store/aaa-x.drv", read) });
+        let begin = || {
+            drive_pass(&bd, &ConfigureState::default(), &edges, &[]);
+            super::begin_pass(&bd, true, "v").unwrap();
+        };
+        let reused = |o: &str| super::reuse(&[PathBuf::from(o)], |_| true).is_some();
+        begin();
+        let before = super::TREE_HASHES.with(|n| n.get());
+        assert!(reused("a.o") && reused("b.o"));
+        let n = super::TREE_HASHES.with(|n| n.get()) - before;
+        assert_eq!(n, 4, "each file once, the directory for each edge");
+        write(&bd.join("data/x.txt"), "x2");
+        assert!(!reused("c.o"), "a file inside a directory input");
+        write(&bd.join("data/x.txt"), "x1");
+        std::fs::remove_file(bd.join("way")).unwrap();
+        std::os::unix::fs::symlink("two", bd.join("way")).unwrap();
+        assert!(!reused("e.o"), "a link that leads elsewhere now");
+        std::fs::remove_file(bd.join("way")).unwrap();
+        std::os::unix::fs::symlink("one", bd.join("way")).unwrap();
+        write(&bd.join("h.h"), "v2");
+        assert!(!reused("f.o"), "an edited file");
         end_passes(&d, &bd);
     }
 
