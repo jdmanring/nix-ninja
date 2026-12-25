@@ -13,11 +13,13 @@
 # header's package directly, which carries it with or without the
 # environment object and let a break of the object pass.
 # A second edge writes $SOURCE_DATE_EPOCH: the task must see the value the
-# driver was run with, the date every date-stamping tool reads.
-# A plain compile must carry neither XDG_DATA_DIRS nor NIX_LDFLAGS, which no
-# compiler reads, and must still compile; the same compile behind `env sh -c`,
-# which could run anything, keeps both. Control: `unread_by_a_compile` made
-# false gives the plain compile 2 of 2.
+# driver was run with, the date every date-stamping tool reads. A third writes
+# $PYTHONHASHSEED, which Python's setup hook pins so that a script walking a
+# set writes the same order every run (qemu's decoders).
+# A plain compile must carry none of XDG_DATA_DIRS, NIX_LDFLAGS and
+# PYTHONHASHSEED, which no compiler reads, and must still compile; the same
+# compile behind `env sh -c`, which could run anything, keeps all three.
+# Control: `unread_by_a_compile` made false gives the plain compile 3 of 3.
 # Configuration A. A break that uploads the object without its references
 # fails here (mutation recorded beside the commit).
 # Needs a builder-rpc-v0 daemon. Run from a checkout.
@@ -43,6 +45,9 @@ build both.h: gen
 rule epoch
   command = printf %s "\$\$SOURCE_DATE_EPOCH" > \$out
 build epoch.txt: epoch
+rule seed
+  command = printf %s "\$\$PYTHONHASHSEED" > \$out
+build seed.txt: seed
 rule cc
   command = gcc -I$ZD/include -c \$in -o \$out
 build plain.o: cc ../x.c
@@ -63,14 +68,15 @@ run() {
     NIX_CONFIG="experimental-features = $F" \
     NIX_CFLAGS_COMPILE="-isystem $ZD/include -isystem $BZ/include" \
     XDG_DATA_DIRS="$JQ/share" NIX_LDFLAGS="-L$JQ/lib" \
-    SOURCE_DATE_EPOCH="$EPOCH" \
+    SOURCE_DATE_EPOCH="$EPOCH" PYTHONHASHSEED=0 \
     "$NN/bin/nix-ninja" "$@"
 }
 set +e
 run -t drv both.h > "$D/drv.json" 2> "$D/drv.err"; drc=$?
 run both.h > "$D/log" 2>&1; rc=$?
 run epoch.txt > "$D/epoch.log" 2>&1; erc=$?
-unread() { run -t drv "$1" 2>> "$D/drv.err" | "$JQ/bin/jq" '[.. | objects | .env? // empty | keys[] | select(. == "XDG_DATA_DIRS" or . == "NIX_LDFLAGS")] | length'; }
+run seed.txt > "$D/seed.log" 2>&1; src=$?
+unread() { run -t drv "$1" 2>> "$D/drv.err" | "$JQ/bin/jq" '[.. | objects | .env? // empty | keys[] | select(. == "XDG_DATA_DIRS" or . == "NIX_LDFLAGS" or . == "PYTHONHASHSEED")] | length'; }
 plain=$(unread plain.o); wrapped=$(unread wrapped.o)
 run plain.o > "$D/plain.log" 2>&1; prc=$?
 set -e
@@ -97,13 +103,19 @@ if [ "$erc" != 0 ] || [ "$got" != "$EPOCH" ]; then
   echo "FAIL: a task did not see the outer SOURCE_DATE_EPOCH (rc=$erc, wrote '$got', want $EPOCH)"
   tail -5 "$D/epoch.log"; fail=1
 fi
-echo "variables no compiler reads: plain compile $plain, behind a shell $wrapped (want 0 and 2), plain compile rc=$prc"
-if [ "$plain" != 0 ] || [ "$wrapped" != 2 ] || [ "$prc" != 0 ] || [ ! -s plain.o ]; then
+seed=$(cat seed.txt 2>/dev/null || true)
+if [ "$src" != 0 ] || [ "$seed" != 0 ]; then
+  echo "FAIL: a task did not see the outer PYTHONHASHSEED (rc=$src, wrote '$seed', want 0)"
+  tail -5 "$D/seed.log"; fail=1
+fi
+echo "variables no compiler reads: plain compile $plain, behind a shell $wrapped (want 0 and 3), plain compile rc=$prc"
+if [ "$plain" != 0 ] || [ "$wrapped" != 3 ] || [ "$prc" != 0 ] || [ ! -s plain.o ]; then
   echo "FAIL: what a compile carries of the environment is wrong"; tail -5 "$D/plain.log"; fail=1
 fi
 if [ "$fail" = 0 ]; then
   echo "PASS: the forwarded packages travel as one environment reference and the"
-  echo "  generator read files from both; a task saw the outer SOURCE_DATE_EPOCH."
+  echo "  generator read files from both; a task saw the outer SOURCE_DATE_EPOCH"
+  echo "  and PYTHONHASHSEED."
   rm -rf "$D"; exit 0
 fi
 echo "  build dir kept: $D"

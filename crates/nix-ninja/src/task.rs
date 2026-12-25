@@ -8498,6 +8498,7 @@ fn unread_by_a_compile(key: &str) -> bool {
             key,
             "XDG_DATA_DIRS"
                 | "PYTHONPATH"
+                | "PYTHONHASHSEED"
                 | "XML_CATALOG_FILES"
                 | "PKG_CONFIG_PATH"
                 | "NIX_GOBJECT_INTROSPECTION_DEFAULT_FALLBACK_LIBPATH"
@@ -8510,8 +8511,15 @@ fn unread_by_a_compile(key: &str) -> bool {
 /// it a task stamped the day it ran: B-built tinysparql 3.12.0's man pages
 /// said 12/16/2026 where nixpkgs' say 09/13/2026, and a rebuild on another
 /// day writes different bytes.
+///
+/// `PYTHONHASHSEED` is the seed Python's setup hook pins to 0. Without it a
+/// script that walks a set of strings writes its output in an order that
+/// differs from run to run: qemu's `decodetree.py` gave six files for one
+/// input in six runs, so 189 generated decoders, and the 1,702 compiles that
+/// read them, were built anew in every build where nixpkgs' never change.
 fn forwarded_to_every_task(key: &str) -> bool {
     key == "SOURCE_DATE_EPOCH"
+        || key == "PYTHONHASHSEED"
         || key.starts_with("NIX_CFLAGS_COMPILE")
         || key.starts_with("NIX_LDFLAGS")
         || key.starts_with("NIX_CC_WRAPPER")

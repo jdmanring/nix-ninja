@@ -67,6 +67,21 @@ fn the_source_date_is_forwarded() {
     assert!(!forwarded_to_tasks("SOURCE_DATE_EPOCH_FALLBACK"));
 }
 
+/// qemu's decoders: absent, a script that walks a set writes another order
+/// each run. Python's setup hook exports two more names beside it, and neither
+/// has a step that was seen to need it.
+#[test]
+fn the_python_hash_seed_is_forwarded() {
+    assert!(forwarded_to_tasks("PYTHONHASHSEED"));
+    for k in [
+        "PYTHONHASHSEED_EXTRA",
+        "DETERMINISTIC_BUILD",
+        "PYTHONNOUSERSITE",
+    ] {
+        assert!(!forwarded_to_tasks(k), "{k}");
+    }
+}
+
 /// mesa's: absent, every generator importing a packaged module dies.
 ///
 /// EXACT MATCH AND NOT A PREFIX, which is what the negative case below
@@ -344,6 +359,7 @@ fn a_lone_compile_is_told_from_what_may_read_more() {
     for k in [
         "XDG_DATA_DIRS",
         "PYTHONPATH",
+        "PYTHONHASHSEED",
         "NIX_LDFLAGS_x86_64_unknown_linux_gnu",
     ] {
         assert!(
