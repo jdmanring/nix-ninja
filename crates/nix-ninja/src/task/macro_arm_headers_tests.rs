@@ -437,3 +437,23 @@ fn a_define_in_the_translation_units_own_body_names_its_arm() {
         name_of(&with_unit)
     );
 }
+
+#[test]
+fn an_edited_header_is_read_again() {
+    // The parse is remembered per process, and a configure step or an earlier
+    // step can rewrite a header while the driver runs.
+    let d = std::env::temp_dir().join(format!("nn-macro-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    for f in ["old.h", "newer.h"] {
+        std::fs::write(d.join(f), "").unwrap();
+    }
+    let dirs = std::slice::from_ref(&d);
+    let header = d.join("config.h");
+    std::fs::write(&header, "#define BODY <old.h>\n").unwrap();
+    let before = macro_arm_headers(&d, dirs, std::slice::from_ref(&header));
+    std::fs::write(&header, "#define BODY <newer.h>\n").unwrap();
+    let after = macro_arm_headers(&d, dirs, std::slice::from_ref(&header));
+    std::fs::remove_dir_all(&d).unwrap();
+    assert_eq!(before, [d.join("old.h")]);
+    assert_eq!(after, [d.join("newer.h")]);
+}

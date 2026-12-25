@@ -15774,6 +15774,86 @@ fn tu_include_names<I: IntoIterator<Item = PathBuf>>(
     names
 }
 
+/// Every object-like macro in `header` whose whole value is one quoted or
+/// angled name: the macro, the name, and whether it was angled. Empty for a
+/// file that cannot be read.
+///
+/// Remembered while the file's size and mtime stand. The headers of a component
+/// are the same for all its units, and mesa spent 149 s of thread time reading
+/// them again for each.
+fn string_macros(header: &Path) -> Arc<Vec<(String, String, bool)>> {
+    type Parsed = (u64, u128, Arc<Vec<(String, String, bool)>>);
+    static CACHE: LazyLock<std::sync::RwLock<rustc_hash::FxHashMap<PathBuf, Parsed>>> =
+        LazyLock::new(Default::default);
+    let key = deps_infer::c_include_parser::file_key(header);
+    if let (Some((len, mtime)), Some((l, m, found))) = (key, CACHE.read().unwrap().get(header)) {
+        if (*l, *m) == (len, mtime) {
+            return found.clone();
+        }
+    }
+    let Ok(bytes) = std::fs::read(header) else {
+        return Default::default();
+    };
+    let mut found = Vec::new();
+    for raw in bytes.split(|&b| b == b'\n') {
+        let line = String::from_utf8_lossy(raw);
+        let line = line.trim_start();
+        let Some(rest) = line.strip_prefix('#') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix("define") else {
+            continue;
+        };
+        // A directive is `define` followed by SPACE; `defined` and
+        // `definex` are other tokens that share the prefix.
+        if !rest.starts_with(|c: char| c.is_whitespace()) {
+            continue;
+        }
+        // TRIMMED, not split as-is: ` A_H "x.h"` splits on its leading
+        // space and yields an empty name, which read as no arms at all
+        // and made the reader a no-op on the exact file it was written
+        // for. Measured in this file's own tests first.
+        let mut it = rest.trim_start().splitn(2, char::is_whitespace);
+        let (Some(name), Some(val)) = (it.next(), it.next()) else {
+            continue;
+        };
+        let val = val.trim();
+        // A function-like macro is not an include spelling, and only a
+        // one-literal body can name a file. BOTH SPELLINGS: `"x.h"` is
+        // what mesa's generated headers use, and `<x.h>` is what libclc's
+        // `__CLC_BODY` uses. Matching the quoted form alone dropped every
+        // angle arm in silence, so the header was declared nowhere and the
+        // task died `file not found` on `#include __CLC_BODY`
+        // (mesa-libclc 22.1.8.3). An EMPTY body names no file either way:
+        // `""` and `<>` both strip to nothing and are skipped by the
+        // `len() < 3` test.
+        if name.contains('(') || val.len() < 3 {
+            continue;
+        }
+        // BOTH SPELLINGS, one slice: `"x.h"` and `<x.h>` are each a
+        // quote character around the name, so the path is the body minus
+        // its delimiters whichever delimiter it has. An EMPTY body names
+        // no file either way: `""` and `<>` both strip to nothing and are
+        // already skipped by the `len() < 3` test.
+        let quoted = val.starts_with('"') && val.ends_with('"');
+        let angled = val.starts_with('<') && val.ends_with('>');
+        if !quoted && !angled {
+            continue;
+        }
+        let path = &val[1..val.len() - 1];
+        found.push((name.to_string(), path.to_string(), angled));
+    }
+    let found = Arc::new(found);
+    if let Some((len, mtime)) = key {
+        CACHE
+            .write()
+            .unwrap()
+            .insert(header.to_path_buf(), (len, mtime, found.clone()));
+    }
+    found
+}
+
 #[cfg(test)]
 mod tu_include_names_tests;
 
@@ -15824,59 +15904,10 @@ fn macro_arm_headers(
     // was. See the gate below the loop.
     let mut arms: HashMap<String, Vec<(String, bool)>> = HashMap::new();
     for header in defining_headers {
-        let Ok(bytes) = std::fs::read(header) else {
-            continue;
-        };
-        for raw in bytes.split(|&b| b == b'\n') {
-            let line = String::from_utf8_lossy(raw);
-            let line = line.trim_start();
-            let Some(rest) = line.strip_prefix('#') else {
-                continue;
-            };
-            let rest = rest.trim_start();
-            let Some(rest) = rest.strip_prefix("define") else {
-                continue;
-            };
-            // A directive is `define` followed by SPACE; `defined` and
-            // `definex` are other tokens that share the prefix.
-            if !rest.starts_with(|c: char| c.is_whitespace()) {
-                continue;
-            }
-            // TRIMMED, not split as-is: ` A_H "x.h"` splits on its leading
-            // space and yields an empty name, which read as no arms at all
-            // and made the reader a no-op on the exact file it was written
-            // for. Measured in this file's own tests first.
-            let mut it = rest.trim_start().splitn(2, char::is_whitespace);
-            let (Some(name), Some(val)) = (it.next(), it.next()) else {
-                continue;
-            };
-            let val = val.trim();
-            // A function-like macro is not an include spelling, and only a
-            // one-literal body can name a file. BOTH SPELLINGS: `"x.h"` is
-            // what mesa's generated headers use, and `<x.h>` is what libclc's
-            // `__CLC_BODY` uses. Matching the quoted form alone dropped every
-            // angle arm in silence, so the header was declared nowhere and the
-            // task died `file not found` on `#include __CLC_BODY`
-            // (mesa-libclc 22.1.8.3). An EMPTY body names no file either way:
-            // `""` and `<>` both strip to nothing and are skipped by the
-            // `len() < 3` test.
-            if name.contains('(') || val.len() < 3 {
-                continue;
-            }
-            // BOTH SPELLINGS, one slice: `"x.h"` and `<x.h>` are each a
-            // quote character around the name, so the path is the body minus
-            // its delimiters whichever delimiter it has. An EMPTY body names
-            // no file either way: `""` and `<>` both strip to nothing and are
-            // already skipped by the `len() < 3` test.
-            let quoted = val.starts_with('"') && val.ends_with('"');
-            let angled = val.starts_with('<') && val.ends_with('>');
-            if !quoted && !angled {
-                continue;
-            }
-            let path = &val[1..val.len() - 1];
-            let entry = arms.entry(name.to_string()).or_default();
-            if !entry.iter().any(|e| e.0 == path) {
-                entry.push((path.to_string(), angled));
+        for (name, path, angled) in string_macros(header).iter() {
+            let entry = arms.entry(name.clone()).or_default();
+            if !entry.iter().any(|e| e.0 == *path) {
+                entry.push((path.clone(), *angled));
             }
         }
     }

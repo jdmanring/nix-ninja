@@ -643,7 +643,9 @@ fn meta(path: &Path) -> Option<Meta> {
     meta_under(path, STORE_PREFIX, &OWN_OUTPUTS, &STORE_META)
 }
 
-fn file_key(path: &Path) -> Option<(u64, u128)> {
+/// A file's size and modification time, the key a cached parse of it is kept
+/// under. A store path is asked once.
+pub fn file_key(path: &Path) -> Option<(u64, u128)> {
     meta(path).map(|m| (m.len, m.mtime))
 }
 
