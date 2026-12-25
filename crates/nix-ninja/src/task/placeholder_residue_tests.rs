@@ -380,3 +380,35 @@ fn a_built_object_with_a_split_placeholder_is_found() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(answers, [true, false, false]);
 }
+
+/// A header tree a step wrote with the stand-in in it is copied with the real
+/// path put back; what holds none, or only pieces, is copied as it is.
+#[test]
+fn a_built_tree_is_copied_with_the_outer_path_put_back() {
+    let dir = std::env::temp_dir().join(format!("nn-put-back-{}", std::process::id()));
+    let (src, dst) = (dir.join("src"), dir.join("dst"));
+    std::fs::create_dir_all(src.join("sub")).unwrap();
+    let pieces = [&FAKE[..FAKE.len() / 2], " ", &FAKE[FAKE.len() / 2..]].concat();
+    std::fs::write(src.join("clean.h"), "nothing").unwrap();
+    std::fs::write(src.join("pieces"), &pieces).unwrap();
+    std::os::unix::fs::symlink("sub/paths.h", src.join("link.h")).unwrap();
+    let before = super::holds_stand_in(&src, &restore()).unwrap();
+    std::fs::write(src.join("sub/paths.h"), format!("#define D \"{FAKE}/bin\"")).unwrap();
+    let after = super::holds_stand_in(&src, &restore()).unwrap();
+    super::copy_with_outer_paths(&src, &dst, &restore()).unwrap();
+    let read = |n: &str| std::fs::read_to_string(dst.join(n)).unwrap();
+    let copied = [read("sub/paths.h"), read("clean.h"), read("pieces")];
+    let link = std::fs::read_link(dst.join("link.h")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!before && after);
+    let real = &restore()[0].1;
+    assert_eq!(
+        copied,
+        [
+            format!("#define D \"{real}/bin\""),
+            "nothing".into(),
+            pieces
+        ]
+    );
+    assert_eq!(link, std::path::Path::new("sub/paths.h"));
+}

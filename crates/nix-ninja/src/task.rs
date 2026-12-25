@@ -3382,7 +3382,7 @@ impl Runner {
                     }
                     // A step reused on its record has no command to run again;
                     // what an earlier pass could not repair, placement refuses.
-                    Ok(paths) if task.is_gcc_task && task.cmdline.is_some() => {
+                    Ok(paths) if compiles_a_source(&task) => {
                         match compile_split_again(
                             &tools,
                             &rpc_client,
@@ -8714,6 +8714,23 @@ fn verbose_log_path(task: &Task) -> PathBuf {
 
 const VERBOSE_LOG_SUFFIX: &str = ".nn-verbose-log";
 
+/// Whether the step's outputs can hold a string its own compiler cut up: it
+/// writes objects, or reads a source and runs a toolchain to write anything
+/// else (`gcc a.c -o a`). A link of objects is left out: it copies what they
+/// hold, and reading each program once more is dear. Nor a step reused on its
+/// record, which has no command to run again.
+fn compiles_a_source(task: &Task) -> bool {
+    let Some(cmdline) = task.cmdline.as_deref() else {
+        return false;
+    };
+    object_shaped_outputs(task.outputs.iter().filter_map(|p| p.to_str()))
+        || (command_names_toolchain(cmdline)
+            && task.inputs.iter().any(|i| {
+                source_shaped(&i.build_path)
+                    && i.build_path.to_str().is_some_and(|p| cmdline.contains(p))
+            }))
+}
+
 /// Compiles a step again with the real outer paths when its object holds a
 /// placeholder in pieces, before any step can link it. `outputs` then name
 /// the second derivation, which is returned. The step keys on the real paths,
@@ -8750,6 +8767,17 @@ fn compile_split_again(
         })
         .with_context(|| format!("building {label} with real outer paths"))?;
     Ok(Some(raw))
+}
+
+/// Whether the task is given the real outer paths and not the stand-in, since
+/// no swap could reach every copy its command leaves (the reasons are at
+/// `build_task_derivation`'s call).
+fn keeps_outer_paths(task: &Task, cmdline: &str) -> bool {
+    (task.deps.as_deref() == Some("gcc") && task_is_lto(cmdline, &task.wrapper_vars))
+        || raw_outer_paths_forced()
+        || task.raw_outer
+        || define_names_outer_path(cmdline, &outer_output_paths())
+        || wrapper_defines_outer_path(&task.wrapper_vars_raw, &outer_output_paths())
 }
 
 /// The one place an edge becomes a task derivation, so the place the
@@ -8800,11 +8828,7 @@ fn build_task_derivation(
     // emission, from the command line: a literal occurrence of an outer
     // path inside a -D or -U argument takes the raw arm. Whole-path
     // occurrences elsewhere still take the placeholder.
-    let lto_raw = (task.deps.as_deref() == Some("gcc") && task_is_lto(cmdline, &task.wrapper_vars))
-        || raw_outer_paths_forced()
-        || task.raw_outer
-        || define_names_outer_path(cmdline, &outer_output_paths())
-        || wrapper_defines_outer_path(&task.wrapper_vars_raw, &outer_output_paths());
+    let lto_raw = keeps_outer_paths(task, cmdline);
     // Mirror any include directory the command names inside the outer
     // derivation's own output. Computed BEFORE the placeholder rewrite,
     // because the rewrite is what makes the outer path unrecognisable, and
@@ -10942,7 +10966,7 @@ fn handle_derivation_result(
                 );
             }
 
-            name_built_inputs(rpc_client, config, &mut drv)?;
+            name_built_inputs(rpc_client, config, task, &mut drv)?;
             let t_addrv = std::time::Instant::now();
             let drv_path = rpc_client.add_drv_to_store(&config.store_dir, &drv)?;
             crate::configure_state::note_task(
@@ -10973,7 +10997,7 @@ fn handle_derivation_result(
         // measurement. This pair is what makes it a measurement, and it is
         // reported separately from DYN_ADDDRV_* on purpose - same call, two
         // populations, and pooling them would hide which one costs.
-        name_built_inputs(rpc_client, config, &mut drv)?;
+        name_built_inputs(rpc_client, config, task, &mut drv)?;
         let t_add = std::time::Instant::now();
         let drv_path = rpc_client.add_drv_to_store(&config.store_dir, &drv)?;
         crate::configure_state::note_task(
@@ -11001,9 +11025,13 @@ fn handle_derivation_result(
 ///
 /// The derivation written here is the one Nix would write, so what was built
 /// or cached under Nix's own is found under this one.
+///
+/// A task that keeps the real outer paths is given a copy, with the path put
+/// back, of an input whose step wrote the stand-in into it.
 fn name_built_inputs(
     rpc_client: &BuilderRpcClient,
     config: &RunnerConfig,
+    task: &Task,
     drv: &mut Derivation,
 ) -> Result<()> {
     if !realise_at_task_enabled(config) {
@@ -11018,8 +11046,85 @@ fn name_built_inputs(
     if built.is_empty() {
         return Ok(());
     }
-    let paths = rpc_client.build_paths(&config.store_dir, &built, Patience::Escalating)?;
+    let mut paths = rpc_client.build_paths(&config.store_dir, &built, Patience::Escalating)?;
+    let restore = outer_restore_map();
+    if !restore.is_empty() && keeps_outer_paths(task, task.cmdline.as_deref().unwrap_or_default()) {
+        for path in &mut paths {
+            *path = with_outer_paths(rpc_client, &config.store_dir, path, &restore)?;
+        }
+    }
     replace_built_inputs(drv, &config.store_dir, built.into_iter().zip(paths));
+    Ok(())
+}
+
+/// `path`, or where it holds a stand-in a copy of it with the real outer path
+/// put back. Each path is read once in a process.
+fn with_outer_paths(
+    rpc_client: &BuilderRpcClient,
+    store_dir: &StoreDir,
+    path: &StorePath,
+    restore: &[(String, String)],
+) -> Result<StorePath> {
+    static READ: LazyLock<std::sync::Mutex<HashMap<StorePath, StorePath>>> =
+        LazyLock::new(Default::default);
+    if let Some(known) = READ.lock().unwrap().get(path) {
+        return Ok(known.clone());
+    }
+    let src = path.to_absolute_path(store_dir);
+    let restored = if holds_stand_in(&src, restore)? {
+        let tmp = std::env::temp_dir().join(format!(
+            "nn-restored-{}-{}",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let added = copy_with_outer_paths(&src, &tmp, restore).and_then(|()| {
+            let name = path.name().to_string();
+            Ok(rpc_client.add_to_store_nar_raw_cached(&name, &tmp, &src)?)
+        });
+        let _ = if tmp.is_dir() {
+            fs::remove_dir_all(&tmp)
+        } else {
+            fs::remove_file(&tmp)
+        };
+        added.with_context(|| format!("restoring the outer paths in {}", src.display()))?
+    } else {
+        path.clone()
+    };
+    READ.lock().unwrap().insert(path.clone(), restored.clone());
+    Ok(restored)
+}
+
+/// Whether a file at or below `path` holds a stand-in that can be swapped back.
+fn holds_stand_in(path: &Path, restore: &[(String, String)]) -> Result<bool> {
+    let kind = fs::symlink_metadata(path)?.file_type();
+    if kind.is_dir() {
+        for entry in fs::read_dir(path)? {
+            if holds_stand_in(&entry?.path(), restore)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(kind.is_file() && matches!(restore_placed(&fs::read(path)?, restore), Ok(Some(_))))
+}
+
+/// Copies `src` to `dst` with every stand-in in its files that can be swapped
+/// back swapped.
+fn copy_with_outer_paths(src: &Path, dst: &Path, restore: &[(String, String)]) -> Result<()> {
+    let meta = fs::symlink_metadata(src)?;
+    if meta.is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(src)?, dst)?;
+    } else if meta.is_dir() {
+        fs::create_dir(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_with_outer_paths(&entry.path(), &dst.join(entry.file_name()), restore)?;
+        }
+    } else {
+        let data = fs::read(src)?;
+        let real = restore_placed(&data, restore).ok().flatten();
+        fs::write(dst, real.unwrap_or(data))?;
+        fs::set_permissions(dst, meta.permissions())?;
+    }
     Ok(())
 }
 

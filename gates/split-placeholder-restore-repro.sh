@@ -150,10 +150,13 @@ fi
 # declares config.h, as none of qemu's declares config-host.h. Control: b4cfc3c, 0.3.174.
 LREV=${NN_LINK_CONTROL_REV:-b4cfc3c05acde9ae3f37cab17558644f9e782996}
 NN_LCTL=$(b "git+file://$REPO?rev=$LREV#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for $LREV"; exit 2; }
-larm() { # $1 label $2 driver $3 static|made
+larm() { # $1 label $2 driver $3 static|made|written|lto|nodeps|whole
   mkdir -p "$D/$1/build"
   printf '#define TOOLS_DIR "%s/bin"\n' "$FAKE_OUT" > "$D/$1/build/config.h"
-  header=config.h ; dep='' ; made=''
+  header=config.h ; dep='' ; made='' ; flags=$CFLAGS
+  finds='  depfile = $out.d
+  deps = gcc
+'
   if [ "$3" = made ]; then
     header=made.h ; dep=' | made.h'
     made="rule gen
@@ -161,6 +164,15 @@ larm() { # $1 label $2 driver $3 static|made
 build made.h: gen
 "
   fi
+  case $3 in written|lto)
+    header=made.h ; dep=' | made.h'
+    made="rule gen
+  command = echo '#define TOOLS_DIR \"$FAKE_OUT/bin\"' > \$out
+build made.h: gen
+" ;;
+  esac
+  [ "$3" = lto ] && flags="$CFLAGS -flto"
+  case $3 in nodeps|whole) dep=' | config.h'; finds='' ;; esac
   cat > "$D/$1/tools.c" <<EOF
 #include <string.h>
 #include "$header"
@@ -168,9 +180,13 @@ void sink(char *);
 void bindir(void) { char buf[256]; memcpy(buf, TOOLS_DIR, sizeof(TOOLS_DIR)); sink(buf); }
 EOF
   printf '#include <stdio.h>\nvoid bindir(void);\nvoid sink(char *s) { puts(s); }\nint main(void) { bindir(); return 0; }\n' > "$D/$1/main.c"
-  { printf 'rule cc\n  command = %s/bin/gcc %s -I. -c $in -o $out -MD -MF $out.d\n  depfile = $out.d\n  deps = gcc\n' "$CC" "$CFLAGS"
-    printf 'rule link\n  command = %s/bin/gcc $in -o $out\n%s' "$CC" "$made"
-    printf 'build tools.o: cc ../tools.c%s\nbuild main.o: cc ../main.c\nbuild app: link main.o tools.o\n' "$dep"
+  { printf 'rule cc\n  command = %s/bin/gcc %s -I. -c $in -o $out -MD -MF $out.d\n%s' "$CC" "$flags" "$finds"
+    printf 'rule link\n  command = %s/bin/gcc %s -I. $in -o $out\n%s' "$CC" "$flags" "$made"
+    if [ "$3" = whole ]; then
+      printf 'build app: link ../main.c ../tools.c%s\n' "$dep"
+    else
+      printf 'build tools.o: cc ../tools.c%s\nbuild main.o: cc ../main.c\nbuild app: link main.o tools.o\n' "$dep"
+    fi
   } > "$D/$1/build/build.ninja"
   ( cd "$D/$1/build" && PATH="$2/bin:$PATH" nix-ninja app ) > "$D/$1.out" 2> "$D/$1.err"; rc=$?
   said=$("$D/$1/build/app" 2>/dev/null)
@@ -178,14 +194,24 @@ EOF
   echo "$1: rc=$rc said='$said' compiled-again=$again"
   eval "${1}_rc=$rc ${1}_again=$again"; eval "${1}_said=\$said"
 }
-for kind in static made; do
-  larm "ctl_$kind" "$NN_LCTL" "$kind"
+# FOUR STEPS 0.3.175 STILL REFUSED. `written`: the step that writes the header
+# is given the stand-in, so a second compile read it again. `lto`: the same
+# header in a compile that has the real path from the start. `nodeps`: the rule
+# has no `deps = gcc`, so its object was not read. `whole`: one command compiles
+# and links, and writes no object. Control: 77a8f00, 0.3.175.
+WREV=${NN_WRITTEN_CONTROL_REV:-77a8f001fc429a857b66c6cb9353d29d602e542f}
+NN_WCTL=$(b "git+file://$REPO?rev=$WREV#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for $WREV"; exit 2; }
+for kind in static made written lto nodeps whole; do
+  case $kind in static|made) ctl=$NN_LCTL ;; *) ctl=$NN_WCTL ;; esac
+  # A compile given the real path from the start is compiled once.
+  case $kind in lto) want=0 ;; *) want=1 ;; esac
+  larm "ctl_$kind" "$ctl" "$kind"
   larm "head_$kind" "$NN_HEAD" "$kind"
   eval "crc=\$ctl_${kind}_rc hrc=\$head_${kind}_rc hsaid=\$head_${kind}_said hagain=\$head_${kind}_again"
   if [ "$crc" -eq 0 ] || ! command grep -q 'placeholder survived the restore' "$D/ctl_$kind.err"; then
     echo "NO ANSWER: the control did not refuse the $kind program (rc=$crc)"; tail -8 "$D/ctl_$kind.err"; exit 2
   fi
-  if [ "$hrc" -ne 0 ] || [ "$hsaid" != "$FAKE_OUT/bin" ] || [ "$hagain" -ne 1 ]; then
+  if [ "$hrc" -ne 0 ] || [ "$hsaid" != "$FAKE_OUT/bin" ] || [ "$hagain" -ne "$want" ]; then
     echo "FAIL: the $kind program: rc=$hrc, printed '$hsaid', compiled again $hagain time(s)"; tail -8 "$D/head_$kind.err"; exit 1
   fi
 done
@@ -267,4 +293,4 @@ fi
 if [ "$zhead_z" -lt 1 ] || [ "$zhead_w" -ne 0 ] || [ "$zhead_real" -lt 1 ]; then
   echo "FAIL: head's placed object: compressed sections=$zhead_z, placeholder windows=$zhead_w, real path=$zhead_real"; exit 1
 fi
-echo "PASS: the control ships $control_w placeholder windows silently; head compiles the object again and ships none; two programs that link it print the real path where $LREV refuses them; a compile does not key on the output path in a configure-time link's name; a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"
+echo "PASS: the control ships $control_w placeholder windows silently; head compiles the object again and ships none; two programs that link it print the real path where $LREV refuses them, and four more where $WREV does; a compile does not key on the output path in a configure-time link's name; a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"
