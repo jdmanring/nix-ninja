@@ -116,6 +116,9 @@
         inherit cargoArtifacts;
         pname = "nix-ninja";
         cargoExtraArgs = "-p nix-ninja";
+        # The tests run in the `nix-ninja-nextest` check and in CI's `cargo
+        # test`; here they compiled the crate a second time in every build.
+        doCheck = false;
       });
 
       nix-ninja-task = craneLib.buildPackage (commonArgs // {

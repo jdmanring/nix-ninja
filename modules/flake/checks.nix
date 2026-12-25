@@ -164,9 +164,8 @@
           };
         };
 
-        # Run tests with cargo-nextest
-        # Consider setting `doCheck = false` on `nix-ninja` if you do not want
-        # the tests to run twice
+        # Run tests with cargo-nextest. The `nix-ninja` package does not run
+        # its own.
         nix-ninja-nextest = craneLib.cargoNextest (commonArgs // {
           inherit cargoArtifacts;
           partitions = 1;
