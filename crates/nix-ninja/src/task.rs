@@ -23335,6 +23335,43 @@ pub fn scan_c_includes(
     Ok(scan)
 }
 
+/// The files under a directory: their paths from it, and their names.
+#[derive(Default)]
+pub(crate) struct TreeFiles {
+    pub(crate) paths: Vec<PathBuf>,
+    names: HashSet<std::ffi::OsString>,
+}
+
+/// The files under a realised directory output, links to directories entered.
+/// Remembered: every compile that carries the output asks, and a store object
+/// does not change.
+pub(crate) fn files_in_tree(dir: &Path) -> Arc<TreeFiles> {
+    fn walk(dir: &Path, under: &Path, out: &mut TreeFiles) {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (path, rel) = (e.path(), under.join(e.file_name()));
+            if path.is_dir() {
+                walk(&path, &rel, out);
+            } else {
+                out.names.insert(e.file_name());
+                out.paths.push(rel);
+            }
+        }
+    }
+    static TREES: LazyLock<Mutex<HashMap<PathBuf, Arc<TreeFiles>>>> =
+        LazyLock::new(Default::default);
+    if let Some(known) = TREES.lock().unwrap().get(dir) {
+        return known.clone();
+    }
+    let mut files = TreeFiles::default();
+    walk(dir, Path::new(""), &mut files);
+    let files = Arc::new(files);
+    TREES
+        .lock()
+        .unwrap()
+        .insert(dir.to_path_buf(), files.clone());
+    files
+}
+
 /// Project headers reached only THROUGH a carried directory tree, which no
 /// other walk declares.
 ///
@@ -23451,16 +23488,25 @@ pub(crate) fn tree_reached_headers(
     // resolves the same from every includer, and qtbase compiles carry
     // ~860 files whose directives repeat the same few hundred names.
     let mut memo: HashMap<(Option<PathBuf>, PathBuf), Option<Hit>> = HashMap::new();
+    let tree_files: Vec<Arc<TreeFiles>> = trees.iter().map(|(_, dir)| files_in_tree(dir)).collect();
+    let in_a_tree = |name: &Path| {
+        name.file_name()
+            .is_some_and(|n| tree_files.iter().any(|t| t.names.contains(n)))
+    };
     while let Some((spelled, content, through_tree)) = pending.pop() {
+        // Outside a tree only a tree hit continues the walk, so a name no
+        // tree has a file of is skipped without a search.
+        let wanted = |name: &Path| through_tree || in_a_tree(name);
         let mut directives: Vec<(bool, PathBuf)> = c_include_parser::scan_directives(&content)
             .map(|s| {
                 s.directives
                     .iter()
+                    .filter(|d| wanted(&d.name))
                     .map(|d| (d.quoted, d.name.clone()))
                     .collect()
             })
             .unwrap_or_default();
-        directives.extend(bom_first_line_directive(&content));
+        directives.extend(bom_first_line_directive(&content).filter(|(_, n)| wanted(n)));
         let includer_dir = spelled.parent().unwrap_or(Path::new("")).to_path_buf();
         for (quoted, name) in directives {
             let bases = || {
@@ -23469,16 +23515,6 @@ pub(crate) fn tree_reached_headers(
                     .into_iter()
                     .chain(dirs.iter().map(Path::new))
             };
-            // Outside a tree only a tree hit continues the walk, so a name no
-            // base can place under a tree root is skipped without a stat.
-            if !through_tree
-                && !bases().any(|b| {
-                    let abs = lexical_join(build_dir, &b.join(&name));
-                    trees.iter().any(|(root, _)| abs.starts_with(root))
-                })
-            {
-                continue;
-            }
             let key = (quoted.then(|| includer_dir.clone()), name.clone());
             let found = memo
                 .entry(key)

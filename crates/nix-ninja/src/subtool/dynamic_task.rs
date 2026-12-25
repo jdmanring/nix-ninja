@@ -235,23 +235,11 @@ fn seed_readable(store_path: &Path) -> bool {
 /// individually declared output is authoritative over the tree's copy,
 /// the order `create_symlinks_with` places them in.
 pub fn expand_directory_outputs(built_paths: &mut HashMap<PathBuf, PathBuf>) {
-    fn walk(build: &Path, store: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
-        let Ok(entries) = fs::read_dir(store) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let (b, s) = (build.join(e.file_name()), e.path());
-            if s.is_dir() {
-                walk(&b, &s, out);
-            } else {
-                out.push((b, s));
-            }
-        }
-    }
     let mut extra = Vec::new();
     for (build, store) in built_paths.iter() {
         if store.is_dir() {
-            walk(build, store, &mut extra);
+            let files = crate::task::files_in_tree(store);
+            extra.extend(files.paths.iter().map(|f| (build.join(f), store.join(f))));
         }
     }
     for (b, s) in extra {
