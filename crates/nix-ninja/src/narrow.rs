@@ -60,8 +60,14 @@ const WHY: [&str; 16] = [
 ];
 static KEPT_WHY: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 
-fn keep_whole(why: &str) {
+fn keep_whole(why: &str, cmdline: &str, detail: &str) {
     debug_assert!(WHY.contains(&why), "keep-whole reason {why} is not in WHY");
+    // Which step and why, where a round asks (`NIX_NINJA_DIAG`): the totals
+    // say how many compiles a rule keeps whole and never which.
+    if crate::task::diag_on() {
+        let head: String = cmdline.chars().take(300).collect();
+        eprintln!("nix-ninja: narrowing kept whole ({why}{detail}): {head}");
+    }
     KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
     if let Some(i) = WHY.iter().position(|w| *w == why) {
         KEPT_WHY[i].fetch_add(1, Ordering::Relaxed);
@@ -267,8 +273,8 @@ fn unmodelled_kind(text: &[u8], settled: &[&str]) -> Option<&'static str> {
 /// (the unit is a source, never header shaped, so it always stays), and from `drv.inputs` every path that only
 /// dropped entries name (a producer some kept entry still names stays).
 /// Paths are compared absolute (relative ones joined onto `build_dir`),
-/// lexically. Returns the count dropped, or None, changing nothing, when a
-/// carried header the walk did not reach has a build path ENDING WITH one of
+/// lexically. Returns the count dropped, or, changing nothing, the first
+/// carried header the walk did not reach whose build path ENDS WITH one of
 /// `spelled` (the include spellings written in the reached files): the walk
 /// then resolved a name differently from the compiler, and what that header
 /// includes in turn is unknown.
@@ -278,7 +284,7 @@ pub fn narrow_to_reached(
     build_dir: &Path,
     reached: &[PathBuf],
     spelled: &[PathBuf],
-) -> Option<usize> {
+) -> Result<usize, PathBuf> {
     let key: &[u8] = b"NIX_NINJA_INPUTS";
     let Some(raw) = drv
         .env
@@ -286,7 +292,7 @@ pub fn narrow_to_reached(
         .and_then(|v| std::str::from_utf8(v).ok())
         .map(str::to_owned)
     else {
-        return Some(0);
+        return Ok(0);
     };
     // ONE ABSOLUTE FORM FOR BOTH SIDES: a header outside the build dir is
     // carried as `../src/s.h` and a walk through an absolute `-I` reports
@@ -297,14 +303,14 @@ pub fn narrow_to_reached(
         let bp = PathBuf::from(encoded_build_path(e));
         !header_like(&bp) || keep.contains(&norm(&bp))
     });
-    if dropped.iter().any(|e| {
+    if let Some(e) = dropped.iter().find(|e| {
         let bp = Path::new(encoded_build_path(e));
         spelled.iter().any(|sp| bp.ends_with(sp))
     }) {
-        return None;
+        return Err(PathBuf::from(encoded_build_path(e)));
     }
     if dropped.is_empty() {
-        return Some(0);
+        return Ok(0);
     }
     let path_of = |e: &str| e.split(':').next().unwrap_or("").to_string();
     let still_named: HashSet<String> = kept.iter().map(|e| path_of(e)).collect();
@@ -322,7 +328,7 @@ pub fn narrow_to_reached(
     });
     drv.env
         .insert(key.into(), kept.join(ENCODED_LIST_SEP).into_bytes().into());
-    Some(dropped.len())
+    Ok(dropped.len())
 }
 
 /// Narrows one compile's derivation after discovery. `view` maps each
@@ -341,7 +347,7 @@ pub fn narrow_compile(
 ) {
     let (unit, forced) = match compile_roots(cmdline) {
         Ok(r) => r,
-        Err(why) => return keep_whole(why),
+        Err(why) => return keep_whole(why, cmdline, ""),
     };
     // THE VIEW UNDER BOTH SPELLINGS: it is keyed by relative build path, and
     // a walk through an absolute `-I` onto the build dir (CMake's form) asks
@@ -356,7 +362,7 @@ pub fn narrow_compile(
     // its headers drop.
     let roots = crate::task::forced_include_seeds(cmdline, build_dir);
     if roots.len() != forced.len() {
-        return keep_whole("forced include");
+        return keep_whole("forced include", cmdline, "");
     }
     let scan = crate::task::scan_c_includes(
         cmdline,
@@ -377,7 +383,7 @@ pub fn narrow_compile(
                 .collect();
             let mut spelled = match inspect_reached(&s.includes, &view, store_dir, &settled) {
                 Ok(sp) => sp,
-                Err(why) => return keep_whole(why),
+                Err(why) => return keep_whole(why, cmdline, ""),
             };
             // A macro's value is a spelling too: a carried header of that
             // name the walk did not reach is the same divergence.
@@ -387,14 +393,17 @@ pub fn narrow_compile(
                 .into_iter()
                 .chain(also_keep.iter().cloned())
                 .collect();
-            let Some(n) = narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled) else {
-                return keep_whole("divergence");
+            let n = match narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled) {
+                Ok(n) => n,
+                Err(header) => {
+                    return keep_whole("divergence", cmdline, &format!(", {}", header.display()))
+                }
             };
             NARROWED_TASKS.fetch_add(1, Ordering::Relaxed);
             DROPPED_INPUTS.fetch_add(n as u64, Ordering::Relaxed);
         }
-        Ok(_) => keep_whole("walk incomplete"),
-        Err(_) => keep_whole("walk error"),
+        Ok(_) => keep_whole("walk incomplete", cmdline, ""),
+        Err(e) => keep_whole("walk error", cmdline, &format!(", {e}")),
     }
 }
 

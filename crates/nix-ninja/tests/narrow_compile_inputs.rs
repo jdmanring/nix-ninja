@@ -391,7 +391,7 @@ fn a_header_outside_the_build_dir_matches_in_either_spelling() {
         !raw.contains(":../../src/t.h:"),
         "the unread one goes: {raw}"
     );
-    assert_eq!(n, Some(1));
+    assert_eq!(n, Ok(1));
     assert!(
         drv.inputs.contains(&s.derived_path),
         "the read header's upload stays an input"
@@ -673,4 +673,46 @@ fn a_bare_forced_name_resolves_through_the_include_chain() {
         &[],
     );
     assert_eq!(carried(&drv), vec!["a.h", "data.pak", "gen/g.h", "unit.cc"]);
+}
+
+/// A carried header the walk did not reach, whose path ends with a name the
+/// reached files spell, keeps the compile whole and is the header named: the
+/// compiler may have taken it where the walk took another of that name. The
+/// test above is the control, the same two headers with nothing spelled.
+#[test]
+fn an_unreached_header_of_a_spelled_name_keeps_the_compile_whole() {
+    use nix_ninja::narrow::narrow_to_reached;
+    let sd = StoreDir::new(Path::new("/nix/store")).unwrap();
+    let bd = Path::new("/build/source/build/sub");
+    let mut drv = Derivation::new(
+        "ninja-build".parse().unwrap(),
+        b"x86_64-linux"[..].into(),
+        b"/nn-task/bin/nix-ninja-task"[..].into(),
+    );
+    let s = opaque(
+        &sd,
+        "/nix/store/00000000000000000000000000000007-s.h",
+        "../../src/s.h",
+    );
+    let t = opaque(
+        &sd,
+        "/nix/store/00000000000000000000000000000008-t.h",
+        "../../dist/t.h",
+    );
+    let whole = format!("{}\n{}", s.to_encoded(&sd), t.to_encoded(&sd));
+    drv.env.insert(
+        b"NIX_NINJA_INPUTS"[..].into(),
+        whole.clone().into_bytes().into(),
+    );
+    drv.inputs.insert(s.derived_path.clone());
+    drv.inputs.insert(t.derived_path.clone());
+    let reached = vec![PathBuf::from("/build/source/src/s.h")];
+    let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &[PathBuf::from("t.h")]);
+    assert_eq!(n, Err(PathBuf::from("../../dist/t.h")));
+    assert_eq!(
+        drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap().as_ref(),
+        whole.as_bytes(),
+        "nothing is dropped"
+    );
+    assert!(drv.inputs.contains(&t.derived_path));
 }
