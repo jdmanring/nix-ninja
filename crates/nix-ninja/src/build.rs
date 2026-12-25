@@ -23,12 +23,10 @@ pub struct BuildConfig {
     /// `--allow-host-commands`.
     pub allow_host_commands: bool,
     /// A subtool asked what the driver WOULD emit. `-t drv` and `-t compdb`
-    /// answer a question about the graph and must not build anything, and
-    /// the outer-output write placement is the one step that otherwise
-    /// would: it realises the task and copies its output into the outer
-    /// derivation's output. Reading a derivation should not have that side
-    /// effect, and against a real store path it cannot, since the directory
-    /// is read only until the build that produces it is running.
+    /// answer a question about the graph, so the step they are asked about is
+    /// not built and nothing is placed in the outer derivation's output. A
+    /// generated header a compile reads is still built, because what it
+    /// includes is part of the answer.
     pub emit_only: bool,
     pub jobs: usize,
     pub load_limit: f64,

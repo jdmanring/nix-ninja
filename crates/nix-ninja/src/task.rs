@@ -233,8 +233,7 @@ struct Task {
     // `moc_rsp_scan` planned it: (scan command, seeds). Run in the worker
     // (`moc_walk`), where a seed can be realised. None for every other edge.
     moc_scan: Option<(String, Vec<PathBuf>)>,
-    // RunnerConfig::emit_only: a query about the graph must not build, so
-    // the walk realises nothing under it.
+    // RunnerConfig::emit_only: the walk realises nothing under a query.
     emit_only: bool,
     outputs: Vec<PathBuf>,
     // Outputs this edge declares INSIDE the outer derivation's own output,
@@ -806,7 +805,7 @@ pub struct RunnerConfig {
     /// Build a task whose command runs a program from the host without the
     /// sandbox. Off unless asked for.
     pub allow_host_commands: bool,
-    /// See BuildConfig::emit_only. A query about the graph must not build.
+    /// See BuildConfig::emit_only.
     pub emit_only: bool,
     /// Maximum tasks in flight. The `-j` flag parsed this and nothing
     /// consumed it; the runner spawned one thread per ready task,
@@ -958,7 +957,7 @@ pub const REALISE_AT_TASK_ENV: &str = "NIX_NINJA_REALISE_AT_TASK";
 /// built, and placement finds the outputs in the client's realise memo.
 ///
 /// Never in an output derivation (nothing realises there) or a `-t drv`
-/// query (a query must not build). Emission is untouched: the derivation is
+/// query (the step it asks about is not built). Emission is untouched: the derivation is
 /// written before this runs, and no `NIX_NINJA_` variable reaches a task.
 pub fn realise_at_task(knob: Option<&str>, is_output_derivation: bool, emit_only: bool) -> bool {
     knob != Some("0") && !is_output_derivation && !emit_only
@@ -6886,8 +6885,8 @@ impl Runner {
         //
         // ONLY A LOCAL NON-QUERY RUN REALISES. `-t drv` dispatches to
         // `subtool`, whose `drv` arm calls `build` with `emit_only` set
-        // (cli.tool.is_some()), and the contract there is that a query about
-        // the graph must not build (RunnerConfig::emit_only, Task::emit_only).
+        // (cli.tool.is_some()), and a query builds only the generated headers
+        // a compile reads (BuildConfig::emit_only).
         // The predicate is the same one `moc_walk` applies, spelled from
         // `config` because `new_task` runs before the Task exists. A query
         // therefore sees the pre-fix behavior: a generated grd that is
