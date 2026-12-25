@@ -226,7 +226,7 @@ fn fix_rpaths_points_a_copied_library_at_its_store_directory() {
     let out = DerivedFile::from_encoded(&store_dir, &format!("{sp}:{}:", app.display())).unwrap();
 
     let copied = copied_input_locations(&build, &[lib], &store_dir);
-    fix_rpaths(&store_root, &[out], &copied).unwrap();
+    fix_rpaths(&store_root, &[out], || copied).unwrap();
 
     let printed = Command::new("patchelf")
         .arg("--print-rpath")

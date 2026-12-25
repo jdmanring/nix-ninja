@@ -2,8 +2,6 @@ use anyhow::Context;
 use anyhow::{anyhow, Result};
 // The dynamic section is read directly rather than through `patchelf`, so the
 // predicate needs none of the task PATH; see `origin_relative_executable`.
-use elf::endian::AnyEndian;
-use elf::ElfBytes;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_derivation::placeholder::StorePathOrPlaceholder;
 use harmonia_store_path::StoreDir;
@@ -278,53 +276,14 @@ fn origin_relative_executable(source_path: &Path) -> bool {
     // predicate returned false for `orcc` on a host without patchelf. The
     // `elf` crate is already a dependency of this crate (patchelf.rs uses it),
     // so this reads the same bytes without a subprocess.
-    let Ok(data) = fs::read(source_path) else {
+    // A file it cannot read this way is placed the way it always was.
+    let Some(dynamic) = crate::patchelf::read_dynamic(source_path) else {
         return false;
     };
-    let Ok(elf) = ElfBytes::<AnyEndian>::minimal_parse(&data) else {
-        return false;
-    };
-    // Only a dynamic object can carry RUNPATH. `ET_REL` objects cannot, and
-    // asking them is wasted work in every compile's own inputs.
-    if !matches!(elf.ehdr.e_type, elf::abi::ET_EXEC | elf::abi::ET_DYN) {
-        return false;
-    }
-    let Ok(Some(dyns)) = elf.dynamic() else {
-        return false;
-    };
-    // The dynamic table's strings live in `.dynstr`, reached through the
-    // section headers. A FILE WITH NO SECTION HEADERS STILL HAS RUNPATH (the
-    // loader reads PT_DYNAMIC), so this answers false there rather than
-    // guessing - the polarity the whole predicate uses: an unclassifiable
-    // file is placed the way it always was.
-    let Ok((shdrs, strtab)) = elf.section_headers_with_strtab() else {
-        return false;
-    };
-    let (Some(shdrs), Some(strtab)) = (shdrs, strtab) else {
-        return false;
-    };
-    let Some(dynstr) = shdrs.iter().find(|sh| {
-        strtab
-            .get(sh.sh_name as usize)
-            .is_ok_and(|n| n == ".dynstr")
-    }) else {
-        return false;
-    };
-    let Ok(dynstr_bytes) = elf.section_data(&dynstr) else {
-        return false;
-    };
-    let strs = elf::string_table::StringTable::new(dynstr_bytes.0);
     // `DT_RUNPATH` is the modern entry and `DT_RPATH` the legacy one; glibc
     // reads both, so both are asked.
-    let mut entries: Vec<String> = Vec::new();
-    for d in dyns.iter() {
-        if d.d_tag == elf::abi::DT_RUNPATH || d.d_tag == elf::abi::DT_RPATH {
-            if let Ok(s) = strs.get(d.d_val() as usize) {
-                entries.push(s.to_string());
-            }
-        }
-    }
-    entries.iter().any(|raw| {
+    let entries = [dynamic.runpath, dynamic.rpath];
+    entries.iter().flatten().any(|raw| {
         raw.split(':')
             .any(|e| e.starts_with("$ORIGIN") || e.starts_with("${ORIGIN}"))
     })

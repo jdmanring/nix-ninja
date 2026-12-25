@@ -1,11 +1,12 @@
 use crate::derived_file::DerivedFile;
 use anyhow::{anyhow, Context as _, Result};
 use elf::endian::AnyEndian;
-use elf::ElfBytes;
+use elf::ElfStream;
 use harmonia_store_path::StoreDir;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::{Read as _, Seek as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -42,8 +43,10 @@ pub fn copied_input_locations(
 pub fn fix_rpaths(
     store_dir: &Path,
     outputs: &[DerivedFile],
-    copied: &HashMap<PathBuf, PathBuf>,
+    copied: impl FnOnce() -> HashMap<PathBuf, PathBuf>,
 ) -> Result<()> {
+    // Only a dynamic output needs it, and it resolves every copied header.
+    let copied = std::cell::LazyCell::new(copied);
     // ONE LINE PER TASK, not per output. This printed a line for every ELF
     // it touched, and a task whose output is a tree (Qt's syncqt, cmake
     // custom targets) has hundreds - so the log of a link-heavy target was
@@ -75,7 +78,7 @@ pub fn fix_rpaths(
             }
         })?;
         if is_elf_dynamic(&canonical_path)? {
-            fix_rpath(store_dir, &canonical_path, copied)?;
+            fix_rpath(store_dir, &canonical_path, &copied)?;
             fixed += 1;
         }
     }
@@ -228,34 +231,77 @@ pub fn is_elf_dynamic(path: &Path) -> Result<bool> {
     if path.is_dir() {
         return Ok(false);
     }
-    // The magic first: an installation is mostly not ELF, and the install
-    // rewrite asks this of every regular file in it.
-    let read_err = |e: std::io::Error| anyhow!("read({}): {e}", path.display());
-    let mut file = fs::File::open(path).map_err(read_err)?;
-    let mut data = vec![0u8; 4];
-    match std::io::Read::read_exact(&mut file, &mut data) {
-        Ok(()) if data == b"\x7fELF" => {}
-        Ok(()) => return Ok(false),
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
-        Err(e) => return Err(read_err(e)),
-    }
-    std::io::Read::read_to_end(&mut file, &mut data).map_err(read_err)?;
-
-    let elf = match ElfBytes::<AnyEndian>::minimal_parse(&data) {
-        Ok(elf) => elf,
-        Err(_) => return Ok(false), // Not a valid ELF file
-    };
-
-    // Executables (ET_EXEC) and shared objects (ET_DYN) only, and of those
-    // only the ones with a dynamic segment.
-    if !matches!(elf.ehdr.e_type, elf::abi::ET_EXEC | elf::abi::ET_DYN) {
+    let mut file = fs::File::open(path).map_err(|e| anyhow!("read({}): {e}", path.display()))?;
+    if !is_linked_elf(&mut file).map_err(|e| anyhow!("read({}): {e}", path.display()))? {
         return Ok(false);
     }
-    Ok(elf.segments().is_some_and(|segments| {
-        segments
+    // Not a valid ELF file: no.
+    Ok(
+        ElfStream::<AnyEndian, _>::open_stream(file).is_ok_and(|elf| {
+            elf.segments()
+                .iter()
+                .any(|segment| segment.p_type == elf::abi::PT_DYNAMIC)
+        }),
+    )
+}
+
+/// Whether an open file is an ELF executable or shared library (`ET_EXEC`,
+/// `ET_DYN`), the only kinds a loader reads a run path from. Asked of every
+/// output and of every input a link places, most of which are objects, so it
+/// reads the 18 bytes that answer it and leaves the file at its start.
+fn is_linked_elf(file: &mut fs::File) -> std::io::Result<bool> {
+    let mut head = [0u8; 18];
+    match file.read_exact(&mut head) {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+        r => r?,
+    }
+    file.rewind()?;
+    // EI_DATA: 2 is big-endian.
+    let kind = [head[16], head[17]];
+    let kind = match head[5] {
+        2 => u16::from_be_bytes(kind),
+        _ => u16::from_le_bytes(kind),
+    };
+    Ok(head.starts_with(b"\x7fELF") && matches!(kind, elf::abi::ET_EXEC | elf::abi::ET_DYN))
+}
+
+/// What the loader is told about a program or shared library.
+pub struct Dynamic {
+    pub runpath: Option<String>,
+    pub rpath: Option<String>,
+    pub needed: Vec<String>,
+}
+
+/// The dynamic entries of `path`, or None for a file that has none or cannot
+/// be read this way. The strings are reached through the section headers, and
+/// a file without them still has a run path the loader reads, so None says
+/// nothing about the file.
+pub fn read_dynamic(path: &Path) -> Option<Dynamic> {
+    let mut file = fs::File::open(path).ok()?;
+    if !is_linked_elf(&mut file).ok()? {
+        return None;
+    }
+    let mut elf = ElfStream::<AnyEndian, _>::open_stream(file).ok()?;
+    let entries: Vec<(i64, usize)> = elf
+        .dynamic()
+        .ok()??
+        .iter()
+        .map(|d| (d.d_tag, d.d_val() as usize))
+        .collect();
+    let dynstr = *elf.section_header_by_name(".dynstr").ok()??;
+    let strings = elf.section_data_as_strtab(&dynstr).ok()?;
+    let all = |tag| {
+        entries
             .iter()
-            .any(|segment| segment.p_type == elf::abi::PT_DYNAMIC)
-    }))
+            .filter(move |(t, _)| *t == tag)
+            .map(|(_, at)| strings.get(*at).ok().map(str::to_string))
+            .collect::<Option<Vec<String>>>()
+    };
+    Some(Dynamic {
+        runpath: all(elf::abi::DT_RUNPATH)?.pop(),
+        rpath: all(elf::abi::DT_RPATH)?.pop(),
+        needed: all(elf::abi::DT_NEEDED)?,
+    })
 }
 
 fn fix_rpath(store_dir: &Path, elf_path: &Path, copied: &HashMap<PathBuf, PathBuf>) -> Result<()> {
@@ -289,7 +335,13 @@ fn parse_rpath(raw: &str) -> Vec<String> {
     }
 }
 
+/// The run path as `patchelf --print-rpath` prints it: `DT_RUNPATH`, else
+/// `DT_RPATH`. patchelf is started only for a file `read_dynamic` gives up on:
+/// it reads the file whole, twice for a link.
 fn get_raw_rpath(elf_path: &Path) -> Result<String> {
+    if let Some(dynamic) = read_dynamic(elf_path) {
+        return Ok(dynamic.runpath.or(dynamic.rpath).unwrap_or_default());
+    }
     let output = Command::new("patchelf")
         .arg("--print-rpath")
         .arg(elf_path)
@@ -420,6 +472,9 @@ fn resolve_rpath(rpath: &[String], elf_path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn get_needed_libs(elf_path: &Path) -> Result<Vec<String>> {
+    if let Some(dynamic) = read_dynamic(elf_path) {
+        return Ok(dynamic.needed);
+    }
     let output = Command::new("patchelf")
         .arg("--print-needed")
         .arg(elf_path)
