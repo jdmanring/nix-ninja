@@ -10932,9 +10932,12 @@ fn handle_derivation_result(
 
             // The narrowing walk reads the same realised view discovery
             // does; built only when the switch is on, so an unset run pays
-            // nothing for it.
-            let narrow_view =
-                crate::narrow::enabled().then(|| dynamic_task::scan_inputs(built_paths.clone()).1);
+            // nothing for it, and only for a compile: a link that writes a
+            // depfile is on this arm too (CMake's `-Wl,--dependency-file`)
+            // and is no compile to walk or to count as kept whole.
+            let narrow_view = (crate::narrow::enabled()
+                && command_is_compile(task.cmdline.as_deref()))
+            .then(|| dynamic_task::scan_inputs(built_paths.clone()).1);
 
             let t_discover = std::time::Instant::now();
             let (

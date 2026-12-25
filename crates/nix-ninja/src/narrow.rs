@@ -65,8 +65,16 @@ fn keep_whole(why: &str, cmdline: &str, detail: &str) {
     // Which step and why, where a round asks (`NIX_NINJA_DIAG`): the totals
     // say how many compiles a rule keeps whole and never which.
     if crate::task::diag_on() {
-        let head: String = cmdline.chars().take(300).collect();
-        eprintln!("nix-ninja: narrowing kept whole ({why}{detail}): {head}");
+        // Both ends: a link or a generator shows at the head, a compile's
+        // unit at the tail.
+        let n = cmdline.chars().count();
+        let head: String = cmdline.chars().take(120).collect();
+        let tail: String = cmdline
+            .chars()
+            .skip(n.saturating_sub(200).max(120))
+            .collect();
+        let gap = if n > 320 { " ... " } else { "" };
+        eprintln!("nix-ninja: narrowing kept whole ({why}{detail}): {head}{gap}{tail}");
     }
     KEPT_WHOLE.fetch_add(1, Ordering::Relaxed);
     if let Some(i) = WHY.iter().position(|w| *w == why) {
@@ -383,7 +391,9 @@ pub fn narrow_compile(
                 .collect();
             let mut spelled = match inspect_reached(&s.includes, &view, store_dir, &settled) {
                 Ok(sp) => sp,
-                Err(why) => return keep_whole(why, cmdline, ""),
+                Err((why, file)) => {
+                    return keep_whole(why, cmdline, &format!(", {}", file.display()))
+                }
             };
             // A macro's value is a spelling too: a carried header of that
             // name the walk did not reach is the same divergence.
@@ -412,6 +422,7 @@ pub fn narrow_compile(
 /// a directive the walk does not model, or any file cannot be read
 /// (unreachable in practice: the walk already read every file it reports,
 /// and a failed read fails the walk first).
+/// The error names the file with the reason.
 /// Otherwise the include spellings those files write, each reduced to its
 /// trailing plain components.
 fn inspect_reached(
@@ -419,18 +430,18 @@ fn inspect_reached(
     view: &HashMap<PathBuf, PathBuf>,
     store_dir: &StoreDir,
     settled: &[&str],
-) -> Result<Vec<PathBuf>, &'static str> {
+) -> Result<Vec<PathBuf>, (&'static str, PathBuf)> {
     let mut spelled: HashSet<PathBuf> = HashSet::new();
     for p in reached {
         let at = view.get(p).unwrap_or(p);
-        let text = std::fs::read(at).map_err(|_| "unreadable")?;
+        let text = std::fs::read(at).map_err(|_| ("unreadable", p.clone()))?;
         // A STORE HEADER GIVES SPELLINGS ONLY. Vetoing on its directives
         // would keep nearly every compile whole (a dependency's headers use
         // `__has_include` freely), while its spellings, `#include_next`
         // operands included, keep any tree header it could reach.
         if !p.starts_with(store_dir.to_path()) {
             if let Some(why) = unmodelled_kind(&text, settled) {
-                return Err(why);
+                return Err((why, p.clone()));
             }
         }
         spelled.extend(include_spellings(&text));

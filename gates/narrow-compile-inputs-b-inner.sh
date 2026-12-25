@@ -2,7 +2,9 @@
 # Runs INSIDE the derivation, on configuration B (see narrow-compile-inputs-b.sh).
 # One fixture, three drives of the compile `use.o`: head driver with the switch
 # off, head with it on, base with it on. Each reads the compile's derivation
-# from the task record the driver writes after the merge (emitted.v1).
+# from the task record the driver writes after the merge (emitted.v1). A fourth
+# drive, head with the switch on, builds the program `suite.cbc` and reads the
+# driver's own count of compiles kept whole.
 #
 # NO `env -i`: scrubbing NIX_BUILD_TOP would put the driver on configuration A.
 set -uo pipefail
@@ -15,7 +17,7 @@ mkdir -p "${out:?}"
     local dir=$1
     rm -rf "$dir"
     mkdir -p "$dir/build" "$dir/src"
-    printf '#include "used.h"\nint u(void){return U;}\n' > "$dir/src/use.c"
+    printf '#include "used.h"\nint u(void){return U;}\nint main(void){return u() - 4;}\n' > "$dir/src/use.c"
     # ONE edge writes the read header and an unread sibling (one producer, one
     # output each), ANOTHER edge writes an unread header alone (a producer the
     # narrowed compile must stop naming).
@@ -31,6 +33,11 @@ rule ccdepI
 build used.h unused.h: genpair
 build other.h: genone
 build use.o: ccdepI ../src/use.c || used.h unused.h other.h
+rule linkdep
+  command = : && gcc -Wl,--dependency-file=$out.d $in -o $out
+  depfile = $out.d
+  deps = gcc
+build suite.cbc: linkdep use.o
 NINJA
   }
 
@@ -55,6 +62,26 @@ NINJA
       }'
     done
     return 0
+  }
+
+  # A LINK THAT WRITES A DEPFILE IS NO COMPILE. CMake links with
+  # `: && cc -Wl,--dependency-file=...`, which puts the link on the arm
+  # narrowing runs on; counted there, each one read as a compile kept whole
+  # for a shell operator (63 of mbedtls's steps). The program's name matters:
+  # one that is plainly a link product never reaches that arm, and mbedtls's
+  # 63 are its test suites, named like `test_suite_aes.cbc`. Prints the
+  # driver's own clause for a drive of `suite.cbc`, or nothing when the
+  # driver printed none.
+  link_clause() {
+    local dir="$PWD/fx"
+    mk "$dir"
+    rm -rf "$NIX_BUILD_TOP/.nix-ninja-state"
+    ( cd "$dir/build" \
+      && env NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 NIX_NINJA_NARROW_COMPILE_INPUTS=1 \
+         NIX_NINJA_TASK="$(command -v nix-ninja-task)" \
+         "$NN_HEAD" suite.cbc 2>&1 ) > "$PWD/prog.log"
+    [ -x "$dir/build/suite.cbc" ] || { echo "DRIVE FAILED (suite.cbc)" >&2; tail -20 "$PWD/prog.log" >&2; return 0; }
+    grep -o 'narrowing walked [0-9]* task(s) and dropped [0-9]* input(s), [0-9]* kept whole' "$PWD/prog.log" | tail -1
   }
 
   # carries DRV NAME: 1 when the drv's NIX_NINJA_INPUTS names build path NAME.
@@ -87,7 +114,13 @@ NINJA
      || [ "$(producers "$off")" -ne 2 ] || [ "$(producers "$ctl")" -ne 2 ]; then
     echo "VERDICT NO-ANSWER (the switch-off or base drive does not carry all three headers, so the fixture cannot show a drop)"
   elif [ "$(row ON "$on")" = "ON used=1 unused=0 other=0" ] && [ "$(producers "$on")" -eq 1 ]; then
-    echo "VERDICT NARROWED"
+    clause=$(link_clause)
+    echo "LINK ${clause:-no clause}"
+    case $clause in
+      "narrowing walked 1 task(s) and dropped 2 input(s), 0 kept whole") echo "VERDICT NARROWED" ;;
+      "") echo "VERDICT NO-ANSWER (the drive of suite.cbc printed no narrowing clause)" ;;
+      *) echo "VERDICT COUNTED-A-LINK" ;;
+    esac
   else
     echo "VERDICT NOT-NARROWED"
   fi

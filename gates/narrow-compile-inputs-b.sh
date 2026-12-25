@@ -12,8 +12,10 @@
 #   base, switch on    carries all three            (control: the break is in
 #                                                    the subject, not the knob)
 #   head, switch on    carries used.h only, and the drive builds use.o
-# PASS needs all three. A drive that fails to build use.o records nothing and
-# reads NO ANSWER, never a pass.
+# PASS needs all three, and a fourth drive, head with the switch on, of the
+# program linked from use.o by a link that writes a depfile: the driver's
+# count must read one compile walked and none kept whole. A drive that fails
+# to build use.o records nothing and reads NO ANSWER, never a pass.
 #
 # Usage:  narrow-compile-inputs-b.sh [BASE_REV]   (default: the last revision
 #   without the switch, 4fd1c24). The head side is the working tree.
@@ -76,5 +78,6 @@ case "$(awk '/^VERDICT/{print $2}' "$OUT/verdict")" in
   NARROWED)     echo "PASS: the switch drops the unread generated headers and their producer from a real compile on B, the compile builds, and the switch-off and base drives carry them"; exit 0 ;;
   NOT-NARROWED) echo "FAIL: with the switch on the compile still carries a header its unit does not read"; exit 1 ;;
   BROKEN)       echo "FAIL: with the switch on the drive placed no object"; exit 1 ;;
+  COUNTED-A-LINK) echo "FAIL: a link that writes a depfile was counted with the compiles"; exit 1 ;;
   *)            echo "NO ANSWER"; exit 2 ;;
 esac
