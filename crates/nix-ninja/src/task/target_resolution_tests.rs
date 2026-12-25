@@ -285,8 +285,8 @@ fn a_target_pulls_the_other_outputs_of_its_own_edge() {
         named("libopenfec.so", "../bin/Release/libopenfec.so"),
     );
     let mut co = HashMap::new();
-    let edge = vec![FileId::from(1), FileId::from(2), FileId::from(3)];
-    for f in &edge {
+    let edge = Arc::new(vec![FileId::from(1), FileId::from(2), FileId::from(3)]);
+    for f in edge.iter() {
         co.insert(*f, edge.clone());
     }
     let mut phony = HashMap::new();
@@ -314,8 +314,8 @@ fn the_requested_output_comes_first() {
     outs.insert(FileId::from(1), df("a.dd"));
     outs.insert(FileId::from(2), df("b.stamp"));
     let mut co = HashMap::new();
-    let edge = vec![FileId::from(1), FileId::from(2)];
-    for f in &edge {
+    let edge = Arc::new(vec![FileId::from(1), FileId::from(2)]);
+    for f in edge.iter() {
         co.insert(*f, edge.clone());
     }
     let got = resolve_target_in(&outs, &HashMap::new(), &co, FileId::from(1));
@@ -336,4 +336,22 @@ fn unknown_target_resolves_empty() {
         FileId::from(7),
     );
     assert!(got.is_empty());
+}
+
+// A step's outputs share one list, and following it from each of them made
+// preparing qemu's steps quadratic. One that gained a file the others lack (a
+// tree that rides a single output) has its own, and is followed all the same.
+#[test]
+fn a_list_of_outputs_is_followed_once_in_a_walk() {
+    let ids = |v: &[usize]| v.iter().map(|&i| FileId::from(i)).collect::<Vec<_>>();
+    let shared = Arc::new(ids(&[1, 2, 3]));
+    let mut co: CoOutputs = (1..4).map(|i| (FileId::from(i), shared.clone())).collect();
+    add_co_output(&mut co, FileId::from(2), FileId::from(1));
+    add_co_output(&mut co, FileId::from(3), FileId::from(4));
+    let mut followed = Default::default();
+    let mut next = |i: usize| siblings_to_follow(&co, &mut followed, FileId::from(i)).to_vec();
+    assert_eq!(next(2), ids(&[1, 2, 3]));
+    assert_eq!(next(1), ids(&[]), "the same list again");
+    assert_eq!(next(3), ids(&[1, 2, 3, 4]), "a longer one");
+    assert_eq!(next(5), ids(&[]), "no other outputs");
 }

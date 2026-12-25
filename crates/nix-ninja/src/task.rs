@@ -1924,7 +1924,7 @@ pub struct Runner {
     /// Every output of a multi-output task, keyed by each of its outputs:
     /// a consumer depending on ONE of them gets the co-outputs too, since
     /// tools follow a declared output to files written beside it.
-    co_outputs: HashMap<FileId, Vec<FileId>>,
+    co_outputs: CoOutputs,
     /// Each produced `.pch`, with the explicit inputs of the edge producing
     /// it: the header a `-include-pch` compile is validated against.
     pch_sources: HashMap<FileId, Vec<FileId>>,
@@ -2316,10 +2316,7 @@ impl Runner {
                     tsconfig_reference_nodes(&dep, |p| graph.files.lookup(p), &undeclared_tsconfigs)
                 {
                     for out in build.outs() {
-                        let entry = self.co_outputs.entry(*out).or_insert_with(|| vec![*out]);
-                        if !entry.contains(&fid) {
-                            entry.push(fid);
-                        }
+                        add_co_output(&mut self.co_outputs, *out, fid);
                     }
                 }
             }
@@ -2582,16 +2579,17 @@ impl Runner {
             );
         }
         if build.outs().len() > 1 {
-            let outs: Vec<FileId> = build.outs().to_vec();
+            let outs = Arc::new(build.outs().to_vec());
             // MERGED, never replaced: `build_producer_index` already recorded
             // the ts project references on these outputs, and an insert here
             // erased them the moment the edge started.
             for fid in build.outs() {
-                let entry = self.co_outputs.entry(*fid).or_default();
-                for o in &outs {
-                    if !entry.contains(o) {
-                        entry.push(*o);
-                    }
+                if !self.co_outputs.contains_key(fid) {
+                    self.co_outputs.insert(*fid, outs.clone());
+                    continue;
+                }
+                for o in outs.iter() {
+                    add_co_output(&mut self.co_outputs, *fid, *o);
                 }
             }
         }
@@ -2867,16 +2865,17 @@ impl Runner {
         // Record co-outputs BEFORE building the task, same ordering
         // argument as the stamp edges above.
         if build.outs().len() > 1 {
-            let outs: Vec<FileId> = build.outs().to_vec();
+            let outs = Arc::new(build.outs().to_vec());
             // MERGED, never replaced: `build_producer_index` already recorded
             // the ts project references on these outputs, and an insert here
             // erased them the moment the edge started.
             for fid in build.outs() {
-                let entry = self.co_outputs.entry(*fid).or_default();
-                for o in &outs {
-                    if !entry.contains(o) {
-                        entry.push(*o);
-                    }
+                if !self.co_outputs.contains_key(fid) {
+                    self.co_outputs.insert(*fid, outs.clone());
+                    continue;
+                }
+                for o in outs.iter() {
+                    add_co_output(&mut self.co_outputs, *fid, *o);
                 }
             }
         }
@@ -3788,10 +3787,7 @@ impl Runner {
         }
         for tf in &tree_fids {
             for fid in &fids {
-                let entry = self.co_outputs.entry(*fid).or_insert_with(|| vec![*fid]);
-                if !entry.contains(tf) {
-                    entry.push(*tf);
-                }
+                add_co_output(&mut self.co_outputs, *fid, *tf);
             }
         }
 
@@ -4275,6 +4271,7 @@ impl Runner {
             .cmdline
             .as_deref()
             .is_some_and(|c| c.split_whitespace().any(|t| t == "-include-pch"));
+        let mut followed = Default::default();
         while let Some((fid, via_phony)) = worklist.pop() {
             if !seen.insert(fid) {
                 continue;
@@ -4320,9 +4317,8 @@ impl Runner {
             // makes following them free). Marked via_phony so the gcc
             // header filter keeps TU closures lean and a co-output that
             // is not yet a file drops silently rather than erroring.
-            if let Some(sibs) = self.co_outputs.get(&fid) {
-                worklist.extend(sibs.iter().filter(|s| **s != fid).map(|s| (*s, true)));
-            }
+            let sibs = siblings_to_follow(&self.co_outputs, &mut followed, fid);
+            worklist.extend(sibs.iter().filter(|s| **s != fid).map(|s| (*s, true)));
             // A `.pch` this compile loads with `-include-pch` brings the
             // header it was built from (`pch_sources`); as an input it is a
             // scan seed, so its own includes follow. Not marked phony-reached,
@@ -4991,14 +4987,8 @@ impl Runner {
                                 // and the `.h` suffix clears the gcc filter.
                                 if is_syncqt && !syncqt_headers.is_empty() {
                                     for out in build.outs() {
-                                        let entry = self
-                                            .co_outputs
-                                            .entry(*out)
-                                            .or_insert_with(|| vec![*out]);
                                         for h in &syncqt_headers {
-                                            if !entry.contains(h) {
-                                                entry.push(*h);
-                                            }
+                                            add_co_output(&mut self.co_outputs, *out, *h);
                                         }
                                     }
                                 }
@@ -6139,14 +6129,14 @@ impl Runner {
         // to the .d.ts files written beside it.
         {
             let mut expand: Vec<FileId> = node_args;
+            let mut followed = Default::default();
             let mut seen_na: rustc_hash::FxHashSet<FileId> = rustc_hash::FxHashSet::default();
             while let Some(nfid) = expand.pop() {
                 if !seen_na.insert(nfid) {
                     continue;
                 }
-                if let Some(sibs) = self.co_outputs.get(&nfid) {
-                    expand.extend(sibs.iter().filter(|s| **s != nfid));
-                }
+                let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
+                expand.extend(sibs.iter().filter(|s| **s != nfid));
                 if let Some(df) = self.derived_files.get(&nfid) {
                     input_set.insert(df.build_path.clone(), df.clone());
                 }
@@ -6473,15 +6463,15 @@ impl Runner {
                         .map(|(fid, _)| *fid),
                 );
             }
+            let mut followed = Default::default();
             while let Some(fid) = carry.pop() {
                 if let Some(df) = self.derived_files.get(&fid) {
                     if input_set.contains_key(&df.build_path) {
                         continue;
                     }
                     input_set.insert(df.build_path.clone(), df.clone());
-                    if let Some(sibs) = self.co_outputs.get(&fid) {
-                        carry.extend(sibs.iter().filter(|s| **s != fid));
-                    }
+                    let sibs = siblings_to_follow(&self.co_outputs, &mut followed, fid);
+                    carry.extend(sibs.iter().filter(|s| **s != fid));
                 }
             }
         }
@@ -6577,15 +6567,15 @@ impl Runner {
                     continue;
                 }
                 let mut expand = vec![fid];
+                let mut followed = Default::default();
                 while let Some(nfid) = expand.pop() {
                     if let Some(df) = self.derived_files.get(&nfid) {
                         if input_set.contains_key(&df.build_path) {
                             continue;
                         }
                         input_set.insert(df.build_path.clone(), df.clone());
-                        if let Some(sibs) = self.co_outputs.get(&nfid) {
-                            expand.extend(sibs.iter().filter(|s| **s != nfid));
-                        }
+                        let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
+                        expand.extend(sibs.iter().filter(|s| **s != nfid));
                     }
                 }
             }
@@ -6929,6 +6919,7 @@ impl Runner {
                     continue;
                 };
                 let mut expand = vec![gfid];
+                let mut followed = Default::default();
                 let mut found = false;
                 while let Some(nfid) = expand.pop() {
                     if let Some(df) = self.derived_files.get(&nfid) {
@@ -6937,9 +6928,8 @@ impl Runner {
                             continue;
                         }
                         input_set.insert(df.build_path.clone(), df.clone());
-                        if let Some(sibs) = self.co_outputs.get(&nfid) {
-                            expand.extend(sibs.iter().filter(|s| **s != nfid));
-                        }
+                        let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
+                        expand.extend(sibs.iter().filter(|s| **s != nfid));
                     }
                 }
                 // A PRODUCED NODE WITH NO REGISTERED DERIVED FILE: the
@@ -7009,6 +6999,7 @@ impl Runner {
                 continue;
             };
             let mut expand = vec![gfid];
+            let mut followed = Default::default();
             let mut found = false;
             while let Some(nfid) = expand.pop() {
                 if let Some(df) = self.derived_files.get(&nfid) {
@@ -7017,9 +7008,8 @@ impl Runner {
                         continue;
                     }
                     input_set.insert(df.build_path.clone(), df.clone());
-                    if let Some(sibs) = self.co_outputs.get(&nfid) {
-                        expand.extend(sibs.iter().filter(|s| **s != nfid));
-                    }
+                    let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
+                    expand.extend(sibs.iter().filter(|s| **s != nfid));
                 }
             }
             // A PRODUCED NODE WITH NO REGISTERED DERIVED FILE: the
@@ -26024,15 +26014,47 @@ fn lib_shaped(name: &str) -> bool {
     base.ends_with(".symbols") || base.ends_with(".so") || base.contains(".so.")
 }
 
+/// Every output of a step with the outputs written beside it, itself among
+/// them. One step's outputs share one list until one of them gains a file the
+/// others do not have.
+type CoOutputs = HashMap<FileId, Arc<Vec<FileId>>>;
+
+/// Records that whoever is given `out` is given `beside` too.
+fn add_co_output(co_outputs: &mut CoOutputs, out: FileId, beside: FileId) {
+    let list = co_outputs.entry(out).or_insert_with(|| Arc::new(vec![out]));
+    if !list.contains(&beside) {
+        Arc::make_mut(list).push(beside);
+    }
+}
+
+/// The outputs written beside `fid`, once in a walk for each list: none where
+/// `followed` holds it already, from another of them.
+///
+/// A walk that follows the list from every output it reaches pushes the square
+/// of their number. qemu 11.1.2 has a step with hundreds of outputs that most
+/// steps read, and preparing its 6,551 steps took 920,419,790 visits to reach
+/// 3,120,238 files.
+fn siblings_to_follow<'a>(
+    co_outputs: &'a CoOutputs,
+    followed: &mut rustc_hash::FxHashSet<*const Vec<FileId>>,
+    fid: FileId,
+) -> &'a [FileId] {
+    match co_outputs.get(&fid) {
+        Some(list) if followed.insert(Arc::as_ptr(list)) => list,
+        _ => &[],
+    }
+}
+
 fn resolve_target_in(
     derived_files: &HashMap<FileId, DerivedFile>,
     phony_aliases: &HashMap<FileId, Vec<FileId>>,
-    co_outputs: &HashMap<FileId, Vec<FileId>>,
+    co_outputs: &CoOutputs,
     fid: FileId,
 ) -> Vec<DerivedFile> {
     let mut out = Vec::new();
     let mut seen: rustc_hash::FxHashSet<FileId> = rustc_hash::FxHashSet::default();
     let mut worklist = vec![fid];
+    let mut followed = Default::default();
     while let Some(next) = worklist.pop() {
         if !seen.insert(next) {
             continue;
@@ -26053,9 +26075,7 @@ fn resolve_target_in(
             // cmake's install rather than anything here.
             // Siblings go through the same walk, so an alias that is itself
             // an alias resolves, and the seen-set stops the cycle.
-            if let Some(sibs) = co_outputs.get(&next) {
-                worklist.extend(sibs.iter().copied());
-            }
+            worklist.extend(siblings_to_follow(co_outputs, &mut followed, next));
         }
         if let Some(alias_ins) = phony_aliases.get(&next) {
             worklist.extend(alias_ins.iter().copied());
