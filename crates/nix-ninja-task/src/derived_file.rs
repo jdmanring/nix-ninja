@@ -963,8 +963,8 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
             // The copy has the source's mode, which is already in hand.
             use std::os::unix::fs::PermissionsExt;
             let mode = md.permissions().mode() & 0o7777;
-            if mode & 0o222 != 0o222 {
-                let _ = fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o222));
+            if mode & 0o200 == 0 {
+                let _ = fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o200));
             }
         }
     }
