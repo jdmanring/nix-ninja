@@ -43,24 +43,13 @@
         runHook preInstall
         mkdir -p "$out"
         cd "$NIX_BUILD_TOP/$sourceRoot"
-        find . -mindepth 1 -print0 | while IFS= read -r -d "" entry; do
-          rel="''${entry#./}"
-          if [ -L "$entry" ]; then
-            mkdir -p "$out/$(dirname "$rel")"
-            cp -P "$entry" "$out/$rel"
-          elif [ -d "$entry" ]; then
-            mkdir -p "$out/$rel"
-          else
-            mkdir -p "$out/$(dirname "$rel")"
-            case "$(basename "$entry")" in
-              meson.build|meson_options.txt|CMakeLists.txt|configure.ac|Makefile.am|*.cmake|*.in)
-                cp "$entry" "$out/$rel" ;;
-              *)
-                touch -d "@1" "$out/$rel"
-                chmod --reference="$entry" "$out/$rel" ;;
-            esac
-          fi
-        done
+        # Names, links and modes first, then the contents of the build files:
+        # a process or more for each file took 24 s on 3,525 of them.
+        cp -r --no-dereference --attributes-only --preserve=mode . "$out"
+        find . -type f \( -name meson.build -o -name meson_options.txt \
+          -o -name CMakeLists.txt -o -name configure.ac -o -name Makefile.am \
+          -o -name '*.cmake' -o -name '*.in' \) -print0 |
+          xargs -0 -r cp --parents -t "$out"
         basename "$sourceRoot" > "$out/.nn-source-root"
         runHook postInstall
       '';
