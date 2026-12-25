@@ -361,6 +361,7 @@ dependencies = [
  "anyhow",
  "clang-sys",
  "clap",
+ "memchr",
  "n2",
  "regex",
  "rustc-hash",

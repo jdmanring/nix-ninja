@@ -21,6 +21,7 @@
 //! a branch the compile cannot take.
 
 use crate::task::{encoded_build_path, normalize_build_path_lexical};
+use deps_infer::c_include_parser::after_hash;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::placeholder::StorePathOrPlaceholder;
 use harmonia_store_path::StoreDir;
@@ -39,7 +40,7 @@ pub static KEPT_WHOLE: AtomicU64 = AtomicU64::new(0);
 
 /// Why a compile was kept whole, one counter per reason, printed beside the
 /// total so a round says which rule keeps compiles whole.
-const WHY: [&str; 15] = [
+const WHY: [&str; 16] = [
     "operator",
     "no -c",
     "flag",
@@ -52,11 +53,12 @@ const WHY: [&str; 15] = [
     "computed include",
     "spliced include",
     "comment at #",
+    "trigraph",
     "module",
     "unreadable",
     "divergence",
 ];
-static KEPT_WHY: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
+static KEPT_WHY: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 
 fn keep_whole(why: &str) {
     debug_assert!(WHY.contains(&why), "keep-whole reason {why} is not in WHY");
@@ -183,7 +185,8 @@ fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str>
 /// Whether a file uses a directive the include walk does not model, so a
 /// header it reaches could be missing from the walk's answer: a computed `#include`/`#embed` (a macro, whose
 /// arms the walk reads only partly), any `__has_include`, or a C++ module
-/// declaration or import, or a `#` preceded or followed by a comment. Also
+/// declaration or import, a `#` preceded or followed by a comment, or a
+/// trigraph anywhere. `%:` is read as the `#` it spells. Also
 /// three forms the scanner does read and this check keeps whole all the same:
 /// `#include_next`, `#import`, and an include line a backslash continues.
 pub fn unmodelled_directive(text: &[u8]) -> bool {
@@ -203,16 +206,21 @@ fn unmodelled_kind(text: &[u8], settled: &[&str]) -> Option<&'static str> {
     if text.windows(13).any(|w| w == b"__has_include") {
         return Some("__has_include");
     }
+    // `??=` spells `#` and `??/` a backslash where the compiler reads
+    // trigraphs. The walk reads neither.
+    if text.windows(3).any(|w| w == b"??=" || w == b"??/") {
+        return Some("trigraph");
+    }
     text.split(|b| *b == b'\n').find_map(|line| {
         if line
             .windows(2)
             .enumerate()
-            .any(|(i, w)| w == b"*/" && line[i + 2..].trim_ascii_start().starts_with(b"#"))
+            .any(|(i, w)| w == b"*/" && after_hash(&line[i + 2..]).is_some())
         {
             return Some("comment at #");
         }
         let line = line.trim_ascii_start();
-        if let Some(d) = line.strip_prefix(b"#") {
+        if let Some(d) = after_hash(line) {
             let d = d.trim_ascii_start();
             if d.starts_with(b"/") {
                 return Some("comment at #");
@@ -430,7 +438,7 @@ fn spliced_include(line: &[u8]) -> bool {
     if !line.ends_with(b"\\") {
         return false;
     }
-    let Some(d) = line.trim_ascii_start().strip_prefix(b"#") else {
+    let Some(d) = after_hash(line) else {
         return false;
     };
     let d = d.trim_ascii_start();

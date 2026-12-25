@@ -774,13 +774,97 @@ fn directive_line<'a>(raw: &'a [u8], rest: &mut impl Iterator<Item = &'a [u8]>) 
     Cow::Owned(line)
 }
 
-/// Whether a line can be a directive: its first character that is not a blank
-/// is `#`, or nasm's `%`. A byte outside ASCII may be a blank too (`\s` in the
-/// patterns below), so such a line is read. Most lines of a file end here.
-fn may_open_directive(line: &[u8]) -> bool {
-    line.iter()
-        .find(|b| !matches!(b, b' ' | b'\t'..=b'\r'))
-        .is_some_and(|b| matches!(b, b'#' | b'%') || !b.is_ascii())
+/// The lines of a file that can be directives, each from the sign that opens
+/// it to its end: a line whose first character that is not a blank is `#` or
+/// `%` (nasm's sign, and `%:` spells `#`). A byte outside ASCII may be a
+/// blank too (`\s` in the patterns below), so a line that leads with one is
+/// given whole.
+///
+/// The compiler takes comments out first, so `/* c */ #include "a.h"` is a
+/// directive, and so is one after the end of a comment opened above: a line
+/// is also given from the `#` or `%:` that follows a `*/`. Code before that
+/// comment makes it no directive, and it is given all the same: a header
+/// declared for nothing costs a lookup, and one missed fails the compile.
+///
+/// The file is searched for the signs, not read line by line: most lines
+/// hold neither, and qemu's sources are 89 MiB.
+struct DirectiveLines<'a> {
+    data: &'a [u8],
+    /// Where the search goes on.
+    pos: usize,
+    /// The start of the line `pos` is in.
+    line: usize,
+}
+
+impl<'a> DirectiveLines<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            pos: 0,
+            line: 0,
+        }
+    }
+
+    /// From `from` to the end of its line, moving on to the next line.
+    fn rest_of_line(&mut self, from: usize) -> &'a [u8] {
+        let end = memchr::memchr(b'\n', &self.data[from..]).map_or(self.data.len(), |i| from + i);
+        self.pos = (end + 1).min(self.data.len());
+        self.line = self.pos;
+        &self.data[from..end]
+    }
+
+    /// The whole lines after the one last given, for a directive that a
+    /// backslash continues. A line taken here is not searched again.
+    fn following(&mut self) -> impl Iterator<Item = &'a [u8]> + '_ {
+        std::iter::from_fn(move || {
+            (self.pos < self.data.len()).then(|| self.rest_of_line(self.pos))
+        })
+    }
+}
+
+impl<'a> Iterator for DirectiveLines<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        loop {
+            let at = self.pos + memchr::memchr2(b'#', b'%', &self.data[self.pos..])?;
+            if let Some(newline) = memchr::memrchr(b'\n', &self.data[self.pos..at]) {
+                self.line = self.pos + newline + 1;
+            }
+            let before = &self.data[self.line..at];
+            let from = match before.iter().find(|b| !matches!(b, b' ' | b'\t'..=b'\r')) {
+                None => at,
+                Some(b) if !b.is_ascii() => self.line,
+                Some(_)
+                    if after_hash(&self.data[at..]).is_some()
+                        && before.trim_ascii_end().ends_with(b"*/") =>
+                {
+                    at
+                }
+                Some(_) => {
+                    self.pos = at + 1;
+                    continue;
+                }
+            };
+            return Some(self.rest_of_line(from));
+        }
+    }
+}
+
+/// What follows the `#` that opens a directive, or None for a line that is
+/// not one. `%:` is the digraph for `#`.
+pub fn after_hash(line: &[u8]) -> Option<&[u8]> {
+    let line = line.trim_ascii_start();
+    line.strip_prefix(b"#").or_else(|| line.strip_prefix(b"%:"))
+}
+
+/// `line` with a leading `%:` written as the `#` it spells, which is what
+/// the patterns and the readers of a directive look for.
+fn hash_spelled(line: Cow<'_, str>) -> Cow<'_, str> {
+    match line.strip_prefix("%:") {
+        Some(rest) => Cow::Owned(format!("#{rest}")),
+        None => line,
+    }
 }
 
 fn name_hash(name: &str) -> u64 {
@@ -904,13 +988,10 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     let mut all_defines: Vec<u64> = Vec::new();
     let mut branches = Branches::default();
     let mut computed_unresolvable: Vec<String> = Vec::new();
-    let mut lines = data.split(|&b| b == b'\n');
+    let mut lines = DirectiveLines::new(&data);
     while let Some(raw) = lines.next() {
-        if !may_open_directive(raw) {
-            continue;
-        }
-        let spliced = directive_line(raw, &mut lines);
-        let line = String::from_utf8_lossy(&spliced);
+        let spliced = directive_line(raw, &mut lines.following());
+        let line = hash_spelled(String::from_utf8_lossy(&spliced));
         let line = line.as_ref();
         branches.read(line);
         if let Some(captures) = INCLUDE_REGEX.captures(line) {
@@ -1014,10 +1095,9 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     let macro_aliases = if macro_uses.is_empty() {
         Vec::new()
     } else {
-        data.split(|&b| b == b'\n')
-            .filter(|raw| may_open_directive(raw))
+        DirectiveLines::new(&data)
             .filter_map(|raw| {
-                let line = String::from_utf8_lossy(raw);
+                let line = hash_spelled(String::from_utf8_lossy(raw));
                 let define = without_trailing_comment(directive_rest(&line, "define")?);
                 let (name, val) = define.split_once(char::is_whitespace)?;
                 let val = val.trim();
@@ -2542,6 +2622,44 @@ mod tests {
         assert!(names.contains(&"math.h".to_string()));
         assert!(!names.iter().any(|n| n.contains("not-a-path")));
         assert_eq!(names.len(), 2);
+    }
+
+    /// The compiler takes comments out before it looks for directives, and
+    /// reads `%:` as `#`. `g.h` is no directive to the compiler and is read
+    /// all the same; a `#` that no comment's end stands before is not.
+    #[test]
+    fn a_directive_after_a_comment_or_spelled_with_a_digraph_is_read() {
+        let _g = scan_lock();
+        let _scratch = Scratch::new("nn-ci-test");
+        let f = _scratch.0.join("t.c");
+        std::fs::write(
+            &f,
+            "/* c */ #include \"a.h\"\n\
+             /* one */ /* two */\t# include <b.h>\n\
+             /* opened\n   here */ #include \"c.h\"\n\
+             /* opened\n */#include \"c2.h\"\n\
+             int y; /* c */ #include \"g.h\"\n\
+             %:include \"d.h\"\n\
+             \t%: include <e.h>\n\
+             /* c */ %:define M \"f.h\"\n\
+             %:include M\n\
+             int x; /* c */ int z; #include \"no1.h\"\n\
+             char *s = \"#include <no4.h>\";\n\
+             /* never closed #include \"no2.h\"\n\
+             int w = a */ b; int v; #include \"no3.h\"\n",
+        )
+        .unwrap();
+        let dirs = super::scan_directives(&f).unwrap();
+        let mut names: Vec<String> = dirs
+            .directives
+            .iter()
+            .map(|d| d.name.to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["a.h", "b.h", "c.h", "c2.h", "d.h", "e.h", "f.h", "g.h"]
+        );
     }
 
     #[test]

@@ -428,6 +428,12 @@ fn unmodelled_directives_are_recognised() {
         b"/* c */ #include \"a.h\"\n",
         b"#/* c */include \"a.h\"\n",
         b"/* a\n */ #include \"a.h\"\n",
+        b"%:include_next <foo.h>\n",
+        b"%:include MACRO\n",
+        b"/* c */ %:include \"a.h\"\n",
+        b"%:include \\\n \"a.h\"\n",
+        b"??=include \"a.h\"\n",
+        b"#include ??/\n \"a.h\"\n",
     ] {
         assert!(
             unmodelled_directive(yes),
@@ -443,6 +449,8 @@ fn unmodelled_directives_are_recognised() {
         b"/* Copyright line */\n#include \"a.h\"\n",
         b"#define LONG(x) \\\n  ((x) + 1)\n#if A && \\\n B\n#endif\n",
         b"int important; // import is a word\n",
+        b"%:include \"a.h\"\n%: include <b.h>\n",
+        b"int r = a % b; // %: in a comment\n",
     ] {
         assert!(!unmodelled_directive(no), "{}", String::from_utf8_lossy(no));
     }
@@ -563,8 +571,8 @@ fn include_spellings_reads_every_include_form() {
 /// A STORE HEADER'S `#include_next` INTO THE TREE. The unit names only
 /// `<w.h>`; the store's `w.h` names `<a.h>`, which the walk resolves to the
 /// store copy first and stops at, complete; the compiler then opens the
-/// tree's `a.h` through that copy's `#include_next`, which the scanner does
-/// not see behind the comment that opens the line. Only a store header
+/// tree's `a.h` through that copy's `#include_next` of a macro, which the
+/// scanner does not read. Only a store header
 /// spells `a.h`, so only reading store headers for spellings sees that the
 /// walk and the compiler parted, and the derivation stays whole.
 #[test]
@@ -579,7 +587,10 @@ fn a_tree_header_a_store_header_names_keeps_the_task_whole() {
                 .to_path()
                 .join("00000000000000000000000000000009-inc/include");
             write(&inc.join("w.h"), "#include <a.h>\n");
-            write(&inc.join("a.h"), "/**/ #include_next <a.h>\n");
+            write(
+                &inc.join("a.h"),
+                "#define NEXT <a.h>\n#include_next NEXT\n",
+            );
         },
         &[],
     );
