@@ -58,16 +58,24 @@ pub fn retrieve_c_includes_checked(
     // A name the walk took for undefined may still be defined where it does
     // not look: in flags the compiler wrapper adds, in a response file, or in
     // a forced header that is not there yet and so was not among `files`.
+    // Asked of whole words: qemu passes `-Wno-missing-include-dirs`.
+    let reads_unseen = || {
+        shell_words::split(cmdline).map_or(true, |words| {
+            words.iter().flat_map(|w| w.split(',')).any(|w| {
+                ["@", "-include", "-imacros"]
+                    .iter()
+                    .any(|f| w.starts_with(f))
+            })
+        })
+    };
     if scan.dead_uses.iter().any(|name| {
         cmdline.contains(name.as_str())
-            || [" @", "-include", "-imacros"]
-                .iter()
-                .any(|f| cmdline.contains(f))
             || std::env::vars_os().any(|(k, v)| {
                 k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE")
                     && v.to_string_lossy().contains(name.as_str())
             })
-    }) {
+    }) || (!scan.dead_uses.is_empty() && reads_unseen())
+    {
         scan.incomplete = true;
     }
     Ok(scan)
@@ -2797,8 +2805,19 @@ mod tests {
         // A number names no file; a command that names the macro might.
         assert!(!scan(&format!("#define CFG_H 1\n{ifdef}"), "").0);
         assert!(scan(ifdef, "-DCFG_H").0);
-        for flags in ["@flags", "-include made-later.h", "-imacros made-later.h"] {
+        for flags in [
+            "@flags",
+            "-include made-later.h",
+            "-imacros made-later.h",
+            "-includemade-later.h",
+            "'-include' made-later.h",
+            "-Wp,-include,made-later.h",
+        ] {
             assert!(scan(ifdef, flags).0, "{flags}");
+        }
+        for flags in ["-Wno-missing-include-dirs", "-Ia@b"] {
+            assert!(!scan(ifdef, flags).0, "{flags}");
+            assert!(!scan(other, flags).0, "{flags}");
         }
         // Defined to a file, it is followed as before.
         assert_eq!(scan(ifdef, "'-DCFG_H=\"cpu.h\"'"), (false, 2));
