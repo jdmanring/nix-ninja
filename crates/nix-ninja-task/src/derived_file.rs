@@ -366,17 +366,25 @@ pub fn create_symlinks_with(
     // The individually declared file is the authoritative one, so the tree
     // goes last and fills only what is missing, which is what link_tree
     // already does.
-    let mut inputs = inputs;
-    inputs.sort_by_key(|i| i.absolute_path(store_dir).is_dir());
-    for input in inputs {
-        let source_path = input.absolute_path(store_dir);
+    let mut inputs: Vec<(bool, PathBuf, DerivedFile)> = inputs
+        .into_iter()
+        .map(|input| {
+            let source_path = input.absolute_path(store_dir);
+            (source_path.is_dir(), source_path, input)
+        })
+        .collect();
+    inputs.sort_by_key(|(is_dir, ..)| *is_dir);
+    // A compile's headers share a few directories: 296 of the 307 calls to make
+    // one, for 300 inputs, found it there.
+    let mut made: std::collections::HashSet<PathBuf> = Default::default();
+    for (source_is_dir, source_path, input) in inputs {
         let dest_path = prefix.join(&input.build_path);
 
         // Create parent directories if they don't exist. An ABSOLUTE
         // build_path silently discards `prefix` in the join above (Rust
         // Path::join semantics) and escapes the build dir, so name the
         // path in the error - a bare EACCES here cost a diagnosis cycle.
-        if let Some(parent) = dest_path.parent() {
+        if let Some(parent) = dest_path.parent().filter(|p| !made.contains(*p)) {
             fs::create_dir_all(parent).map_err(|e| {
                 anyhow::anyhow!(
                     "create_dir_all({}) for input {}: {e}",
@@ -384,6 +392,7 @@ pub fn create_symlinks_with(
                     input.build_path.display()
                 )
             })?;
+            made.insert(parent.to_path_buf());
         }
 
         // AN ALIAS OUTPUT IS DANGLING IN ITS OWN STORE PATH, AND THAT IS THE
@@ -402,12 +411,12 @@ pub fn create_symlinks_with(
         // not exist`. brotli, the package the alias fix was written for, is
         // consumed by nothing, so its alias is never placed as an input and
         // the case could not appear there.
-        if !source_path.exists() && fs::symlink_metadata(&source_path).is_err() {
+        let Ok(source) = fs::symlink_metadata(&source_path) else {
             return Err(anyhow!(
                 "nix-ninja-task: symlink source does not exist: {:?}",
                 source_path
             ));
-        }
+        };
 
         // A TREE OUTPUT IS NEVER REMOVED WHOLE: it is linked file by file
         // below, over whatever the directory already holds (in the outer
@@ -419,10 +428,12 @@ pub fn create_symlinks_with(
         // dangle, so this read correctly; now an alias whose sibling is
         // absent is skipped rather than replaced, and the stale link falls
         // through to the duplicate check to be reported as a conflict. The
-        // idiom is `local.rs`'s own, six lines above its call: ask both.
-        if overwrite && (dest_path.exists() || dest_path.is_symlink()) && !source_path.is_dir() {
+        // link itself is what is asked about.
+        let mut dest = fs::symlink_metadata(&dest_path).ok();
+        if overwrite && dest.is_some() && !source_is_dir {
             fs::remove_file(&dest_path)
                 .map_err(|e| anyhow::anyhow!("remove_file({}): {e}", dest_path.display()))?;
+            dest = None;
         }
 
         // TWO INPUTS CAN NAME ONE DESTINATION, and when they name the same
@@ -449,7 +460,7 @@ pub fn create_symlinks_with(
         // ones. First writer wins, and a file already present is left alone -
         // it is the same content by construction, since both spellings came
         // from the same task.
-        if source_path.is_dir() {
+        if source_is_dir {
             link_tree(&source_path, &dest_path)?;
             continue;
         }
@@ -469,7 +480,7 @@ pub fn create_symlinks_with(
         // A genuine collision - two DIFFERENT objects claiming one build path
         // - still compares unequal and still aborts, because their texts
         // differ too.
-        if dest_path.is_symlink() {
+        if dest.as_ref().is_some_and(|d| d.is_symlink()) {
             match fs::read_link(&dest_path) {
                 // ONE ARM, DELIBERATELY. `placement_link_text` returns
                 // `source_path` unchanged for any source that is not a
@@ -593,7 +604,7 @@ pub fn create_symlinks_with(
         // five task derivations while the library and a correct alias chain
         // sat in the build tree's `orc/`. See `origin_relative_executable`
         // for the proof and for why the predicate is narrow.
-        let copy_not_link = !source_path.is_symlink()
+        let copy_not_link = !source.is_symlink()
             && (input
                 .build_path
                 .extension()
@@ -631,7 +642,7 @@ pub fn create_symlinks_with(
             // it fell through to a copy onto an existing destination, and a
             // store file is 0444, which makes that EACCES rather than a
             // duplicate. Same bytes is the same file arriving twice.
-            if dest_path.is_file() {
+            if dest.is_some_and(|d| d.is_file()) {
                 match (fs::read(&dest_path), fs::read(&source_path)) {
                     (Ok(a), Ok(b)) if a == b => continue,
                     _ => {
@@ -644,32 +655,24 @@ pub fn create_symlinks_with(
                     }
                 }
             }
-            fs::copy(&source_path, &dest_path)
+            // The copy takes the store file's mode, made writable, and its time.
+            // Every store file is 0444, and a later task that has to overwrite
+            // this one would die EACCES, the defect `copy_tree` repairs. rcc
+            // embeds each resource's modification time, so an svg placed at
+            // the wall clock made every resource task write different bytes on
+            // each run; a link stats through to the store's time as well.
+            fs::File::open(&source_path)
+                .and_then(|mut from| {
+                    let modified = source.modified()?;
+                    let mut mode = source.permissions();
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    mode.set_readonly(false);
+                    let mut to = fs::File::create(&dest_path)?;
+                    std::io::copy(&mut from, &mut to)?;
+                    to.set_permissions(mode)?;
+                    to.set_modified(modified)
+                })
                 .map_err(|e| anyhow!("copy({:?} -> {}): {e}", source_path, dest_path.display()))?;
-            // `fs::copy` CARRIES THE SOURCE MODE, and every store file is
-            // 0444. A later task that has to overwrite this one then dies
-            // EACCES, which is the same defect `copy_tree` already repairs
-            // a few lines below for the same reason.
-            let mut perms = fs::metadata(&dest_path)
-                .map_err(|e| anyhow!("metadata({}): {e}", dest_path.display()))?
-                .permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            perms.set_readonly(false);
-            fs::set_permissions(&dest_path, perms)
-                .map_err(|e| anyhow!("set_permissions({}): {e}", dest_path.display()))?;
-            // `fs::copy` DOES NOT CARRY THE MTIME, and a link stats through
-            // to the store's. rcc embeds each resource's modification time,
-            // so an svg placed as a copy at the wall clock made every
-            // resource task write different bytes on each run. The copy
-            // takes the source's time and stats as the link did.
-            let modified = fs::metadata(&source_path)
-                .and_then(|m| m.modified())
-                .map_err(|e| anyhow!("mtime({:?}): {e}", source_path))?;
-            fs::File::options()
-                .write(true)
-                .open(&dest_path)
-                .and_then(|f| f.set_modified(modified))
-                .map_err(|e| anyhow!("set_modified({}): {e}", dest_path.display()))?;
             continue;
         }
 
@@ -681,7 +684,11 @@ pub fn create_symlinks_with(
         // makes it resolve: in the build directory the sibling is the
         // library it names. Pointing at the store object instead would give
         // a link to a link to nothing.
-        let link_to = placement_link_text(&source_path);
+        let link_to = if source.is_symlink() {
+            placement_link_text(&source_path)
+        } else {
+            source_path
+        };
         symlink(&link_to, &dest_path).map_err(|e| {
             anyhow!(
                 "Failed to create symlink from {:?} to {}: {}",
