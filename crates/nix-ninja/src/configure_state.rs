@@ -846,6 +846,18 @@ fn now_hash(build_dir: &Path, rel: &str) -> Option<String> {
     h
 }
 
+/// Fills `now_hash`'s memory for `files` on four threads. The exit reads every
+/// input the pass recorded, 1.06 GB of them for qemu 11.1.2.
+fn hash_ahead<'a>(build_dir: &Path, files: impl Iterator<Item = &'a str>) {
+    let files: HashSet<&str> = files.collect();
+    let files: Vec<&str> = files.into_iter().collect();
+    // Nothing to report: a thread that failed left its file for the caller.
+    let _ = crate::task::in_order_by_workers(&files, 4, |p| {
+        now_hash(build_dir, p);
+        Ok(())
+    });
+}
+
 /// A tree file's hash (content and executable bit, as an upload keeps
 /// them), or a directory's (every entry below it in order: each file's path
 /// and hash, each symlink's path and link text), or None for what is
@@ -987,6 +999,15 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
             .map(|(i, f)| (f.clone(), i))
             .collect();
         let names = INTERNED.lock().unwrap().clone().unwrap_or_default().0;
+        hash_ahead(
+            &pass.build_dir,
+            EMITTED_INPUTS
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(k, _)| !edges.contains_key(*k) || pass.replaced.contains(*k))
+                .flat_map(|(_, inputs)| inputs.iter().map(|&n| names[n as usize].as_str())),
+        );
         for (k, inputs) in EMITTED_INPUTS.lock().unwrap().iter() {
             if edges.contains_key(k) && !pass.replaced.contains(k) {
                 continue;
@@ -1154,6 +1175,15 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
             })
             .collect()
     };
+    hash_ahead(
+        &pass.build_dir,
+        pass.reused_edges
+            .iter()
+            .filter_map(|(k, _)| pass.edge_inputs.get(k))
+            .flatten()
+            .filter(|&&i| pass.files[i].1 != UNKNOWN)
+            .map(|&i| pass.files[i].0.as_str()),
+    );
     let mut stale: std::collections::BTreeSet<String> = pass
         .reused_edges
         .iter()
