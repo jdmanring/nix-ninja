@@ -749,7 +749,7 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
         copy_tree(build_path, target_path)?;
         return Ok(());
     }
-    fs::copy(build_path, target_path).map_err(|e| {
+    copy_written(build_path, target_path).map_err(|e| {
         anyhow::anyhow!(
             "copy({} -> {}): {e}",
             build_path.display(),
@@ -757,6 +757,29 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
         )
     })?;
     Ok(())
+}
+
+/// `fs::copy` for a file the command has just written.
+///
+/// `fs::copy` shares the blocks where the filesystem can, and to share blocks
+/// that are only in memory btrfs first writes them out: 1 to 2.5 ms for a
+/// typical object, longer on a busy disk. Read and written, the bytes never
+/// leave memory. `io::copy` between two files makes the same call.
+fn copy_written(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    let mut from = fs::File::open(from)?;
+    let mode = from.metadata()?.permissions();
+    let mut to = fs::File::create(to)?;
+    let mut buf = vec![0u8; 128 * 1024];
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => to.write_all(&buf[..n])?,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    to.set_permissions(mode)
 }
 
 /// Copy a directory recursively, keeping each symlink as the link it is and
