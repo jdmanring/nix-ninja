@@ -44,7 +44,7 @@ TASK=$(nb "$REPO#nix-ninja-task" | tail -1); [ -n "$TASK" ] || die "the task bin
 # host PATH makes every emission fail with "bash resolved to a path outside
 # the Nix store" and the arm reports NO ANSWER for the control. Same
 # construction the five-shape pricer uses.
-px() { nb --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; nb --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 CC=$(px gcc); CU=$(px coreutils); SH=$(px bash); PE=$(px patchelf)
 NIXP=""
 for p in $(nb --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default"); do

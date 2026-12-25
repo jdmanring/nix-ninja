@@ -29,7 +29,7 @@ REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do 
 CORES=${NN_GATE_CORES:-8}
 b() { nice -n 10 nix build --cores "$CORES" --extra-experimental-features "$F" \
         --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 CONTROL_REV=""
 [ "${1:-}" = "--control" ] && CONTROL_REV=${2:?--control needs a revision}

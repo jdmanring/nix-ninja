@@ -50,7 +50,7 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && while [ ! -f Cargo.toml ] && [ "$P
 [ -f "$REPO/Cargo.toml" ] || { echo "NO ANSWER: no nix-ninja tree above $0"; exit 2; }
 b() { nice -n 10 nix build --cores 8 --extra-experimental-features "$F" \
         --no-link --print-out-paths "$@" 2>/dev/null | tail -1; }
-px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
 
 [ -n "${1:-}" ] || { echo "NO ANSWER: give BASE_REV, the revision whose keys are banked"; exit 2; }
 BASE=$(git -C "$REPO" rev-parse --verify --quiet "$1^{commit}") || { echo "NO ANSWER: $1 is not a commit here"; exit 2; }

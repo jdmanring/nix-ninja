@@ -24,7 +24,7 @@ REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do 
 VAR=${NN_VAR:-XDG_DATA_DIRS}
 F='nix-command flakes'
 nb() { nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@" 2>/dev/null; }
-px() { nb --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; nb --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 DRV=$(nb "$REPO#packages.x86_64-linux.nix-ninja" | tail -1)
 TASK=$(nb "$REPO#packages.x86_64-linux.nix-ninja-task" | tail -1)
 CC=$(px gcc); CU=$(px coreutils); SH=$(px bash); PE=$(px patchelf)

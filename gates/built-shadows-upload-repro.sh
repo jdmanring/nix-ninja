@@ -47,7 +47,7 @@ fi
 
 NN=$(b "$SRC#nix-ninja");   [ -x "$NN/bin/nix-ninja" ] || { echo "NO ANSWER: the driver did not build"; exit 2; }
 TASK=$(b "$REPO#nix-ninja-task"); [ -x "$TASK/bin/nix-ninja-task" ] || { echo "NO ANSWER: the task binary did not build"; exit 2; }
-px() { b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
 CC=$(px gcc); CU=$(px coreutils); SH=$(px bash); PE=$(px patchelf)
 NIXP=""
 for p in $(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default"); do

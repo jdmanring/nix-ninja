@@ -39,7 +39,7 @@ LABEL=${2:-unlabelled}
 [ -x "$NN" ] || { echo "not executable: $NN" >&2; exit 2; }
 
 b() { nice -n 10 nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 TASK=$(b "$REPO#nix-ninja-task")
 CC=$(px gcc); BU=$(px binutils); CU=$(px coreutils); BASH=$(px bash)
 PE=$(px patchelf); MAKE=$(px gnumake); SED=$(px gnused); DIFF=$(px diffutils)

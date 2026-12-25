@@ -170,7 +170,7 @@ $(tail -12 "$D/nix-build.err" 2>/dev/null)"
 done
 
 # --- the environment the drivers run in ------------------------------------
-px() { nb --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; nb --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 CC=$(px gcc); CU=$(px coreutils); SH=$(px bash); PE=$(px patchelf)
 NIXP=""
 for p in $(nb --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default"); do

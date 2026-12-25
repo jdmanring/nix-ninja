@@ -41,7 +41,7 @@ PIN=${NN_PIN_REV:-}
 [ -n "$PIN" ] || { echo "NO ANSWER: NN_PIN_REV unset; the control arm is mandatory"; exit 2; }
 b() { nice -n 10 nix build --cores "$CORES" --extra-experimental-features "$F" \
         --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 SRC=${NN_GATE_SRC:-$REPO}
 NN_HEAD=$(b "$SRC#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for NN_HEAD"; exit 2; }
 NN_PIN=$(b "git+file://$REPO?rev=$PIN#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for NN_PIN"; exit 2; }

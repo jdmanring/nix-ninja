@@ -19,7 +19,7 @@ REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do 
 CONTROL=${NN_CONTROL_REV:-8cb03f0}
 b() { nice -n 10 nix build --cores "${NN_GATE_CORES:-8}" --extra-experimental-features "$F" \
         --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 NN=$(b "$REPO#nix-ninja"); TASK=$(b "$REPO#nix-ninja-task")
 rev=$(git -C "$REPO" rev-parse --verify "$CONTROL^{commit}") \
   || { echo "NO ANSWER: the control revision $CONTROL is not in this checkout"; exit 2; }

@@ -30,7 +30,7 @@ FEAT='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 b() { nice -n 10 nix build --cores 8 --extra-experimental-features "$FEAT" \
         --no-link --print-out-paths "$@"; }
-px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 CTL_REV=$(git -C "$REPO" rev-parse "${NN_PHONY_CONTROL_REV:-3b2efcc^}") || exit 2
 SRC=${NN_GATE_SRC:-$REPO}

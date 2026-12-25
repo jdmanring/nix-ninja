@@ -23,7 +23,7 @@ if [ "${1:-}" = --control ]; then
   SRC=$W; expect=leak; echo "driver from $2"
 fi
 b() { nix build --extra-experimental-features "$F" --cores 4 --max-jobs 1 --no-link --print-out-paths "$@" | tail -1; }
-px() { b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f=builtins.getFlake \"git+file://$REPO?shallow=1\"; p=f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1"; }
 NN=$(b "$SRC#nix-ninja") || exit 2; TASK=$(b "$SRC#nix-ninja-task") || exit 2
 CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); CC=$(px gcc)
 NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default")

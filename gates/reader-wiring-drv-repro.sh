@@ -111,7 +111,7 @@ CWD_TASK=${NN_CWD_TASK:-$(b "git+file://$REPO?rev=$CWD_REV#nix-ninja-task")}
 SR6_REV=$(git -C "$REPO" rev-parse "${NN_SR6_REV:-93b298c}") || exit 2
 SR6_DRV=${NN_SR6_DRV:-$(b "git+file://$REPO?rev=$SR6_REV#nix-ninja")}
 SR6_TASK=${NN_SR6_TASK:-$(b "git+file://$REPO?rev=$SR6_REV#nix-ninja-task")}
-px() { b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
 
 SRC=${NN_GATE_SRC:-$REPO}
 NN=$(b "$SRC#nix-ninja") || { echo "NO ANSWER: the driver did not build"; exit 2; }
