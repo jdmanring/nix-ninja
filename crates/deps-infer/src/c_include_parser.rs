@@ -606,12 +606,23 @@ const STORE_MTIME_NS: u128 = 1_000_000_000;
 /// on them, and the self-rpath naming `$lib` was neither dropped nor
 /// rewritten (brotli on the consumer's route, 2026-09-04). Each output's
 /// PATH is its own variable in both modes.
+///
+/// The file is read once. It holds every attribute of the package, 22 KB in
+/// the middle of 58, and this is asked for each file added to the store:
+/// 722,062 times in one build of qemu 11.1.2.
 pub fn builder_output_names() -> Vec<String> {
+    static READ: RwLock<Option<(std::ffi::OsString, Vec<String>)>> = RwLock::new(None);
     if let Ok(v) = std::env::var("outputs") {
         return v.split_whitespace().map(str::to_string).collect();
     }
-    if let Some(names) = std::env::var_os("NIX_ATTRS_JSON_FILE")
-        .and_then(|f| std::fs::read(f).ok())
+    let Some(file) = std::env::var_os("NIX_ATTRS_JSON_FILE") else {
+        return vec!["out".to_string()];
+    };
+    if let Some((_, names)) = READ.read().unwrap().as_ref().filter(|(f, _)| *f == file) {
+        return names.clone();
+    }
+    if let Some(names) = std::fs::read(&file)
+        .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .and_then(|v| {
             v.get("outputs")?
@@ -619,6 +630,7 @@ pub fn builder_output_names() -> Vec<String> {
                 .map(|o| o.keys().cloned().collect::<Vec<_>>())
         })
     {
+        *READ.write().unwrap() = Some((file, names.clone()));
         return names;
     }
     vec!["out".to_string()]
