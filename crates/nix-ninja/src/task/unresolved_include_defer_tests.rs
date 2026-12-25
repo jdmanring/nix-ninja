@@ -291,11 +291,12 @@ fn qt_widgets_index() -> (ProducerIndex, n2::graph::FileId) {
         .files
         .lookup("include/QtWidgets/QtWidgetsVersion")
         .unwrap();
-    let mut idx = ProducerIndex {
-        files: Default::default(),
-        trees: Default::default(),
-    };
-    idx.trees.insert("include/QtWidgets".to_string(), rep);
+    let idx = ProducerIndex::new(
+        Default::default(),
+        [("include/QtWidgets".to_string(), rep)]
+            .into_iter()
+            .collect(),
+    );
     (idx, rep)
 }
 
@@ -427,12 +428,12 @@ fn an_unresolved_spelling_matching_a_produced_file_defers() {
              build libsecret/secret-enum-types.h: mkenums libsecret/secret.h\n",
     );
     let fid = g.files.lookup("libsecret/secret-enum-types.h").unwrap();
-    let mut idx = ProducerIndex {
-        files: Default::default(),
-        trees: Default::default(),
-    };
-    idx.files
-        .insert("libsecret/secret-enum-types.h".to_string(), fid);
+    let idx = ProducerIndex::new(
+        [("libsecret/secret-enum-types.h".to_string(), fid)]
+            .into_iter()
+            .collect(),
+        Default::default(),
+    );
     let got = first_miss(&idx, std::slice::from_ref(&tu), &cmd, &build, None, &[]);
     std::env::set_current_dir(prev).unwrap();
     let miss = got.expect("the unordered generated header must defer");
@@ -455,11 +456,10 @@ fn a_generated_header_behind_a_wrapper_defers() {
     let cmd = format!("gcc -I{0}/wrap -I{0}/gen -c t.c -o t.o", build.display());
     let g = graph_of("rule gen\n  command = gen $out\nbuild gen/conf.h: gen\n");
     let fid = g.files.lookup("gen/conf.h").unwrap();
-    let mut idx = ProducerIndex {
-        files: Default::default(),
-        trees: Default::default(),
-    };
-    idx.files.insert("gen/conf.h".to_string(), fid);
+    let idx = ProducerIndex::new(
+        [("gen/conf.h".to_string(), fid)].into_iter().collect(),
+        Default::default(),
+    );
     let miss = |f: PathBuf| first_miss(&idx, &[f], &cmd, &build, None, &[]);
     assert_eq!(miss(wrapper).map(|m| m.fids), Some(vec![fid]));
     assert!(miss(tu).is_none(), "the wrapper answers a plain include");
@@ -498,12 +498,12 @@ fn a_spelling_the_task_already_carries_is_not_a_miss() {
              build libsecret/secret-enum-types.h: mkenums libsecret/secret.h\n",
     );
     let fid = g.files.lookup("libsecret/secret-enum-types.h").unwrap();
-    let mut idx = ProducerIndex {
-        files: Default::default(),
-        trees: Default::default(),
-    };
-    idx.files
-        .insert("libsecret/secret-enum-types.h".to_string(), fid);
+    let idx = ProducerIndex::new(
+        [("libsecret/secret-enum-types.h".to_string(), fid)]
+            .into_iter()
+            .collect(),
+        Default::default(),
+    );
     let mut vp: HashMap<PathBuf, PathBuf> = HashMap::new();
     let rel = PathBuf::from("libsecret/secret-enum-types.h");
     vp.insert(rel.clone(), rel);
@@ -676,13 +676,13 @@ fn an_absolute_spelling_the_virtual_map_holds_relatively_resolves() {
             "rule syncqt\n  command = syncqt $out\n\
              build src/corelib/Core_syncqt_timestamp include/QtCore/QtCoreVersion include/QtCore/QtCore: syncqt\n",
         );
-    let mut idx = ProducerIndex {
-        files: Default::default(),
-        trees: Default::default(),
-    };
     let master = g.files.lookup("include/QtCore/QtCore").unwrap();
-    idx.files
-        .insert("include/QtCore/QtCore".to_string(), master);
+    let idx = ProducerIndex::new(
+        [("include/QtCore/QtCore".to_string(), master)]
+            .into_iter()
+            .collect(),
+        Default::default(),
+    );
     let cmd = format!(
         "c++ -I{}/include -c {} -o x.o",
         build.display(),

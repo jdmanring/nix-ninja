@@ -346,9 +346,37 @@ pub struct ProducerIndex {
     /// co-output. The representative is the tree's SMALLEST declared
     /// spelling, which is deterministic and is one of the edge's outs.
     pub trees: rustc_hash::FxHashMap<String, FileId>,
+    /// The last component of each of `files`.
+    names: rustc_hash::FxHashSet<String>,
 }
 
 impl ProducerIndex {
+    pub fn new(
+        files: rustc_hash::FxHashMap<String, FileId>,
+        trees: rustc_hash::FxHashMap<String, FileId>,
+    ) -> Self {
+        let names = files
+            .keys()
+            .filter_map(|f| Path::new(f).file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .collect();
+        ProducerIndex {
+            files,
+            trees,
+            names,
+        }
+    }
+
+    /// Whether `hit_at` can answer for `name` from any directory. A compile
+    /// asks it of hundreds of includes in every `-I` directory, and nearly all
+    /// name a file no step writes.
+    fn may_hit(&self, name: &Path) -> bool {
+        !self.trees.is_empty()
+            || name
+                .file_name()
+                .is_none_or(|n| self.names.contains(&*n.to_string_lossy()))
+    }
+
     /// The index entry a produced path reaches, by its canonical
     /// build-dir-relative spelling: first the produced FILE entries, then
     /// a path strictly inside an indexed TREE dir, which answers with the
@@ -506,16 +534,16 @@ pub fn producer_index_of(graph: &graph::Graph) -> ProducerIndex {
         files.entry(name).or_default().push(fid);
     }
     let pick = |fids: Vec<FileId>| fids.into_iter().min_by_key(|f| f.index());
-    ProducerIndex {
-        files: files
+    ProducerIndex::new(
+        files
             .into_iter()
             .filter_map(|(n, f)| pick(f).map(|fid| (n, fid)))
             .collect(),
-        trees: trees
+        trees
             .into_iter()
             .filter_map(|(d, f)| pick(f).map(|fid| (d, fid)))
             .collect(),
-    }
+    )
 }
 
 /// The module trees (`include/<Module>`) among a task's inputs: a spelling
@@ -23134,7 +23162,7 @@ fn find_unresolved_miss(
             continue;
         };
         let includer_dir = file.parent().unwrap_or(file);
-        for d in &scan.directives {
+        for d in scan.directives.iter().filter(|d| idx.may_hit(&d.name)) {
             let name = &d.name;
             let key = n2::canon::to_owned_canon_path(
                 normalize_build_path_lexical(name)
