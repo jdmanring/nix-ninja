@@ -197,8 +197,10 @@ together at `2e048f6`, after every fix.
 
 - **An output path the compiler cut into pieces.** CLOSED in local mode,
   `f017520`. A header can define the path, so nothing on the command line
-  announces it; the built object is asked instead. In DRV mode nothing reads the
-  object before a link takes it, and placement still refuses the result.
+  announces it; the built object is asked instead. Placement still refuses an
+  object whose header a build step wrote, since that header holds the stand-in
+  and a second compile reads it again, and one whose rule has no `deps = gcc`,
+  which is not asked.
 - **An output path in the name of a configure-time link.** CLOSED, `bade8fd`.
   Not a failure: qemu built, and built every step again after any change to its
   package.

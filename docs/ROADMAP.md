@@ -779,15 +779,20 @@ the consumer's pin. Those stay private.
 Do them in that order: the first group proves the corpus can run outside its
 original environment before the second depends on it.
 
-### 2. Close the open classes (none open)
+### 2. Close the open classes (one open)
 
 A class is named by what the driver has to learn, then by the package that
 showed it. Real ninja builds each of these packages, because it reads and
 writes one shared tree; that is what puts the fix in the driver rather than the
-package. Every class found so far is closed, and
-[the roadmap record](history/roadmap-record.md#2-closed-classes) has each with
-its evidence. Members are found by building real packages, so a new one is
-added here and reopens the item.
+package. [The roadmap record](history/roadmap-record.md#2-closed-classes) has
+each closed class with its evidence. Members are found by building real
+packages, and a new one is added here.
+
+- **A split output path from a header a build step wrote.** The step sees the
+  stand-in for the package's output path and writes it into the header, so
+  compiling again with the real path does not help an object whose compiler cut
+  it into pieces. Placement refuses the object and names it. Found by reading
+  the code; no package built so far has shown it.
 
 One reading is owed, which is not a class: the static musl set, witnessed by one
 build of the consumer's wired static package.

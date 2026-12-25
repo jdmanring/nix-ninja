@@ -495,11 +495,19 @@ A swap needs the path in one piece, and three kinds of step do not leave it so:
   show.
 
 The first two are given the real path from the start. For the third, in local
-mode, each object is read as soon as it is built, and one that holds the
-stand-in in pieces is compiled again with the real path before anything links it
-(`carries_split_placeholder`). Those steps depend on the outer derivation; the
-rest do not. A file in which a piece is still left is not placed: the run stops
-and names it.
+mode, the object of every compile with `deps = gcc` is read as soon as it is
+built, and one that holds the stand-in in pieces is compiled again with the real
+path before anything links it (`carries_split_placeholder`). Those steps depend
+on the outer derivation; the rest do not. A file in which a piece is still left
+is not placed: the run stops and names it. That still happens to an object whose
+header a build step wrote, because the step wrote the stand-in, and to one whose
+rule has no `deps = gcc`.
+
+Inside an output derivation (`NIX_NINJA_DRV`) nothing is placed, so no path is
+swapped back and no file is searched for what is left. `mkMesonPackage` and
+`mkCMakePackage` set `out` to `/nonexistent` there, which has no stand-in. A
+derivation wired by hand that sets a store path instead gets files that hold the
+stand-in, and no error.
 
 ### When a step is built
 
