@@ -6430,7 +6430,8 @@ impl Runner {
                 && Path::new(&i.build_path).is_file();
             if py_file
                 || program.as_ref().is_some_and(|p| {
-                    *p == lexical_join(&self.config.build_dir, &i.build_path)
+                    p.file_name() == i.build_path.file_name()
+                        && *p == lexical_join(&self.config.build_dir, &i.build_path)
                         && has_python_shebang(&self.config.build_dir.join(&i.build_path))
                 })
             {
