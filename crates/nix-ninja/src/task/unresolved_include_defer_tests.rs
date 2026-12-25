@@ -270,8 +270,7 @@ fn graph_of(text: &str) -> n2::graph::Graph {
     // is shadowed by the private `parse` module it imports, so the
     // free function is not reachable from outside the crate.
     let mut loader = n2::load::Loader::new();
-    let mut content = text.as_bytes().to_vec();
-    content.push(0);
+    let content = format!("{text}\0");
     loader
         .parse(std::path::PathBuf::from("build.ninja"), &content)
         .unwrap();

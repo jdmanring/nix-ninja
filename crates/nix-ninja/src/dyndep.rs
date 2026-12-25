@@ -95,8 +95,8 @@ fn version_is_supported(raw: &str) -> bool {
 /// ninja identifies the edge being amended.
 pub fn parse_dyndep(bytes: &[u8]) -> Result<HashMap<String, DyndepEntry>> {
     let buf = with_nul(bytes);
-    n2::scanner::check_utf8(&buf).map_err(|e| anyhow!("dyndep file: {e}"))?;
-    let mut parser = Parser::new(&buf);
+    let text = n2::scanner::check_utf8(&buf).map_err(|e| anyhow!("dyndep file: {e}"))?;
+    let mut parser = Parser::new(text);
     let mut entries: HashMap<String, DyndepEntry> = HashMap::new();
     let mut saw_version = false;
 
@@ -227,8 +227,7 @@ pub fn scan_bindings_from_file(root: &Path) -> Result<HashMap<String, String>> {
         // because the root of a GN build mentions neither and every real
         // build statement is in a subninja. A file that pulls in others
         // still has to be parsed even when it has no dyndep of its own.
-        let mentions_include = find_bytes(&buf, b"include") || find_bytes(&buf, b"subninja");
-        if !mentions_dyndep(&buf) && !mentions_include {
+        if !mentions_dyndep(&buf) && !includes_a_file(&buf) {
             continue;
         }
 
@@ -278,16 +277,22 @@ pub fn scan_bindings_from_file(root: &Path) -> Result<HashMap<String, String>> {
     Ok(out)
 }
 
-fn find_bytes(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
+/// Whether a ninja file can hold an `include` or a `subninja` statement: one
+/// of its lines starts with the word. In a command the same word is a
+/// directory or a flag, and qemu 11.1.2's 77 MB manifest holds it 151,607 times
+/// without one statement.
+pub fn includes_a_file(text: &str) -> bool {
+    ["\ninclude", "\nsubninja"]
+        .iter()
+        .any(|line| text.starts_with(&line[1..]) || text.contains(line))
 }
 
 /// Cheap pre-check so a project with no dyndep pays nothing for this
 /// feature. The second parse is only worth its cost when the word appears
 /// at all, and it does not appear in the ninja files of any package this
 /// project builds today except the Fortran ones.
-pub fn mentions_dyndep(bytes: &[u8]) -> bool {
-    find_bytes(bytes, b"dyndep")
+pub fn mentions_dyndep(text: &str) -> bool {
+    text.contains("dyndep")
 }
 
 /// Fold one dyndep entry into the loaded graph, as if the edge had
@@ -571,8 +576,7 @@ build call_mod.f90.o: fc call_mod.f90
         // is shadowed by the private `parse` module it imports, so the
         // free function is not reachable from outside the crate.
         let mut loader = n2::load::Loader::new();
-        let mut content = text.as_bytes().to_vec();
-        content.push(0);
+        let content = format!("{text}\0");
         loader
             .parse(std::path::PathBuf::from("build.ninja"), &content)
             .unwrap();
@@ -763,6 +767,18 @@ build a.o: cc a.c b.h || order.stamp
         assert!(got.is_err(), "a binding with a hole must be refused");
     }
 
+    /// The word in a command includes nothing; the statement is found on the
+    /// first line and on a later one.
+    #[test]
+    fn only_a_statement_includes_a_file() {
+        for text in ["include a.ninja\n", "x = 1\nsubninja a.ninja\n"] {
+            assert!(includes_a_file(text), "{text:?}");
+        }
+        for text in ["rule cc\n  command = cc -Iinclude $in\n", "  include a\n"] {
+            assert!(!includes_a_file(text), "{text:?}");
+        }
+    }
+
     #[test]
     fn the_cheap_precheck_agrees_with_the_scan() {
         // The precheck is what makes this feature free for every package
@@ -770,8 +786,8 @@ build a.o: cc a.c b.h || order.stamp
         // would silently skip a project that needs the work.
         let with = "build a.o: cc a.c\n  dyndep = x.dd\n";
         let without = "build a.o: cc a.c\n";
-        assert!(mentions_dyndep(with.as_bytes()));
-        assert!(!mentions_dyndep(without.as_bytes()));
+        assert!(mentions_dyndep(with));
+        assert!(!mentions_dyndep(without));
         assert!(!scan_files(&[("build.ninja", with)]).is_empty());
         assert!(scan_files(&[("build.ninja", without)]).is_empty());
     }

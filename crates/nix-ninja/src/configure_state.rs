@@ -1589,7 +1589,12 @@ fn header(build_dir: &Path) -> Option<String> {
         p.hash(&mut hasher);
         text.hash(&mut hasher);
         files.push(stamped.unwrap_or((p.clone(), 0, 0, 0)));
-        for line in String::from_utf8_lossy(&text.unwrap_or_default()).lines() {
+        let text = text.unwrap_or_default();
+        let text = String::from_utf8_lossy(&text);
+        if !crate::dyndep::includes_a_file(&text) {
+            continue;
+        }
+        for line in text.lines() {
             if let Some(rest) = line
                 .strip_prefix("include ")
                 .or(line.strip_prefix("subninja "))

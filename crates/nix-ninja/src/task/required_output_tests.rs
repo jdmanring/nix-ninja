@@ -7,8 +7,7 @@ const RULES: &str = "rule cc\n  command = cc -c $in -o $out\n\
 /// The names of the files some command reads in `edges`.
 fn read_names(edges: &str) -> Vec<String> {
     let mut loader = n2::load::Loader::new();
-    let mut bytes = format!("{RULES}{edges}").into_bytes();
-    bytes.push(0);
+    let bytes = format!("{RULES}{edges}\0");
     loader.parse(PathBuf::from("build.ninja"), &bytes).unwrap();
     let mut names: Vec<String> = command_read_files(&loader.graph)
         .into_iter()

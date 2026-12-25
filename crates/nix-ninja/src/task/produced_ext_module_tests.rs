@@ -2,8 +2,7 @@ use super::*;
 
 fn graph_of(text: &str) -> n2::graph::Graph {
     let mut loader = n2::load::Loader::new();
-    let mut content = text.as_bytes().to_vec();
-    content.push(0);
+    let content = format!("{text}\0");
     loader
         .parse(PathBuf::from("build.ninja"), &content)
         .unwrap();

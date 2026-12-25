@@ -1390,8 +1390,7 @@ mod requested_targets_tests {
 
     fn loader(ninja: &str) -> Loader {
         let mut l = Loader::new();
-        let mut bytes = ninja.as_bytes().to_vec();
-        bytes.push(0); // the scanner's terminator, as read_file_with_nul adds it
+        let bytes = format!("{ninja}\0"); // the scanner's terminator, as read_file_with_nul adds it
         l.parse(PathBuf::from("build.ninja"), &bytes).unwrap();
         l
     }
@@ -1489,8 +1488,7 @@ mod placement_depth_tests {
 
     fn depths(ninja: &str) -> std::collections::HashMap<PathBuf, u32> {
         let mut l = Loader::new();
-        let mut bytes = ninja.as_bytes().to_vec();
-        bytes.push(0);
+        let bytes = format!("{ninja}\0");
         l.parse(PathBuf::from("build.ninja"), &bytes).unwrap();
         placement_depths(&l.graph)
     }
@@ -1548,7 +1546,7 @@ mod dirtying_files_tests {
         let mut l = n2::load::Loader::new();
         l.parse(
             PathBuf::from("build.ninja"),
-            b"rule r\n  command = r $out\n\
+            "rule r\n  command = r $out\n\
               build made: r deep.in\n\
               build inner: phony named.in || later.in\n\
               build outer: phony inner\n\

@@ -16,22 +16,20 @@ pub struct Scanner<'a> {
 }
 
 impl<'a> Scanner<'a> {
-    /// `buf` ends in a nul and is UTF-8 (`check_utf8` reports text that is
-    /// not); both are checked, because `slice` relies on them.
-    pub fn new(buf: &'a [u8]) -> Self {
-        if !buf.ends_with(b"\0") {
+    /// `text` ends in a nul, as `read_file_with_nul` leaves it.
+    pub fn new(text: &'a str) -> Self {
+        if !text.ends_with('\0') {
             panic!("Scanner requires nul-terminated buf");
         }
-        check_utf8(buf).expect("Scanner requires UTF-8");
         Scanner {
-            buf,
+            buf: text.as_bytes(),
             ofs: 0,
             line: 1,
         }
     }
 
     pub fn slice(&self, start: usize, end: usize) -> &'a str {
-        // SAFETY: `new` checked the buffer, and every caller cuts it beside
+        // SAFETY: `new` takes a `str`, and every caller cuts it beside
         // an ASCII byte the scanner stopped at, never inside a character.
         unsafe { std::str::from_utf8_unchecked(&self.buf[start..end]) }
     }
@@ -166,10 +164,9 @@ impl<'a> Scanner<'a> {
     }
 }
 
-/// Whether `Scanner` can take `buf`: an error names the first byte that is not
-/// UTF-8.
-pub fn check_utf8(buf: &[u8]) -> std::io::Result<()> {
-    std::str::from_utf8(buf).map(drop).map_err(|e| {
+/// `buf` as text: an error names the first byte that is not UTF-8.
+pub fn check_utf8(buf: &[u8]) -> std::io::Result<&str> {
+    std::str::from_utf8(buf).map_err(|e| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("not UTF-8 at byte {}", e.valid_up_to()),
@@ -179,7 +176,7 @@ pub fn check_utf8(buf: &[u8]) -> std::io::Result<()> {
 
 /// Scanner wants its input buffer to end in a trailing nul.
 /// This function is like std::fs::read() but appends a nul, efficiently.
-pub fn read_file_with_nul(path: &Path) -> std::io::Result<Vec<u8>> {
+pub fn read_file_with_nul(path: &Path) -> std::io::Result<String> {
     // Using std::fs::read() to read the file and then pushing a nul on the end
     // causes us to allocate a buffer the size of the file, then grow it to push
     // the nul, copying the entire file(!).  So instead create a buffer of the
@@ -211,19 +208,20 @@ pub fn read_file_with_nul(path: &Path) -> std::io::Result<Vec<u8>> {
             ),
         ));
     }
-    if check_utf8(&bytes).is_err() {
-        bytes = replace_in_display_text(&bytes)?;
-    }
-    bytes.push(0);
-    Ok(bytes)
+    let mut text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => replace_in_display_text(e.as_bytes())?,
+    };
+    text.push('\0');
+    Ok(text)
 }
 
 /// `bytes` with what is not UTF-8 replaced where ninja only shows it: in a
 /// comment, and in a `description`, which CMake spells `DESC` and fills with a
 /// project's `COMMENT` as its author encoded it. Anywhere else the bytes name
 /// a file or reach a command, so they are an error, not a guess.
-fn replace_in_display_text(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(bytes.len());
+fn replace_in_display_text(bytes: &[u8]) -> std::io::Result<String> {
+    let mut out = String::with_capacity(bytes.len());
     let mut continued = false;
     for line in bytes.split_inclusive(|&b| b == b'\n') {
         let text = line.trim_ascii_start();
@@ -233,12 +231,10 @@ fn replace_in_display_text(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
                     .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"="))
             });
         match std::str::from_utf8(line) {
-            Err(_) if shown && !continued => {
-                out.extend_from_slice(String::from_utf8_lossy(line).as_bytes())
-            }
+            Err(_) if shown && !continued => out.push_str(&String::from_utf8_lossy(line)),
             // The whole buffer names the byte's place in the file.
-            Err(_) => return check_utf8(bytes).map(|()| out),
-            Ok(_) => out.extend_from_slice(line),
+            Err(_) => return check_utf8(bytes).map(|_| out),
+            Ok(line) => out.push_str(line),
         }
         continued = line.trim_ascii_end().ends_with(b"$");
     }
@@ -259,14 +255,13 @@ mod tests {
         std::fs::write(&path, b"rule cc\n  command = cc\n").unwrap();
 
         let bytes = read_file_with_nul(&path).unwrap();
-        assert_eq!(bytes.last(), Some(&0u8), "scanner requires a trailing nul");
-        assert_eq!(&bytes[..bytes.len() - 1], b"rule cc\n  command = cc\n");
+        assert_eq!(bytes, "rule cc\n  command = cc\n\0");
 
         // An empty file is the case the old set_len path was least obviously
         // correct for, and it is a real ninja input.
         let empty = dir.join("empty.ninja");
         std::fs::write(&empty, b"").unwrap();
-        assert_eq!(read_file_with_nul(&empty).unwrap(), vec![0u8]);
+        assert_eq!(read_file_with_nul(&empty).unwrap(), "\0");
 
         // The single-allocation property this function exists for, measured
         // rather than asserted in prose: capacity is still exactly size + 1.
@@ -301,7 +296,7 @@ mod tests {
             (b"  DESC = caf\xe9\n", "  DESC = caf\u{fffd}\n\0"),
             (b"  description=\xe9\n", "  description=\u{fffd}\n\0"),
         ] {
-            assert_eq!(read(text).unwrap(), want.as_bytes());
+            assert_eq!(read(text).unwrap(), want);
         }
         for text in [
             &b"  command = echo \xe9\n"[..],
@@ -318,7 +313,7 @@ mod tests {
     fn parse_error_context_is_cut_between_characters() {
         for lead in 0..4 {
             let line = format!("{}{}\0", "a".repeat(lead), "\u{20ac}".repeat(40));
-            let mut scanner = Scanner::new(line.as_bytes());
+            let mut scanner = Scanner::new(&line);
             for ofs in 0..line.len() {
                 scanner.ofs = ofs;
                 let err = scanner.parse_error::<(), _>("m").unwrap_err();
@@ -334,7 +329,7 @@ mod tests {
         for len in [1, 39, 40, 41, 60, 61, 100] {
             let line: String = ('0'..='z').cycle().take(len).collect();
             let text = format!("first\n{line}\0");
-            let mut scanner = Scanner::new(text.as_bytes());
+            let mut scanner = Scanner::new(&text);
             for at in 0..len {
                 scanner.ofs = 6 + at;
                 let err = scanner.parse_error::<(), _>("m").unwrap_err();
@@ -354,7 +349,7 @@ mod tests {
 
     #[test]
     fn scanner() {
-        let buf = b"1\n12\n\0";
+        let buf = "1\n12\n\0";
         let mut s = Scanner::new(buf);
         assert_eq!(s.peek(), '1');
         s.next();

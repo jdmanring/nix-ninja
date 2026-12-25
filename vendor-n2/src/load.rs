@@ -285,8 +285,8 @@ impl Loader {
         self.read_file(evaluated, envs)
     }
 
-    pub fn parse(&mut self, path: PathBuf, bytes: &[u8]) -> anyhow::Result<()> {
-        self.parse_with(path, bytes, &[])
+    pub fn parse(&mut self, path: PathBuf, text: &str) -> anyhow::Result<()> {
+        self.parse_with(path, text, &[])
     }
 
     /// AN EDGE COULD NOT SEE A VARIABLE DEFINED IN ANOTHER FILE, and it is
@@ -315,12 +315,12 @@ impl Loader {
     pub fn parse_with(
         &mut self,
         path: PathBuf,
-        bytes: &[u8],
+        text: &str,
         inherited: &[&dyn eval::Env],
     ) -> anyhow::Result<()> {
         let filename = std::rc::Rc::new(path);
 
-        let mut parser = parse::Parser::new(&bytes);
+        let mut parser = parse::Parser::new(text);
 
         loop {
             let stmt = match parser
@@ -440,8 +440,8 @@ mod shell_escape_tests {
 }
 
 #[cfg(test)]
-pub fn parse(name: &str, mut content: Vec<u8>) -> anyhow::Result<graph::Graph> {
-    content.push(0);
+pub fn parse(name: &str, mut content: String) -> anyhow::Result<graph::Graph> {
+    content.push('\0');
     let mut loader = Loader::new();
     trace::scope("loader.read_file", || {
         loader.parse(PathBuf::from(name), &content)

@@ -58,7 +58,7 @@ pub struct Parser<'text> {
 }
 
 impl<'text> Parser<'text> {
-    pub fn new(buf: &'text [u8]) -> Parser<'text> {
+    pub fn new(buf: &'text str) -> Parser<'text> {
         Parser {
             scanner: Scanner::new(buf),
             vars: Vars::default(),
@@ -429,10 +429,8 @@ impl<'text> Parser<'text> {
 mod tests {
     use super::*;
 
-    fn test_case_buffer(test_case: &str) -> Vec<u8> {
-        let mut buf = test_case.as_bytes().to_vec();
-        buf.push(0);
-        buf
+    fn test_case_buffer(test_case: &str) -> String {
+        format!("{test_case}\0")
     }
 
     fn test_for_line_endings(input: &[&str], test: fn(&str)) {
@@ -447,8 +445,8 @@ mod tests {
     #[test]
     fn parse_defaults() {
         test_for_line_endings(&["var = 3", "default a b$var c", ""], |test_case| {
-            let mut buf = test_case_buffer(test_case);
-            let mut parser = Parser::new(&mut buf);
+            let buf = test_case_buffer(test_case);
+            let mut parser = Parser::new(&buf);
             let default = match parser.read().unwrap().unwrap() {
                 Statement::Default(d) => d,
                 _ => panic!("expected default"),
@@ -485,8 +483,8 @@ mod tests {
 
     #[test]
     fn parse_dot_in_eval() {
-        let mut buf = test_case_buffer("x = $y.z\n");
-        let mut parser = Parser::new(&mut buf);
+        let buf = test_case_buffer("x = $y.z\n");
+        let mut parser = Parser::new(&buf);
         parser.read().unwrap();
         let x = parser.vars.get("x").unwrap();
         assert_eq!(x, ".z");
@@ -494,8 +492,8 @@ mod tests {
 
     #[test]
     fn parse_dot_in_rule() {
-        let mut buf = test_case_buffer("rule x.y\n  command = x\n");
-        let mut parser = Parser::new(&mut buf);
+        let buf = test_case_buffer("rule x.y\n  command = x\n");
+        let mut parser = Parser::new(&buf);
         let stmt = parser.read().unwrap().unwrap();
         assert!(matches!(
             stmt,
@@ -511,8 +509,8 @@ mod tests {
         test_for_line_endings(
             &["build$", " foo$", " : $", "  touch $", "", ""],
             |test_case| {
-                let mut buf = test_case_buffer(test_case);
-                let mut parser = Parser::new(&mut buf);
+                let buf = test_case_buffer(test_case);
+                let mut parser = Parser::new(&buf);
                 let stmt = parser.read().unwrap().unwrap();
                 assert!(matches!(
                     stmt,

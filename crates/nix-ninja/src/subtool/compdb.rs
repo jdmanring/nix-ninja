@@ -173,8 +173,7 @@ mod tests {
     /// The NUL is what `scanner::read_file_with_nul` appends; the scanner
     /// relies on it as a terminator.
     fn graph_of(text: &str) -> load::Loader {
-        let mut bytes = text.as_bytes().to_vec();
-        bytes.push(0);
+        let bytes = format!("{text}\0");
         let mut loader = load::Loader::new();
         loader.parse(PathBuf::from("build.ninja"), &bytes).unwrap();
         loader

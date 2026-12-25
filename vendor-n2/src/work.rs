@@ -819,7 +819,7 @@ build a: phony b
 build b: phony c
 build c: phony a
 ";
-        let mut graph = crate::load::parse("build.ninja", file.as_bytes().to_vec())?;
+        let mut graph = crate::load::parse("build.ninja", file.to_string())?;
         let a_id = graph.files.id_from_canonical("a".to_owned());
         let mut states = BuildStates::new(graph.builds.next_id(), SmallMap::default());
         let mut stack = Vec::new();

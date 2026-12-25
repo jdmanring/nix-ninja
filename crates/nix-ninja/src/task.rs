@@ -22725,8 +22725,8 @@ fn preprocessor_deps(
     }
     let mut buf = read.map_err(|e| e.to_string())?;
     buf.push(0);
-    n2::scanner::check_utf8(&buf).map_err(|e| format!("depfile: {e}"))?;
-    let mut scanner = n2::scanner::Scanner::new(&buf);
+    let text = n2::scanner::check_utf8(&buf).map_err(|e| format!("depfile: {e}"))?;
+    let mut scanner = n2::scanner::Scanner::new(text);
     let parsed = n2::depfile::parse(&mut scanner).map_err(|e| format!("{e:?}"))?;
     Ok(parsed
         .iter()

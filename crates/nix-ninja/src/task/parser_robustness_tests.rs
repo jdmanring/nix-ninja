@@ -433,7 +433,7 @@ fn no_source_reader_panics_on_damaged_sources() {
         (
             "build.ninja",
             Box::new(|t| {
-                let buf = [t.as_bytes(), b"\0"].concat();
+                let buf = format!("{t}\0");
                 let mut p = n2::parse::Parser::new(&buf);
                 loop {
                     match p.read() {
@@ -450,7 +450,7 @@ fn no_source_reader_panics_on_damaged_sources() {
         (
             "depfile",
             Box::new(|t| {
-                let buf = [t.as_bytes(), b"\0"].concat();
+                let buf = format!("{t}\0");
                 let mut s = n2::scanner::Scanner::new(&buf);
                 if let Err(e) = n2::depfile::parse(&mut s) {
                     black_box(s.format_parse_error(Path::new("f"), e));

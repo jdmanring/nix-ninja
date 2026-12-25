@@ -39,8 +39,8 @@ fn cmdlines(dir: &std::path::Path) -> Vec<String> {
     // is what the lock below prevents.
     std::env::set_current_dir(dir).unwrap();
     let mut loader = n2::load::Loader::new();
-    let mut bytes = fs::read(dir.join("build.ninja")).unwrap();
-    bytes.push(0);
+    let mut bytes = fs::read_to_string(dir.join("build.ninja")).unwrap();
+    bytes.push('\0');
     let loaded = loader.parse(std::path::PathBuf::from("build.ninja"), &bytes);
     std::env::set_current_dir(cwd).unwrap();
     loaded.unwrap();

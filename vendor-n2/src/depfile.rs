@@ -87,13 +87,13 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    fn try_parse(buf: &mut Vec<u8>) -> Result<SmallMap<&str, Vec<&str>>, String> {
-        buf.push(0);
+    fn try_parse(buf: &mut String) -> Result<SmallMap<&str, Vec<&str>>, String> {
+        buf.push('\0');
         let mut scanner = Scanner::new(buf);
         parse(&mut scanner).map_err(|err| scanner.format_parse_error(Path::new("test"), err))
     }
 
-    fn must_parse(buf: &mut Vec<u8>) -> SmallMap<&str, Vec<&str>> {
+    fn must_parse(buf: &mut String) -> SmallMap<&str, Vec<&str>> {
         match try_parse(buf) {
             Err(err) => {
                 println!("{}", err);
@@ -116,7 +116,7 @@ mod tests {
         test_for_crlf(
             "build/browse.o: src/browse.cc src/browse.h build/browse_py.h\n",
             |text| {
-                let mut file = text.into_bytes();
+                let mut file = text;
                 let deps = must_parse(&mut file);
                 assert_eq!(
                     deps,
@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn test_parse_space_suffix() {
         test_for_crlf("build/browse.o: src/browse.cc   \n", |text| {
-            let mut file = text.into_bytes();
+            let mut file = text;
             let deps = must_parse(&mut file);
             assert_eq!(
                 deps,
@@ -146,7 +146,7 @@ mod tests {
         test_for_crlf(
             "build/browse.o: src/browse.cc\\\n  build/browse_py.h",
             |text| {
-                let mut file = text.into_bytes();
+                let mut file = text;
                 let deps = must_parse(&mut file);
                 assert_eq!(
                     deps,
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn test_parse_without_final_newline() {
-        let mut file = b"build/browse.o: src/browse.cc".to_vec();
+        let mut file = "build/browse.o: src/browse.cc".to_string();
         let deps = must_parse(&mut file);
         assert_eq!(
             deps,
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn test_parse_spaces_before_colon() {
-        let mut file = b"build/browse.o   : src/browse.cc".to_vec();
+        let mut file = "build/browse.o   : src/browse.cc".to_string();
         let deps = must_parse(&mut file);
         assert_eq!(
             deps,
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn test_parse_windows_dep_path() {
-        let mut file = b"odd/path.o: C:/odd\\path.c".to_vec();
+        let mut file = "odd/path.o: C:/odd\\path.c".to_string();
         let deps = must_parse(&mut file);
         assert_eq!(
             deps,
@@ -191,13 +191,13 @@ mod tests {
 
     #[test]
     fn test_parse_multiple_targets() {
-        let mut file = b"
+        let mut file = "
 out/a.o: src/a.c \\
   src/b.c
 
 out/b.o :
 "
-        .to_vec();
+        .to_string();
         let deps = must_parse(&mut file);
         assert_eq!(
             deps,
@@ -210,7 +210,7 @@ out/b.o :
 
     #[test]
     fn test_parse_missing_colon() {
-        let mut file = b"foo bar".to_vec();
+        let mut file = "foo bar".to_string();
         let err = try_parse(&mut file).unwrap_err();
         assert!(
             err.starts_with("parse error: expected ':'"),

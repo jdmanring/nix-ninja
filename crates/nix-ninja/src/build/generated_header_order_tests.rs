@@ -41,10 +41,7 @@ build app: phony made.o tied.o phony_tied.o late.o absolute.o root.o lone.o writ
 fn added(outputs: &[&str]) -> (usize, Vec<Vec<String>>) {
     let mut loader = load::Loader::new();
     loader
-        .parse(
-            PathBuf::from("build.ninja"),
-            format!("{GRAPH}\0").as_bytes(),
-        )
+        .parse(PathBuf::from("build.ninja"), &format!("{GRAPH}\0"))
         .unwrap();
     let mut graph = loader.graph;
     let ins = |g: &Graph, o: &str| {

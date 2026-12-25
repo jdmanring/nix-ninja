@@ -1,8 +1,8 @@
 use divan::Bencher;
-use std::{io::Write, path::PathBuf, str::FromStr};
+use std::{fmt::Write, path::PathBuf, str::FromStr};
 
-fn generate_build_ninja(statement_count: usize) -> Vec<u8> {
-    let mut buf: Vec<u8> = Vec::new();
+fn generate_build_ninja(statement_count: usize) -> String {
+    let mut buf = String::new();
     write!(buf, "rule cc\n    command = touch $out",).unwrap();
     for i in 0..statement_count {
         write!(
@@ -23,7 +23,7 @@ mod parser {
     #[divan::bench]
     fn synthetic(bencher: Bencher) {
         let mut input = generate_build_ninja(1000);
-        input.push(0);
+        input.push('\0');
 
         bencher.bench_local(|| {
             let mut parser = Parser::new(&input);
@@ -52,7 +52,7 @@ mod parser {
 #[divan::bench]
 fn load_synthetic(bencher: Bencher) {
     let mut input = generate_build_ninja(1000);
-    input.push(0);
+    input.push('\0');
     bencher.bench_local(|| {
         let mut loader = n2::load::Loader::new();
         loader
