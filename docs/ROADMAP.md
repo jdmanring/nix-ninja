@@ -17,14 +17,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.174** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.175** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 174 says how much of `0.3`
+counts verified deliverables inside the milestone, so 175 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished. The full rule, with
 what a tag means and what is and is not a stable interface, is
@@ -294,8 +294,8 @@ classes also carry a unit test here, and those are the ones that survive a
 refactor; publishing the instruments of the rest is work item 1.
 
 The counts, measured on a clean tree rather than stated: 26 checks, of which 16
-are VM tests (`roadmap-numbers.sh` derives both), and 1274 Rust tests across the
-workspace, all passing, a count read on 2026-12-23 that no gate derives. A reader who
+are VM tests (`roadmap-numbers.sh` derives both), and 1278 Rust tests across the
+workspace, all passing, a count read on 2026-12-24 that no gate derives. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
@@ -789,9 +789,8 @@ package. Every class found so far is closed, and
 its evidence. Members are found by building real packages, so a new one is
 added here and reopens the item.
 
-Two readings are owed, neither a class: the static musl set, witnessed by one
-build of the consumer's wired static package, and qemu with every target,
-whose `qemu_kvm` form builds.
+One reading is owed, which is not a class: the static musl set, witnessed by one
+build of the consumer's wired static package.
 
 ### 3. Narrow the configure derivation's source
 

@@ -193,6 +193,16 @@ together at `2e048f6`, after every fix.
   `ea7b6bc`. nixpkgs' NetworkManager links `$out/lib/libnm.so.0` before
   building, for a typelib its documentation generators load.
 
+#### Closed in 0.3.175
+
+- **An output path the compiler cut into pieces.** CLOSED in local mode,
+  `f017520`. A header can define the path, so nothing on the command line
+  announces it; the built object is asked instead. In DRV mode nothing reads the
+  object before a link takes it, and placement still refuses the result.
+- **An output path in the name of a configure-time link.** CLOSED, `bade8fd`.
+  Not a failure: qemu built, and built every step again after any change to its
+  package.
+
 #### Closed in 0.3.174
 
 - **What a failed test compile prints.** CLOSED, `92cc6a8`. A step that fails
