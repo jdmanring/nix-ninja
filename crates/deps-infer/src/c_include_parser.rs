@@ -767,6 +767,15 @@ fn directive_line<'a>(raw: &'a [u8], rest: &mut impl Iterator<Item = &'a [u8]>) 
     Cow::Owned(line)
 }
 
+/// Whether a line can be a directive: its first character that is not a blank
+/// is `#`, or nasm's `%`. A byte outside ASCII may be a blank too (`\s` in the
+/// patterns below), so such a line is read. Most lines of a file end here.
+fn may_open_directive(line: &[u8]) -> bool {
+    line.iter()
+        .find(|b| !matches!(b, b' ' | b'\t'..=b'\r'))
+        .is_some_and(|b| matches!(b, b'#' | b'%') || !b.is_ascii())
+}
+
 fn name_hash(name: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = rustc_hash::FxHasher::default();
@@ -890,6 +899,9 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     let mut computed_unresolvable: Vec<String> = Vec::new();
     let mut lines = data.split(|&b| b == b'\n');
     while let Some(raw) = lines.next() {
+        if !may_open_directive(raw) {
+            continue;
+        }
         let spliced = directive_line(raw, &mut lines);
         let line = String::from_utf8_lossy(&spliced);
         let line = line.as_ref();
