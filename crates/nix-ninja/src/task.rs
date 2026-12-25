@@ -12138,16 +12138,19 @@ pub(crate) fn in_order_by_workers<T: Sync, R: Send>(
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: Vec<std::sync::Mutex<Option<Result<R>>>> =
         items.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    let work = || loop {
+        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(item) = items.get(i) else { break };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(item)))
+            .unwrap_or_else(|_| Err(anyhow!("worker thread panicked")));
+        *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+    };
+    // This thread is one of them, so a single item starts none.
     std::thread::scope(|scope| {
-        for _ in 0..width.max(1).min(items.len()) {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(item) = items.get(i) else { break };
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(item)))
-                    .unwrap_or_else(|_| Err(anyhow!("worker thread panicked")));
-                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-            });
+        for _ in 1..width.min(items.len()) {
+            scope.spawn(work);
         }
+        work();
     });
     slots
         .into_iter()

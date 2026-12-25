@@ -311,7 +311,31 @@ fn place_realised(
     let mut symlink_files: Vec<DerivedFile> = Vec::new();
     let mut residue: Vec<(PathBuf, String)> = Vec::new();
     let mut announced = std::time::Instant::now();
-    for (done, (df, store_path)) in opaque_files.iter().zip(store_paths.iter()).enumerate() {
+    let items: Vec<(&DerivedFile, PathBuf)> = opaque_files
+        .iter()
+        .zip(store_paths)
+        .map(|(df, store_path)| {
+            // A derived file with a `rel_path` points INTO a store directory, so
+            // the store path itself is not a file and the restore was skipped;
+            // build_derived_files joins it for exactly this reason.
+            let target = store_path.to_absolute_path(store_dir);
+            let target = match &df.rel_path {
+                Some(rel) => target.join(rel),
+                None => target,
+            };
+            (df, target)
+        })
+        .collect();
+    // Read and searched on four threads, a batch at a time so that few restored
+    // files are held at once; written below in order, on this one. The 6,400
+    // outputs of qemu 11.1.2 hold 1.26 GB and 0.5 GB of compressed sections.
+    let read = items.chunks(PLACE_BATCH).flat_map(|batch| {
+        crate::task::in_order_by_workers(batch, 4, |(_, target)| {
+            Ok(restored_output(target, &restore))
+        })
+        .unwrap_or_else(|e| vec![Err(e)])
+    });
+    for (done, ((df, target), read)) in items.iter().zip(read).enumerate() {
         // Every task has finished by now, so nothing else prints while this
         // loop reads the products of a large build.
         if announced.elapsed() >= std::time::Duration::from_secs(60) {
@@ -321,73 +345,31 @@ fn place_realised(
             );
             announced = std::time::Instant::now();
         }
-        let target = store_path.to_absolute_path(store_dir);
-        let mut restored = false;
-        // A derived file with a `rel_path` points INTO a store directory, so
-        // the store path itself is not a file and the restore was skipped;
-        // build_derived_files joins it for exactly this reason.
-        let target = match &df.rel_path {
-            Some(rel) => target.join(rel),
-            None => target,
-        };
-        // A link's own text can name an outer output (`alias_link_target`),
-        // and no file read through the link shows it.
-        if let Ok(text) = std::fs::read_link(&target) {
-            let text = text.as_os_str().as_encoded_bytes();
-            match crate::task::restore_placed(text, &restore) {
-                Ok(None) => {}
-                Ok(Some(real)) => {
-                    let dest = prefix.join(&df.build_path);
-                    if let Some(parent) = dest.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    if dest.is_symlink() || dest.exists() {
-                        std::fs::remove_file(&dest)?;
-                    }
-                    std::os::unix::fs::symlink(String::from_utf8(real)?, &dest)?;
-                    continue;
+        let dest = prefix.join(&df.build_path);
+        match read? {
+            Restored::Unchanged => symlink_files.push((*df).clone()),
+            // Neither guessed at nor built again: see `restored_output`.
+            Restored::Residue(p) => residue.push((df.build_path.clone(), p)),
+            Restored::Link(real) => {
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)?;
                 }
-                Err(p) => {
-                    residue.push((df.build_path.clone(), p));
-                    continue;
+                if dest.is_symlink() || dest.exists() {
+                    std::fs::remove_file(&dest)?;
                 }
+                std::os::unix::fs::symlink(real, &dest)?;
             }
-        }
-        if !restore.is_empty() && target.is_file() {
-            let data = std::fs::read(&target)?;
-            // A PLACEHOLDER THE WHOLE-PATH AND WHOLE-HASH SWAPS COULD NOT
-            // REACH IS REFUSED,
-            // neither guessed at nor built again. The driver used to re-run
-            // itself with every task keyed to the real outer paths, which
-            // rebuilt the run a second time (a whole package on the ninja
-            // route), and then to swap the hash's surviving pieces in place,
-            // which compiler output proved cannot be done from the bytes
-            // alone (a piece's edge matches its neighbor by chance). A file
-            // still carrying it is NOT placed: it is wrong in a way nothing
-            // downstream detects.
-            let rewritten = match crate::task::restore_placed(&data, &restore) {
-                Ok(rewritten) => rewritten,
-                Err(p) => {
-                    residue.push((df.build_path.clone(), p));
-                    continue;
-                }
-            };
-            if let Some(rewritten) = rewritten {
-                let dest = prefix.join(&df.build_path);
+            Restored::File(bytes) => {
                 if let Some(parent) = dest.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 let tmp = unique_sibling(&dest);
-                write_restored(&tmp, &rewritten, &target)?;
+                write_restored(&tmp, &bytes, target)?;
                 if dest.is_symlink() || dest.exists() {
                     let _ = std::fs::remove_file(&dest);
                 }
                 std::fs::rename(&tmp, &dest)?;
-                restored = true;
             }
-        }
-        if !restored {
-            symlink_files.push(df.clone());
         }
     }
     // Residue outranks a placement error: it names the file the restore
@@ -400,6 +382,53 @@ fn place_realised(
     refresh_placed_mtimes(prefix, store_dir, &symlink_files)?;
     scrub_placed_runpaths(prefix, store_dir, &opaque_files)?;
     Ok(())
+}
+
+/// How many outputs `place_realised` reads before it writes any of them.
+const PLACE_BATCH: usize = 256;
+
+/// What an output in the store becomes in the build directory.
+enum Restored {
+    /// It names no outer output, and is placed as it is.
+    Unchanged,
+    /// The text of a link, with the real outer path in it.
+    Link(String),
+    /// A file's bytes, with the real outer path in them.
+    File(Vec<u8>),
+    /// A placeholder is left that no swap reaches.
+    Residue(String),
+}
+
+/// The output at `target` with its placeholders swapped for the outer paths.
+///
+/// A PLACEHOLDER THE WHOLE-PATH AND WHOLE-HASH SWAPS COULD NOT REACH IS
+/// REFUSED, neither guessed at nor built again. The driver used to re-run
+/// itself with every task keyed to the real outer paths, which rebuilt the run
+/// a second time (a whole package on the ninja route), and then to swap the
+/// hash's surviving pieces in place, which compiler output proved cannot be
+/// done from the bytes alone (a piece's edge matches its neighbor by chance).
+/// A file still carrying it is NOT placed: it is wrong in a way nothing
+/// downstream detects.
+fn restored_output(target: &Path, restore: &[(String, String)]) -> Result<Restored> {
+    // A link's own text can name an outer output (`alias_link_target`),
+    // and no file read through the link shows it.
+    if let Ok(text) = std::fs::read_link(target) {
+        match crate::task::restore_placed(text.as_os_str().as_encoded_bytes(), restore) {
+            Ok(None) => {}
+            Ok(Some(real)) => return Ok(Restored::Link(String::from_utf8(real)?)),
+            Err(p) => return Ok(Restored::Residue(p)),
+        }
+    }
+    if restore.is_empty() || !target.is_file() {
+        return Ok(Restored::Unchanged);
+    }
+    Ok(
+        match crate::task::restore_placed(&std::fs::read(target)?, restore) {
+            Ok(None) => Restored::Unchanged,
+            Ok(Some(bytes)) => Restored::File(bytes),
+            Err(p) => Restored::Residue(p),
+        },
+    )
 }
 
 /// Scrub every placement that is a regular file by now, whichever route
@@ -1018,6 +1047,54 @@ mod scrub_runpath_tests {
             std::fs::read_link(build.join("sub/tool")).unwrap(),
             Path::new(OUT).join("bin/tool")
         );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Outputs are read on several threads, a batch at a time. Each is placed
+    /// with its own bytes, and the refused ones are named in the order given.
+    #[test]
+    fn outputs_read_in_batches_keep_their_places() {
+        let fake = placeholder();
+        let d = scratch("batches");
+        let store_root = d.join("store");
+        std::fs::create_dir_all(&store_root).unwrap();
+        let store_dir = StoreDir::new(&store_root).unwrap();
+        let count = super::PLACE_BATCH + 3;
+        let torn = [0, super::PLACE_BATCH, count - 1];
+        let (mut files, mut paths) = (Vec::new(), Vec::new());
+        for i in 0..count {
+            let src = store_root.join(format!("1ccccccccccccccccccccccccccccccc-ninja-build-{i}"));
+            let text = match i {
+                _ if torn.contains(&i) => format!("{i} {}", &fake[..30]),
+                _ if i % 2 == 0 => format!("{i} {fake}"),
+                _ => format!("{i}"),
+            };
+            std::fs::write(&src, text).unwrap();
+            let df = DerivedFile::from_encoded(&store_dir, &format!("{}:o/{i}:", src.display()))
+                .unwrap();
+            let SingleDerivedPath::Opaque(sp) = df.derived_path.clone() else {
+                unreachable!("an encoded store file is opaque")
+            };
+            files.push(df);
+            paths.push(sp);
+        }
+        let build = d.join("build");
+        std::fs::create_dir_all(&build).unwrap();
+        let err = with_out(Some(OUT), || {
+            place_realised(&store_dir, &build, &files, &paths)
+        })
+        .unwrap_err();
+        let refused = &err.downcast_ref::<super::PlaceholderResidue>().unwrap().0;
+        let named: Vec<_> = refused.iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(named, torn.map(|i| PathBuf::from(format!("o/{i}"))));
+        for i in 0..count {
+            let got = std::fs::read_to_string(build.join(format!("o/{i}")));
+            match i {
+                _ if torn.contains(&i) => assert!(got.is_err(), "{i} was placed"),
+                _ if i % 2 == 0 => assert_eq!(got.unwrap(), format!("{i} {OUT}")),
+                _ => assert_eq!(got.unwrap(), format!("{i}")),
+            }
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 
