@@ -2927,7 +2927,7 @@ impl Runner {
             // An include named, not pathed, counts only where the graph
             // PRODUCES the gir: an installed one is already an input.
             let named_argv = pickled
-                .or_else(|| command_words(cmd).ok())
+                .or_else(|| command_words(cmd).ok().map(|w| w.to_vec()))
                 .unwrap_or_default();
             for fid in gir_named_include_candidates(&named_argv)
                 .iter()
@@ -4687,7 +4687,7 @@ impl Runner {
         let mut reader_store_paths: Vec<StorePath> = Vec::new();
         let mut copy_inputs = false;
         if let Some(cmdline) = &cmdline {
-            let args = split_glued_perl_include(command_words(cmdline)?, cmdline);
+            let args = split_glued_perl_include(command_words(cmdline)?.to_vec(), cmdline);
             // Read before the loop consumes `args`: see the `cmake -P` pass
             // at the end of it.
             let cmake_p_script = cmake_script_arg(&args).map(str::to_string);
@@ -7755,7 +7755,7 @@ pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
     let Ok(words) = command_words(&compile.join(" ")) else {
         return Vec::new();
     };
-    let Ok(cmd) = create_deps_command_of(words, &DepsConfig::default()) else {
+    let Ok(cmd) = create_deps_command_of(words.to_vec(), &DepsConfig::default()) else {
         return Vec::new();
     };
     let Some(source) = cmd.get_args().last().map(PathBuf::from) else {
@@ -7859,7 +7859,7 @@ fn include_dir_flags(cmdline: &str) -> Vec<(usize, String)> {
         ("-isystem", 2),
         ("-idirafter", 3),
     ];
-    let words: Vec<String> = command_words(cmdline).unwrap_or_default();
+    let words = command_words(cmdline).unwrap_or_default();
     let mut out = Vec::new();
     let mut i = 0;
     while i < words.len() {
@@ -8721,15 +8721,17 @@ const VERBOSE_LOG_SUFFIX: &str = ".nn-verbose-log";
 
 /// `shell_words::split`, keeping the last few answers of each thread: preparing
 /// one step asks for the words of the same command up to a dozen times.
-fn command_words(text: &str) -> std::result::Result<Vec<String>, shell_words::ParseError> {
-    type Kept = std::collections::VecDeque<(String, Vec<String>)>;
+fn command_words(
+    text: &str,
+) -> std::result::Result<std::rc::Rc<Vec<String>>, shell_words::ParseError> {
+    type Kept = std::collections::VecDeque<(String, std::rc::Rc<Vec<String>>)>;
     const KEEP: usize = 4;
     thread_local!(static KEPT: std::cell::RefCell<Kept> = Default::default());
     KEPT.with_borrow_mut(|kept| {
         if let Some((_, words)) = kept.iter().find(|(of, _)| of == text) {
             return Ok(words.clone());
         }
-        let words = shell_words::split(text)?;
+        let words = std::rc::Rc::new(shell_words::split(text)?);
         kept.truncate(KEEP - 1);
         kept.push_front((text.to_string(), words.clone()));
         Ok(words)
@@ -13025,7 +13027,7 @@ fn rewrite_ancestor_paths(cmdline: &str, build_dir: &Path) -> String {
 /// quotes, so no token names a file. Unbalanced quoting falls back to the
 /// whitespace split, said once on stderr.
 pub fn rsp_tokens(content: &str, rsp_rel: &str) -> Vec<String> {
-    command_words(content).unwrap_or_else(|_| {
+    shell_words::split(content).unwrap_or_else(|_| {
         eprintln!("nix-ninja: rspfile {rsp_rel}: unbalanced quoting, split on whitespace");
         content.split_whitespace().map(str::to_string).collect()
     })
@@ -15603,26 +15605,24 @@ pub fn configure_time_outputs(
 /// splits to `cd`, `out;make;`, `true`), so a directory word carrying one
 /// is not a directory and the command is not a no-op.
 pub fn is_noop_command(cmdline: &str) -> bool {
-    let Ok(mut args) = command_words(cmdline) else {
+    let Ok(args) = command_words(cmdline) else {
         return false;
     };
     let plain_dir = |d: &str| !d.is_empty() && !d.contains([';', '&', '|', '<', '>', '`', '$']);
-    match args.as_slice() {
-        [cd, d, ..] if cd == "cd" && d.strip_suffix(';').is_some_and(plain_dir) => {
-            args.drain(..2);
+    let args = match args.as_slice() {
+        [cd, d, rest @ ..] if cd == "cd" && d.strip_suffix(';').is_some_and(plain_dir) => rest,
+        [cd, d, sep, rest @ ..] if cd == "cd" && plain_dir(d) && (sep == "&&" || sep == ";") => {
+            rest
         }
-        [cd, d, sep, ..] if cd == "cd" && plain_dir(d) && (sep == "&&" || sep == ";") => {
-            args.drain(..3);
-        }
-        _ => {}
-    }
+        all => all,
+    };
     let name = |a: &str| {
         Path::new(a)
             .file_name()
             .and_then(|n| n.to_str())
             .map(str::to_owned)
     };
-    match args.as_slice() {
+    match args {
         // Bare, or an absolute path such as a store coreutils; `./true` is
         // a project's own script.
         [p] => {
@@ -15759,12 +15759,13 @@ mod runs_gtest_discovery_tests;
 fn path_defined_dirs(cmdline: &str, store_dir: &StoreDir, build_dir: &Path) -> Vec<PathBuf> {
     let store = store_dir.to_string();
     let mut out = Vec::new();
-    let mut words = command_words(cmdline).unwrap_or_default().into_iter();
+    let words = command_words(cmdline).unwrap_or_default();
+    let mut words = words.iter();
     while let Some(w) = words.next() {
         let def = if w == "-D" {
-            words.next()
+            words.next().map(String::as_str)
         } else {
-            w.strip_prefix("-D").map(str::to_string)
+            w.strip_prefix("-D")
         };
         let Some(def) = def else { continue };
         let Some((_, value)) = def.split_once('=') else {
@@ -22716,7 +22717,7 @@ mod dotdot_dirs_env_tests;
 fn outer_include_stage_dirs(cmdline: &str, outer: &[String]) -> Vec<(PathBuf, PathBuf)> {
     const FLAGS: [&str; 4] = ["-I", "-iquote", "-isystem", "-idirafter"];
     let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let args: Vec<String> = command_words(cmdline).unwrap_or_default();
+    let args = command_words(cmdline).unwrap_or_default();
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -24883,7 +24884,7 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
 pub fn capnp_plugin_programs(cmdline: &str) -> Vec<String> {
     // The shell's words, as the import walk splits them: a quoted program
     // plans both or neither.
-    let toks: Vec<String> = command_words(cmdline).unwrap_or_default();
+    let toks = command_words(cmdline).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     if capnp_invocation(&toks).is_none() {
         return out;
@@ -25573,8 +25574,9 @@ fn meson_exe_builds_with_cargo(cmdline: &str, build_dir: &Path) -> bool {
         Some((_, Some(_))) => meson_pickled_argv(cmdline, build_dir).unwrap_or_default(),
         Some((_, None)) => command_words(cmdline)
             .unwrap_or_default()
-            .into_iter()
-            .skip_while(|w| w != "--")
+            .iter()
+            .skip_while(|w| *w != "--")
+            .cloned()
             .collect(),
         None => return false,
     };
