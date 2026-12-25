@@ -195,6 +195,7 @@ fn bfs_parse_includes_with_defines(
         }
     }
     let mut pending_uses: Vec<(PathBuf, String)> = Vec::new();
+    let mut macro_aliases: Vec<(String, String)> = Vec::new();
     // Uses outside a branch of their own macro, and each file's scan, for the
     // verdict on what stays undefined.
     let mut live_uses: rustc_hash::FxHashSet<(String, Vec<String>)> = Default::default();
@@ -245,6 +246,7 @@ fn bfs_parse_includes_with_defines(
             if !scan.computed_unresolvable.is_empty() {
                 incomplete = true;
             }
+            macro_aliases.extend(scan.macro_aliases.iter().cloned());
             live_uses.extend(scan.live_uses.iter().cloned());
             if let Some(dir) = source.path.parent() {
                 for u in &scan.macro_uses {
@@ -252,6 +254,16 @@ fn bfs_parse_includes_with_defines(
                 }
             }
             scans.push(scan);
+        }
+
+        // One level a batch: a longer chain left at the end is incomplete.
+        for (name, of) in &macro_aliases {
+            for v in tu_defines.get(of).cloned().unwrap_or_default() {
+                let vals = tu_defines.entry(name.clone()).or_default();
+                if !vals.contains(&v) {
+                    vals.push(v);
+                }
+            }
         }
 
         // Resolve any use whose macro is now defined, exactly as a quoted
@@ -490,6 +502,8 @@ pub struct ScanResult {
     pub directives: Vec<Directive>,
     pub path_defines: Vec<(String, String)>,
     pub macro_uses: Vec<String>,
+    /// The `macro_uses` this file defines as another macro, with that macro.
+    pub macro_aliases: Vec<(String, String)>,
     /// The `macro_uses` that do not stand in a branch compiled only where the
     /// same macro is defined, each with the macros its branches do need.
     pub live_uses: Vec<(String, Vec<String>)>,
@@ -956,6 +970,25 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
         }
     }
 
+    // lttng: `#define LTTNG_UST_TRACEPOINT_INCLUDE TRACEPOINT_INCLUDE`, and
+    // the file that includes the first is told the second by its includer.
+    // Few files include a macro, so only those are read for it.
+    let macro_aliases = if macro_uses.is_empty() {
+        Vec::new()
+    } else {
+        data.split(|&b| b == b'\n')
+            .filter(|raw| may_open_directive(raw))
+            .filter_map(|raw| {
+                let line = String::from_utf8_lossy(raw);
+                let define = without_trailing_comment(directive_rest(&line, "define")?);
+                let (name, val) = define.split_once(char::is_whitespace)?;
+                let val = val.trim();
+                let is_macro = val.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                (is_macro && macro_uses.iter().any(|u| u == name))
+                    .then(|| (name.to_string(), val.to_string()))
+            })
+            .collect()
+    };
     other_defines.sort_unstable();
     other_defines.dedup();
     all_defines.sort_unstable();
@@ -967,6 +1000,7 @@ pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
             .flat_map(|(k, vs)| vs.into_iter().map(move |v| (k.clone(), v)))
             .collect(),
         macro_uses,
+        macro_aliases,
         live_uses,
         other_defines: other_defines.into(),
         all_defines: all_defines.into(),
@@ -2719,6 +2753,32 @@ mod tests {
             "and with no virtual map at all"
         );
 
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// lttng's shape: the included macro names a second one, which the file
+    /// that includes this one defines. Without that definition the scan says
+    /// it is incomplete.
+    #[test]
+    fn an_include_of_a_macro_that_names_another_reads_the_others_file() {
+        let _g = scan_lock();
+        let d = std::env::temp_dir().join(format!("nn-macro-alias-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (tu, events, points) = (d.join("tu.c"), d.join("events.h"), d.join("points.h"));
+        std::fs::write(
+            &events,
+            "#ifndef TP_EVENTS\n#define TP_EVENTS POINTS_FILE /* old name */\n#endif\n#include TP_EVENTS\n",
+        )
+        .unwrap();
+        std::fs::write(&points, "").unwrap();
+        let scan = |text: &str| {
+            std::fs::write(&tu, text).unwrap();
+            super::retrieve_c_includes_checked("gcc -c tu.c", vec![tu.clone()], None).unwrap()
+        };
+        let named = scan("#define POINTS_FILE \"points.h\"\n#include \"events.h\"\n");
+        assert!(!named.incomplete);
+        assert!(named.includes.contains(&points.canonicalize().unwrap()));
+        assert!(scan("#include \"events.h\"\n/* POINTS_FILE left out */\n").incomplete);
         std::fs::remove_dir_all(&d).ok();
     }
 
