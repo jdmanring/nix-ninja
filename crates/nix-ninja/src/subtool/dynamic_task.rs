@@ -468,37 +468,87 @@ pub fn update_derivation_with_discoveries(
     Ok(new_deps)
 }
 
-/// Recursively copies a directory and all its contents
+/// Recursively copies a directory and all its contents. Every step with a
+/// generated input copies the package's whole source here, so the files go
+/// through two threads, and through memory: `fs::copy` shares the blocks of a
+/// file on btrfs, which costs more than writing a source file does.
 fn copy_dir_all(src: PathBuf, dst: &Path) -> Result<()> {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
     use walkdir::WalkDir;
 
-    for entry in WalkDir::new(&src) {
+    fs::create_dir_all(dst)?;
+    let mut files = Vec::new();
+    // A directory comes before what is in it.
+    for entry in WalkDir::new(&src).min_depth(1) {
         let entry = entry?;
-
-        let relative_path = entry.path().strip_prefix(&src)?;
-        let dest_path = dst.join(relative_path);
-
-        if let Some(parent) = dest_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        let file_type = entry.file_type();
-        if file_type.is_dir() {
-            fs::create_dir_all(&dest_path)?;
-        } else if file_type.is_symlink() {
-            let target = fs::read_link(entry.path())?;
-            symlink(target, dest_path)?;
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(dst.join(entry.path().strip_prefix(&src)?))?;
         } else {
-            fs::copy(entry.path(), dest_path)?;
+            files.push(entry);
         }
     }
+    crate::task::in_order_by_workers(&files, 2, |entry| {
+        let from = entry.path();
+        let to = dst.join(from.strip_prefix(&src)?);
+        if entry.file_type().is_symlink() {
+            symlink(fs::read_link(from)?, to)?;
+        } else {
+            let mut file = fs::File::open(from)?;
+            let mode = file.metadata()?.permissions().mode();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut data)?;
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(&to)?;
+            std::io::Write::write_all(&mut out, &data)?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_tree_keeps_contents_modes_links_and_empty_directories() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("nn-copy-tree-{}", std::process::id()));
+        let (src, dst) = (d.join("src"), d.join("dst"));
+        fs::create_dir_all(src.join("a/b")).unwrap();
+        fs::create_dir_all(src.join("empty")).unwrap();
+        for i in 0..40 {
+            fs::write(src.join(format!("a/b/{i}.c")), format!("int f{i};\n")).unwrap();
+        }
+        fs::write(src.join("run.sh"), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(src.join("run.sh"), fs::Permissions::from_mode(0o555)).unwrap();
+        std::os::unix::fs::symlink("../run.sh", src.join("a/link")).unwrap();
+        // The build directory is made in the copy before the copy is.
+        fs::create_dir_all(dst.join("build")).unwrap();
+
+        copy_dir_all(src.clone(), &dst).unwrap();
+
+        for i in 0..40 {
+            assert_eq!(
+                fs::read_to_string(dst.join(format!("a/b/{i}.c"))).unwrap(),
+                format!("int f{i};\n")
+            );
+        }
+        assert!(dst.join("empty").is_dir());
+        let mode = fs::metadata(dst.join("run.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o555);
+        assert_eq!(
+            fs::read_link(dst.join("a/link")).unwrap(),
+            Path::new("../run.sh")
+        );
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     /// THE FIX, EXECUTED. `directory_seed_scan.rs` pins WHY this filter must
     /// exist, by reproducing the round's EISDIR through the scanner; this
