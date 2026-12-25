@@ -195,12 +195,10 @@ fn bfs_parse_includes_with_defines(
         }
     }
     let mut pending_uses: Vec<(PathBuf, String)> = Vec::new();
-    // Uses outside a branch of their own macro, each file's defines that
-    // `path_defines` cannot hold, and all it defines, for the verdict on what
-    // stays undefined.
+    // Uses outside a branch of their own macro, and each file's scan, for the
+    // verdict on what stays undefined.
     let mut live_uses: rustc_hash::FxHashSet<(String, Vec<String>)> = Default::default();
-    let mut other_defines: Vec<Arc<[u64]>> = Vec::new();
-    let mut all_defines: Vec<Arc<[u64]>> = Vec::new();
+    let mut scans: Vec<Arc<ScanResult>> = Vec::new();
     let mut resolved: rustc_hash::FxHashSet<(PathBuf, String, String)> = Default::default();
     let virtual_paths = virtual_paths.as_ref().map(VirtualPaths::new);
 
@@ -237,27 +235,23 @@ fn bfs_parse_includes_with_defines(
                     result.push(include);
                 }
             }
-            for (k, v) in source.path_defines {
-                let vals = tu_defines.entry(k).or_default();
-                if !vals.contains(&v) {
-                    vals.push(v);
+            let Some(scan) = source.scan else { continue };
+            for (k, v) in &scan.path_defines {
+                let vals = tu_defines.entry(k.clone()).or_default();
+                if !vals.contains(v) {
+                    vals.push(v.clone());
                 }
             }
-            if !source.computed_unresolvable.is_empty() {
+            if !scan.computed_unresolvable.is_empty() {
                 incomplete = true;
             }
-            live_uses.extend(source.live_uses);
-            if !source.other_defines.is_empty() {
-                other_defines.push(source.other_defines);
-            }
-            if !source.all_defines.is_empty() {
-                all_defines.push(source.all_defines);
-            }
+            live_uses.extend(scan.live_uses.iter().cloned());
             if let Some(dir) = source.path.parent() {
-                for u in source.macro_uses {
-                    pending_uses.push((dir.to_path_buf(), u));
+                for u in &scan.macro_uses {
+                    pending_uses.push((dir.to_path_buf(), u.clone()));
                 }
             }
+            scans.push(scan);
         }
 
         // Resolve any use whose macro is now defined, exactly as a quoted
@@ -307,9 +301,11 @@ fn bfs_parse_includes_with_defines(
     // skips it. It is the same verdict - this walk cannot say what that
     // directive names - so it takes the same fallback, unless the directive
     // is one the compiler cannot reach (`Scan::dead_uses`).
-    let holds = |files: &[Arc<[u64]>], name: &str| {
+    let holds = |defines: fn(&ScanResult) -> &[u64], name: &str| {
         let hash = name_hash(name);
-        files.iter().any(|d| d.binary_search(&hash).is_ok())
+        scans
+            .iter()
+            .any(|s| defines(s).binary_search(&hash).is_ok())
     };
     let mut dead_uses: Vec<String> = Vec::new();
     for (_, name) in pending_uses {
@@ -323,11 +319,11 @@ fn bfs_parse_includes_with_defines(
             .map(|(_, needed)| {
                 needed
                     .iter()
-                    .find(|m| !may_be_predefined(m) && !holds(&all_defines, m))
+                    .find(|m| !may_be_predefined(m) && !holds(|s| &s.all_defines, m))
                     .cloned()
             })
             .collect();
-        match undefined.filter(|_| !holds(&other_defines, &name)) {
+        match undefined.filter(|_| !holds(|s| &s.other_defines, &name)) {
             Some(needed) => {
                 dead_uses.push(name);
                 dead_uses.extend(needed);
@@ -344,19 +340,15 @@ fn bfs_parse_includes_with_defines(
     })
 }
 
-#[derive(Debug, PartialEq, PartialOrd)]
+#[derive(Debug)]
 pub struct SourceWithIncludes {
     pub path: PathBuf,
     pub includes: Vec<PathBuf>,
     /// Directories a `..` SPELLING has to walk through, which is not the
     /// same question as which files are inputs. See `dotdot_prefix`.
     pub dotdot_dirs: Vec<PathBuf>,
-    pub path_defines: Vec<(String, String)>,
-    pub macro_uses: Vec<String>,
-    pub live_uses: Vec<(String, Vec<String>)>,
-    pub other_defines: Arc<[u64]>,
-    pub all_defines: Arc<[u64]>,
-    pub computed_unresolvable: Vec<String>,
+    /// None for a generated file that is not written yet.
+    pub scan: Option<Arc<ScanResult>>,
 }
 
 /// Given a list of paths, figure out their dependencies
@@ -375,7 +367,7 @@ where
     // queue. Every one allocates, so glibc spread them over hundreds of arenas
     // that kept freed memory, and with a capped arena count they queued on the
     // arena locks instead. Concurrency comes from the callers.
-    let mut scanned = Vec::new();
+    let mut scanned: Vec<Result<SourceWithIncludes>> = Vec::new();
 
     for entry in paths {
         // The canonical path is where the CONTENT is read (a virtual or
@@ -399,55 +391,18 @@ where
             Err(e) => return Err(anyhow!("{:?}", e)),
         };
         scanned.push((move || {
-            let (mut includes, dotdot_dirs) =
-                match extract_includes(&path, &spelled, includes, virtual_paths) {
-                    Ok(value) => value,
-                    Err(e) => {
-                        return Err(e);
-                    }
-                };
+            // Keeps the SPELLED location: bfs resolves a later computed
+            // include from this file's parent, and the compiler resolves from
+            // where the file was reached, not from its canonical home.
+            let mut source = extract_includes(&path, &spelled, includes, virtual_paths)?;
             // A preprocessed Fortran source needs the file its line markers
             // name, which no include directive mentions.
             for origin in fortran_pp_origins(&path, &spelled) {
-                if !includes.contains(&origin) {
-                    includes.push(origin);
+                if !source.includes.contains(&origin) {
+                    source.includes.push(origin);
                 }
             }
-
-            let (
-                path_defines,
-                macro_uses,
-                live_uses,
-                other_defines,
-                all_defines,
-                computed_unresolvable,
-            ) = match scan_directives(&path) {
-                // The scan is memoized, so this re-read is a cache hit.
-                Ok(scan) => (
-                    scan.path_defines.clone(),
-                    scan.macro_uses.clone(),
-                    scan.live_uses.clone(),
-                    scan.other_defines.clone(),
-                    scan.all_defines.clone(),
-                    scan.computed_unresolvable.clone(),
-                ),
-                Err(_) => Default::default(),
-            };
-            // `path` carries the SPELLED location onward: bfs resolves a
-            // later computed include from this file's parent, and the
-            // compiler resolves from where the file was reached, not from
-            // its canonical home.
-            Ok(SourceWithIncludes {
-                path: spelled,
-                includes,
-                dotdot_dirs,
-                path_defines,
-                macro_uses,
-                live_uses,
-                other_defines,
-                all_defines,
-                computed_unresolvable,
-            })
+            Ok(source)
         })());
     }
 
@@ -1121,7 +1076,7 @@ pub fn extract_includes(
     spelled: &Path,
     include_dirs: &[PathBuf],
     virtual_paths: Option<&VirtualPaths>,
-) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+) -> Result<SourceWithIncludes> {
     // A GENERATED HEADER IS RESOLVABLE BEFORE IT EXISTS, AND SCANNING IT
     // IS WHAT KILLED THE FIRST REAL PACKAGE TO CARRY ONE. `virtual_paths`
     // deliberately resolves a declared-but-absent build-dir file so the
@@ -1169,7 +1124,12 @@ pub fn extract_includes(
         Ok(scan) => scan,
         Err(e) => {
             if is_declared_virtual(path, virtual_paths.map(|v| v.map)) && !path.exists() {
-                return Ok((Vec::new(), Vec::new()));
+                return Ok(SourceWithIncludes {
+                    path: spelled.to_path_buf(),
+                    includes: Vec::new(),
+                    dotdot_dirs: Vec::new(),
+                    scan: None,
+                });
             }
             return Err(e);
         }
@@ -1241,7 +1201,12 @@ pub fn extract_includes(
         }
     }
 
-    Ok((result, dotdot_dirs))
+    Ok(SourceWithIncludes {
+        path: spelled.to_path_buf(),
+        includes: result,
+        dotdot_dirs,
+        scan: Some(scan),
+    })
 }
 
 /// Directories a `..` include SPELLING in one of these files has to walk
@@ -1275,10 +1240,10 @@ pub fn seed_dotdot_dirs(
     let virtual_paths = virtual_paths.map(VirtualPaths::unscreened);
     let mut out: Vec<PathBuf> = Vec::new();
     for f in files {
-        let Ok((_, dirs)) = extract_includes(f, f, &include_dirs, virtual_paths.as_ref()) else {
+        let Ok(source) = extract_includes(f, f, &include_dirs, virtual_paths.as_ref()) else {
             continue;
         };
-        for d in dirs {
+        for d in source.dotdot_dirs {
             if !out.contains(&d) {
                 out.push(d);
             }
@@ -1306,6 +1271,10 @@ pub fn seed_dotdot_dirs(
 /// by then exists. Returns `None` for a leading `..`, which has no prefix to
 /// create.
 pub fn dotdot_prefix(raw: &Path) -> Option<PathBuf> {
+    // Asked of every include of every compile, and nearly none holds a `..`.
+    if !path_bytes(raw).windows(2).any(|w| w == b"..") {
+        return None;
+    }
     let mut prefix = PathBuf::new();
     for c in raw.components() {
         if c == std::path::Component::ParentDir {
@@ -2701,9 +2670,10 @@ mod tests {
         // The includer resolves it and DECLARES it: that half must keep
         // working, or the generated header never reaches the sandbox.
         let virtual_paths = super::VirtualPaths::new(&virtual_paths);
-        let (includes, _) =
+        let includes =
             super::extract_includes(&tu, &tu, std::slice::from_ref(&d), Some(&virtual_paths))
-                .unwrap();
+                .unwrap()
+                .includes;
         assert!(
             includes.contains(&generated),
             "the generated header must still be declared an input: {includes:?}"
@@ -2718,7 +2688,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            nested.0.is_empty(),
+            nested.includes.is_empty(),
             "a file with no bytes has no directives"
         );
 
