@@ -3,7 +3,9 @@ use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use deps_infer::c_include_parser;
-use deps_infer::gcc_depfile_parser::{create_deps_command, forced_header_flag, DepsConfig};
+use deps_infer::gcc_depfile_parser::{
+    create_deps_command, create_deps_command_of, forced_header_flag, DepsConfig,
+};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -7750,7 +7752,10 @@ pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
         .flatten()
         .take_while(|w| !ends_command(w))
         .collect();
-    let Ok(cmd) = create_deps_command(&compile.join(" "), &DepsConfig::default()) else {
+    let Ok(words) = command_words(&compile.join(" ")) else {
+        return Vec::new();
+    };
+    let Ok(cmd) = create_deps_command_of(words, &DepsConfig::default()) else {
         return Vec::new();
     };
     let Some(source) = cmd.get_args().last().map(PathBuf::from) else {

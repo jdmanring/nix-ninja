@@ -92,6 +92,14 @@ pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command
         Ok(args) => args,
         Err(e) => return Err(DepsError::ParseError(e.to_string())),
     };
+    create_deps_command_of(args, config)
+}
+
+/// `create_deps_command` for a command already split into its words.
+pub fn create_deps_command_of(
+    args: Vec<String>,
+    config: &DepsConfig,
+) -> Result<Command, DepsError> {
     let args: Vec<String> = args.into_iter().filter(|a| a != "-Xclang").collect();
 
     // `ccache gcc ...`, `env CCACHE_DIR=/x ccache gcc ...`: the compiler is the
