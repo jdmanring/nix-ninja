@@ -286,15 +286,9 @@ fn place_realised(
     // task.rs::scan_lto_flags. LTO compile tasks now never see a
     // placeholder; this restore stays correct for everything else.
     //
-    // THIS PATH IS LOCAL MODE ONLY, AND THAT IS A GAP RATHER THAN A CHOICE.
-    // The rewrite map is built from `$out` and `outputs`, which exist only
-    // when the driver runs INSIDE the outer derivation - and there the
-    // artifact is handed to the consumer as a derivation output, so nothing
-    // ever holds its bytes to rewrite. An output carrying the placeholder is
-    // therefore correct here and shipped as-is there. The LTO carve-out above
-    // says an LTO task's output cannot be restored; that is true of every
-    // output on the output-derivation path, and this code read as though the
-    // restore covered it. It needs a design answer, not a patch.
+    // Local mode only. A run that submits its build as an output derivation
+    // never holds the results, so its tasks are given the real paths and there
+    // is nothing to restore (`NOTHING_IS_PLACED`).
     let restore = crate::task::outer_restore_map();
     // NIX_NINJA_DIAG: where each placement comes from. The question a
     // wrong placement raises is which registration won the node, and the

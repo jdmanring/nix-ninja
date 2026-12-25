@@ -11523,6 +11523,11 @@ fn lto_needs_make(cmdline: &str, cc_dir: Option<&Path>) -> bool {
 #[cfg(test)]
 mod lto_make_gate_tests;
 
+/// Set at startup for a run that submits its build as an output derivation
+/// (`NIX_NINJA_DRV`): the results never pass through the driver.
+pub static NOTHING_IS_PLACED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// THE OUTER OUTPUT PATHS ARE REWRITTEN TO SAME-LENGTH PLACEHOLDERS IN
 /// EVERYTHING A TASK SEES, AND BACK IN EVERYTHING IT PRODUCES.
 ///
@@ -11540,7 +11545,13 @@ mod lto_make_gate_tests;
 /// what makes the derivation stable and its cached output reusable under
 /// a different `$out`; the driver alone holds the mapping and applies it
 /// when it materializes an output into the build tree (`local.rs`).
+///
+/// Empty where nothing is placed (`NOTHING_IS_PLACED`): a stand-in nobody swaps
+/// back is a wrong path, so the task is given the real one and keys on it.
 pub fn outer_rewrite_map() -> Vec<(String, String)> {
+    if NOTHING_IS_PLACED.load(std::sync::atomic::Ordering::Relaxed) {
+        return Vec::new();
+    }
     let store_dir = std::env::var("NIX_STORE").unwrap_or_else(|_| "/nix/store".into());
     outer_output_names()
         .into_iter()

@@ -216,6 +216,21 @@ for kind in static made written lto nodeps whole; do
   fi
 done
 
+# ---- NO STAND-IN WHERE NOTHING IS PLACED -----------------------------------
+# A run that submits its build as an output derivation never holds the results,
+# so a stand-in it hands out is shipped. The step must name the real path.
+# Control: 0.3.175, which writes the stand-in.
+standins() { # $1 driver; prints how often the step names the stand-in and the real path
+  mkdir -p "$D/submit"
+  printf 'rule name\n  command = echo %s/share > $out\nbuild named: name\n' "$FAKE_OUT" > "$D/submit/build.ninja"
+  ( cd "$D/submit" && NIX_NINJA_DRV=true PATH="$1/bin:$PATH" nix-ninja -t drv named ) > "$D/submit.json" 2> "$D/submit.err" || return 1
+  echo "$(command grep -o "$PLACEHOLDER" "$D/submit.json" | wc -l) $(command grep -oF "$FAKE_OUT" "$D/submit.json" | wc -l)"
+}
+sctl=$(standins "$NN_WCTL") && shead=$(standins "$NN_HEAD") || { echo "NO ANSWER: no derivation for the submitted step"; tail -5 "$D/submit.err"; exit 2; }
+echo "submitted step, stand-in and real path: control=$sctl head=$shead"
+case $sctl in [1-9]*' '*) ;; *) echo "NO ANSWER: the control wrote no stand-in into a submitted step"; exit 2 ;; esac
+case $shead in '0 '[1-9]*) ;; *) echo "FAIL: a submitted step holds a stand-in nothing swaps back ($shead)"; exit 1 ;; esac
+
 # ---- THE OUTER PATH INSIDE A CONFIGURE-TIME LINK'S OWN NAME ----------------
 # qemu's configure fills qemu-bundle/<prefix> with links, and every step carries
 # the link list, so all 5,950 steps of qemu 11.1.2 keyed on the package's output
@@ -293,4 +308,4 @@ fi
 if [ "$zhead_z" -lt 1 ] || [ "$zhead_w" -ne 0 ] || [ "$zhead_real" -lt 1 ]; then
   echo "FAIL: head's placed object: compressed sections=$zhead_z, placeholder windows=$zhead_w, real path=$zhead_real"; exit 1
 fi
-echo "PASS: the control ships $control_w placeholder windows silently; head compiles the object again and ships none; two programs that link it print the real path where $LREV refuses them, and four more where $WREV does; a compile does not key on the output path in a configure-time link's name; a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"
+echo "PASS: the control ships $control_w placeholder windows silently; head compiles the object again and ships none; two programs that link it print the real path where $LREV refuses them, and four more where $WREV does; a submitted step names the real path; a compile does not key on the output path in a configure-time link's name; a placeholder inside a compressed debug section is restored there ($zhead_real real path(s), $zhead_z compressed section(s)) where $ZREV refused the object"

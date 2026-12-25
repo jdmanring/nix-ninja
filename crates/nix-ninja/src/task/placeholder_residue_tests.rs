@@ -412,3 +412,23 @@ fn a_built_tree_is_copied_with_the_outer_path_put_back() {
     );
     assert_eq!(link, std::path::Path::new("sub/paths.h"));
 }
+
+/// A run that submits its build never swaps a stand-in back, so it makes none.
+#[test]
+fn a_submitted_build_makes_no_stand_in() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let _env = super::OUT_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let was = std::env::var_os("out");
+    std::env::set_var("out", format!("/nix/store/{}-pkg-1.0", "a".repeat(32)));
+    let placed = super::outer_rewrite_map().len();
+    super::NOTHING_IS_PLACED.store(true, Relaxed);
+    let submitted = super::outer_rewrite_map().len();
+    super::NOTHING_IS_PLACED.store(false, Relaxed);
+    match was {
+        Some(v) => std::env::set_var("out", v),
+        None => std::env::remove_var("out"),
+    }
+    assert_eq!((placed, submitted), (1, 0));
+}

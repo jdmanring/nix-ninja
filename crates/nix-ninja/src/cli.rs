@@ -510,6 +510,11 @@ pub fn run() -> Result<()> {
         std::env::set_var("NIX_NINJA_KEEP_GOING", "1");
     }
 
+    crate::task::NOTHING_IS_PLACED.store(
+        cli.is_output_derivation,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+
     // Handle subtool if specified
     if let Some(tool) = cli.tool.clone() {
         return subtool(&build_dir, &cli.store_dir, &tool, cli.targets.clone());
