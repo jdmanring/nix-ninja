@@ -398,7 +398,7 @@ fn place_realised(
     }
     placed?;
     refresh_placed_mtimes(prefix, store_dir, &symlink_files)?;
-    scrub_placed_runpaths(prefix, &opaque_files)?;
+    scrub_placed_runpaths(prefix, store_dir, &opaque_files)?;
     Ok(())
 }
 
@@ -412,11 +412,21 @@ fn place_realised(
 /// DEFER(a refused library inside a placed directory output): the files of
 /// a directory input are not walked here, though `refresh_tree_mtimes`
 /// walks them.
-fn scrub_placed_runpaths(prefix: &Path, files: &[DerivedFile]) -> Result<()> {
+fn scrub_placed_runpaths(prefix: &Path, store_dir: &StoreDir, files: &[DerivedFile]) -> Result<()> {
     let mut failed: Vec<String> = Vec::new();
     for df in files {
         let dest = prefix.join(&df.build_path);
         if !dest.is_file() || dest.is_symlink() {
+            continue;
+        }
+        // The store file was read a moment ago and its first page is in
+        // memory; the copy is a new file, whose first read goes to the disk.
+        // Placing changes no header, so the store file says as well whether
+        // there is a runpath to look for.
+        if std::fs::File::open(df.absolute_path(store_dir))
+            .and_then(|mut f| linked_elf_head(&mut f))
+            .is_ok_and(|head| head.is_none())
+        {
             continue;
         }
         if let Err(e) = scrub_placed_runpath(&dest, dest.parent().unwrap_or(Path::new(""))) {
@@ -738,15 +748,9 @@ fn scrub_placed_runpath(path: &Path, dir: &Path) -> std::io::Result<()> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)?;
-    let mut head = [0u8; 0x40];
-    if f.read_exact(&mut head).is_err() || !crate::task::is_elf64_le(&head) {
+    let Some(head) = linked_elf_head(&mut f)? else {
         return Ok(());
-    }
-    // e_type: ET_EXEC 2, ET_DYN 3. An object file carries no runpath, and
-    // objects are most of what is placed, so they are never read whole.
-    if !matches!(u16::from_le_bytes([head[0x10], head[0x11]]), 2 | 3) {
-        return Ok(());
-    }
+    };
     let mut data = head.to_vec();
     f.read_to_end(&mut data)?;
     let Some((off, len)) = runpath_string(&data) else {
@@ -773,6 +777,20 @@ fn scrub_placed_runpath(path: &Path, dir: &Path) -> std::io::Result<()> {
     }
     w.seek(SeekFrom::Start(off as u64))?;
     w.write_all(&bytes)
+}
+
+/// The header of an ELF64 little-endian executable or shared library, None for
+/// any other file. An object carries no runpath, and objects are most of what
+/// is placed, so they are never read whole.
+fn linked_elf_head(f: &mut std::fs::File) -> std::io::Result<Option<[u8; 0x40]>> {
+    let mut head = [0u8; 0x40];
+    match f.read_exact(&mut head) {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        r => r?,
+    }
+    // e_type: ET_EXEC 2, ET_DYN 3.
+    let linked = matches!(u16::from_le_bytes([head[0x10], head[0x11]]), 2 | 3);
+    Ok((crate::task::is_elf64_le(&head) && linked).then_some(head))
 }
 
 /// The file offset and length of an ELF64 little-endian file's
