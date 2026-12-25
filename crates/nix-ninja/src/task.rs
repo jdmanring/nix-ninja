@@ -11104,7 +11104,11 @@ fn holds_stand_in(path: &Path, restore: &[(String, String)]) -> Result<bool> {
             }
         }
     }
-    Ok(kind.is_file() && matches!(restore_placed(&fs::read(path)?, restore), Ok(Some(_))))
+    if !kind.is_file() {
+        return Ok(false);
+    }
+    let data = read_if_stand_in(path, restore)?;
+    Ok(data.is_some_and(|data| matches!(restore_placed(&data, restore), Ok(Some(_)))))
 }
 
 /// Copies `src` to `dst` with every stand-in in its files that can be swapped
@@ -11269,8 +11273,7 @@ fn place_outer_stage_outputs(
 /// Residue on this path is refused, as at placement: the same error type
 /// aborts the run from `handle_derivation_result`, and nothing is rebuilt.
 fn copy_restoring(src: &Path, dst: &Path, restore: &[(String, String)]) -> Result<()> {
-    if !restore.is_empty() {
-        let data = std::fs::read(src)?;
+    if let Some(data) = read_if_stand_in(src, restore)? {
         // Residue is refused rather than copied: a file carrying a placeholder
         // into the outer output is wrong in a way nothing downstream detects.
         let rewritten = restore_placed(&data, restore)
@@ -11988,37 +11991,116 @@ pub fn placeholder_residue(data: &[u8], restore: &[(String, String)]) -> Option<
 }
 
 fn placeholder_residue_plain(data: &[u8], restore: &[(String, String)]) -> Option<String> {
+    StandInScan::new(restore).find(data).map(str::to_string)
+}
+
+/// A search for any `RESIDUE_WINDOW` bytes of a stand-in's hash.
+struct StandInScan<'a> {
     // Fx, not SipHash: a run of hash-alphabet bytes costs one lookup each.
-    let mut windows: rustc_hash::FxHashMap<[u8; RESIDUE_WINDOW], &str> = Default::default();
-    for (placeholder, _) in restore {
-        let Some(hash) = store_hash(placeholder) else {
-            continue;
+    windows: rustc_hash::FxHashMap<[u8; RESIDUE_WINDOW], &'a str>,
+    /// Whether two bytes stand side by side in some hash, by `pair`.
+    pairs: Vec<bool>,
+}
+
+impl<'a> StandInScan<'a> {
+    fn new(restore: &'a [(String, String)]) -> Self {
+        let mut windows = rustc_hash::FxHashMap::default();
+        let mut pairs = vec![false; 1 << 16];
+        for (placeholder, _) in restore {
+            let Some(hash) = store_hash(placeholder) else {
+                continue;
+            };
+            for w in hash.windows(RESIDUE_WINDOW) {
+                windows.insert(w.try_into().unwrap(), placeholder.as_str());
+            }
+            for w in hash.windows(2) {
+                pairs[Self::pair(w[0], w[1])] = true;
+            }
+        }
+        Self { windows, pairs }
+    }
+
+    fn pair(a: u8, b: u8) -> usize {
+        usize::from(u16::from_le_bytes([a, b]))
+    }
+
+    /// A window holds `RESIDUE_WINDOW - 1` pairs, so looking at every pair
+    /// that far apart misses none, and most of a binary is stepped over.
+    fn find(&self, data: &[u8]) -> Option<&'a str> {
+        const STEP: usize = RESIDUE_WINDOW - 1;
+        if self.windows.is_empty() {
+            return None;
+        }
+        let mut at = STEP;
+        while at < data.len() {
+            if self.pairs[Self::pair(data[at - 1], data[at])] {
+                for start in at - STEP..at {
+                    let window = data.get(start..start + RESIDUE_WINDOW);
+                    if let Some(p) = window
+                        .and_then(|w| self.windows.get(<&[u8; RESIDUE_WINDOW]>::try_from(w).ok()?))
+                    {
+                        return Some(p);
+                    }
+                }
+            }
+            at += STEP;
+        }
+        None
+    }
+}
+
+/// The bytes of a file that may hold a stand-in, for `restore_placed`; None for
+/// one that holds none, as nearly every file does. Read through one small
+/// buffer: a program of 100 MB read whole costs twice as much, most of it in the
+/// memory it is read into.
+pub fn read_if_stand_in(path: &Path, restore: &[(String, String)]) -> Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    if restore.is_empty() {
+        return Ok(None);
+    }
+    let scan = StandInScan::new(restore);
+    let mut file = fs::File::open(path)?;
+    let mut buf = vec![0; 64 << 10];
+    let mut kept = 0;
+    let suspect = has_compressed_section(&file)
+        || loop {
+            let read = match file.read(&mut buf[kept..]) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
+            if read == 0 {
+                break false;
+            }
+            let end = kept + read;
+            if scan.find(&buf[..end]).is_some() {
+                break true;
+            }
+            // A window can begin in this buffer and end in the next.
+            kept = end.min(RESIDUE_WINDOW - 1);
+            buf.copy_within(end - kept..end, 0);
         };
-        for w in hash.windows(RESIDUE_WINDOW) {
-            windows.insert(w.try_into().unwrap(), placeholder.as_str());
-        }
+    Ok(suspect.then(|| fs::read(path)).transpose()?)
+}
+
+/// Whether an ELF file has a compressed section, whose text no scan of the
+/// file's bytes can see (`compressed_sections`).
+fn has_compressed_section(file: &fs::File) -> bool {
+    use std::os::unix::fs::FileExt as _;
+    const SHF_COMPRESSED: u8 = 0x8;
+    let mut head = [0; 0x40];
+    if file.read_exact_at(&mut head, 0).is_err() || !is_elf64_le(&head) {
+        return false;
     }
-    if windows.is_empty() {
-        return None;
-    }
-    // Every window is made of the hash alphabet, so a byte outside it rules
-    // out each window over it. Read from the window's end, that steps over
-    // most of a binary eight bytes at a time.
-    let mut in_hash = [false; 256];
-    for b in windows.keys().flatten() {
-        in_hash[*b as usize] = true;
-    }
-    let mut i = 0;
-    while let Some(w) = data.get(i..i + RESIDUE_WINDOW) {
-        if let Some(j) = w.iter().rposition(|b| !in_hash[*b as usize]) {
-            i += j + 1;
-        } else if let Some(p) = windows.get(<&[u8; RESIDUE_WINDOW]>::try_from(w).unwrap()) {
-            return Some(p.to_string());
-        } else {
-            i += 1;
-        }
-    }
-    None
+    let at = u64::from_le_bytes(head[0x28..0x30].try_into().unwrap());
+    let size = usize::from(u16::from_le_bytes([head[0x3a], head[0x3b]]));
+    let count = usize::from(u16::from_le_bytes([head[0x3c], head[0x3d]]));
+    let mut table = vec![0; size * count];
+    // A table that cannot be read is left to the reader of the whole file.
+    size >= 0x10
+        && (file.read_exact_at(&mut table, at).is_err()
+            || table
+                .chunks_exact(size)
+                .any(|section| section[9] & SHF_COMPRESSED != 0))
 }
 
 /// ELFCLASS64, ELFDATA2LSB: the only shape a task on this platform writes,
@@ -12729,8 +12811,9 @@ pub fn carries_split_placeholder<'a>(
         return Ok(false);
     }
     for file in files.into_iter().filter(|f| f.is_file()) {
-        let data = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-        if restore_placed(&data, restore).is_err() {
+        let data = read_if_stand_in(file, restore)
+            .with_context(|| format!("reading {}", file.display()))?;
+        if data.is_some_and(|data| restore_placed(&data, restore).is_err()) {
             return Ok(true);
         }
     }

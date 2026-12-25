@@ -416,13 +416,14 @@ fn restored_output(target: &Path, restore: &[(String, String)]) -> Result<Restor
     if restore.is_empty() || !target.is_file() {
         return Ok(Restored::Unchanged);
     }
-    Ok(
-        match crate::task::restore_placed(&std::fs::read(target)?, restore) {
-            Ok(None) => Restored::Unchanged,
-            Ok(Some(bytes)) => Restored::File(bytes),
-            Err(p) => Restored::Residue(p),
-        },
-    )
+    let Some(data) = crate::task::read_if_stand_in(target, restore)? else {
+        return Ok(Restored::Unchanged);
+    };
+    Ok(match crate::task::restore_placed(&data, restore) {
+        Ok(None) => Restored::Unchanged,
+        Ok(Some(bytes)) => Restored::File(bytes),
+        Err(p) => Restored::Residue(p),
+    })
 }
 
 /// Scrub every placement that is a regular file by now, whichever route

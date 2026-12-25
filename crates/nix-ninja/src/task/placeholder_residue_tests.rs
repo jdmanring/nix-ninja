@@ -432,3 +432,39 @@ fn a_submitted_build_makes_no_stand_in() {
     }
     assert_eq!((placed, submitted), (1, 0));
 }
+
+/// Reading a file piece by piece answers as reading it whole does, wherever a
+/// piece of the stand-in lies: at each offset around the buffer's edge, at the
+/// file's start and end, and inside a compressed section.
+#[test]
+fn a_file_read_in_pieces_answers_as_one_read_whole() {
+    let path = std::env::temp_dir().join(format!("nn-pieces-{}", std::process::id()));
+    let map = restore();
+    let hash = super::store_hash(FAKE).unwrap();
+    let found = |data: &[u8]| {
+        std::fs::write(&path, data).unwrap();
+        let read = super::read_if_stand_in(&path, &map).unwrap();
+        assert!(read.as_deref().is_none_or(|read| read == data));
+        read.is_some()
+    };
+    let edge = 64 << 10;
+    let mut answers = Vec::new();
+    for at in (0..12).chain(edge - 12..edge + 4).chain([2 * edge - 20]) {
+        for piece in [&hash[..8], &hash[13..21], &hash[24..]] {
+            let mut data = vec![b'a'; 2 * edge];
+            data[at..at + 8].copy_from_slice(piece);
+            answers.push(found(&data));
+            data.truncate(at + 8);
+            answers.push(found(&data));
+            data.truncate(at + 7);
+            answers.push(!found(&data));
+        }
+    }
+    // The same hash, in the fixture the tests above open.
+    let packed = found(&crate::tests::zlib_debug_placeholder::object()[..]);
+    let empty = found(b"");
+    let clean = found(&vec![b'h'; 3 * edge]);
+    std::fs::remove_file(&path).unwrap();
+    assert!(answers.iter().all(|a| *a), "{answers:?}");
+    assert!(packed && !empty && !clean);
+}
