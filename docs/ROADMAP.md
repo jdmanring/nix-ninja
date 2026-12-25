@@ -300,8 +300,8 @@ wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
 `.github/workflows/ci.yml`: a `build` job running the format, clippy and test
-commands directly, a `lint` job running `nix flake check`, and one integration
-job per VM test so a failure names the test rather than the check set.
+commands directly, a `lint` job running `nix flake check` on x86, and on Arm one
+job per VM test.
 
 Four of the examples the README names were built and their outputs run:
 `example-hello`, `example-header`, `example-cmake-hello` and

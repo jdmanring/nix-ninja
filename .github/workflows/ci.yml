@@ -48,7 +48,7 @@ jobs:
       - name: Setup Nix
         uses: ./.github/actions/setup-nix
       - name: Run nix flake check
-        run: nix flake check -L
+        run: nix flake check -L --keep-going
 
   gates:
     runs-on: ubuntu-latest
@@ -127,17 +127,27 @@ jobs:
           check inventory.sh                         '^PASS: gates/README.md lists every gate'
           exit $fail
 
+  # Built once and cached, or each of the jobs below compiles the driver.
+  packages-arm:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Nix
+        uses: ./.github/actions/setup-nix
+      - name: Build the driver and the step program
+        run: nix build -L --no-link .#nix-ninja .#nix-ninja-task
+
   integration-test:
+    needs: packages-arm
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        # GitHub's arm runners have no KVM, so the VM tests run under
-        # emulation there: slower, but the same tests.
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-        # One entry per registered nixosTest. The lint job's `nix flake check`
-        # runs all of these too; this job exists so a failure names the test
-        # rather than the check set, and so it can run them in parallel.
+        # The lint job's `nix flake check` runs these tests on x86. GitHub's
+        # arm runners have no KVM, so here they run under emulation: slower,
+        # but the same tests.
+        runner: [ubuntu-24.04-arm]
+        # One entry per registered nixosTest.
         test:
           - nix-build-hello
           - nix-build-header
