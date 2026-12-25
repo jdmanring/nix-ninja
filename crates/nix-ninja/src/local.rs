@@ -413,7 +413,13 @@ fn restored_output(target: &Path, restore: &[(String, String)]) -> Result<Restor
             Err(p) => return Ok(Restored::Residue(p)),
         }
     }
-    if restore.is_empty() || !target.is_file() {
+    if restore.is_empty()
+        || crate::task::WITHOUT_STAND_IN
+            .lock()
+            .unwrap()
+            .contains(target)
+        || !target.is_file()
+    {
         return Ok(Restored::Unchanged);
     }
     let Some(data) = crate::task::read_if_stand_in(target, restore)? else {

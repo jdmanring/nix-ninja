@@ -12795,6 +12795,12 @@ fn raw_input(
     Ok(Some((canonical, raw)))
 }
 
+/// The built files `carries_split_placeholder` found without a stand-in. Nothing
+/// in the store changes, so placement need not search them again: on qemu that
+/// is every object, each with compressed sections to unpack.
+pub static WITHOUT_STAND_IN: LazyLock<std::sync::Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(Default::default);
+
 /// Whether one of these built files holds a placeholder in pieces, which
 /// placement would refuse (`restore_placed`).
 ///
@@ -12813,8 +12819,12 @@ pub fn carries_split_placeholder<'a>(
     for file in files.into_iter().filter(|f| f.is_file()) {
         let data = read_if_stand_in(file, restore)
             .with_context(|| format!("reading {}", file.display()))?;
-        if data.is_some_and(|data| restore_placed(&data, restore).is_err()) {
-            return Ok(true);
+        match data.map(|data| restore_placed(&data, restore)) {
+            None | Some(Ok(None)) => {
+                WITHOUT_STAND_IN.lock().unwrap().insert(file.clone());
+            }
+            Some(Ok(Some(_))) => {}
+            Some(Err(_)) => return Ok(true),
         }
     }
     Ok(false)
