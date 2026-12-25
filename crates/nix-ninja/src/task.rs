@@ -10664,7 +10664,7 @@ fn report_progress(n_tasks: u64) {
              file adds {} s/{} calls ({} s on cache hits), \
              scan {}/{} parsed, \
              discovery cache {}/{} hits, \
-             rss {} MiB{}{}{}{}{}{}",
+             rss {} MiB{}{}{}{}{}{}{}",
         whole_ms(&RESOLVE_US) / 1000,
         whole_ms(&NT_WORKLIST_US) / 1000,
         whole_ms(&NT_CMDLINE_US) / 1000,
@@ -10701,7 +10701,24 @@ fn report_progress(n_tasks: u64) {
         include_search,
         crate::narrow::stats_clause(),
         phases_clause(),
+        build_times_clause(),
     );
+}
+
+/// What the built steps waited on the daemon around their builders, empty
+/// until a step has been built.
+fn build_times_clause() -> String {
+    let (before, running, after, builds) = nix_builder_rpc_client::BUILD_TIMES.read();
+    if builds == 0 {
+        return String::new();
+    }
+    format!(
+        ", {builds} built step(s) waited {} s before the builder and {} s after it \
+         (in it {} s)",
+        before / 1000,
+        after / 1000,
+        running / 1000
+    )
 }
 
 /// The `resolved` fragment of the stats line: `n/total` once the want phase

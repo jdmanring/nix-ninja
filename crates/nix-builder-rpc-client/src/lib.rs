@@ -346,6 +346,59 @@ fn builder_silence(in_drv: bool) -> std::time::Duration {
     std::time::Duration::from_secs((0..=3).map(stall_allowance_s).sum())
 }
 
+/// The line the step program prints last, as it opens.
+const STEP_DONE_LINE: &[u8] = b"nix-ninja-task: done in ";
+
+fn is_step_done_line(r: &harmonia_protocol::log::ActivityResult) -> bool {
+    use harmonia_protocol::log::{Field, ResultType};
+    r.result_type == ResultType::BuildLogLine
+        && matches!(r.fields.first(), Some(Field::String(line)) if line.starts_with(STEP_DONE_LINE))
+}
+
+/// Where the requests that built a step spent their time, apart from the
+/// step itself: from the request to the builder's start frame, and from the
+/// step program's last line to the end of the reply. The step holds its job
+/// permit through both. Only a request that showed both marks is counted, so
+/// a step already built, and a builder that is not the step program, are not.
+pub struct BuildTimes {
+    before_us: std::sync::atomic::AtomicU64,
+    running_us: std::sync::atomic::AtomicU64,
+    after_us: std::sync::atomic::AtomicU64,
+    builds: std::sync::atomic::AtomicU64,
+}
+
+pub static BUILD_TIMES: BuildTimes = BuildTimes {
+    before_us: std::sync::atomic::AtomicU64::new(0),
+    running_us: std::sync::atomic::AtomicU64::new(0),
+    after_us: std::sync::atomic::AtomicU64::new(0),
+    builds: std::sync::atomic::AtomicU64::new(0),
+};
+
+impl BuildTimes {
+    fn add(&self, sent: std::time::Instant, started: std::time::Instant, done: std::time::Instant) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let us = |d: std::time::Duration| d.as_micros() as u64;
+        self.before_us
+            .fetch_add(us(started.duration_since(sent)), Relaxed);
+        self.running_us
+            .fetch_add(us(done.saturating_duration_since(started)), Relaxed);
+        self.after_us.fetch_add(us(done.elapsed()), Relaxed);
+        self.builds.fetch_add(1, Relaxed);
+    }
+
+    /// Milliseconds before the builder, in it and after it, and the builds
+    /// counted.
+    pub fn read(&self) -> (u64, u64, u64, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            self.before_us.load(Relaxed) / 1000,
+            self.running_us.load(Relaxed) / 1000,
+            self.after_us.load(Relaxed) / 1000,
+            self.builds.load(Relaxed),
+        )
+    }
+}
+
 /// Reads a realise's log frames to their end, stamping LAST at each.
 ///
 /// A BUILDER AT WORK SENDS NOTHING unless it prints. A local step has a
@@ -363,16 +416,27 @@ async fn follow_frames(
     let stamp = || last.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
     let mut building = std::collections::HashSet::new();
     let mut heard = std::time::Instant::now();
+    let sent = heard;
+    let (mut started, mut done) = (None, None);
     tokio::pin!(frames);
     loop {
         tokio::select! {
             frame = frames.next() => {
                 match frame {
-                    None => return,
+                    None => {
+                        if let (Some(started), Some(done)) = (started, done) {
+                            BUILD_TIMES.add(sent, started, done);
+                        }
+                        return;
+                    }
                     Some(LogMessage::StartActivity(a))
                         if a.activity_type == ActivityType::Build =>
                     {
+                        started.get_or_insert_with(std::time::Instant::now);
                         building.insert(a.id);
+                    }
+                    Some(LogMessage::Result(r)) if is_step_done_line(&r) => {
+                        done = Some(std::time::Instant::now());
                     }
                     Some(LogMessage::StopActivity(a)) => {
                         building.remove(&a.id);
@@ -1322,6 +1386,64 @@ mod watchdog_policy_tests {
             Err(()),
             "a call silent for 600 ms passed a 150 ms allowance"
         );
+    }
+
+    /// A request that shows the builder's start and the step program's last
+    /// line is timed around its builder; one without that line is not. The
+    /// line is the one the step program prints.
+    #[test]
+    fn a_built_step_is_timed_around_its_builder() {
+        use super::{ActivityType, LogMessage, BUILD_TIMES};
+        use harmonia_protocol::log::{Activity, ActivityResult, Field, ResultType, Verbosity};
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let start = LogMessage::StartActivity(Activity {
+            fields: Vec::new(),
+            id: 7,
+            level: Verbosity::Info,
+            parent: 0,
+            text: "building".into(),
+            activity_type: ActivityType::Build,
+        });
+        let line = |text: &str, result_type| {
+            LogMessage::Result(ActivityResult {
+                fields: vec![Field::String(text.to_string().into())],
+                id: 7,
+                result_type,
+            })
+        };
+        let done = "nix-ninja-task: done in 0.50 s (command 0.40 s), peak RSS 1 MiB";
+        let run = |frames: Vec<LogMessage>| {
+            let last = std::sync::atomic::AtomicU64::new(super::now_ms());
+            let tick = std::time::Duration::from_millis(30);
+            rt.block_on(super::follow_frames(
+                futures::stream::iter(frames),
+                &last,
+                tick,
+                tick,
+            ));
+            BUILD_TIMES.read().3
+        };
+        let before = run(vec![]);
+        for untimed in [
+            vec![start.clone()],
+            vec![line(done, ResultType::BuildLogLine)],
+            vec![
+                start.clone(),
+                line("cc1: note: done in time", ResultType::BuildLogLine),
+            ],
+            vec![start.clone(), line(done, ResultType::PostBuildLogLine)],
+        ] {
+            assert_eq!(run(untimed), before);
+        }
+        assert_eq!(
+            run(vec![start, line(done, ResultType::BuildLogLine)]),
+            before + 1
+        );
+        let printed = include_str!("../../nix-ninja-task/src/main.rs");
+        assert!(printed.contains(std::str::from_utf8(super::STEP_DONE_LINE).unwrap()));
     }
 
     /// A builder that prints nothing outlives the allowance. The same silence
