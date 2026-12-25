@@ -1597,6 +1597,11 @@ pub struct BuilderRpcClient {
     /// with a stamp is claimed: an unstattable one can never hit, so a
     /// waiter would gain nothing.
     nar_in_flight: InFlight<PathBuf>,
+
+    /// The same two for files sent as they are on disk where `nar_uploads`
+    /// holds a rewritten copy of them. Never persisted.
+    raw_uploads: Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
+    raw_in_flight: InFlight<PathBuf>,
 }
 
 // Wall-clock attribution for the realise RPC.
@@ -2327,6 +2332,8 @@ impl BuilderRpcClient {
             in_flight: Default::default(),
             nar_uploads: Default::default(),
             nar_in_flight: Default::default(),
+            raw_uploads: Default::default(),
+            raw_in_flight: Default::default(),
         })
     }
 
@@ -2546,45 +2553,71 @@ impl BuilderRpcClient {
         path: &Path,
         key: &Path,
     ) -> Result<StorePath> {
-        timed_add(|| self.add_to_store_nar_cached_inner(name, path, key))
+        timed_add(|| {
+            self.add_to_store_nar_cached_inner(
+                &self.nar_uploads,
+                &self.nar_in_flight,
+                name,
+                path,
+                key,
+            )
+        })
     }
 
-    fn add_to_store_nar_cached_inner(
+    /// `add_to_store_nar_cached` for a file whose cached upload is a rewritten
+    /// copy, when the file itself is wanted. nss asks for the same 187 files in
+    /// 649 steps.
+    pub fn add_to_store_nar_raw_cached(
         &self,
         name: &str,
         path: &Path,
         key: &Path,
     ) -> Result<StorePath> {
+        timed_add(|| {
+            self.add_to_store_nar_cached_inner(
+                &self.raw_uploads,
+                &self.raw_in_flight,
+                name,
+                path,
+                key,
+            )
+        })
+    }
+
+    /// What `add_to_store_nar_cached` answers for `key` without an upload, and
+    /// counted as that call. None where it would upload.
+    pub fn nar_uploaded(&self, key: &Path) -> Option<StorePath> {
         let t0 = std::time::Instant::now();
-        let stamp = std::fs::metadata(key).ok().and_then(|md| {
-            let mtime = md
-                .modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?
-                .as_nanos();
-            Some((md.len(), mtime))
-        });
-        let (sp, served) =
-            nar_single_flight(&self.nar_uploads, &self.nar_in_flight, key, stamp, || {
-                NAR_UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                // The INNER upload, not the timed public wrapper: this call is
-                // already inside one, and calling the wrapper counted every
-                // miss twice and nested its duration inside its own total.
-                // Measured on two recorded runs, where the reported call count
-                // was exactly hits + 2 * uploads.
-                self.add_to_store_nar_inner(name, path)
-            })?;
+        let sp = nar_stamp_hit(&self.nar_uploads, key, file_stamp(key))?;
+        count_nar_hit(t0);
+        count_add(t0);
+        Some(sp)
+    }
+
+    fn add_to_store_nar_cached_inner(
+        &self,
+        uploads: &Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
+        in_flight: &InFlight<PathBuf>,
+        name: &str,
+        path: &Path,
+        key: &Path,
+    ) -> Result<StorePath> {
+        let t0 = std::time::Instant::now();
+        let (sp, served) = nar_single_flight(uploads, in_flight, key, file_stamp(key), || {
+            NAR_UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // The INNER upload, not the timed public wrapper: this call is
+            // already inside one, and calling the wrapper counted every
+            // miss twice and nested its duration inside its own total.
+            // Measured on two recorded runs, where the reported call count
+            // was exactly hits + 2 * uploads.
+            self.add_to_store_nar_inner(name, path)
+        })?;
         if served != NarServed::Uploaded {
             if served == NarServed::Joined {
                 NAR_JOINED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             // A joined call's time includes its wait for the upload it joined.
-            NAR_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            ADD_HIT_US.fetch_add(
-                t0.elapsed().as_micros() as u64,
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            count_nar_hit(t0);
         }
         Ok(sp)
     }
@@ -3626,6 +3659,26 @@ fn count_add(t0: std::time::Instant) {
         std::sync::atomic::Ordering::Relaxed,
     );
     ADD_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn count_nar_hit(t0: std::time::Instant) {
+    NAR_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    ADD_HIT_US.fetch_add(
+        t0.elapsed().as_micros() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The size and modification time an upload is remembered under.
+fn file_stamp(key: &Path) -> Option<(u64, u128)> {
+    let md = std::fs::metadata(key).ok()?;
+    let mtime = md
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((md.len(), mtime))
 }
 
 /// Bytes in flight per NAR upload.

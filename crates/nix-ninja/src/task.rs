@@ -11547,12 +11547,28 @@ mod alias_placeholder_tests;
 #[cfg(test)]
 mod outer_rewrite_boundary_tests;
 
+/// A search for `literal`, built once: the few outer paths are looked for in
+/// every file uploaded or placed, and building one takes longer than using it.
+fn literal_pattern(literal: &str) -> regex::bytes::Regex {
+    static BUILT: LazyLock<std::sync::RwLock<HashMap<String, regex::bytes::Regex>>> =
+        LazyLock::new(Default::default);
+    if let Some(found) = BUILT.read().unwrap().get(literal) {
+        return found.clone();
+    }
+    let new = regex::bytes::Regex::new(&regex::escape(literal)).expect("an escaped literal");
+    BUILT
+        .write()
+        .unwrap()
+        .insert(literal.to_string(), new.clone());
+    new
+}
+
 /// Byte-wise form for file contents, which may be binary.
 pub fn rewrite_bytes(data: &[u8], map: &[(String, String)]) -> Option<Vec<u8>> {
     let mut out: Option<Vec<u8>> = None;
     for (from, to) in map {
         debug_assert_eq!(from.len(), to.len());
-        let find = regex::bytes::Regex::new(&regex::escape(from)).expect("an escaped literal");
+        let find = literal_pattern(from);
         let at: Vec<usize> = find
             .find_iter(out.as_deref().unwrap_or(data))
             .map(|m| m.start())
@@ -12201,6 +12217,20 @@ fn new_opaque_file(
 
     let canonical_path = fs::canonicalize(&path).with_context(|| format!("canonicalize {path}"))?;
 
+    // Everything below reads the file to decide what to upload. Once this
+    // process has done that, the answer stands while size and mtime do. A
+    // stamp left by an earlier run is not enough: `rewritten_uploads` has to be
+    // filled in this one.
+    if checked_uploads().lock().unwrap().contains(&canonical_path) {
+        if let Some(store_path) = rpc_client.nar_uploaded(&canonical_path) {
+            return Ok(DerivedFile {
+                derived_path: SingleDerivedPath::Opaque(store_path),
+                build_path: relative_path,
+                rel_path: None,
+            });
+        }
+    }
+
     // builder-rpc-v0 restricts the allowlist; `nix store add` issues
     // AddTempRoot which the daemon refuses. Upload as a NAR-hashed CA
     // object instead, which (unlike a text-CA object) preserves the file
@@ -12322,6 +12352,7 @@ fn new_opaque_file(
     );
     upload_temp_done(upload_src);
     let store_path = store_path?;
+    checked_uploads().lock().unwrap().insert(canonical_path);
 
     Ok(DerivedFile {
         derived_path: SingleDerivedPath::Opaque(store_path),
@@ -12402,6 +12433,12 @@ fn is_cmake_depend_info(path: &Path) -> bool {
         .is_some_and(|n| n.ends_with("DependInfo.json"))
 }
 
+/// Canonical paths `new_opaque_file` has read and uploaded in this process.
+fn checked_uploads() -> &'static std::sync::Mutex<HashSet<PathBuf>> {
+    static SET: LazyLock<std::sync::Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+    &SET
+}
+
 /// Canonical paths whose upload carried an outer output path and was
 /// therefore uploaded with the placeholder substituted. An LTO task must
 /// not read those: its inputs must carry the real outer paths, because the
@@ -12436,8 +12473,11 @@ fn new_opaque_file_raw(
     // failure, which is the only way a second site of one class is ever found.
     let name = opaque_upload_name(&path, &canonical_path);
     let upload_src = patched_env_shebang(&canonical_path)?;
-    let store_path =
-        rpc_client.add_to_store_nar(&name, upload_src.as_deref().unwrap_or(&canonical_path));
+    let store_path = rpc_client.add_to_store_nar_raw_cached(
+        &name,
+        upload_src.as_deref().unwrap_or(&canonical_path),
+        &canonical_path,
+    );
     upload_temp_done(upload_src);
     let store_path = store_path?;
     Ok(DerivedFile {
