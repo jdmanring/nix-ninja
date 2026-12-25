@@ -9,7 +9,7 @@ use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_ninja::narrow::{
     compile_unit, include_spellings, narrow_compile, unmodelled_directive, DROPPED_INPUTS,
-    KEPT_WHOLE, NARROWED_TASKS,
+    KEPT_WHOLE, NARROWED_TASKS, SAME_NAME_KEPT,
 };
 use nix_ninja_task::derived_file::DerivedFile;
 use std::collections::HashMap;
@@ -507,9 +507,22 @@ fn a_macro_include_the_walk_settled_still_narrows() {
     );
     assert_eq!(carried(&drv), vec!["a.h", "data.pak", "unit.cc"]);
 
-    // THE CONTROLS, each kept whole: an arm that is not a quoted path, the
-    // macro named by a flag the walk does not read, and a value naming a
-    // carried header the walk did not reach.
+    // A value naming a carried header the walk did not reach: that header
+    // is kept, whichever way the compiler finds it.
+    let (_, drv, _) = run_with(
+        "macroelsewhere",
+        unit,
+        "g++ -I{n} -DCFG_H='\"unread_gen.h\"' -c {n}/unit.cc -o {n}/unit.o",
+        |root| header("#include CFG_H\nint a;\n")(root, "macroelsewhere"),
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "gen/unread_gen.h", "unit.cc"]
+    );
+
+    // THE CONTROLS, each kept whole: an arm that is not a quoted path and
+    // the macro named by a flag the walk does not read.
     for (name, body, flags) in [
         (
             "macroangle",
@@ -520,11 +533,6 @@ fn a_macro_include_the_walk_settled_still_narrows() {
             "macroundef",
             "#include CFG_H\nint a;\n",
             "-DCFG_H='\"gen/g.h\"' -UCFG_H",
-        ),
-        (
-            "macroelsewhere",
-            "#include CFG_H\nint a;\n",
-            "-DCFG_H='\"unread_gen.h\"'",
         ),
     ] {
         let whole = KEPT_WHOLE.load(Ordering::Relaxed);
@@ -572,13 +580,13 @@ fn include_spellings_reads_every_include_form() {
 /// `<w.h>`; the store's `w.h` names `<a.h>`, which the walk resolves to the
 /// store copy first and stops at, complete; the compiler then opens the
 /// tree's `a.h` through that copy's `#include_next` of a macro, which the
-/// scanner does not read. Only a store header
-/// spells `a.h`, so only reading store headers for spellings sees that the
-/// walk and the compiler parted, and the derivation stays whole.
+/// scanner does not read. Only a store header spells `a.h`, so only reading
+/// store headers for spellings finds the tree's header of that name: it is
+/// kept and walked, and the rest is narrowed.
 #[test]
-fn a_tree_header_a_store_header_names_keeps_the_task_whole() {
-    let whole = KEPT_WHOLE.load(Ordering::Relaxed);
-    let (before, after, _) = run_with(
+fn a_tree_header_a_store_header_names_is_kept() {
+    let same = SAME_NAME_KEPT.load(Ordering::Relaxed);
+    let (_, drv, _) = run_with(
         "storenext",
         "#include <w.h>\nint main(){return a;}\n",
         "g++ -I{st}/00000000000000000000000000000009-inc/include -I{n} -c {n}/unit.cc -o {n}/unit.o",
@@ -594,8 +602,39 @@ fn a_tree_header_a_store_header_names_keeps_the_task_whole() {
         },
         &[],
     );
-    assert_eq!(before, after);
-    assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
+    assert_eq!(carried(&drv), vec!["a.h", "data.pak", "unit.cc"]);
+    assert!(SAME_NAME_KEPT.load(Ordering::Relaxed) > same);
+}
+
+/// A HEADER THAT EXISTS TWICE UNDER ONE NAME, as where a package installs
+/// its headers into its own output (nss: 580 of 852 compiles). The walk
+/// takes the copy beside the includer; the compiler may take the other.
+/// Both stay, and so does what the other copy alone includes; a header
+/// neither reaches still goes.
+#[test]
+fn both_copies_of_a_header_are_kept_with_what_each_includes() {
+    let (_, drv, _) = run_with(
+        "twice",
+        "#include \"a.h\"\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            let bd = root.join("build/twice");
+            write(&bd.join("a.h"), "#include \"q.h\"\nint a;\n");
+            // Beside the includer, and not an input: the walk's answer.
+            write(&bd.join("q.h"), "int q0;\n");
+            // The carried `gen/q.h`, read through the view.
+            write(
+                &root.join("real/q.h"),
+                "#include \"unread_gen.h\"\nint q;\n",
+            );
+        },
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "gen/q.h", "gen/unread_gen.h", "unit.cc"],
+        "gen/q.h for its name, gen/unread_gen.h because gen/q.h includes it; unread.h and gen/g.h go"
+    );
 }
 
 /// THE STATS LINE NAMES WHY. A compile kept whole for a reached
@@ -676,11 +715,11 @@ fn a_bare_forced_name_resolves_through_the_include_chain() {
 }
 
 /// A carried header the walk did not reach, whose path ends with a name the
-/// reached files spell, keeps the compile whole and is the header named: the
-/// compiler may have taken it where the walk took another of that name. The
-/// test above is the control, the same two headers with nothing spelled.
+/// reached files spell, is returned and nothing is dropped: the compiler may
+/// have taken it where the walk took another of that name. The test above is
+/// the control, the same two headers with nothing spelled.
 #[test]
-fn an_unreached_header_of_a_spelled_name_keeps_the_compile_whole() {
+fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
     use nix_ninja::narrow::narrow_to_reached;
     let sd = StoreDir::new(Path::new("/nix/store")).unwrap();
     let bd = Path::new("/build/source/build/sub");
@@ -708,7 +747,7 @@ fn an_unreached_header_of_a_spelled_name_keeps_the_compile_whole() {
     drv.inputs.insert(t.derived_path.clone());
     let reached = vec![PathBuf::from("/build/source/src/s.h")];
     let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &[PathBuf::from("t.h")]);
-    assert_eq!(n, Err(PathBuf::from("../../dist/t.h")));
+    assert_eq!(n, Err(vec![PathBuf::from("../../dist/t.h")]));
     assert_eq!(
         drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap().as_ref(),
         whole.as_bytes(),

@@ -37,6 +37,9 @@ pub const KNOB: &str = "NIX_NINJA_NARROW_COMPILE_INPUTS";
 pub static NARROWED_TASKS: AtomicU64 = AtomicU64::new(0);
 pub static DROPPED_INPUTS: AtomicU64 = AtomicU64::new(0);
 pub static KEPT_WHOLE: AtomicU64 = AtomicU64::new(0);
+/// Carried headers kept and walked because a reached file spells their name
+/// and the walk had taken another file of it.
+pub static SAME_NAME_KEPT: AtomicU64 = AtomicU64::new(0);
 
 /// Why a compile was kept whole, one counter per reason, printed beside the
 /// total so a round says which rule keeps compiles whole.
@@ -281,18 +284,18 @@ fn unmodelled_kind(text: &[u8], settled: &[&str]) -> Option<&'static str> {
 /// (the unit is a source, never header shaped, so it always stays), and from `drv.inputs` every path that only
 /// dropped entries name (a producer some kept entry still names stays).
 /// Paths are compared absolute (relative ones joined onto `build_dir`),
-/// lexically. Returns the count dropped, or, changing nothing, the first
+/// lexically. Returns the count dropped, or, changing nothing, every
 /// carried header the walk did not reach whose build path ENDS WITH one of
-/// `spelled` (the include spellings written in the reached files): the walk
-/// then resolved a name differently from the compiler, and what that header
-/// includes in turn is unknown.
+/// `spelled` (the include spellings written in the reached files): the
+/// compiler may have taken that file where the walk took another of its
+/// name, and what it includes in turn has not been walked.
 pub fn narrow_to_reached(
     drv: &mut Derivation,
     store_dir: &StoreDir,
     build_dir: &Path,
     reached: &[PathBuf],
     spelled: &[PathBuf],
-) -> Result<usize, PathBuf> {
+) -> Result<usize, Vec<PathBuf>> {
     let key: &[u8] = b"NIX_NINJA_INPUTS";
     let Some(raw) = drv
         .env
@@ -311,11 +314,13 @@ pub fn narrow_to_reached(
         let bp = PathBuf::from(encoded_build_path(e));
         !header_like(&bp) || keep.contains(&norm(&bp))
     });
-    if let Some(e) = dropped.iter().find(|e| {
-        let bp = Path::new(encoded_build_path(e));
-        spelled.iter().any(|sp| bp.ends_with(sp))
-    }) {
-        return Err(PathBuf::from(encoded_build_path(e)));
+    let same_name: Vec<PathBuf> = dropped
+        .iter()
+        .map(|e| PathBuf::from(encoded_build_path(e)))
+        .filter(|bp| spelled.iter().any(|sp| bp.ends_with(sp)))
+        .collect();
+    if !same_name.is_empty() {
+        return Err(same_name);
     }
     if dropped.is_empty() {
         return Ok(0);
@@ -372,50 +377,70 @@ pub fn narrow_compile(
     if roots.len() != forced.len() {
         return keep_whole("forced include", cmdline, "");
     }
-    let scan = crate::task::scan_c_includes(
-        cmdline,
-        std::iter::once(unit).chain(roots).collect(),
-        Some(view.clone()),
-        // As discovery does: the BOM pass reads a generated file through
-        // the view, or an include on its first line is missed and dropped.
-        Some(&view),
-        store_dir.to_path(),
-    );
-    match scan {
-        Ok(s) if !s.incomplete => {
-            let settled: Vec<&str> = s
-                .path_uses
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .chain(s.dead_uses.iter().map(String::as_str))
-                .collect();
-            let mut spelled = match inspect_reached(&s.includes, &view, store_dir, &settled) {
-                Ok(sp) => sp,
-                Err((why, file)) => {
-                    return keep_whole(why, cmdline, &format!(", {}", file.display()))
-                }
-            };
-            // A macro's value is a spelling too: a carried header of that
-            // name the walk did not reach is the same divergence.
-            spelled.extend(s.path_uses.iter().map(|(_, v)| plain_tail(v)));
-            let reached: Vec<PathBuf> = s
-                .includes
-                .into_iter()
-                .chain(also_keep.iter().cloned())
-                .collect();
-            let n = match narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled) {
-                Ok(n) => n,
-                Err(header) => {
-                    return keep_whole("divergence", cmdline, &format!(", {}", header.display()))
-                }
-            };
-            NARROWED_TASKS.fetch_add(1, Ordering::Relaxed);
-            DROPPED_INPUTS.fetch_add(n as u64, Ordering::Relaxed);
+    // A CARRIED HEADER OF A SPELLED NAME THE WALK DID NOT REACH IS WALKED
+    // TOO, and kept. A package that installs its headers into its own
+    // output has each of them twice under one name (nss: 580 of 852
+    // compiles), and the compiler may read either copy. Both stay, with
+    // what each includes, and the walk is run again from them until no
+    // carried header of a spelled name is left out. What is kept is then
+    // closed under the names its files spell, so a header the compiler
+    // reaches from them is kept in whatever order it searches. Every round
+    // adds a header; a walk still adding them at the bound keeps the
+    // compile whole.
+    let mut same_name: Vec<PathBuf> = Vec::new();
+    for _ in 0..SAME_NAME_ROUNDS {
+        let scan = crate::task::scan_c_includes(
+            cmdline,
+            std::iter::once(unit.clone())
+                .chain(roots.iter().cloned())
+                .chain(same_name.iter().cloned())
+                .collect(),
+            Some(view.clone()),
+            // As discovery does: the BOM pass reads a generated file through
+            // the view, or an include on its first line is missed and dropped.
+            Some(&view),
+            store_dir.to_path(),
+        );
+        let s = match scan {
+            Ok(s) if !s.incomplete => s,
+            Ok(_) => return keep_whole("walk incomplete", cmdline, ""),
+            Err(e) => return keep_whole("walk error", cmdline, &format!(", {e}")),
+        };
+        let settled: Vec<&str> = s
+            .path_uses
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .chain(s.dead_uses.iter().map(String::as_str))
+            .collect();
+        let mut spelled = match inspect_reached(&s.includes, &view, store_dir, &settled) {
+            Ok(sp) => sp,
+            Err((why, file)) => return keep_whole(why, cmdline, &format!(", {}", file.display())),
+        };
+        // A macro's value is a spelling too: a carried header of that
+        // name the walk did not reach is the same divergence.
+        spelled.extend(s.path_uses.iter().map(|(_, v)| plain_tail(v)));
+        let reached: Vec<PathBuf> = s
+            .includes
+            .into_iter()
+            .chain(also_keep.iter().cloned())
+            .collect();
+        match narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled) {
+            Ok(n) => {
+                NARROWED_TASKS.fetch_add(1, Ordering::Relaxed);
+                DROPPED_INPUTS.fetch_add(n as u64, Ordering::Relaxed);
+                SAME_NAME_KEPT.fetch_add(same_name.len() as u64, Ordering::Relaxed);
+                return;
+            }
+            Err(more) => same_name.extend(more),
         }
-        Ok(_) => keep_whole("walk incomplete", cmdline, ""),
-        Err(e) => keep_whole("walk error", cmdline, &format!(", {e}")),
     }
+    let first = same_name.first().map(|p| format!(", {}", p.display()));
+    keep_whole("divergence", cmdline, first.as_deref().unwrap_or(""))
 }
+
+/// How many times the walk is run again for carried headers of a spelled
+/// name before the compile is kept whole.
+const SAME_NAME_ROUNDS: usize = 8;
 
 /// Reads every reached file (a generated one through the view, as the walk
 /// read it). An error naming the reason when a file outside the store uses
@@ -557,8 +582,9 @@ pub fn stats_clause() -> String {
             (n > 0).then(|| format!("{w} {n}"))
         })
         .collect();
+    let same = SAME_NAME_KEPT.load(Ordering::Relaxed);
     format!(
-        ", narrowing walked {} task(s) and dropped {} input(s), {} kept whole{}",
+        ", narrowing walked {} task(s) and dropped {} input(s), {} kept whole{}{}",
         NARROWED_TASKS.load(Ordering::Relaxed),
         DROPPED_INPUTS.load(Ordering::Relaxed),
         KEPT_WHOLE.load(Ordering::Relaxed),
@@ -566,6 +592,11 @@ pub fn stats_clause() -> String {
             String::new()
         } else {
             format!(" ({})", why.join(", "))
+        },
+        if same == 0 {
+            String::new()
+        } else {
+            format!(", {same} header(s) kept for a name spelled twice")
         }
     )
 }
