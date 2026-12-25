@@ -3353,29 +3353,6 @@ impl Runner {
                         undeclared_files.push(a.clone());
                     }
                 }
-                // UPSTREAM #17: record this task's depfile output. NOT
-                // pushed into drv_outputs - the depfile is not a ninja
-                // graph output, and putting it there would offer it to
-                // consumers as a build product and feed undeclared_outputs
-                // a path it never reasoned about. It is a side channel for
-                // the collector alone.
-                // ONLY IN LOCAL MODE, because only local mode materializes
-                // them. Inside a derivation the collector has no consumer:
-                // `cli.rs` drains this in the else-branch, so on the
-                // NIX_NINJA_DRV path every push was a normalize_output plus a
-                // store_rel_path per task for a value nothing would read.
-                // Only in local mode: `cli.rs` drains the collector in its
-                // else-branch, so inside a derivation every push would be a
-                // normalize_output and a store_rel_path per task for a value
-                // nothing will read.
-                if let Some(dpath) =
-                    accepted_depfile_output(&task).filter(|_| !config.is_output_derivation)
-                {
-                    COLLECTED_DEPFILES
-                        .lock()
-                        .unwrap()
-                        .push(new_built_file(final_derived_path.clone(), dpath));
-                }
                 if err.is_some() {
                     Vec::new()
                 } else {
@@ -3442,6 +3419,26 @@ impl Runner {
                     }
                     Ok(_) => {}
                 }
+            }
+
+            // UPSTREAM #17: record this task's depfile output, from the
+            // derivation whose object is placed (`compile_split_again` can
+            // replace the first). NOT pushed into the outputs - the depfile is
+            // not a ninja graph output, and putting it there would offer it to
+            // consumers as a build product and feed undeclared_outputs a path
+            // it never reasoned about. It is a side channel for the collector
+            // alone, which `cli.rs` drains only in local mode: inside a
+            // derivation nothing would read it.
+            if let (Some(drv), Some(depfile)) = (
+                derived_path
+                    .as_ref()
+                    .filter(|_| err.is_none() && !config.is_output_derivation),
+                accepted_depfile_output(&task),
+            ) {
+                COLLECTED_DEPFILES
+                    .lock()
+                    .unwrap()
+                    .push(new_built_file(drv.clone(), depfile));
             }
 
             if let Some(dp) = derived_path
