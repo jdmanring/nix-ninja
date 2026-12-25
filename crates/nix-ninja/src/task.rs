@@ -12,7 +12,7 @@ use harmonia_store_path::{StoreDir, StorePath};
 use n2::{
     canon,
     densemap::Index,
-    graph::{self, Build, BuildDependencies, BuildId, File, FileId, Graph},
+    graph::{self, Build, BuildDependencies, BuildId, FileId, Graph},
 };
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
 use nix_ninja_task::derived_file::{DerivedFile, ENCODED_LIST_SEP};
@@ -222,7 +222,8 @@ struct Task {
     // real dependencies instead of inferring them.
     depfile: Option<String>,
 
-    files: HashMap<FileId, File>,
+    /// The name of each output, in the graph's order.
+    output_names: Vec<String>,
     inputs: Vec<DerivedFile>,
     // Absolute store paths this edge declares as inputs. Not materialized -
     // inputSrcs carries them - but seeds for the include scan, which is
@@ -3127,9 +3128,9 @@ impl Runner {
         // would let pool holders queue for global slots held by pool waiters.
         resolve_section("permits");
         let label = task
-            .outs()
+            .output_names
             .first()
-            .map(|fid| task.files[fid].name.clone())
+            .cloned()
             .unwrap_or_else(|| format!("{bid:?}"));
         let pool_label = format!("edge {label}");
         self.lto_seen |= command_is_lto(
@@ -3230,32 +3231,35 @@ impl Runner {
                     )),
                 )
             } else {
-                match build_task_derivation(tools.clone(), &rpc_client, task.clone()) {
-                    Ok(drv) => match handle_derivation_result(
-                        tools.clone(),
-                        &rpc_client,
-                        task.clone(),
-                        drv.clone(),
-                        &config,
-                    ) {
-                        Ok(final_derived_path) => (Some(final_derived_path), None),
-                        Err(err) if err.is::<Deferred>() => {
-                            if let Ok(Deferred(d)) = err.downcast::<Deferred>() {
-                                defer_out = Some(d);
+                match build_task_derivation(tools.clone(), &rpc_client, &task) {
+                    Ok(drv) => {
+                        let drv_name = drv.name.clone();
+                        match handle_derivation_result(
+                            tools.clone(),
+                            &rpc_client,
+                            &task,
+                            drv,
+                            &config,
+                        ) {
+                            Ok(final_derived_path) => (Some(final_derived_path), None),
+                            Err(err) if err.is::<Deferred>() => {
+                                if let Ok(Deferred(d)) = err.downcast::<Deferred>() {
+                                    defer_out = Some(d);
+                                }
+                                (None, None)
                             }
-                            (None, None)
-                        }
-                        Err(err) => {
-                            // Cause FIRST and no multi-megabyte JSON dump:
-                            // at Chromium scale the dump swallowed the cause
-                            // chain and cost blind debugging rounds.
-                            (None, Some(err.context(format!(
+                            Err(err) => {
+                                // Cause FIRST and no multi-megabyte JSON dump:
+                                // at Chromium scale the dump swallowed the cause
+                                // chain and cost blind debugging rounds.
+                                (None, Some(err.context(format!(
                                 "Failed to handle derivation result for task (derivation: {}, {} inputs)",
-                                drv.name,
+                                drv_name,
                                 task.inputs.len()
                             ))))
+                            }
                         }
-                    },
+                    }
                     Err(err) => match err.downcast::<Deferred>() {
                         Ok(Deferred(d)) => {
                             defer_out = Some(d);
@@ -3274,9 +3278,9 @@ impl Runner {
             // Create DerivedFiles for all outputs if successful
             // The edge's first output, as a name a reader can grep for.
             let label = task
-                .outs()
+                .output_names
                 .first()
-                .map(|fid| task.files[fid].name.clone())
+                .cloned()
                 .unwrap_or_else(|| format!("{bid:?}"));
 
             // A DECLARED OUTPUT THAT CANNOT BE NORMALIZED NOW FAILS THE TASK.
@@ -3291,14 +3295,10 @@ impl Runner {
             let mut undeclared_dirs: Vec<PathBuf> = Vec::new();
             let mut undeclared_files: Vec<PathBuf> = Vec::new();
             let mut derived_files = if let Some(ref final_derived_path) = derived_path.clone() {
-                let names: Vec<String> = task
-                    .outs()
-                    .iter()
-                    .map(|fid| task.files[fid].name.clone())
-                    .collect();
+                let names = &task.output_names;
                 let mut drv_outputs = match normalized_task_outputs(
                     &config.build_dir,
-                    &names,
+                    names,
                     final_derived_path,
                     &label,
                     !config.is_output_derivation,
@@ -4003,12 +4003,7 @@ impl Runner {
             deps: build.deps.clone(),
             rspfile: None,
             depfile: build.depfile.clone(),
-            files: build
-                .ordering_ins()
-                .iter()
-                .chain(build.outs())
-                .map(|fid| (*fid, files.by_id[*fid].clone()))
-                .collect(),
+            output_names: output_names(files, build),
             inputs: Vec::new(),
             store_srcs: Vec::new(),
             moc_scan: None,
@@ -4088,13 +4083,6 @@ impl Runner {
             sec_t = now;
         };
         let store_dir = self.config.store_dir.to_string();
-
-        // Provide the task access to all the original files for explicit
-        // inputs and implicit/explicit outputs.
-        let mut build_files: HashMap<FileId, File> = HashMap::new();
-        for fid in build.ordering_ins().iter().chain(build.outs()) {
-            build_files.insert(*fid, files.by_id[*fid].clone());
-        }
 
         // Iterate over all explict, implicit and order-only dependencies as
         // they must all be linked into the derivation's source directory.
@@ -7298,7 +7286,7 @@ impl Runner {
             // from 977 to 1751 MiB).
             producer_index: self.producer_index.clone(),
             verbose: self.config.verbose,
-            files: build_files,
+            output_names: output_names(files, build),
             inputs,
             store_srcs,
             // A shiboken binding edge has no response file, so its walk is
@@ -8644,8 +8632,8 @@ fn compile_split_again(
     );
     let mut task = task.clone();
     task.raw_outer = true;
-    let raw = build_task_derivation(tools.clone(), rpc_client, task.clone())
-        .and_then(|drv| handle_derivation_result(tools.clone(), rpc_client, task, drv, config))
+    let raw = build_task_derivation(tools.clone(), rpc_client, &task)
+        .and_then(|drv| handle_derivation_result(tools.clone(), rpc_client, &task, drv, config))
         .and_then(|raw| {
             for file in outputs.iter_mut() {
                 if let SingleDerivedPath::Built { drv_path, .. } = &mut file.derived_path {
@@ -8671,7 +8659,7 @@ fn compile_split_again(
 fn build_task_derivation(
     tools: Tools,
     rpc_client: &Arc<BuilderRpcClient>,
-    task: Task,
+    task: &Task,
 ) -> Result<Derivation> {
     let cmdline = match &task.cmdline {
         Some(c) => c,
@@ -9007,7 +8995,7 @@ fn build_task_derivation(
             || "<no rspfile>".to_string(),
             |(p, _)| p.display().to_string(),
         );
-        match moc_walk(rpc_client, &task, scan, seeds) {
+        match moc_walk(rpc_client, task, scan, seeds) {
             Ok(found) => {
                 eprintln!(
                     "nix-ninja: moc {rsp}: {} include(s) carried, {} store path(s), \
@@ -9033,7 +9021,7 @@ fn build_task_derivation(
         }
     }
     {
-        let wants_discovery = wants_dependency_discovery(&task);
+        let wants_discovery = wants_dependency_discovery(task);
         // The edge label for every line discovery prints. `outputs` first,
         // because an output names the edge's product and a task's inputs are
         // shared across many edges.
@@ -9590,7 +9578,7 @@ fn build_task_derivation(
             task_outputs.push(dir);
         }
     }
-    let depfile_out: Option<PathBuf> = accepted_depfile_output(&task).inspect(|p| {
+    let depfile_out: Option<PathBuf> = accepted_depfile_output(task).inspect(|p| {
         task_outputs.push(p.clone());
     });
 
@@ -9621,7 +9609,7 @@ fn build_task_derivation(
     // practice is a generator's handful of probe compiles, so no real graph
     // grows an output.
     let verbose_log_out: Option<PathBuf> = if task.verbose {
-        let p = verbose_log_path(&task);
+        let p = verbose_log_path(task);
         task_outputs.push(p.clone());
         Some(p)
     } else {
@@ -10635,7 +10623,7 @@ fn add_produced_qrc_members(
 fn handle_derivation_result(
     tools: Tools,
     rpc_client: &Arc<BuilderRpcClient>,
-    task: Task,
+    task: &Task,
     mut drv: Derivation,
     config: &RunnerConfig,
 ) -> Result<SingleDerivedPath> {
@@ -10660,7 +10648,7 @@ fn handle_derivation_result(
         }
     }
     // Collect built inputs when deps == "gcc" for dynamic dependency discovery
-    let built_inputs: Vec<DerivedFile> = if wants_dependency_discovery(&task) {
+    let built_inputs: Vec<DerivedFile> = if wants_dependency_discovery(task) {
         task.inputs
             .iter()
             .filter(|input| matches!(input.derived_path, SingleDerivedPath::Built { .. }))
@@ -10862,7 +10850,7 @@ fn handle_derivation_result(
                 std::sync::atomic::Ordering::Relaxed,
             );
             DYN_ADDDRV_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            place_outer_stage_outputs(rpc_client, config, &task, &drv_path)?;
+            place_outer_stage_outputs(rpc_client, config, task, &drv_path)?;
             Ok(SingleDerivedPath::Opaque(drv_path))
         }
     } else {
@@ -10893,7 +10881,7 @@ fn handle_derivation_result(
             std::sync::atomic::Ordering::Relaxed,
         );
         DYN_PLAIN_ADDDRV_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        place_outer_stage_outputs(rpc_client, config, &task, &drv_path)?;
+        place_outer_stage_outputs(rpc_client, config, task, &drv_path)?;
         Ok(SingleDerivedPath::Opaque(drv_path))
     }
 }
@@ -26016,6 +26004,11 @@ fn lib_shaped(name: &str) -> bool {
     }
     let base = name.rsplit('/').next().unwrap_or(name);
     base.ends_with(".symbols") || base.ends_with(".so") || base.contains(".so.")
+}
+
+fn output_names(files: &graph::GraphFiles, build: &Build) -> Vec<String> {
+    let name = |fid: &FileId| files.by_id[*fid].name.clone();
+    build.outs().iter().map(name).collect()
 }
 
 /// Every output of a step with the outputs written beside it, itself among
