@@ -324,15 +324,30 @@ fn link_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
         let entry = entry?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
-        let md = match fs::metadata(&from) {
-            Ok(m) => m,
-            Err(_) => continue,
+        // The directory entry says what a plain entry is; only a link has
+        // to be followed, and a dangling one is passed over.
+        let is_dir = match entry.file_type() {
+            Ok(t) if !t.is_symlink() => t.is_dir(),
+            _ => match fs::metadata(&from) {
+                Ok(m) => m.is_dir(),
+                Err(_) => continue,
+            },
         };
-        if md.is_dir() {
+        if is_dir {
             link_tree(&from, &to)?;
-        } else if !to.exists() && !to.is_symlink() {
-            std::os::unix::fs::symlink(&from, &to)
-                .map_err(|e| anyhow!("symlink({} -> {}): {e}", from.display(), to.display()))?;
+            continue;
+        }
+        // The link call itself says whether the name is taken.
+        match std::os::unix::fs::symlink(&from, &to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(anyhow!(
+                    "symlink({} -> {}): {e}",
+                    from.display(),
+                    to.display()
+                ))
+            }
         }
     }
     Ok(())
@@ -803,12 +818,14 @@ pub fn copy_tree_keeping_links(src: &Path, dst: &Path) -> Result<()> {
             std::os::unix::fs::symlink(fs::read_link(&from)?, &to)
                 .map_err(|e| anyhow::anyhow!("symlink({}): {e}", to.display()))?;
         } else {
+            // The copy takes the source's mode, read here once.
+            let mode = entry.metadata()?.permissions().mode() & 0o7777;
             fs::copy(&from, &to).map_err(|e| {
                 anyhow::anyhow!("copy({} -> {}): {e}", from.display(), to.display())
             })?;
-            let mut perms = fs::metadata(&to)?.permissions();
-            perms.set_mode(perms.mode() | 0o200);
-            fs::set_permissions(&to, perms)?;
+            if mode & 0o200 == 0 {
+                fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o200))?;
+            }
         }
     }
     Ok(())
@@ -830,13 +847,14 @@ pub fn materialize_store_links(store_dir: &Path, root: &Path) -> Result<usize> {
         for entry in
             fs::read_dir(&dir).map_err(|e| anyhow::anyhow!("read_dir({}): {e}", dir.display()))?
         {
-            let path = entry?.path();
-            let md = fs::symlink_metadata(&path)?;
-            if md.is_dir() {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
                 stack.push(path);
                 continue;
             }
-            if !md.is_symlink() {
+            if !kind.is_symlink() {
                 continue;
             }
             // WHERE THE LINK ITSELF POINTS decides an alias, not where its
@@ -942,12 +960,12 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
             // fs::copy carries the source mode, and a generated header is
             // often 0444. A later task that has to overwrite it dies EACCES,
             // which is the same defect the duplicate-output fix already met.
-            let mut perms = fs::metadata(&to)
-                .map_err(|e| anyhow::anyhow!("metadata({}): {e}", to.display()))?
-                .permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            perms.set_readonly(false);
-            let _ = fs::set_permissions(&to, perms);
+            // The copy has the source's mode, which is already in hand.
+            use std::os::unix::fs::PermissionsExt;
+            let mode = md.permissions().mode() & 0o7777;
+            if mode & 0o222 != 0o222 {
+                let _ = fs::set_permissions(&to, fs::Permissions::from_mode(mode | 0o222));
+            }
         }
     }
     Ok(())
