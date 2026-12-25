@@ -37,6 +37,14 @@ pub struct Scan {
     /// `#include CONFIG_TARGET` under `#ifdef COMPILING_PER_TARGET`. Each sent
     /// every compile that reached the header to the preprocessor.
     pub dead_uses: Vec<String>,
+    /// Macros that `#include MACRO` lines were resolved through, each with a
+    /// value: every definition the compile can see is a quoted path, in a
+    /// file of the walk or on the command line, and the walk declared the
+    /// file each value names. A macro also defined as anything else an
+    /// include could name (`<a.h>`, another macro), or named by a flag the
+    /// walk does not read, is not listed, though the walk used its quoted
+    /// values all the same.
+    pub path_uses: Vec<(String, String)>,
 }
 
 /// The same walk, plus whether the scan KNOWS it is incomplete.
@@ -78,6 +86,28 @@ pub fn retrieve_c_includes_checked(
     {
         scan.incomplete = true;
     }
+    let in_wrapper_flags = |name: &str| {
+        std::env::vars_os().any(|(k, v)| {
+            k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE")
+                && v.to_string_lossy().contains(name)
+        })
+    };
+    // A word of the command line that holds the name anywhere but in
+    // `-DNAME="path"` (`-DNAME=<a.h>`, a bare body, `-UNAME`, a longer name)
+    // may give it a value the walk did not read.
+    let words = shell_words::split(cmdline).unwrap_or_default();
+    let quoted_on_cmdline = |name: &str| {
+        words.iter().filter(|w| w.contains(name)).all(|w| {
+            w.strip_prefix("-D")
+                .and_then(|d| d.strip_prefix(name))
+                .and_then(|v| v.strip_prefix("=\""))
+                .and_then(|v| v.strip_suffix('"'))
+                .is_some_and(|v| !v.is_empty() && !v.contains('"'))
+        })
+    };
+    let unseen = reads_unseen();
+    scan.path_uses
+        .retain(|(name, _)| !unseen && !in_wrapper_flags(name) && quoted_on_cmdline(name));
     Ok(scan)
 }
 
@@ -320,8 +350,15 @@ fn bfs_parse_includes_with_defines(
             .any(|s| defines(s).binary_search(&hash).is_ok())
     };
     let mut dead_uses: Vec<String> = Vec::new();
+    let mut path_uses: Vec<(String, String)> = Vec::new();
     for (_, name) in pending_uses {
-        if tu_defines.contains_key(&name) || dead_uses.contains(&name) {
+        if let Some(vals) = tu_defines.get(&name) {
+            if !holds(|s| &s.other_defines, &name) && !path_uses.iter().any(|(n, _)| *n == name) {
+                path_uses.extend(vals.iter().map(|v| (name.clone(), v.clone())));
+            }
+            continue;
+        }
+        if dead_uses.contains(&name) {
             continue;
         }
         // One undefined macro for each place the include stands in.
@@ -349,6 +386,7 @@ fn bfs_parse_includes_with_defines(
         dotdot_dirs,
         incomplete,
         dead_uses,
+        path_uses,
     })
 }
 
@@ -2779,6 +2817,58 @@ mod tests {
         assert!(!named.incomplete);
         assert!(named.includes.contains(&points.canonicalize().unwrap()));
         assert!(scan("#include \"events.h\"\n/* POINTS_FILE left out */\n").incomplete);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// `Scan::path_uses` lists a macro only where every definition the
+    /// compile can see is a quoted path, each with its value.
+    #[test]
+    fn a_macro_include_is_a_path_use_only_when_every_definition_is_a_quoted_path() {
+        let _g = scan_lock();
+        let d = std::env::temp_dir().join(format!("nn-path-use-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.h"), "").unwrap();
+        std::fs::write(d.join("b.h"), "").unwrap();
+        let case = std::cell::Cell::new(0);
+        let scan = |text: &str, flags: &str| {
+            case.set(case.get() + 1);
+            let src = d.join(format!("t{}.c", case.get()));
+            std::fs::write(&src, text).unwrap();
+            let cmd = format!("gcc {flags} -I{} -c {}", d.display(), src.display());
+            retrieve_c_includes_checked(&cmd, vec![src], None)
+                .unwrap()
+                .path_uses
+        };
+        let pair = |v: &str| ("CFG_H".to_string(), v.to_string());
+        let two_arms =
+            "#ifdef X\n#define CFG_H \"a.h\"\n#else\n#define CFG_H \"b.h\"\n#endif\n#include CFG_H\n";
+        assert_eq!(scan("#include CFG_H\n", "-DCFG_H='\"a.h\"'"), [pair("a.h")]);
+        assert_eq!(
+            scan("#define CFG_H \"a.h\"\n#include CFG_H\n", ""),
+            [pair("a.h")]
+        );
+        assert_eq!(scan(two_arms, ""), [pair("a.h"), pair("b.h")]);
+        for (text, flags) in [
+            // Named by a flag the walk does not read.
+            ("#define CFG_H \"a.h\"\n#include CFG_H\n", "-UCFG_H"),
+            ("#include CFG_H\n", "-DCFG_H='\"a.h\"' -DCFG_H='<b.h>'"),
+            ("#include CFG_H\n", "-DCFG_H=a.h"),
+            ("#include CFG_H\n", "-DCFG_H='\"a.h\"' -DCFG_H_OLD=1"),
+            // An arm that is not a quoted path.
+            (
+                "#ifdef X\n#define CFG_H \"a.h\"\n#else\n#define CFG_H <b.h>\n#endif\n#include CFG_H\n",
+                "",
+            ),
+            // Through another macro.
+            (
+                "#define OTHER \"a.h\"\n#define CFG_H OTHER\n#include CFG_H\n",
+                "",
+            ),
+            // In a branch not taken: dead, not resolved.
+            ("#ifdef CFG_H\n#include CFG_H\n#endif\n", ""),
+        ] {
+            assert!(scan(text, flags).is_empty(), "{text} {flags}");
+        }
         std::fs::remove_dir_all(&d).ok();
     }
 

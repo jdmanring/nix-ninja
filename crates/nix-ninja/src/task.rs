@@ -23453,6 +23453,10 @@ pub fn scan_c_includes(
         scan.incomplete |= more.incomplete;
         for p in more.includes {
             if includes_seen.insert(p.clone()) {
+                // The first walk judged its macro includes without this
+                // file's defines, so neither verdict stands.
+                scan.dead_uses.clear();
+                scan.path_uses.clear();
                 scan.includes.push(p.clone());
                 pending.push(p);
             }

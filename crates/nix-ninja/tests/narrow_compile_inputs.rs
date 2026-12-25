@@ -466,6 +466,72 @@ fn a_compile_reaching_include_next_is_kept_whole() {
     assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
 }
 
+/// A MACRO INCLUDE THE WALK HAS AN ANSWER FOR does not keep a compile whole.
+/// qemu's `osdep.h` has `#include CONFIG_TARGET` in a branch only a
+/// per-target compile takes, and every compile reaches it: 705 of 705 were
+/// kept whole. Resolved through the command line the file it names stays;
+/// in a branch not taken nothing is added.
+#[test]
+fn a_macro_include_the_walk_settled_still_narrows() {
+    let unit = "#include \"a.h\"\nint main(){return a;}\n";
+    let header = |body: &'static str| {
+        move |root: &Path, n: &str| write(&root.join("build").join(n).join("a.h"), body)
+    };
+    let guarded = "#ifdef PER_TARGET\n#include CFG_H /* generated */\n#endif\nint a;\n";
+    let (_, drv, _) = run_with(
+        "macrodef",
+        unit,
+        "g++ -I{n} -DPER_TARGET -DCFG_H='\"gen/g.h\"' -c {n}/unit.cc -o {n}/unit.o",
+        |root| header(guarded)(root, "macrodef"),
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "gen/g.h", "unit.cc"],
+        "the header the command line's define names is reached and stays"
+    );
+    let (_, drv, _) = run_with(
+        "macrodead",
+        unit,
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| header(guarded)(root, "macrodead"),
+        &[],
+    );
+    assert_eq!(carried(&drv), vec!["a.h", "data.pak", "unit.cc"]);
+
+    // THE CONTROLS, each kept whole: an arm that is not a quoted path, the
+    // macro named by a flag the walk does not read, and a value naming a
+    // carried header the walk did not reach.
+    for (name, body, flags) in [
+        (
+            "macroangle",
+            "#ifdef X\n#define CFG_H \"gen/g.h\"\n#else\n#define CFG_H <gen/q.h>\n#endif\n#include CFG_H\nint a;\n",
+            "",
+        ),
+        (
+            "macroundef",
+            "#include CFG_H\nint a;\n",
+            "-DCFG_H='\"gen/g.h\"' -UCFG_H",
+        ),
+        (
+            "macroelsewhere",
+            "#include CFG_H\nint a;\n",
+            "-DCFG_H='\"unread_gen.h\"'",
+        ),
+    ] {
+        let whole = KEPT_WHOLE.load(Ordering::Relaxed);
+        let (before, after, _) = run_with(
+            name,
+            unit,
+            &format!("g++ -I{{n}} {flags} -c {{n}}/unit.cc -o {{n}}/unit.o"),
+            |root| header(body)(root, name),
+            &[],
+        );
+        assert_eq!(before, after, "{name}: the derivation must be untouched");
+        assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole, "{name}");
+    }
+}
+
 /// AN ABSOLUTE `-I` ONTO THE BUILD DIR, as CMake writes it, with the
 /// generated header known to the view by its relative build path: the walk
 /// must still read it, or it reports itself complete without it.

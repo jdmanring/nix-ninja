@@ -15,7 +15,10 @@
 //! decision. A missing header can compile silently against another copy on
 //! the include path (a store abseil), so every doubt keeps the task whole:
 //! no single unit, a response file, a chained shell command, a precompiled
-//! or forced header, a scan error, or an incomplete walk.
+//! or forced header, a scan error, or an incomplete walk. A header that
+//! includes a macro is such a doubt unless the walk has an answer for the
+//! macro: every definition a quoted path, each file declared, or the line in
+//! a branch the compile cannot take.
 
 use crate::task::{encoded_build_path, normalize_build_path_lexical};
 use harmonia_store_derivation::derivation::Derivation;
@@ -184,11 +187,15 @@ fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str>
 /// three forms the scanner does read and this check keeps whole all the same:
 /// `#include_next`, `#import`, and an include line a backslash continues.
 pub fn unmodelled_directive(text: &[u8]) -> bool {
-    unmodelled_kind(text).is_some()
+    unmodelled_kind(text, &[]).is_some()
 }
 
 /// `unmodelled_directive` naming the first kind found, as `WHY` spells it.
-fn unmodelled_kind(text: &[u8]) -> Option<&'static str> {
+/// `settled` are the macros the walk has an answer for: an `#include` of one
+/// alone on its line is not a computed include here. The walk either
+/// declared the file every value names (`Scan::path_uses`) or found the line
+/// in a branch the compile cannot take (`Scan::dead_uses`).
+fn unmodelled_kind(text: &[u8], settled: &[&str]) -> Option<&'static str> {
     if text.split(|b| *b == b'\n').any(spliced_include) {
         return Some("spliced include");
     }
@@ -216,8 +223,21 @@ fn unmodelled_kind(text: &[u8]) -> Option<&'static str> {
             for kw in [&b"include"[..], b"embed"] {
                 if let Some(rest) = d.strip_prefix(kw) {
                     let rest = rest.trim_ascii_start();
-                    return (!(rest.starts_with(b"\"") || rest.starts_with(b"<")))
-                        .then_some("computed include");
+                    if rest.starts_with(b"\"") || rest.starts_with(b"<") {
+                        return None;
+                    }
+                    let name_len = rest
+                        .iter()
+                        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                        .count();
+                    let (name, after) = rest.split_at(name_len);
+                    let after = after.trim_ascii();
+                    let alone =
+                        after.is_empty() || after.starts_with(b"/*") || after.starts_with(b"//");
+                    return (!(kw == b"include"
+                        && alone
+                        && settled.iter().any(|s| s.as_bytes() == name)))
+                    .then_some("computed include");
                 }
             }
             return None;
@@ -341,10 +361,19 @@ pub fn narrow_compile(
     );
     match scan {
         Ok(s) if !s.incomplete => {
-            let spelled = match inspect_reached(&s.includes, &view, store_dir) {
+            let settled: Vec<&str> = s
+                .path_uses
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .chain(s.dead_uses.iter().map(String::as_str))
+                .collect();
+            let mut spelled = match inspect_reached(&s.includes, &view, store_dir, &settled) {
                 Ok(sp) => sp,
                 Err(why) => return keep_whole(why),
             };
+            // A macro's value is a spelling too: a carried header of that
+            // name the walk did not reach is the same divergence.
+            spelled.extend(s.path_uses.iter().map(|(_, v)| plain_tail(v)));
             let reached: Vec<PathBuf> = s
                 .includes
                 .into_iter()
@@ -372,6 +401,7 @@ fn inspect_reached(
     reached: &[PathBuf],
     view: &HashMap<PathBuf, PathBuf>,
     store_dir: &StoreDir,
+    settled: &[&str],
 ) -> Result<Vec<PathBuf>, &'static str> {
     let mut spelled: HashSet<PathBuf> = HashSet::new();
     for p in reached {
@@ -382,7 +412,7 @@ fn inspect_reached(
         // `__has_include` freely), while its spellings, `#include_next`
         // operands included, keep any tree header it could reach.
         if !p.starts_with(store_dir.to_path()) {
-            if let Some(why) = unmodelled_kind(&text) {
+            if let Some(why) = unmodelled_kind(&text, settled) {
                 return Err(why);
             }
         }
@@ -464,20 +494,25 @@ pub fn include_spellings(text: &[u8]) -> Vec<PathBuf> {
         let Ok(name) = std::str::from_utf8(&rest[1..1 + end]) else {
             continue;
         };
-        let trimmed: PathBuf = Path::new(name)
-            .components()
-            .skip_while(|c| {
-                matches!(
-                    c,
-                    std::path::Component::CurDir | std::path::Component::ParentDir
-                )
-            })
-            .collect();
+        let trimmed = plain_tail(name);
         if !trimmed.as_os_str().is_empty() {
             out.push(trimmed);
         }
     }
     out
+}
+
+/// An include operand without its leading `.` and `..` components.
+fn plain_tail(name: &str) -> PathBuf {
+    Path::new(name)
+        .components()
+        .skip_while(|c| {
+            matches!(
+                c,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        })
+        .collect()
 }
 
 /// The stats-line clause, empty unless the switch is on, so an unset run
