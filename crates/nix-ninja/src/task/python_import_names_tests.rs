@@ -377,3 +377,42 @@ fn a_path_expression_begins_with_a_call_or_a_bound_name() {
         ["HERE.parent"]
     );
 }
+
+/// Asking first whether a directory is named at all changes no rewriting:
+/// every command of up to three words out of these, at two depths, against
+/// one pass for each ancestor.
+#[test]
+fn ancestors_are_rewritten_as_one_pass_for_each_did() {
+    use super::{replace_path_token, rewrite_ancestor_paths_ups};
+    let bd = std::path::Path::new("/w/pkg/sub/build");
+    let words = [
+        "/w/pkg/sub/build",
+        "/w/pkg/sub/build/a.c",
+        "-I/w/pkg/sub/build2/x",
+        "-I/w/pkg/sub",
+        "/w/pkg/sub/",
+        "-L/w/pkg:/w/pkg/lib",
+        "/w/pkg.txt",
+        "/w",
+        "/w/other",
+        "/x/w/pkg/a",
+        "a.c",
+    ];
+    for at in 0..words.len().pow(3) {
+        let pick = |n: u32| words[at / words.len().pow(n) % words.len()];
+        let c = format!("{} {} {}", pick(0), pick(1), pick(2));
+        for extra in [0, 2] {
+            let mut want = c.clone();
+            for (n, dir) in ["/w/pkg/sub/build", "/w/pkg/sub", "/w/pkg"]
+                .iter()
+                .enumerate()
+            {
+                let up = "../".repeat(n + extra);
+                want = want.replace(&format!("{dir}/"), &up);
+                let bare = up.strip_suffix('/').unwrap_or(".");
+                want = replace_path_token(&want, dir, bare);
+            }
+            assert_eq!(rewrite_ancestor_paths_ups(&c, bd, extra), want, "{c}");
+        }
+    }
+}

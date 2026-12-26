@@ -146,3 +146,39 @@ fn an_lto_link_is_one_when_its_flags_are_in_the_response_file() {
     ));
     assert!(command_is_lto("g++ -flto a.o -o a", None, &vars));
 }
+
+/// The last `-flto` or `-fno-lto` decides, whichever of the command, its
+/// response file and the wrapper's flags it stands in.
+#[test]
+fn the_last_lto_flag_decides_across_all_three_places() {
+    let flags = [
+        "",
+        "-flto",
+        "-fno-lto",
+        "x -flto=4 y",
+        "-flto -fno-lto",
+        "-fltox",
+    ];
+    let last = |all: &[&str]| {
+        let line = all.join(" ");
+        let on = |w: &str| w == "-flto" || w.starts_with("-flto=");
+        let mut said = line
+            .split_whitespace()
+            .filter(|w| on(w) || *w == "-fno-lto");
+        said.next_back().is_some_and(on)
+    };
+    for cmd in flags {
+        for rsp in flags {
+            for extra in flags {
+                let vars = [("NIX_CFLAGS_COMPILE".to_string(), extra.to_string())]
+                    .into_iter()
+                    .collect();
+                assert_eq!(
+                    command_is_lto(cmd, Some(rsp), &vars),
+                    last(&[cmd, rsp, extra])
+                );
+                assert_eq!(command_is_lto(cmd, None, &vars), last(&[cmd, extra]));
+            }
+        }
+    }
+}

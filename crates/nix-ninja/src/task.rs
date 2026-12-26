@@ -8917,7 +8917,7 @@ fn consumes_preprocessed_fortran(task: &Task) -> bool {
 /// without the driver inventing a name, and suffixed rather than substituted
 /// so it cannot collide with a real output of the same rule.
 fn verbose_log_path(task: &Task) -> PathBuf {
-    match dedup_paths(&task.outputs).first() {
+    match task.outputs.first() {
         Some(first) => {
             let mut name = first.clone().into_os_string();
             name.push(VERBOSE_LOG_SUFFIX);
@@ -13415,14 +13415,11 @@ fn scan_lto_flags(flags: &str, start: bool) -> bool {
 /// which the wrapper appends AFTER the command line - so a package's
 /// -fno-lto opt-out delivered that way wins, exactly as it does for gcc.
 fn task_is_lto(cmdline: &str, wrapper_vars: &HashMap<String, String>) -> bool {
-    let assume = std::env::var("NIX_NINJA_ASSUME_LTO")
-        .map(|v| v == "1")
-        .unwrap_or(false);
-    let after_cmdline = scan_lto_flags(cmdline, assume);
-    match wrapper_vars.get("NIX_CFLAGS_COMPILE") {
-        Some(extra) => scan_lto_flags(extra, after_cmdline),
-        None => after_cmdline,
-    }
+    command_is_lto(cmdline, None, wrapper_vars)
+}
+
+fn assumes_lto() -> bool {
+    std::env::var("NIX_NINJA_ASSUME_LTO").is_ok_and(|v| v == "1")
 }
 
 /// `task_is_lto` for a command whose flags may be in its response file: meson
@@ -13433,10 +13430,11 @@ fn command_is_lto(
     rspfile_content: Option<&str>,
     wrapper_vars: &HashMap<String, String>,
 ) -> bool {
-    match rspfile_content {
-        Some(args) => task_is_lto(&format!("{cmdline} {args}"), wrapper_vars),
-        None => task_is_lto(cmdline, wrapper_vars),
-    }
+    let after_cmdline = scan_lto_flags(cmdline, assumes_lto());
+    let after_args = rspfile_content.map_or(after_cmdline, |a| scan_lto_flags(a, after_cmdline));
+    wrapper_vars
+        .get("NIX_CFLAGS_COMPILE")
+        .map_or(after_args, |extra| scan_lto_flags(extra, after_args))
 }
 
 /// Where `path` is an executable regular file opening with
@@ -13748,19 +13746,18 @@ fn rewrite_ancestor_paths_ups(cmdline: &str, build_dir: &Path, extra_ups: usize)
         .take_while(|dir| dir.components().count() >= 3)
         .last();
     let mut cmdline = cmdline.to_string();
-    if shortest
-        .and_then(Path::to_str)
-        .is_none_or(|dir| !cmdline.contains(dir))
-    {
-        return cmdline;
-    }
     let mut ups = extra_ups;
     let mut ancestor = Some(build_dir);
     while let Some(dir) = ancestor {
-        if dir.components().count() < 3 {
+        // Every ancestor above begins with the shortest one too.
+        if dir.components().count() < 3
+            || shortest
+                .and_then(Path::to_str)
+                .is_none_or(|dir| !cmdline.contains(dir))
+        {
             break;
         }
-        if let Some(dir) = dir.to_str() {
+        if let Some(dir) = dir.to_str().filter(|dir| cmdline.contains(dir)) {
             cmdline = cmdline.replace(&format!("{dir}/"), &"../".repeat(ups));
             // AND THE DIRECTORY ITSELF, which the pattern above cannot reach
             // because it requires a trailing separator. `-I<build_dir>` with
@@ -13800,14 +13797,11 @@ pub fn stamped_outputs(cmdline: &str, build_dir: &Path, outputs: &[PathBuf]) -> 
 
 /// First occurrence of each path, order preserved.
 fn dedup_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut seen: HashSet<PathBuf> = HashSet::default();
-    let mut out = Vec::with_capacity(paths.len());
-    for p in paths {
-        if seen.insert(p.clone()) {
-            out.push(p.clone());
-        }
+    if paths.len() < 2 {
+        return paths.to_vec();
     }
-    out
+    let mut seen: HashSet<&PathBuf> = HashSet::default();
+    paths.iter().filter(|p| seen.insert(p)).cloned().collect()
 }
 
 /// Whether an edge declares syncqt's `<M>_syncqt_timestamp`, the mark of
