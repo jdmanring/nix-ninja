@@ -2594,7 +2594,11 @@ impl BuilderRpcClient {
             for_each_bounded(files.len(), HELD_BACK_WIDTH, |i| {
                 let (named, nar) = &files[i];
                 let name = named.name().to_string();
-                let sent = timed_add(|| self.send_nar(&name, Path::new(&name), Some(nar)))?;
+                // The rest of the call that named it, which was counted then.
+                let t0 = std::time::Instant::now();
+                let sent = self.send_nar(&name, Path::new(&name), Some(nar));
+                add_time(t0);
+                let sent = sent?;
                 if sent != *named {
                     return Err(Error::Nar(format!(
                         "the daemon stored {name} as {sent}, which was named {named} here"
@@ -3963,13 +3967,17 @@ fn timed_add<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-/// One file add that began at `t0`. In microseconds: most calls take less than
-/// a millisecond, and nss's 121,363 repeated uploads once totalled near zero.
-fn count_add(t0: std::time::Instant) {
+fn add_time(t0: std::time::Instant) {
     ADD_US.fetch_add(
         t0.elapsed().as_micros() as u64,
         std::sync::atomic::Ordering::Relaxed,
     );
+}
+
+/// One file add that began at `t0`. In microseconds: most calls take less than
+/// a millisecond, and nss's 121,363 repeated uploads once totalled near zero.
+fn count_add(t0: std::time::Instant) {
+    add_time(t0);
     ADD_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
