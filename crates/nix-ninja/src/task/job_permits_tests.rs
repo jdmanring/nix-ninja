@@ -1000,7 +1000,7 @@ fn a_fresh_machine_reading_is_shared() {
     let permits = JobPermits::new(4);
     let read_at = || permits.inner.0.lock().unwrap().machine.map(|(at, _)| at);
     assert!(read_at().is_none());
-    let mut readings = std::collections::HashSet::new();
+    let mut readings = rustc_hash::FxHashSet::default();
     for _ in 0..50 {
         drop(permits.acquire_weighted(1, "a").unwrap());
         readings.insert(read_at().expect("an acquire reads the machine"));

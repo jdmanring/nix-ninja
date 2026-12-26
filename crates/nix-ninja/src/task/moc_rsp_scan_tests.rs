@@ -1,6 +1,6 @@
 use super::{include_dir_dotdots, moc_rsp_scan, rewrite_ancestor_paths, CHDIR_LOCK};
 use deps_infer::c_include_parser;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 
 /// kdsoap 2.2.0's `moc_wsdl_helloworld.cpp_parameters` as the KDE round
@@ -61,7 +61,8 @@ fn a_moc_over_a_generated_header_walks_its_source_tree_includes() {
 
     let prev = std::env::current_dir().unwrap();
     std::env::set_current_dir(&build).unwrap();
-    let virt: HashMap<PathBuf, PathBuf> = [(header.clone(), realised.clone())].into();
+    let virt: HashMap<PathBuf, PathBuf> =
+        [(header.clone(), realised.clone())].into_iter().collect();
     let walked = c_include_parser::retrieve_c_includes_checked(&scan, seeds.clone(), Some(&virt));
     let dotdot = c_include_parser::seed_dotdot_dirs(&scan, &seeds, Some(&virt));
     std::env::set_current_dir(prev).unwrap();

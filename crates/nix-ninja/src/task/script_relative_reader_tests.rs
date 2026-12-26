@@ -6,7 +6,7 @@ use super::{
     own_output_spellings, py_computed_paths, py_path_expressions, python_computed_carries,
     read_text, shell_script_relative_paths, Scratch,
 };
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 
 fn tree(name: &str, files: &[(&str, &str)]) -> Scratch {
@@ -152,7 +152,7 @@ fn a_python_script_composes_a_path_where_it_opens_it() {
         "D = os.path.dirname(__file__)\nx(D + '/c')\n",
     );
     assert!(got.0.contains(&PathBuf::from("c")), "{got:?}");
-    let names = HashMap::from([("D".to_string(), PathBuf::from("d"))]);
+    let names = HashMap::from_iter([("D".to_string(), PathBuf::from("d"))]);
     assert_eq!(py_path_expressions("f(D, D + '/a')", &names), ["D + '/a'"]);
 }
 
@@ -209,7 +209,10 @@ fn only_a_compile_has_include_roots() {
 /// on its second run.
 #[test]
 fn an_output_is_known_by_any_spelling() {
-    let outs = ["gen.h", "../s/side.h"].map(PathBuf::from).into();
+    let outs = ["gen.h", "../s/side.h"]
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
     let ins = [
         "gen.h",
         "../b/gen.h",

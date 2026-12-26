@@ -41,7 +41,7 @@
 //! drift between the two passes.
 
 use anyhow::{anyhow, bail, Context, Result};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::path::{Path, PathBuf};
 
 use n2::canon;
@@ -97,7 +97,7 @@ pub fn parse_dyndep(bytes: &[u8]) -> Result<HashMap<String, DyndepEntry>> {
     let buf = with_nul(bytes);
     let text = n2::scanner::check_utf8(&buf).map_err(|e| anyhow!("dyndep file: {e}"))?;
     let mut parser = Parser::new(text);
-    let mut entries: HashMap<String, DyndepEntry> = HashMap::new();
+    let mut entries: HashMap<String, DyndepEntry> = HashMap::default();
     let mut saw_version = false;
 
     loop {
@@ -212,9 +212,9 @@ pub fn parse_dyndep(bytes: &[u8]) -> Result<HashMap<String, DyndepEntry>> {
 /// Paths resolve against the working directory, matching n2's loader
 /// rather than resolving relative to the including file.
 pub fn scan_bindings_from_file(root: &Path) -> Result<HashMap<String, String>> {
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     let mut queue: Vec<PathBuf> = vec![root.to_path_buf()];
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen: HashSet<PathBuf> = HashSet::default();
 
     while let Some(path) = queue.pop() {
         if !seen.insert(path.clone()) {
@@ -468,7 +468,7 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
     /// `include` and `subninja` - the whole reason the file-reading form
     /// exists - was covered by nothing, and the two copies had already
     /// diverged on a refusal.
-    fn scan_files(files: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+    fn scan_files(files: &[(&str, &str)]) -> rustc_hash::FxHashMap<String, String> {
         let (dir, root) = write_files(files);
         let got = scan_bindings_from_file(&root);
         let _ = std::fs::remove_dir_all(&dir);
@@ -477,10 +477,7 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
 
     /// The same, into a directory the caller already made, so a fixture can
     /// name that directory inside the files it writes.
-    fn scan_files_in(
-        dir: &Path,
-        files: &[(&str, &str)],
-    ) -> std::collections::HashMap<String, String> {
+    fn scan_files_in(dir: &Path, files: &[(&str, &str)]) -> rustc_hash::FxHashMap<String, String> {
         for (name, body) in files {
             std::fs::write(dir.join(name), body).unwrap();
         }

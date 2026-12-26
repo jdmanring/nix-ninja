@@ -385,7 +385,7 @@ pub(super) fn licenses_maybe_add_dir(
 }
 
 pub(super) fn licenses_find_dirs(root: &Path, declared: &mut Vec<PathBuf>) -> Result<()> {
-    let mut walked: HashSet<PathBuf> = HashSet::new();
+    let mut walked: HashSet<PathBuf> = HashSet::default();
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         if !walked.insert(dir.clone()) {
@@ -428,7 +428,7 @@ pub(super) fn licenses_find_dirs(root: &Path, declared: &mut Vec<PathBuf>) -> Re
                 format!("{base}/{name}")
             };
             if is_third_party || LICENSES_SPECIAL_CASES.iter().any(|(d, _)| *d == sub) {
-                let mut claimed = HashSet::new();
+                let mut claimed = HashSet::default();
                 let mut added = Vec::new();
                 licenses_maybe_add_dir(root, &sub, &mut claimed, &mut added)?;
                 declared.extend(added);
@@ -455,7 +455,7 @@ pub(super) fn licenses_find_dirs(root: &Path, declared: &mut Vec<PathBuf>) -> Re
         }
         // A kept extra dir carries its files through `licenses_maybe_add_dir`
         // below; no separate witness is needed before it.
-        let mut claimed = HashSet::new();
+        let mut claimed = HashSet::default();
         let mut added = Vec::new();
         licenses_maybe_add_dir(root, extra, &mut claimed, &mut added)?;
         declared.extend(added);
@@ -489,7 +489,7 @@ pub(super) fn licenses_parse_readme(
         "shipped",
         "shipped in chromium",
     ];
-    let mut fields: HashMap<String, String> = HashMap::new();
+    let mut fields: HashMap<String, String> = HashMap::default();
     let mut finish = |fields: &mut HashMap<String, String>| -> Result<()> {
         if fields.is_empty() {
             return Ok(());

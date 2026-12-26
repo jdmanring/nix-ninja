@@ -12,7 +12,7 @@ use nix_ninja::narrow::{
     DROPPED_INPUTS, KEPT_WHOLE, NARROWED_TASKS, SAME_NAME_KEPT, WRAPPER_COPIES,
 };
 use nix_ninja_task::derived_file::DerivedFile;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};

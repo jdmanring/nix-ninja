@@ -19,10 +19,11 @@ use n2::{
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
 use nix_ninja_task::derived_file::{DerivedFile, ENCODED_LIST_SEP};
 use regex::Regex;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::BTreeSet,
     env, fs,
     ops::Deref,
     path::{Path, PathBuf},
@@ -498,7 +499,7 @@ pub fn producer_index_of(graph: &graph::Graph) -> ProducerIndex {
     let mut trees: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
     // The trees each edge declares beside its files (`undeclared_trees`), so
     // the index answers for a directory only where the task carries it.
-    let mut edge_trees: HashMap<graph::BuildId, Vec<PathBuf>> = HashMap::new();
+    let mut edge_trees: HashMap<graph::BuildId, Vec<PathBuf>> = HashMap::default();
     for fid in graph.files.by_id.all_ids() {
         let file = &graph.files.by_id[fid];
         let Some(bid) = file.input else {
@@ -591,7 +592,7 @@ fn task_view(
         .cloned()
         .collect();
     let realised = if built.is_empty() {
-        HashMap::new()
+        HashMap::default()
     } else {
         local::build_derived_files(rpc_client, store_dir, &built).ok()?
     };
@@ -726,7 +727,7 @@ impl DeferMiss {
 /// reaches the consumer through its ordering inputs. One DFS per producer
 /// a deferral names, cheap compared to the emission it answers.
 pub fn producer_cycle(graph: &Graph, consumer: BuildId, producers: &[BuildId]) -> Option<BuildId> {
-    let mut visited: HashSet<BuildId> = HashSet::new();
+    let mut visited: HashSet<BuildId> = HashSet::default();
     let mut stack: Vec<BuildId> = Vec::new();
     for &p in producers {
         if p == consumer {
@@ -2144,7 +2145,7 @@ impl Runner {
         // every edge discovers cold.
         crate::discovery_cache::init(config.store_dir.clone(), config.build_dir.clone());
 
-        let mut wrapper_vars = HashMap::new();
+        let mut wrapper_vars = HashMap::default();
         for (key, value) in env::vars() {
             // NIX_HARDENING_ENABLE TOO, OR A TASK COMPILES WITH NO HARDENING
             // AT ALL. cc-wrapper's add-hardening.sh reads the target-suffixed
@@ -2195,7 +2196,7 @@ impl Runner {
         }
 
         // Extract store paths from wrapper variables once, per key
-        let mut wrapper_store_paths = HashMap::new();
+        let mut wrapper_store_paths = HashMap::default();
         for (key, value) in &wrapper_vars {
             let found_store_paths = extract_store_paths(&config.store_dir, &store_regex, value)?;
             wrapper_store_paths.insert(key.clone(), found_store_paths);
@@ -2213,34 +2214,34 @@ impl Runner {
             );
         }
         Ok(Runner {
-            derived_files: HashMap::new(),
-            tree_siblings: HashMap::new(),
+            derived_files: HashMap::default(),
+            tree_siblings: HashMap::default(),
             tree_writer_outs: std::collections::BTreeMap::new(),
-            build_dir_inputs: HashMap::new(),
+            build_dir_inputs: HashMap::default(),
             alias_symlinks: Vec::new(),
             empty_dirs: Vec::new(),
             configure_record: None,
             producer_index: None,
-            no_defer: HashSet::new(),
+            no_defer: HashSet::default(),
             unprepared: Default::default(),
-            phony_aliases: HashMap::new(),
-            command_read: HashSet::new(),
-            stamp_inputs: HashMap::new(),
-            stamp_input_files: HashMap::new(),
+            phony_aliases: HashMap::default(),
+            command_read: HashSet::default(),
+            stamp_inputs: HashMap::default(),
+            stamp_input_files: HashMap::default(),
             stamp_records_merged: Vec::new(),
             walk_marks: WalkMarks::default(),
             stamp_files: Default::default(),
-            co_outputs: HashMap::new(),
-            pch_sources: HashMap::new(),
-            adopted_outputs: HashMap::new(),
-            installed_outputs: HashMap::new(),
-            adopted_seeds: HashSet::new(),
-            noop_phonies: HashSet::new(),
+            co_outputs: HashMap::default(),
+            pch_sources: HashMap::default(),
+            adopted_outputs: HashMap::default(),
+            installed_outputs: HashMap::default(),
+            adopted_seeds: HashSet::default(),
+            noop_phonies: HashSet::default(),
             ext_modules_by_dir: None,
-            soname_links: HashMap::new(),
-            gir_includes: HashMap::new(),
-            path_defines: HashMap::new(),
-            runtime_lib_deps: HashMap::new(),
+            soname_links: HashMap::default(),
+            gir_includes: HashMap::default(),
+            path_defines: HashMap::default(),
+            runtime_lib_deps: HashMap::default(),
             permits,
             inputs_per_weight,
             pool_permits,
@@ -2249,13 +2250,13 @@ impl Runner {
                 .and_then(|_| which("ninja").ok())
                 .and_then(|p| fs::canonicalize(p).ok()),
             local_edges_off: std::env::var_os(crate::local_edge::DISABLE_VAR).is_some(),
-            local_edges: HashMap::new(),
-            local_edges_run: HashSet::new(),
+            local_edges: HashMap::default(),
+            local_edges_run: HashSet::default(),
             tx,
             rx,
             in_flight: Vec::new(),
             still_set: None,
-            in_flight_oom: HashMap::new(),
+            in_flight_oom: HashMap::default(),
             lto_seen: false,
             last_stall_oom: None,
             tools,
@@ -2264,7 +2265,7 @@ impl Runner {
             wrapper_vars,
             wrapper_vars_raw,
             wrapper_store_paths,
-            environments: HashMap::new(),
+            environments: HashMap::default(),
             store_regex,
         })
     }
@@ -2285,7 +2286,7 @@ impl Runner {
     /// every later spelling of the same file.
     pub fn upload_sources_ahead(&self, files: &graph::GraphFiles, fids: Vec<FileId>) {
         let store_dir = self.config.store_dir.to_string();
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let paths: Vec<PathBuf> = fids
             .into_iter()
             .filter(|fid| {
@@ -2643,7 +2644,7 @@ impl Runner {
                 }
             }
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let place: Vec<DerivedFile> = closure
             .iter()
             .flat_map(|fid| self.resolve_target(*fid))
@@ -3404,7 +3405,7 @@ impl Runner {
                     .chain(depfile)
                     .collect();
                 let realised = if built.is_empty() {
-                    Ok(HashMap::new())
+                    Ok(HashMap::default())
                 } else {
                     local::build_derived_files(&rpc_client, &config.store_dir, &built)
                 };
@@ -4143,8 +4144,8 @@ impl Runner {
         Some(Task {
             system: self.config.system.clone(),
             allow_host_commands: self.config.allow_host_commands,
-            wrapper_vars: HashMap::new(),
-            wrapper_vars_raw: HashMap::new(),
+            wrapper_vars: HashMap::default(),
+            wrapper_vars_raw: HashMap::default(),
             input_srcs: Vec::new(),
             environment: None,
             build_dir: self.config.build_dir.clone(),
@@ -5814,7 +5815,7 @@ impl Runner {
                     // been read. Realised only where a build may run (never a
                     // `-t drv` query, as `produced_grds`), one file at a time.
                     let realise_ok = !self.config.is_output_derivation && !self.config.emit_only;
-                    let mut tried: HashSet<PathBuf> = HashSet::new();
+                    let mut tried: HashSet<PathBuf> = HashSet::default();
                     let closure = loop {
                         let got = gir_header_closure(
                             orig,
@@ -6950,8 +6951,8 @@ impl Runner {
             .filter(|g| !self.config.build_dir.join(g).is_file())
             .filter_map(|g| produced_output(&self.config.build_dir, files, &self.derived_files, g))
             .collect();
-        let mut realised_grds: std::collections::HashMap<PathBuf, PathBuf> =
-            std::collections::HashMap::new();
+        let mut realised_grds: rustc_hash::FxHashMap<PathBuf, PathBuf> =
+            rustc_hash::FxHashMap::default();
         if realise_ok {
             // ONE GRD AT A TIME: `build_paths` fails the whole batch for one
             // unrealisable path, which would turn one bad manifest into a
@@ -7651,7 +7652,7 @@ fn workers_keep_order_width_and_the_first_error() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let items: Vec<usize> = (0..100).collect();
     let (live, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let threads = std::sync::Mutex::new(std::collections::HashSet::new());
+    let threads = std::sync::Mutex::new(rustc_hash::FxHashSet::default());
     let got = in_order_by_workers(&items, 8, |i| {
         let now = live.fetch_add(1, Ordering::SeqCst) + 1;
         peak.fetch_max(now, Ordering::SeqCst);
@@ -9224,7 +9225,7 @@ fn build_task_derivation(
     }
 
     // Add all ninja build inputs.
-    let mut input_set: HashSet<String> = HashSet::new();
+    let mut input_set: HashSet<String> = HashSet::default();
     for input in &task.inputs {
         // Declare input for derivation.
         drv.inputs.insert(input.derived_path.clone());
@@ -11293,7 +11294,7 @@ fn replace_built_inputs(
     store_dir: &StoreDir,
     built: impl Iterator<Item = (SingleDerivedPath, StorePath)>,
 ) {
-    let mut names: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+    let mut names: HashMap<Vec<u8>, Vec<u8>> = HashMap::default();
     for (input, path) in built {
         let placeholder = StorePathOrPlaceholder::from(&input);
         names.insert(
@@ -13001,7 +13002,7 @@ fn checked_uploads() -> &'static std::sync::Mutex<HashSet<PathBuf>> {
 fn rewritten_uploads() -> &'static std::sync::Mutex<HashSet<PathBuf>> {
     static SET: std::sync::OnceLock<std::sync::Mutex<HashSet<PathBuf>>> =
         std::sync::OnceLock::new();
-    SET.get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+    SET.get_or_init(|| std::sync::Mutex::new(HashSet::default()))
 }
 
 /// The RAW upload of a build-dir file: no outer-output placeholder, and
@@ -13513,7 +13514,7 @@ pub fn stamped_outputs(cmdline: &str, build_dir: &Path, outputs: &[PathBuf]) -> 
 
 /// First occurrence of each path, order preserved.
 fn dedup_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen: HashSet<PathBuf> = HashSet::default();
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
         if seen.insert(p.clone()) {
@@ -16461,13 +16462,13 @@ fn macro_arm_headers(
     include_dirs: &[PathBuf],
     defining_headers: &[PathBuf],
 ) -> Vec<PathBuf> {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
 
     // Every arm of every string-valued object-like macro, per define site.
     // EACH ARM REMEMBERS ITS DELIMITER, because the delimiter decides whether
     // an un-declared arm needs carrying and the bare path cannot say which it
     // was. See the gate below the loop.
-    let mut arms: HashMap<String, Vec<(String, bool)>> = HashMap::new();
+    let mut arms: HashMap<String, Vec<(String, bool)>> = HashMap::default();
     for header in defining_headers {
         for (name, path, angled) in string_macros(header).iter() {
             let entry = arms.entry(name.clone()).or_default();
@@ -17113,7 +17114,7 @@ fn collision_groups(bps: &[PathBuf], contents: &[String]) -> Vec<(PathBuf, Vec<u
 /// Both spellings, because CMake accepts the value joined to the flag and
 /// separated from it, and a build system writes whichever it likes.
 fn cmake_definitions(args: &[String]) -> HashMap<String, String> {
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     let mut i = 0;
     while i < args.len() {
         let body = if args[i] == "-D" {
@@ -17281,7 +17282,7 @@ pub fn nasm_invocation(args: &[String]) -> Option<NasmRun> {
             .unwrap_or("");
         b == "nasm" || b == "yasm"
     })?;
-    let (mut incs, mut srcs, mut defines) = (Vec::new(), Vec::new(), HashMap::new());
+    let (mut incs, mut srcs, mut defines) = (Vec::new(), Vec::new(), HashMap::default());
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {
         if ends_command(a) {
@@ -17856,7 +17857,7 @@ fn tablegen_include_closure(
     // children are queued and then refused when it is read, which silently
     // costs the whole transitive level below it.
     let mut found: Vec<PathBuf> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen: HashSet<PathBuf> = HashSet::default();
     let mut queue: Vec<PathBuf> = Vec::new();
     if let Some(p) = resolve(seed) {
         seen.insert(p.clone());
@@ -18835,7 +18836,7 @@ fn upload_referenced_file(
 fn produced_ext_modules_by_dir(
     files: &graph::GraphFiles,
 ) -> HashMap<PathBuf, Vec<(FileId, String)>> {
-    let mut out: HashMap<PathBuf, Vec<(FileId, String)>> = HashMap::new();
+    let mut out: HashMap<PathBuf, Vec<(FileId, String)>> = HashMap::default();
     for fid in files.by_id.all_ids() {
         let node = &files.by_id[fid];
         if node.input.is_none() {
@@ -18871,7 +18872,7 @@ fn ext_module_name(path: &Path) -> Option<String> {
 /// yield `_giscanner`. Over-collecting is safe: the set is only intersected
 /// with the names of modules the graph produces beside these files.
 fn python_imported_segments(dir: &Path) -> HashSet<String> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     let Ok(entries) = fs::read_dir(dir) else {
         return out;
     };
@@ -19287,7 +19288,7 @@ fn python_closure_cached(
     static CLOSURE_MEMO: std::sync::OnceLock<
         std::sync::Mutex<HashMap<PathBuf, Arc<Vec<DerivedFile>>>>,
     > = std::sync::OnceLock::new();
-    let memo = CLOSURE_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let memo = CLOSURE_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::default()));
     if let Some(hit) = memo.lock().unwrap().get(start_dir) {
         return Ok(hit.clone());
     }
@@ -19445,7 +19446,7 @@ fn upload_python_closure_uncached(
     // of the configured tree. The refusal stays: past the cap a partial
     // closure is never declared.
     const CLOSURE_DIR_CAP: usize = 256;
-    let mut visited: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut visited: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
     let mut queue: Vec<PathBuf> = vec![start_dir.to_path_buf()];
     const DEP_DIR_CAP: usize = PYTHON_DEP_DIR_CAP;
     // Directories already carried whole. A walk is recursive, so a directory
@@ -21248,7 +21249,7 @@ fn py_computed_paths_uncached(
     file: &Path,
     body: &str,
 ) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
-    let mut names: HashMap<String, PathBuf> = HashMap::new();
+    let mut names: HashMap<String, PathBuf> = HashMap::default();
     let mut values = Vec::new();
     let mut syspath = Vec::new();
     let mut read_dirs = Vec::new();
@@ -21604,7 +21605,7 @@ fn upload_referenced_dir(
     // 397s at 9,000 - the marginal cost was this walk).
     static DIR_MEMO: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Vec<DerivedFile>>>> =
         std::sync::OnceLock::new();
-    let memo = DIR_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let memo = DIR_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::default()));
     if let Some(hit) = memo.lock().unwrap().get(dir) {
         return Ok(hit.clone());
     }
@@ -21862,7 +21863,7 @@ fn python_import_names(pkg: &Path) -> Result<Vec<String>> {
     // bodies thousands of times otherwise.
     static NAMES_MEMO: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Vec<String>>>> =
         std::sync::OnceLock::new();
-    let memo = NAMES_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let memo = NAMES_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::default()));
     if let Some(hit) = memo.lock().unwrap().get(pkg) {
         return Ok(hit.clone());
     }
@@ -21923,7 +21924,7 @@ fn walk_dir_capped(
     // above - not an absent entry.
     type WalkMemo = std::sync::Mutex<HashMap<(PathBuf, usize), Option<Vec<DerivedFile>>>>;
     static WALK_MEMO: std::sync::OnceLock<WalkMemo> = std::sync::OnceLock::new();
-    let memo = WALK_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let memo = WALK_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::default()));
     let key = (dir.to_path_buf(), cap);
     if let Some(hit) = memo.lock().unwrap().get(&key) {
         return Ok(hit.clone());
@@ -23753,7 +23754,7 @@ pub(crate) fn tree_reached_headers(
     // One answer per (includer dir for a quoted name, name): an angle name
     // resolves the same from every includer, and qtbase compiles carry
     // ~860 files whose directives repeat the same few hundred names.
-    let mut memo: HashMap<(Option<PathBuf>, PathBuf), Option<Hit>> = HashMap::new();
+    let mut memo: HashMap<(Option<PathBuf>, PathBuf), Option<Hit>> = HashMap::default();
     let tree_files: Vec<Arc<TreeFiles>> = trees.iter().map(|(_, dir)| files_in_tree(dir)).collect();
     let in_a_tree = |name: &Path| {
         name.file_name()
@@ -24215,7 +24216,7 @@ pub fn discover_c_includes(
         // repeats: the two lists overlap and a surviving duplicate would
         // inflate the count the CAP below is compared against.
         {
-            let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+            let mut seen: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
             declaring.retain(|p| seen.insert(p.clone()));
         }
         if declaring.len() <= MACRO_ARM_SCAN_CAP {
@@ -24358,7 +24359,7 @@ pub fn discover_c_includes(
     // Declared-and-opened, deduped: a header reached twice in one preprocess
     // is one input kept, and counting occurrences could push the numerator
     // past its denominator.
-    let mut used_declared: HashSet<PathBuf> = HashSet::new();
+    let mut used_declared: HashSet<PathBuf> = HashSet::default();
 
     let t_classify = PhaseTimer::new(&DYN_CLASSIFY_US);
     for include in c_includes {
@@ -25532,7 +25533,7 @@ pub fn shell_script_relative_paths(cmdline: &str, build_dir: &Path) -> Vec<Strin
                 if matches!(runs, "." | "source") {
                     walk(w, zero, &p, vars);
                 } else if p.ends_with(".sh") {
-                    walk(w, &p, &p, &mut HashMap::new());
+                    walk(w, &p, &p, &mut HashMap::default());
                 }
             }
         }
@@ -25547,7 +25548,7 @@ pub fn shell_script_relative_paths(cmdline: &str, build_dir: &Path) -> Vec<Strin
         seen: Vec::new(),
         out: Vec::new(),
     };
-    walk(&mut w, &script, &script, &mut HashMap::new());
+    walk(&mut w, &script, &script, &mut HashMap::default());
     w.out.retain(|p| *p != script);
     w.out
 }
@@ -26030,7 +26031,7 @@ fn meson_pickle_cmd_args(b: &[u8]) -> Option<Vec<String>> {
         usize::try_from(n).ok()
     };
     let mut stack: Vec<V> = Vec::new();
-    let mut memo: HashMap<usize, V> = HashMap::new();
+    let mut memo: HashMap<usize, V> = HashMap::default();
     let mut i = 0;
     while let Some(&op) = b.get(i) {
         i += 1;

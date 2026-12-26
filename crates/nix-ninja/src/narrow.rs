@@ -25,7 +25,7 @@ use deps_infer::c_include_parser::after_hash;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
@@ -399,7 +399,7 @@ pub fn narrow_to_reached(
     // A path ends with a name only where their last components are the
     // same, so the names are looked up by it: every dropped entry against
     // every spelling was 3 ms a compile on qemu's `qemu-img`.
-    let mut by_last: HashMap<&std::ffi::OsStr, Vec<&PathBuf>> = HashMap::new();
+    let mut by_last: HashMap<&std::ffi::OsStr, Vec<&PathBuf>> = HashMap::default();
     let mut no_last: Vec<&PathBuf> = Vec::new();
     for sp in spelled {
         match sp.file_name() {
@@ -912,10 +912,10 @@ fn inspect_reached(
     settled: &[&str],
     outside: &[&str],
 ) -> Result<Vec<PathBuf>, (&'static str, PathBuf)> {
-    let mut spelled: HashSet<PathBuf> = HashSet::new();
+    let mut spelled: HashSet<PathBuf> = HashSet::default();
     // The macros that ask, each with what its definitions make it: one
     // definition in any other form than the name alone makes it opaque.
-    let mut macros: HashMap<Vec<u8>, Asks> = HashMap::new();
+    let mut macros: HashMap<Vec<u8>, Asks> = HashMap::default();
     let learn = |asked: &Asked, macros: &mut HashMap<Vec<u8>, Asks>| {
         let before = (
             macros.len(),

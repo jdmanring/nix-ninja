@@ -127,7 +127,7 @@ fn a_links_bytes_are_its_files() {
 /// Meson's long link: the command names only the response file.
 #[test]
 fn an_lto_link_is_one_when_its_flags_are_in_the_response_file() {
-    let vars = std::collections::HashMap::new();
+    let vars = rustc_hash::FxHashMap::default();
     let cmd = "g++ @src/libgallium.so.rsp";
     assert!(command_is_lto(
         cmd,

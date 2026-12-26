@@ -493,7 +493,7 @@ fn a_placed_link_pulls_in_the_output_it_names() {
     use harmonia_store_path::StoreDir;
     use nix_ninja::local::link_targets_to_place;
     use nix_ninja_task::derived_file::DerivedFile;
-    use std::collections::{HashMap, HashSet};
+    use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
     let d = dir("linktarget");
     let store_root = d.join("store");

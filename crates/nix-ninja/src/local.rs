@@ -3,7 +3,7 @@ use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
 use nix_ninja_task::derived_file::{create_symlinks, DerivedFile};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -131,10 +131,10 @@ pub fn link_targets_to_place(
     realised: &[DerivedFile],
     store_dir: &StoreDir,
     all_outputs: &HashMap<PathBuf, DerivedFile>,
-    have: &std::collections::HashSet<PathBuf>,
+    have: &rustc_hash::FxHashSet<PathBuf>,
 ) -> Vec<DerivedFile> {
     let mut out = Vec::new();
-    let mut added = std::collections::HashSet::new();
+    let mut added = rustc_hash::FxHashSet::default();
     for df in realised {
         let object = df.absolute_path(store_dir);
         let Ok(target) = std::fs::read_link(&object) else {
@@ -218,7 +218,7 @@ pub fn symlink_derived_files(
             }
             Err(e) => return Err(e.into()),
         }
-        let have: std::collections::HashSet<PathBuf> = derived_files
+        let have: rustc_hash::FxHashSet<PathBuf> = derived_files
             .iter()
             .map(|df| df.build_path.clone())
             .collect();
@@ -1835,7 +1835,7 @@ mod placement_wave_tests {
     use harmonia_store_derivation::derived_path::SingleDerivedPath;
     use harmonia_store_path::StorePath;
     use nix_ninja_task::derived_file::DerivedFile;
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
     use std::path::PathBuf;
 
     fn opaque(name: &str) -> SingleDerivedPath {

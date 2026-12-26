@@ -3,7 +3,7 @@ use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::DerivedFile;
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -89,7 +89,7 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
         .unwrap();
 
     let mut drv = fresh();
-    let mut set: HashSet<String> = HashSet::new();
+    let mut set: HashSet<String> = HashSet::default();
     let mut discovered: Vec<DerivedFile> = Vec::new();
     let found = Discovered {
         deps: vec![iface.clone(), iface.clone()],
@@ -118,7 +118,7 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
 
     // A file already among the inputs is not added again.
     let mut drv2 = fresh();
-    let mut set2: HashSet<String> = [iface.to_encoded(&store())].into();
+    let mut set2: HashSet<String> = [iface.to_encoded(&store())].into_iter().collect();
     let mut d2: Vec<DerivedFile> = Vec::new();
     let found2 = Discovered {
         deps: vec![iface.clone()],

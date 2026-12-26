@@ -33,7 +33,7 @@ fn task_is_lto_sees_the_wrapper_baseline_and_the_opt_out_after_it() {
     // Never read the real environment here; the baseline is
     // exercised through scan_lto_flags's start state, which is what
     // task_is_lto folds NIX_NINJA_ASSUME_LTO into.
-    let mut vars: std::collections::HashMap<String, String> = Default::default();
+    let mut vars: rustc_hash::FxHashMap<String, String> = Default::default();
     // no baseline, nothing on the line: not LTO
     assert!(!super::scan_lto_flags("gcc -O2 -c a.c", false));
     // wrapper baseline with a bare command line (the bison shape): LTO
@@ -157,7 +157,7 @@ fn output_names_come_from_the_attrs_file_under_structured_attrs() {
 }
 
 use super::pool_permits_from_depths;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 /// Depth 0 is ninja's unbounded. A semaphore built at 0 admits nothing
 /// and hangs every edge in that pool - a wrong limit shows up as a slow
@@ -184,5 +184,5 @@ fn depth_zero_is_unbounded_and_gets_no_semaphore() {
 /// must not error or fabricate one.
 #[test]
 fn no_pools_is_an_empty_map() {
-    assert!(pool_permits_from_depths(&HashMap::new()).is_empty());
+    assert!(pool_permits_from_depths(&HashMap::default()).is_empty());
 }

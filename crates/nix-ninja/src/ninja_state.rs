@@ -176,7 +176,7 @@ pub fn write(
     let mut log = String::from("# ninja log v7\n");
     let mut deps: Vec<u8> = b"# ninjadeps\n".to_vec();
     deps.extend_from_slice(&4i32.to_le_bytes());
-    let mut ids: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
+    let mut ids: rustc_hash::FxHashMap<String, i32> = rustc_hash::FxHashMap::default();
     let mut id_of = |path: String, deps: &mut Vec<u8>| -> i32 {
         if let Some(id) = ids.get(&path) {
             return *id;

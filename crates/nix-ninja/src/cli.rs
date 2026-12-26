@@ -1181,7 +1181,7 @@ mod record_placement_tests {
         save(
             &bd,
             &ConfigureState {
-                files: ["build.ninja".to_string()].into(),
+                files: ["build.ninja".to_string()].into_iter().collect(),
                 ..Default::default()
             },
         )

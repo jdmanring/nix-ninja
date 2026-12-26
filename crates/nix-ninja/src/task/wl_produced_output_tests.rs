@@ -40,7 +40,7 @@ fn fixture() -> (GraphFiles, HashMap<FileId, DerivedFile>) {
     let produced = files.id_from_canonical(VERS.to_string());
     files.by_id[produced].input = Some(BuildId::from(0usize));
     let source = files.id_from_canonical(SRC.to_string());
-    let derived = HashMap::from([(produced, out(VERS)), (source, out(SRC))]);
+    let derived = HashMap::from_iter([(produced, out(VERS)), (source, out(SRC))]);
     (files, derived)
 }
 
@@ -85,7 +85,7 @@ fn a_produced_node_whose_edge_has_not_run_resolves_to_nothing() {
     // output. Falling through to the bytes is the only available answer;
     // carrying a hole is not.
     let (files, _) = fixture();
-    let empty: HashMap<FileId, DerivedFile> = HashMap::new();
+    let empty: HashMap<FileId, DerivedFile> = HashMap::default();
     assert!(wl_produced_output(Path::new(BUILD_DIR), &files, &empty, VERS).is_none());
     // The control: the same graph WITH the output resolves.
     let (files, derived) = fixture();

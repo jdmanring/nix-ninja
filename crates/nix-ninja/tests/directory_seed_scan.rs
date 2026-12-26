@@ -129,7 +129,7 @@ fn a_virtual_path_resolving_to_a_directory_falls_through_clean() {
     let tu = d.join("src/tu.c");
     fs::write(&tu, b"#include \"llvm\"\nint main(void){return 0;}\n").unwrap();
 
-    let mut virtual_paths = std::collections::HashMap::new();
+    let mut virtual_paths = rustc_hash::FxHashMap::default();
     virtual_paths.insert(d.join("src/llvm"), store_dirlike.clone());
 
     let got = deps_infer::c_include_parser::retrieve_c_includes_checked(
@@ -196,7 +196,7 @@ fn a_directory_that_is_both_seed_and_virtual_key_is_refused_at_the_hit() {
     let build_side = d.join("build/include/kernel-abi");
     fs::create_dir_all(&build_side).unwrap();
 
-    let mut built_paths = std::collections::HashMap::new();
+    let mut built_paths = rustc_hash::FxHashMap::default();
     built_paths.insert(build_side.clone(), store_out.clone());
 
     let got = deps_infer::c_include_parser::retrieve_c_includes_checked(
@@ -260,7 +260,7 @@ fn a_directory_reached_through_the_normalized_probe_is_refused_too() {
     )
     .unwrap();
 
-    let mut virtual_paths = std::collections::HashMap::new();
+    let mut virtual_paths = rustc_hash::FxHashMap::default();
     virtual_paths.insert(d.join("build/include/kernel-abi"), store_out.clone());
 
     let got = deps_infer::c_include_parser::retrieve_c_includes_checked(

@@ -11,8 +11,9 @@ use n2::graph::{Build, BuildId, FileId, Graph};
 use n2::{canon, load, scanner};
 use nix_builder_rpc_client::BuilderRpcClient;
 use nix_ninja_task::derived_file::{header_like, DerivedFile};
-use std::collections::HashMap;
-use std::collections::{HashSet, VecDeque};
+use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::FxHashSet as HashSet;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -145,7 +146,7 @@ pub fn build(
 ) -> Result<Built> {
     let mut loader = task::time_phase(task::Phase::Parse, || load_file(build_filename))?;
     let Some(targets) = targets_to_build(targets, build_filename, &loader)? else {
-        return Ok((Vec::new(), HashMap::new(), HashMap::new(), 0));
+        return Ok((Vec::new(), HashMap::default(), HashMap::default(), 0));
     };
 
     let tools = task::Tools::new(&config.store_dir)?;
@@ -299,7 +300,7 @@ pub fn build(
     // SET rather than of the order it was typed in, which is what makes it
     // comparable between runs.
     let mut outputs: Vec<DerivedFile> = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen: HashSet<PathBuf> = HashSet::default();
     for (name, fid) in target_fids {
         let mut resolved = runner.resolve_target(fid);
         if resolved.is_empty() && failed > 0 {
@@ -419,7 +420,7 @@ pub fn build(
 /// does.
 fn phony_members(graph: &Graph, target: FileId) -> Vec<FileId> {
     let mut out = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut worklist = vec![target];
     while let Some(fid) = worklist.pop() {
         if !seen.insert(fid) {
@@ -441,8 +442,8 @@ fn phony_members(graph: &Graph, target: FileId) -> Vec<FileId> {
 /// (fan-in fixture, 2026-12-03: 5,654 against 2,631 MiB). A cycle member's
 /// back edge is ignored rather than followed.
 pub fn placement_depths(graph: &Graph) -> HashMap<PathBuf, u32> {
-    let mut memo: HashMap<BuildId, u32> = HashMap::new();
-    let mut on_path: HashSet<BuildId> = HashSet::new();
+    let mut memo: HashMap<BuildId, u32> = HashMap::default();
+    let mut on_path: HashSet<BuildId> = HashSet::default();
     let producers = |id: BuildId| {
         let d = &graph.builds[id].dependencies;
         d.ordering_ins()
@@ -451,7 +452,7 @@ pub fn placement_depths(graph: &Graph) -> HashMap<PathBuf, u32> {
             .filter_map(|f| graph.file(*f).input)
             .collect::<Vec<BuildId>>()
     };
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     for root in graph.builds.all_ids() {
         let mut stack = vec![(root, false)];
         while let Some((id, expanded)) = stack.pop() {
@@ -590,8 +591,8 @@ pub(crate) fn load_file(build_filename: &str) -> Result<load::Loader> {
 /// their producers, and so on. A local edge's command reads all of them from
 /// the build dir.
 fn input_closure(graph: &Graph, bid: BuildId) -> Vec<FileId> {
-    let mut seen_builds: HashSet<BuildId> = HashSet::from([bid]);
-    let mut seen_files: HashSet<FileId> = HashSet::new();
+    let mut seen_builds: HashSet<BuildId> = HashSet::from_iter([bid]);
+    let mut seen_files: HashSet<FileId> = HashSet::default();
     let mut out = Vec::new();
     let mut queue = vec![bid];
     while let Some(b) = queue.pop() {
@@ -613,7 +614,7 @@ fn input_closure(graph: &Graph, bid: BuildId) -> Vec<FileId> {
 /// The files whose change makes an edge run again: its inputs without the
 /// order-only ones, a phony standing for its own.
 fn dirtying_files(graph: &Graph, bid: BuildId) -> Vec<FileId> {
-    let mut seen: HashSet<FileId> = HashSet::new();
+    let mut seen: HashSet<FileId> = HashSet::default();
     let mut out = Vec::new();
     let mut queue = vec![bid];
     while let Some(b) = queue.pop() {
@@ -645,7 +646,7 @@ fn dirtying_files(graph: &Graph, bid: BuildId) -> Vec<FileId> {
 /// DEFER(a DRV-mode graph of many thousand generated sources): share the walks.
 fn order_after_generated_headers(graph: &mut Graph, targets: &[FileId], build_dir: &Path) -> usize {
     let place = |name: &str| task::resolved_lexical(&build_dir.join(name));
-    let mut wanted: HashSet<BuildId> = HashSet::new();
+    let mut wanted: HashSet<BuildId> = HashSet::default();
     let mut files: Vec<FileId> = targets.to_vec();
     while let Some(fid) = files.pop() {
         if let Some(bid) = graph.files.by_id[fid].input.filter(|b| wanted.insert(*b)) {
@@ -695,7 +696,7 @@ fn order_after_generated_headers(graph: &mut Graph, targets: &[FileId], build_di
         // What the task carries already: its inputs, and a phony's in place of
         // the phony. A header that only a producer of them waits for exists by
         // then and is still not in the compile's sandbox.
-        let mut carried: HashSet<FileId> = HashSet::new();
+        let mut carried: HashSet<FileId> = HashSet::default();
         let mut files = build.ordering_ins().to_vec();
         while let Some(fid) = files.pop() {
             let phony = graph.files.by_id[fid]
@@ -942,7 +943,7 @@ impl<'a> Scheduler<'a> {
         let build = &self.graph.builds[bid];
         self.build_states.set(bid, BuildState::Done);
 
-        let mut dependents = HashSet::new();
+        let mut dependents = HashSet::default();
         for &fid in build.outs() {
             for &bid in &self.graph.files.by_id[fid].dependents {
                 if self.build_states.get(bid) != BuildState::Want {
@@ -979,7 +980,7 @@ impl<'a> Scheduler<'a> {
         bindings: &HashMap<String, String>,
     ) -> Result<()> {
         // dyndep file -> the edges that named it.
-        let mut by_file: HashMap<FileId, HashSet<BuildId>> = HashMap::new();
+        let mut by_file: HashMap<FileId, HashSet<BuildId>> = HashMap::default();
         for (out, dd) in bindings {
             let Some(out_fid) = self.lookup(out) else {
                 continue;
@@ -1485,7 +1486,7 @@ mod placement_depth_tests {
     use n2::load::Loader;
     use std::path::PathBuf;
 
-    fn depths(ninja: &str) -> std::collections::HashMap<PathBuf, u32> {
+    fn depths(ninja: &str) -> rustc_hash::FxHashMap<PathBuf, u32> {
         let mut l = Loader::new();
         let bytes = format!("{ninja}\0");
         l.parse(PathBuf::from("build.ninja"), &bytes).unwrap();

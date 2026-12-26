@@ -73,7 +73,7 @@ fn independent_writers_of_one_tree_all_survive() {
     // it reaches, by carrying one of that writer's own outputs. ngtcp2's
     // tree is the registration (it finished last); boringssl's and
     // zstd's are siblings.
-    let mut siblings = std::collections::HashMap::new();
+    let mut siblings = rustc_hash::FxHashMap::default();
     siblings.insert(tree.clone(), vec![ssl.clone(), zstd.clone()]);
     let mut outs = std::collections::BTreeMap::new();
     let stamp = |n: &str| PathBuf::from(format!("{n}-prefix/src/{n}-stamp/{n}-install"));

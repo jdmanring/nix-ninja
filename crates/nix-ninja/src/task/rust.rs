@@ -111,7 +111,7 @@ pub fn rust_module_files(
     let mut out: Vec<PathBuf> = Vec::new();
     // Keyed by the resolved spelling: a cycle through a climb
     // (`include!("../x/a.rs")` from `x/a.rs`) is one file, not one per turn.
-    let mut seen: HashSet<PathBuf> = HashSet::from([resolved_lexical(root)]);
+    let mut seen: HashSet<PathBuf> = HashSet::from_iter([resolved_lexical(root)]);
     let mut queue: Vec<(PathBuf, bool)> = vec![(root.to_path_buf(), true)];
     let literal = |s: &str| s.split('"').nth(1).map(str::to_string);
     while let Some((file, owns_dir)) = queue.pop() {

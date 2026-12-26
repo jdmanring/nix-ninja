@@ -24,7 +24,7 @@
 use anyhow::Result;
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_ninja_task::derived_file::DerivedFile;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -249,7 +249,7 @@ fn parse_persisted(body: &str, expected: &str) -> Option<HashMap<(String, PathBu
     if lines.next() != Some(expected) {
         return None;
     }
-    let mut unvalidated = HashMap::new();
+    let mut unvalidated = HashMap::default();
     for line in lines {
         let mut f = line.split('\t');
         let (Some(kind), Some(key), Some(dm), Some(n), Some(sz), Some(mm), Some(enc)) = (
@@ -329,12 +329,12 @@ pub fn init(store_dir: StoreDir, build_dir: PathBuf) {
                 path,
                 nar_path,
                 resolve_memo,
-                unvalidated: Mutex::new(HashMap::new()),
+                unvalidated: Mutex::new(HashMap::default()),
                 pending: Mutex::new(Vec::new()),
             });
         }
         let path = build_dir.join(FILE_NAME);
-        let mut unvalidated = HashMap::new();
+        let mut unvalidated = HashMap::default();
         if let Ok(body) = fs::read_to_string(&path) {
             match parse_persisted(&body, header()) {
                 Some(m) => unvalidated = m,

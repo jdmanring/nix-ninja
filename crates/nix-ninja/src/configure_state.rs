@@ -40,7 +40,7 @@
 
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use nix_ninja_task::derived_file::DerivedFile;
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::Write as _;
 use std::os::unix::fs::MetadataExt as _;
@@ -99,7 +99,7 @@ pub struct ConfigureState {
     /// Where each symlink landed when the walk saw it (`link_landing`), so a
     /// later pass follows the link configure left, not whatever a hook put
     /// at its path since.
-    pub links: std::collections::HashMap<String, String>,
+    pub links: rustc_hash::FxHashMap<String, String>,
 }
 
 /// Where the symlink at `path` lands, as the record keeps it: `I:<rel>`
@@ -129,7 +129,7 @@ static EMITTED: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
 /// `INTERNED`), keyed as `EMITTED` is.
 static EMITTED_INPUTS: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u32>>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
-type Interned = (Vec<String>, std::collections::HashMap<String, u32>);
+type Interned = (Vec<String>, rustc_hash::FxHashMap<String, u32>);
 static INTERNED: std::sync::Mutex<Option<Interned>> = std::sync::Mutex::new(None);
 /// This pass's attempt directory (`NIX_NINJA_DISCOVERY_CACHE_DIR` plus
 /// `attempts/<key>`), where `note_task` journals every derived edge: set by
@@ -140,7 +140,7 @@ static ATTEMPT_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(No
 /// waiting for the next flush to the attempt directory.
 static JOURNAL_BUF: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 /// What each tree file holds now, hashed once per process, outside `PASS`.
-static NOW: std::sync::Mutex<Option<std::collections::HashMap<String, Option<String>>>> =
+static NOW: std::sync::Mutex<Option<rustc_hash::FxHashMap<String, Option<String>>>> =
     std::sync::Mutex::new(None);
 /// This pass, decided at startup (`begin_pass`): the state dir, the build
 /// dir, and on a later pass the task derivations earlier passes wrote.
@@ -156,16 +156,16 @@ struct Pass {
     reused: usize,
     fallback: Vec<String>,
     /// Edges whose recorded derivation was gone: this pass's replaces it.
-    replaced: std::collections::HashSet<String>,
+    replaced: rustc_hash::FxHashSet<String>,
     /// Outputs of edges this pass refused and re-derived: a consumer resolved
     /// after one must not reuse a derivation keyed on the pre-pass input
     /// (meson-python's link reused its recorded drv while the compile it
     /// reads rebuilt, 2026-11-04). The reuse decision for a consumer runs at
     /// entry, before the producer rebuilds, so only this set carries it.
-    replaced_outputs: std::collections::HashSet<String>,
+    replaced_outputs: rustc_hash::FxHashSet<String>,
     /// For each recorded edge, the tree files it read, as indices into
     /// `files` (path, content hash when an earlier pass wrote the edge).
-    edge_inputs: std::collections::HashMap<String, Vec<usize>>,
+    edge_inputs: rustc_hash::FxHashMap<String, Vec<usize>>,
     files: Vec<(String, String)>,
     /// The edges this pass reused (key, derivation), compared at exit.
     reused_edges: Vec<(String, String)>,
@@ -173,14 +173,14 @@ struct Pass {
     /// wrote: files placement manages. An edit to one is transient by design
     /// (placement writes it over) and stays on the reuse-and-count path,
     /// policed at exit; only an edit outside this set re-derives.
-    managed: std::collections::HashSet<String>,
+    managed: rustc_hash::FxHashSet<String>,
     /// Every directory prefix of every path in `managed`, so the hot
     /// membership test is two hash lookups rather than a scan.
-    managed_ancestors: std::collections::HashSet<String>,
+    managed_ancestors: rustc_hash::FxHashSet<String>,
     /// What each recorded step left (`Left`), keyed as `earlier` is.
-    left: std::collections::HashMap<String, String>,
+    left: rustc_hash::FxHashMap<String, String>,
     /// What `reuse` found at each of `files`, for the edges after it.
-    seen: std::collections::HashMap<usize, Seen>,
+    seen: rustc_hash::FxHashMap<usize, Seen>,
 }
 
 /// A recorded input as `reuse` last looked at it.
@@ -388,7 +388,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
     // wrote: files placement manages. An edit to one is transient by design
     // (this pass writes it over) and stays on the reuse-and-count path,
     // policed at exit; only an edit outside this set re-derives.
-    let mut managed: std::collections::HashSet<String> = earlier
+    let mut managed: rustc_hash::FxHashSet<String> = earlier
         .as_ref()
         .map(|m| {
             m.keys()
@@ -450,7 +450,7 @@ fn attempt_dir_in(build_dir: &Path, invocation: &str) -> Option<PathBuf> {
 type AttemptRecord = (
     std::collections::BTreeMap<String, String>,
     Vec<(String, String)>,
-    std::collections::HashMap<String, Vec<usize>>,
+    rustc_hash::FxHashMap<String, Vec<usize>>,
 );
 
 /// The killed attempt's record: the compacted files where a clean exit wrote
@@ -475,7 +475,7 @@ fn load_attempt(dir: &Path, build_dir: &Path) -> Option<AttemptRecord> {
     // does in the merged record; indices continue the compacted files, which
     // never move. An `I` line naming nothing indexed, or an index past the
     // files, is torn, and the edge with it.
-    let mut index: std::collections::HashMap<(String, String), usize> = files
+    let mut index: rustc_hash::FxHashMap<(String, String), usize> = files
         .iter()
         .enumerate()
         .map(|(i, f)| (f.clone(), i))
@@ -694,7 +694,7 @@ pub fn step_left(outputs: &[PathBuf], drv: &str) -> Option<Left> {
 fn load_left(
     state: &Path,
     build_dir: &Path,
-) -> std::io::Result<std::collections::HashMap<String, String>> {
+) -> std::io::Result<rustc_hash::FxHashMap<String, String>> {
     let lines = read_lines(&state.join("left.v1"), build_dir)?.unwrap_or_default();
     Ok(lines
         .iter()
@@ -791,8 +791,8 @@ fn input_written_at(build_dir: &Path, p: &str) -> String {
 /// where `managed` is, so both halves are O(1) lookups and this allocates
 /// nothing. The trailing `/` is what keeps `gen2/x.h` out of `gen`.
 fn placement_managed(
-    managed: &std::collections::HashSet<String>,
-    ancestors: &std::collections::HashSet<String>,
+    managed: &rustc_hash::FxHashSet<String>,
+    ancestors: &rustc_hash::FxHashSet<String>,
     p: &str,
 ) -> bool {
     managed.contains(p) || ancestors.contains(p)
@@ -801,10 +801,8 @@ fn placement_managed(
 /// Every directory prefix of every managed path: `a/b/c` contributes `a` and
 /// `a/b`. Built beside `managed` because the membership test above is run on
 /// the hot path of every reuse pass.
-fn managed_ancestors(
-    managed: &std::collections::HashSet<String>,
-) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
+fn managed_ancestors(managed: &rustc_hash::FxHashSet<String>) -> rustc_hash::FxHashSet<String> {
+    let mut out = rustc_hash::FxHashSet::default();
     for m in managed {
         for (i, _) in m.match_indices('/') {
             out.insert(m[..i].to_string());
@@ -894,7 +892,7 @@ fn journal_edge(key: &str, drv: &str, inputs: &[String]) {
 /// comparison cannot see it; every recorded edge that read one where the
 /// hook left other content than the pass leaves is counted stale.
 static CHANGED_SINCE_PLACEMENT: std::sync::Mutex<
-    Option<std::collections::HashMap<String, Option<String>>>,
+    Option<rustc_hash::FxHashMap<String, Option<String>>>,
 > = std::sync::Mutex::new(None);
 
 fn note_changed_since_placement(build_dir: &Path, rel: &str) {
@@ -1006,7 +1004,7 @@ const UNKNOWN: &str = "-";
 
 type InputRecord = (
     Vec<(String, String)>,
-    std::collections::HashMap<String, Vec<usize>>,
+    rustc_hash::FxHashMap<String, Vec<usize>>,
 );
 
 /// The tree files earlier passes' edges read (`files.v1`: path and content
@@ -1023,7 +1021,7 @@ fn load_inputs(state: &Path, build_dir: &Path) -> std::io::Result<InputRecord> {
         }
         files.push((p.to_string(), h.to_string()));
     }
-    let mut edges = std::collections::HashMap::new();
+    let mut edges = rustc_hash::FxHashMap::default();
     for l in read_lines(&state.join("inputs.v1"), build_dir)?.unwrap_or_default() {
         let (k, ix) = l.split_once('\t').ok_or_else(|| bad(&l))?;
         let ix: Vec<usize> = ix
@@ -1082,7 +1080,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
         let (mut files, mut edges) = load_inputs(&pass.state, &pass.build_dir)?;
         // One index per (path, content): an edge a later pass derived
         // after a hook changed a file read the new content.
-        let mut index: std::collections::HashMap<(String, String), usize> = files
+        let mut index: rustc_hash::FxHashMap<(String, String), usize> = files
             .iter()
             .enumerate()
             .map(|(i, f)| (f.clone(), i))
@@ -1144,7 +1142,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
                         Some(('F', rel, Some(st))) => Some((rel.to_string(), st.to_string())),
                         _ => None,
                     })
-                    .collect::<std::collections::HashMap<String, String>>()
+                    .collect::<rustc_hash::FxHashMap<String, String>>()
             })
         };
         // The journal spells a file by its resolved directory and its name,
@@ -1172,7 +1170,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
             .copied()
             .filter(|&i| files[i].1 == UNKNOWN)
             .collect();
-        let mut filled: std::collections::HashMap<usize, usize> = Default::default();
+        let mut filled: rustc_hash::FxHashMap<usize, usize> = Default::default();
         for i in unknown {
             let p = files[i].0.clone();
             if !placement_holds(&p) {
@@ -1262,7 +1260,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
         .filter(|(e, h)| h.is_some() && **h != left_hash(&pass.build_dir.join(e)))
         .filter_map(|(e, _)| canon(e))
         .collect();
-    let overwritten_under: std::collections::HashSet<usize> = if overwritten.is_empty() {
+    let overwritten_under: rustc_hash::FxHashSet<usize> = if overwritten.is_empty() {
         Default::default()
     } else {
         (0..pass.files.len())
@@ -2278,8 +2276,8 @@ impl Rewind {
             .max();
         let recorded = std::cell::OnceCell::new();
         let recorded_at = |src: &Path| {
-            let m: &std::collections::HashMap<PathBuf, Vec<String>> = recorded.get_or_init(|| {
-                let mut m: std::collections::HashMap<PathBuf, Vec<String>> = Default::default();
+            let m: &rustc_hash::FxHashMap<PathBuf, Vec<String>> = recorded.get_or_init(|| {
+                let mut m: rustc_hash::FxHashMap<PathBuf, Vec<String>> = Default::default();
                 if let Some(p) = PASS.lock().unwrap().as_ref() {
                     for (path, h) in p.files.iter().filter(|(_, h)| h != UNKNOWN) {
                         if let Ok(c) = std::fs::canonicalize(build_dir.join(path)) {
@@ -2299,7 +2297,7 @@ impl Rewind {
         // first and the note read what the rewind did, not the hook.
         let mut to_move: Vec<&str> = Vec::new();
         // Each changed or directory O path's hash as the hook left it.
-        let mut o_left: std::collections::HashMap<&str, Option<String>> = Default::default();
+        let mut o_left: rustc_hash::FxHashMap<&str, Option<String>> = Default::default();
         // Edits that kept the stamp, whose journal lines are marked changed.
         let mut kept_stamp: Vec<&str> = Vec::new();
         // AN EDIT THAT KEPT THE STAMP is a changed file too: its inode
@@ -2624,7 +2622,7 @@ mod tests {
     /// directory that holds nothing while a SIBLING name starts with it.
     #[test]
     fn the_ancestor_set_answers_what_the_scan_answered() {
-        let managed: std::collections::HashSet<String> = [
+        let managed: rustc_hash::FxHashSet<String> = [
             "gen/h.h",
             "gen/sub/deep.h",
             // Sits beside the query `obj` below, sharing its first three
@@ -2661,8 +2659,8 @@ mod tests {
     }
 
     /// A record holding `files` and every directory above them.
-    fn record_of(files: &std::collections::HashSet<String>) -> ConfigureState {
-        let mut dirs = std::collections::HashSet::new();
+    fn record_of(files: &rustc_hash::FxHashSet<String>) -> ConfigureState {
+        let mut dirs = rustc_hash::FxHashSet::default();
         for f in files {
             let mut p = Path::new(f).parent();
             while let Some(d) = p.filter(|d| !d.as_os_str().is_empty()) {
@@ -2716,10 +2714,14 @@ mod tests {
         let state = d.join("state");
         write(&d.join("build.ninja"), "default all\n");
         let s = ConfigureState {
-            dirs: ["CMakeFiles/foo.dir".to_string()].into(),
-            files: ["build.ninja".to_string(), "config.h".to_string()].into(),
-            empty_dirs: ["CMakeFiles/foo.dir".to_string()].into(),
-            links: [("alias".to_string(), "I:CMakeFiles".to_string())].into(),
+            dirs: ["CMakeFiles/foo.dir".to_string()].into_iter().collect(),
+            files: ["build.ninja".to_string(), "config.h".to_string()]
+                .into_iter()
+                .collect(),
+            empty_dirs: ["CMakeFiles/foo.dir".to_string()].into_iter().collect(),
+            links: [("alias".to_string(), "I:CMakeFiles".to_string())]
+                .into_iter()
+                .collect(),
         };
         assert_eq!(
             load_in(&state, &d).unwrap(),
@@ -2831,10 +2833,11 @@ mod tests {
             &state,
             &bd,
             &ConfigureState {
-                dirs: ["meta"].map(String::from).into(),
+                dirs: ["meta"].map(String::from).into_iter().collect(),
                 files: ["build.ninja", "meta/m_metatypes.json"]
                     .map(String::from)
-                    .into(),
+                    .into_iter()
+                    .collect(),
                 ..Default::default()
             },
         )
@@ -2863,11 +2866,16 @@ mod tests {
             &ConfigureState {
                 dirs: ["include", "include/Foo", "CMakeFiles", "CMakeFiles/foo.dir"]
                     .map(String::from)
-                    .into(),
+                    .into_iter()
+                    .collect(),
                 files: ["build.ninja", "include/Foo/fooexports.h"]
                     .map(String::from)
-                    .into(),
-                empty_dirs: ["CMakeFiles/foo.dir"].map(String::from).into(),
+                    .into_iter()
+                    .collect(),
+                empty_dirs: ["CMakeFiles/foo.dir"]
+                    .map(String::from)
+                    .into_iter()
+                    .collect(),
                 ..Default::default()
             },
         )
@@ -2986,7 +2994,8 @@ mod tests {
         let record = ConfigureState {
             dirs: ["src", "src/corelib", "include", "include/Foo", "lib"]
                 .map(String::from)
-                .into(),
+                .into_iter()
+                .collect(),
             files: [
                 "build.ninja",
                 json,
@@ -2999,7 +3008,8 @@ mod tests {
                 "again.h",
             ]
             .map(String::from)
-            .into(),
+            .into_iter()
+            .collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -3087,7 +3097,8 @@ mod tests {
     #[test]
     fn a_later_listing_reads_only_what_configure_left() {
         let bd = Path::new("/build/pkg/build");
-        let files: std::collections::HashSet<String> = ["meta/d/meta.json".to_string()].into();
+        let files: rustc_hash::FxHashSet<String> =
+            ["meta/d/meta.json".to_string()].into_iter().collect();
         for (path, read) in [
             ("meta/d/meta.json", true),
             ("./meta/d/meta.json", true),
@@ -3112,7 +3123,7 @@ mod tests {
         // Below a symlink configure left (the walk recorded the link, not
         // what it reaches) and below a directory the walk skips, the record
         // cannot answer and the listing reads.
-        let files: std::collections::HashSet<String> = ["python".to_string()].into();
+        let files: rustc_hash::FxHashSet<String> = ["python".to_string()].into_iter().collect();
         let mut r = record_of(&files);
         r.links
             .insert("python".into(), "O:/elsewhere/python".into());
@@ -3124,7 +3135,8 @@ mod tests {
         ));
         assert!(!super::left_by(Some(&r), bd, Path::new("pythonx/a.py")));
         // Any spelling of a file configure left (CMake-joined dir arguments).
-        let files: std::collections::HashSet<String> = ["meta/d/meta.json".to_string()].into();
+        let files: rustc_hash::FxHashSet<String> =
+            ["meta/d/meta.json".to_string()].into_iter().collect();
         for spelled in [
             "meta/./d/meta.json",
             "meta//d/meta.json",
@@ -3147,8 +3159,9 @@ mod tests {
         write(&bd.join("real/a.h"), "cfg");
         write(&bd.join("real/w.tmp"), "between phases");
         std::os::unix::fs::symlink("real", bd.join("alias")).unwrap();
-        let files: std::collections::HashSet<String> =
-            ["real/a.h".to_string(), "alias".to_string()].into();
+        let files: rustc_hash::FxHashSet<String> = ["real/a.h".to_string(), "alias".to_string()]
+            .into_iter()
+            .collect();
         let mut r = record_of(&files);
         r.links.insert("alias".into(), "I:real".into());
         assert!(super::left_by(Some(&r), &bd, Path::new("alias/a.h")));
@@ -3177,7 +3190,10 @@ mod tests {
         write(&bd.join("build.ninja"), "default all\n");
         write(&bd.join("m.json"), "");
         let record = ConfigureState {
-            files: ["build.ninja", "m.json"].map(String::from).into(),
+            files: ["build.ninja", "m.json"]
+                .map(String::from)
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -3277,8 +3293,11 @@ mod tests {
         write(&bd.join("build.ninja"), "default all\n");
         write(&bd.join("D/m.json"), "");
         let record = ConfigureState {
-            files: ["build.ninja", "D/m.json"].map(String::from).into(),
-            dirs: ["D".to_string()].into(),
+            files: ["build.ninja", "D/m.json"]
+                .map(String::from)
+                .into_iter()
+                .collect(),
+            dirs: ["D".to_string()].into_iter().collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -4356,7 +4375,11 @@ mod tests {
         let (d, bd) = pass_dir("crashes");
         write(&bd.join("out"), "configure's file");
         write(&bd.join("conf.h"), "configure's");
-        let r = record_of(&["out".to_string(), "conf.h".to_string()].into());
+        let r = record_of(
+            &["out".to_string(), "conf.h".to_string()]
+                .into_iter()
+                .collect(),
+        );
         let edges: [Edge; 6] = [
             ("x.o", "/nix/store/xxx-x.drv", &["g.h"]),
             ("y.o", "/nix/store/yyy-y.drv", &["inc"]),
@@ -4402,7 +4425,11 @@ mod tests {
         let (d, bd) = pass_dir("o-cost");
         write(&bd.join("conf.h"), "configure's");
         write(&bd.join("out"), "configure's file");
-        let r = record_of(&["conf.h".to_string(), "out".to_string()].into());
+        let r = record_of(
+            &["conf.h".to_string(), "out".to_string()]
+                .into_iter()
+                .collect(),
+        );
         let edges: [Edge; 1] = [("x.o", "/nix/store/xxx-x.drv", &["conf.h"])];
         let place = [
             ("conf.h", "placed over configure's"),
@@ -4634,7 +4661,7 @@ mod tests {
         let _g = super::PASS_TEST_LOCK.lock().unwrap();
         let (d, bd) = pass_dir("over-configure");
         write(&bd.join("conf.h"), "configure's");
-        let r = record_of(&["conf.h".to_string()].into());
+        let r = record_of(&["conf.h".to_string()].into_iter().collect());
         let edges: [Edge; 1] = [("x.o", "/nix/store/xxx-x.drv", &["conf.h"])];
         let place = [("conf.h", "placed over configure's")];
         drive_pass(&bd, &r, &edges, &place);
@@ -4686,7 +4713,7 @@ mod tests {
         let _g = super::PASS_TEST_LOCK.lock().unwrap();
         let (d, bd) = pass_dir("dir-over-file");
         write(&bd.join("out"), "configure's file");
-        let r = record_of(&["out".to_string()].into());
+        let r = record_of(&["out".to_string()].into_iter().collect());
         let edges: [Edge; 1] = [("x.o", "/nix/store/xxx-x.drv", &["out"])];
         drive_pass(&bd, &r, &edges, &[("out", "<dir>"), ("out/a", "placed")]);
         let journal = std::fs::read_to_string(super::state_dir(&bd).join("placed.v1")).unwrap();
@@ -4908,8 +4935,11 @@ mod tests {
         write(&bd.join("build.ninja"), "default all\n");
         write(&bd.join("D/m.json"), "configure");
         let record = ConfigureState {
-            files: ["build.ninja", "D/m.json"].map(String::from).into(),
-            dirs: ["D".to_string()].into(),
+            files: ["build.ninja", "D/m.json"]
+                .map(String::from)
+                .into_iter()
+                .collect(),
+            dirs: ["D".to_string()].into_iter().collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -4932,7 +4962,7 @@ mod tests {
         let state = d.join("state");
         write(&bd.join("build.ninja"), "default all\n");
         let record = ConfigureState {
-            files: ["build.ninja".to_string()].into(),
+            files: ["build.ninja".to_string()].into_iter().collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -4955,7 +4985,10 @@ mod tests {
         let state = d.join("state");
         write(&bd.join("build.ninja"), "default all\n");
         let record = ConfigureState {
-            files: ["build.ninja", "m.json"].map(String::from).into(),
+            files: ["build.ninja", "m.json"]
+                .map(String::from)
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -5015,7 +5048,10 @@ mod tests {
         write(&bd.join("build.ninja"), "default all\n");
         write(&bd.join("m.json"), "");
         let record = ConfigureState {
-            files: ["build.ninja", "m.json"].map(String::from).into(),
+            files: ["build.ninja", "m.json"]
+                .map(String::from)
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -5046,7 +5082,7 @@ mod tests {
         write(&bd.join("build.ninja"), "default all\n");
         write(&bd.join("x"), "configure");
         let record = ConfigureState {
-            files: ["build.ninja", "x"].map(String::from).into(),
+            files: ["build.ninja", "x"].map(String::from).into_iter().collect(),
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
@@ -5177,7 +5213,11 @@ mod tests {
         let (d, bd) = pass_dir("rr-kept-o");
         write(&bd.join("conf.h"), "configure's");
         write(&bd.join("t.c"), "a test");
-        let r = record_of(&["conf.h".to_string(), "t.c".to_string()].into());
+        let r = record_of(
+            &["conf.h".to_string(), "t.c".to_string()]
+                .into_iter()
+                .collect(),
+        );
         let x: Edge = ("x.o", "/nix/store/xxx-x.drv", &["conf.h"]);
         let t: Edge = ("t.o", "/nix/store/ttt-t.drv", &["t.c"]);
         let place = [("conf.h", "placed over configure's")];
@@ -5270,7 +5310,7 @@ mod tests {
         let _g = super::PASS_TEST_LOCK.lock().unwrap();
         let (d, bd) = pass_dir("nnr-kept-stamp-o");
         write(&bd.join("conf.h"), "configure's");
-        let r = record_of(&["conf.h".to_string()].into());
+        let r = record_of(&["conf.h".to_string()].into_iter().collect());
         let edges: [Edge; 1] = [("x.o", "/nix/store/xxx-x.drv", &["conf.h"])];
         let place = [("conf.h", "placed over configure's")];
         drive_pass(&bd, &r, &edges, &place);

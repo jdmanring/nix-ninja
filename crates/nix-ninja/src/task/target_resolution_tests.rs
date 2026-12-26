@@ -189,9 +189,14 @@ fn df(name: &str) -> DerivedFile {
 
 #[test]
 fn concrete_target_resolves_to_itself() {
-    let mut outs = HashMap::new();
+    let mut outs = HashMap::default();
     outs.insert(FileId::from(1), df("a.o"));
-    let got = resolve_target_in(&outs, &HashMap::new(), &HashMap::new(), FileId::from(1));
+    let got = resolve_target_in(
+        &outs,
+        &HashMap::default(),
+        &HashMap::default(),
+        FileId::from(1),
+    );
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].build_path, PathBuf::from("a.o"));
 }
@@ -202,13 +207,13 @@ fn concrete_target_resolves_to_itself() {
 // derived file for a build that had in fact succeeded.
 #[test]
 fn phony_target_resolves_to_the_files_it_aliases() {
-    let mut outs = HashMap::new();
+    let mut outs = HashMap::default();
     outs.insert(FileId::from(1), df("a.o"));
     outs.insert(FileId::from(2), df("b.o"));
-    let mut phony = HashMap::new();
+    let mut phony = HashMap::default();
     phony.insert(FileId::from(9), vec![FileId::from(1), FileId::from(2)]);
 
-    let mut got = resolve_target_in(&outs, &phony, &HashMap::new(), FileId::from(9));
+    let mut got = resolve_target_in(&outs, &phony, &HashMap::default(), FileId::from(9));
     got.sort();
     assert_eq!(
         got.iter().map(|d| d.build_path.clone()).collect::<Vec<_>>(),
@@ -218,13 +223,13 @@ fn phony_target_resolves_to_the_files_it_aliases() {
 
 #[test]
 fn phony_of_phony_resolves_transitively() {
-    let mut outs = HashMap::new();
+    let mut outs = HashMap::default();
     outs.insert(FileId::from(1), df("a.o"));
-    let mut phony = HashMap::new();
+    let mut phony = HashMap::default();
     phony.insert(FileId::from(8), vec![FileId::from(1)]);
     phony.insert(FileId::from(9), vec![FileId::from(8)]);
 
-    let got = resolve_target_in(&outs, &phony, &HashMap::new(), FileId::from(9));
+    let got = resolve_target_in(&outs, &phony, &HashMap::default(), FileId::from(9));
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].build_path, PathBuf::from("a.o"));
 }
@@ -233,12 +238,12 @@ fn phony_of_phony_resolves_transitively() {
 // the target and the installed tree, and asking for it gives both.
 #[test]
 fn a_target_that_is_also_a_tree_resolves_to_both() {
-    let mut outs = HashMap::new();
+    let mut outs = HashMap::default();
     outs.insert(FileId::from(1), df("tool-install"));
     outs.insert(FileId::from(9), df("tool"));
-    let mut phony = HashMap::new();
+    let mut phony = HashMap::default();
     phony.insert(FileId::from(9), vec![FileId::from(1)]);
-    let got = resolve_target_in(&outs, &phony, &HashMap::new(), FileId::from(9));
+    let got = resolve_target_in(&outs, &phony, &HashMap::default(), FileId::from(9));
     assert_eq!(
         got.iter().map(|d| d.build_path.clone()).collect::<Vec<_>>(),
         vec![PathBuf::from("tool"), PathBuf::from("tool-install")]
@@ -250,10 +255,15 @@ fn a_target_that_is_also_a_tree_resolves_to_both() {
 // and a hang is the one failure mode that writes no error to read.
 #[test]
 fn alias_cycle_terminates() {
-    let mut phony = HashMap::new();
+    let mut phony = HashMap::default();
     phony.insert(FileId::from(1), vec![FileId::from(2)]);
     phony.insert(FileId::from(2), vec![FileId::from(1)]);
-    let got = resolve_target_in(&HashMap::new(), &phony, &HashMap::new(), FileId::from(1));
+    let got = resolve_target_in(
+        &HashMap::default(),
+        &phony,
+        &HashMap::default(),
+        FileId::from(1),
+    );
     assert!(got.is_empty());
 }
 
@@ -271,7 +281,7 @@ fn a_target_pulls_the_other_outputs_of_its_own_edge() {
         build_path: PathBuf::from(build),
         ..df(store)
     };
-    let mut outs = HashMap::new();
+    let mut outs = HashMap::default();
     outs.insert(
         FileId::from(1),
         named("libopenfec.so.1.4.2", "../bin/Release/libopenfec.so.1.4.2"),
@@ -284,12 +294,12 @@ fn a_target_pulls_the_other_outputs_of_its_own_edge() {
         FileId::from(3),
         named("libopenfec.so", "../bin/Release/libopenfec.so"),
     );
-    let mut co = HashMap::new();
+    let mut co = HashMap::default();
     let edge = Arc::new(vec![FileId::from(1), FileId::from(2), FileId::from(3)]);
     for f in edge.iter() {
         co.insert(*f, edge.clone());
     }
-    let mut phony = HashMap::new();
+    let mut phony = HashMap::default();
     phony.insert(FileId::from(9), vec![FileId::from(1)]);
 
     let mut got = resolve_target_in(&outs, &phony, &co, FileId::from(9));
@@ -310,15 +320,15 @@ fn a_target_pulls_the_other_outputs_of_its_own_edge() {
 // the vec would hand it a sibling's bytes to parse.
 #[test]
 fn the_requested_output_comes_first() {
-    let mut outs = HashMap::new();
+    let mut outs = HashMap::default();
     outs.insert(FileId::from(1), df("a.dd"));
     outs.insert(FileId::from(2), df("b.stamp"));
-    let mut co = HashMap::new();
+    let mut co = HashMap::default();
     let edge = Arc::new(vec![FileId::from(1), FileId::from(2)]);
     for f in edge.iter() {
         co.insert(*f, edge.clone());
     }
-    let got = resolve_target_in(&outs, &HashMap::new(), &co, FileId::from(1));
+    let got = resolve_target_in(&outs, &HashMap::default(), &co, FileId::from(1));
     assert_eq!(got[0].build_path, PathBuf::from("a.dd"));
     assert_eq!(got.len(), 2);
 }
@@ -330,9 +340,9 @@ fn the_requested_output_comes_first() {
 #[test]
 fn unknown_target_resolves_empty() {
     let got = resolve_target_in(
-        &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
+        &HashMap::default(),
+        &HashMap::default(),
+        &HashMap::default(),
         FileId::from(7),
     );
     assert!(got.is_empty());

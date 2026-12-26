@@ -44,7 +44,7 @@ fn ids(v: &[usize]) -> rustc_hash::FxHashSet<FileId> {
 
 #[test]
 fn a_contained_record_is_covered_with_what_it_covers() {
-    let mut records = HashMap::new();
+    let mut records = HashMap::default();
     records.insert(FileId::from(2), rec(vec![df('0', "a"), df('0', "b")], &[3]));
     let record = vec![df('0', "b"), df('0', "c"), df('0', "a")];
     let got = stamp_record_covers(&record, vec![FileId::from(2)], &records);
@@ -53,7 +53,7 @@ fn a_contained_record_is_covered_with_what_it_covers() {
 
 #[test]
 fn a_path_the_record_lacks_is_not_covered() {
-    let mut records = HashMap::new();
+    let mut records = HashMap::default();
     records.insert(FileId::from(2), rec(vec![df('0', "a"), df('0', "b")], &[]));
     let got = stamp_record_covers(&[df('0', "a")], vec![FileId::from(2)], &records);
     assert!(got.is_empty(), "{got:?}");
@@ -63,7 +63,7 @@ fn a_path_the_record_lacks_is_not_covered() {
 // whichever value is there.
 #[test]
 fn a_different_value_for_a_held_path_still_covers() {
-    let mut records = HashMap::new();
+    let mut records = HashMap::default();
     records.insert(FileId::from(2), rec(vec![df('0', "a")], &[]));
     let got = stamp_record_covers(&[df('1', "a")], vec![FileId::from(2)], &records);
     assert_eq!(got, ids(&[2]));
@@ -71,7 +71,7 @@ fn a_different_value_for_a_held_path_still_covers() {
 
 #[test]
 fn an_unrecorded_merge_is_skipped() {
-    let records = HashMap::new();
+    let records = HashMap::default();
     let got = stamp_record_covers(&[df('0', "a")], vec![FileId::from(9)], &records);
     assert!(got.is_empty(), "{got:?}");
 }

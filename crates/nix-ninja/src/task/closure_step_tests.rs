@@ -718,7 +718,7 @@ fn an_entrypoint_project_carries_its_bundle() {
 #[test]
 fn an_undeclared_referenced_tsconfig_rides_its_writer() {
     use n2::graph::FileId;
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
     use std::path::PathBuf;
     let (declared, css_a, css_b) = (FileId::from(7), FileId::from(11), FileId::from(12));
     let writers: HashMap<PathBuf, Vec<FileId>> = [(

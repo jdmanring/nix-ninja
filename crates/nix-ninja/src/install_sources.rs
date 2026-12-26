@@ -9,7 +9,8 @@
 //! compiler-rt's `.syms` lists, Qt's `.prl` files and KCMUtils' desktop files.
 
 use crate::task::{cd_into, cmake_call_bodies, in_build_dir};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::collections::BTreeMap;
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
@@ -26,7 +27,7 @@ struct Sources {
 /// Empty for a build CMake did not configure.
 fn sources(build_dir: &Path) -> Sources {
     let mut out = Sources::default();
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut todo = vec![build_dir.join("cmake_install.cmake")];
     while let Some(script) = todo.pop() {
         if !seen.insert(script.clone()) {
@@ -80,7 +81,7 @@ fn sources(build_dir: &Path) -> Sources {
 fn named_paths(cmdline: &str, build_dir: &Path) -> HashSet<PathBuf> {
     let words = shell_words::split(cmdline).unwrap_or_default();
     let mut cwd = build_dir.to_path_buf();
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     for (i, w) in words.iter().enumerate() {
         if i > 0 && words[i - 1] == "cd" {
             cwd = cd_into(&cwd, Path::new(w));
@@ -109,7 +110,7 @@ pub fn undeclared_writers<'a, K: Copy + Eq + Hash>(
 ) -> HashMap<K, Vec<PathBuf>> {
     let mut wanted = sources(build_dir).files;
     wanted.retain(|p| !held(p));
-    let mut out: HashMap<K, Vec<PathBuf>> = HashMap::new();
+    let mut out: HashMap<K, Vec<PathBuf>> = HashMap::default();
     if wanted.is_empty() {
         return out;
     }
@@ -207,7 +208,7 @@ mod tests {
         };
         assert_eq!(
             run(&|_| false),
-            HashMap::from([
+            HashMap::from_iter([
                 (0, vec![PathBuf::from("sub/kcm a.desktop")]),
                 (1, vec![PathBuf::from("a.pc")]),
             ])

@@ -39,7 +39,7 @@ fn no_outer_output_means_no_raw_arm() {
 
 #[test]
 fn a_define_in_nix_cflags_compile_takes_the_raw_arm() {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
     let vars: HashMap<String, String> = [(
         "NIX_CFLAGS_COMPILE".to_string(),
         format!("-Wno-error -DNIX_NSS_LIBDIR=\"{OUT}/lib/\" -DNSS_USE_64=1 -fno-lto"),
@@ -51,7 +51,7 @@ fn a_define_in_nix_cflags_compile_takes_the_raw_arm() {
 
 #[test]
 fn an_include_in_nix_cflags_compile_keeps_the_placeholder() {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
     let vars: HashMap<String, String> = [(
         "NIX_CFLAGS_COMPILE".to_string(),
         format!("-I{OUT}/private/nss"),
@@ -68,7 +68,7 @@ fn an_include_in_nix_cflags_compile_keeps_the_placeholder() {
 // values and never in production until then).
 #[test]
 fn a_rewritten_define_keeps_the_placeholder() {
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
     let placeholder = "/nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-nss-3.112.5";
     let vars: HashMap<String, String> = [(
         "NIX_CFLAGS_COMPILE".to_string(),
@@ -79,7 +79,7 @@ fn a_rewritten_define_keeps_the_placeholder() {
     assert!(!super::wrapper_defines_outer_path(&vars, &outer()));
 }
 
-fn cflags(value: String) -> std::collections::HashMap<String, String> {
+fn cflags(value: String) -> rustc_hash::FxHashMap<String, String> {
     [("NIX_CFLAGS_COMPILE".to_string(), value)]
         .into_iter()
         .collect()

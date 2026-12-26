@@ -92,7 +92,7 @@ fn a_marked_line_is_read_from_the_declared_copy() {
     let (cmd, unit) = fixture(&d, "plain.cpp", b"int b;");
     let copy = d.join("copy.cpp");
     fs::write(&copy, [BOM, b"#include \"h.h\"\n"].concat()).unwrap();
-    let declared = std::collections::HashMap::from([(unit.clone(), copy)]);
+    let declared = rustc_hash::FxHashMap::from_iter([(unit.clone(), copy)]);
     let store = Path::new("/nix/store");
     let reached = |declared| {
         scan_c_includes(&cmd, vec![unit.clone()], None, declared, store)

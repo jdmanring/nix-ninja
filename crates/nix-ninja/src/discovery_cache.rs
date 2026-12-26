@@ -34,8 +34,8 @@ use crate::resolve_cache::driver_stamp;
 use crate::task::Discovered;
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_ninja_task::derived_file::DerivedFile;
+use rustc_hash::FxHashMap as HashMap;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -173,7 +173,7 @@ fn parse_persisted(body: &str, expected: &str) -> Option<HashMap<String, Entry>>
     if lines.next() != Some(expected) {
         return None;
     }
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     for line in lines {
         let mut f = line.split('\t');
         let (
@@ -243,7 +243,7 @@ impl DiscoveryCache {
             return None;
         }
         let path = dir.join(FILE_NAME);
-        let mut unvalidated = HashMap::new();
+        let mut unvalidated = HashMap::default();
         if let Ok(body) = fs::read_to_string(&path) {
             match parse_persisted(&body, &header()) {
                 Some(m) => unvalidated = m,
@@ -498,7 +498,7 @@ mod tests {
             base,
             cache_key(&dir, "cc a.c", &[PathBuf::from("b.c")], None, None, &[])
         );
-        let mut virt = HashMap::new();
+        let mut virt = HashMap::default();
         virt.insert(PathBuf::from("h.h"), PathBuf::from("gen/h.h"));
         assert_ne!(
             base,

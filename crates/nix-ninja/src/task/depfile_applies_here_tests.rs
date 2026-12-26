@@ -1,5 +1,5 @@
 use super::depfile_read_back;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 
 fn fixture(tag: &str, dep_body: &str) -> super::Scratch {
@@ -35,7 +35,7 @@ fn a_path_this_build_cannot_supply_refuses_the_read_back() {
 #[test]
 fn a_declared_generated_header_keeps_the_read_back() {
     let d = fixture("declared", "a.o: a.c \\\n gen/version.h\n");
-    let declared: HashMap<PathBuf, PathBuf> = HashMap::from([(
+    let declared: HashMap<PathBuf, PathBuf> = HashMap::from_iter([(
         PathBuf::from("gen/version.h"),
         PathBuf::from("gen/version.h"),
     )]);
@@ -67,7 +67,7 @@ fn a_declared_generated_header_keeps_the_read_back() {
 #[test]
 fn the_map_argument_changes_the_answer_not_a_default() {
     let d = fixture("asymmetry", "a.o: a.c \\\n gen/version.h\n");
-    let declared: HashMap<PathBuf, PathBuf> = HashMap::from([(
+    let declared: HashMap<PathBuf, PathBuf> = HashMap::from_iter([(
         PathBuf::from("gen/version.h"),
         PathBuf::from("gen/version.h"),
     )]);

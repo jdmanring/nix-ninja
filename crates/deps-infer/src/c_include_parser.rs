@@ -1,8 +1,8 @@
 use crate::gcc_include_parser;
 use anyhow::{anyhow, Result};
 use regex::Regex;
+use rustc_hash::FxHashMap as HashMap;
 use std::borrow::{Borrow, Cow};
-use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::fs::canonicalize;
@@ -1098,7 +1098,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<Sc
     // The walk already over-declares deliberately - an extra input is
     // harmless, a missing one kills the task - so keeping every arm is the
     // shape it wants.
-    let mut macro_paths: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut macro_paths: rustc_hash::FxHashMap<String, Vec<String>> = Default::default();
     let mut macro_uses: Vec<String> = Vec::new();
     let mut live_uses: Vec<(String, Vec<String>)> = Vec::new();
     let mut other_defines: Vec<u64> = Vec::new();
@@ -1578,7 +1578,7 @@ pub fn dotdot_prefix(raw: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod virtual_lookup_agreement_tests {
     use super::{canonicalize_cached, is_declared_virtual};
-    use std::collections::HashMap;
+    use rustc_hash::FxHashMap as HashMap;
     use std::path::{Path, PathBuf};
 
     /// THE TWO LOOKUPS DISAGREE ON WHAT THEY ARE ASKED AND AGREE ON WHAT IS
@@ -1598,7 +1598,8 @@ mod virtual_lookup_agreement_tests {
     #[test]
     fn a_dotdot_spelling_resolves_to_a_path_the_skip_check_recognises() {
         let declared = PathBuf::from("gen/version.h");
-        let vp: HashMap<PathBuf, PathBuf> = HashMap::from([(declared.clone(), declared.clone())]);
+        let vp: HashMap<PathBuf, PathBuf> =
+            HashMap::from_iter([(declared.clone(), declared.clone())]);
 
         let probe = PathBuf::from("gen/sub/../version.h");
         let resolved = canonicalize_cached(probe.clone(), Some(&vp))
@@ -1639,12 +1640,12 @@ mod virtual_lookup_agreement_tests {
     #[test]
     fn only_a_leading_dot_and_dotdot_are_different_keys() {
         let vp: HashMap<PathBuf, PathBuf> =
-            HashMap::from([(PathBuf::from("gen/x.h"), PathBuf::from("gen/x.h"))]);
+            HashMap::from_iter([(PathBuf::from("gen/x.h"), PathBuf::from("gen/x.h"))]);
         assert!(is_declared_virtual(Path::new("gen/./x.h"), Some(&vp)));
         assert!(!is_declared_virtual(Path::new("gen/sub/../x.h"), Some(&vp)));
 
         let root: HashMap<PathBuf, PathBuf> =
-            HashMap::from([(PathBuf::from("x.h"), PathBuf::from("x.h"))]);
+            HashMap::from_iter([(PathBuf::from("x.h"), PathBuf::from("x.h"))]);
         assert!(
             !is_declared_virtual(Path::new("./x.h"), Some(&root)),
             "a leading dot is a different key, which is why a header at the \
@@ -1657,7 +1658,7 @@ mod virtual_lookup_agreement_tests {
     /// declared instead of failing loudly.
     #[test]
     fn an_undeclared_path_does_not_resolve_virtually() {
-        let vp: HashMap<PathBuf, PathBuf> = HashMap::from([(
+        let vp: HashMap<PathBuf, PathBuf> = HashMap::from_iter([(
             PathBuf::from("gen/version.h"),
             PathBuf::from("gen/version.h"),
         )]);
@@ -1675,7 +1676,7 @@ mod virtual_lookup_agreement_tests {
     /// the map; a spelling with no file name always asks it.
     #[test]
     fn the_file_name_screen_keeps_every_virtual_hit() {
-        let vp: HashMap<PathBuf, PathBuf> = HashMap::from([(
+        let vp: HashMap<PathBuf, PathBuf> = HashMap::from_iter([(
             PathBuf::from("nn-screen-gen/x.h"),
             PathBuf::from("nn-screen-gen/x.h"),
         )]);
@@ -2472,7 +2473,7 @@ mod tests {
         // name under an earlier dir is the virtual map's to answer.
         let made = d.join("made.h");
         std::fs::write(&made, "").unwrap();
-        let vp = HashMap::from([(heads[20].join("late.h"), made.clone())]);
+        let vp = HashMap::from_iter([(heads[20].join("late.h"), made.clone())]);
         let v = super::VirtualPaths::new(&vp);
         assert_eq!(
             super::resolve_first(&heads, &known, Path::new("late.h"), Some(&v)),
@@ -2502,7 +2503,7 @@ mod tests {
         std::fs::create_dir_all(d.join("a/x.h")).unwrap();
         std::fs::create_dir_all(d.join("b")).unwrap();
         std::fs::write(d.join("b/x.h"), "").unwrap();
-        let vp = HashMap::from([(d.join("a/x.h"), d.join("a/x.h"))]);
+        let vp = HashMap::from_iter([(d.join("a/x.h"), d.join("a/x.h"))]);
         let v = super::VirtualPaths::new(&vp);
         let heads = [d.join("a"), d.join("b")];
         let want = std::fs::canonicalize(d.join("b/x.h")).unwrap();
@@ -2581,7 +2582,7 @@ mod tests {
         // NOT WRITTEN: the generating edge has not run. Only the virtual
         // map can answer for it, which is the half the preprocessor
         // fallback cannot take.
-        let mut vp = HashMap::new();
+        let mut vp = HashMap::default();
         vp.insert(gen.clone(), gen.clone());
         let cmd = format!(
             "gcc -I{} -DCONFIG_TARGET=\"i386-softmmu-config-target.h\" -c cpu.c",
@@ -2606,7 +2607,7 @@ mod tests {
             "gcc -I{} -D CONFIG_TARGET=\"i386-softmmu-config-target.h\" -c cpu.c",
             d.display()
         );
-        let mut vp2 = HashMap::new();
+        let mut vp2 = HashMap::default();
         vp2.insert(gen.clone(), gen.clone());
         let got2 = retrieve_c_includes_checked(&cmd2, vec![d.join("cpu.c")], Some(&vp2)).unwrap();
         assert!(got2.includes.contains(&gen), "{:?}", got2.includes);
@@ -2615,7 +2616,7 @@ mod tests {
         // must still say so, or the fallback that covers every other
         // computed include stops firing.
         let cmd3 = format!("gcc -I{} -c cpu.c", d.display());
-        let mut vp3 = HashMap::new();
+        let mut vp3 = HashMap::default();
         vp3.insert(gen.clone(), gen.clone());
         let got3 = retrieve_c_includes_checked(&cmd3, vec![d.join("cpu.c")], Some(&vp3)).unwrap();
         assert!(!got3.includes.contains(&gen));
@@ -2662,7 +2663,7 @@ mod tests {
         let gen = d.join("x86_64-softmmu-config-devices.h");
         let local = d.join("local.h");
         std::fs::write(&local, "").unwrap();
-        let mut vp = HashMap::new();
+        let mut vp = HashMap::default();
         vp.insert(gen.clone(), gen.clone());
         let cmd = format!(
             "gcc -I{} '-DCONFIG_DEVICES=\"x86_64-softmmu-config-devices.h\"' -c apic.c",
@@ -3157,7 +3158,7 @@ mod tests {
     // still hit, and a genuinely different path must miss.
     #[test]
     fn virtual_path_lookup_matches_scan_semantics() {
-        let mut vp = HashMap::new();
+        let mut vp = HashMap::default();
         vp.insert(PathBuf::from("gen/a/b.h"), PathBuf::from("/store/x-b.h"));
         let hit = canonicalize_cached(PathBuf::from("gen/./a/b.h"), Some(&vp)).unwrap();
         assert_eq!(hit, Some(PathBuf::from("/store/x-b.h")));
@@ -3177,7 +3178,7 @@ mod tests {
         let root = _scratch.0.clone();
         std::fs::create_dir_all(root.join("gen/a")).unwrap();
         std::fs::write(root.join("gen/a/c.h"), b"on disk").unwrap();
-        let mut vp = HashMap::new();
+        let mut vp = HashMap::default();
         vp.insert(root.join("gen/a/b.h"), PathBuf::from("/store/x-b.h"));
 
         let hit = canonicalize_cached(root.join("gen/a/b.h"), Some(&vp)).unwrap();
@@ -3322,7 +3323,7 @@ mod tests {
             "the point of the test is that it is absent"
         );
 
-        let mut virtual_paths = std::collections::HashMap::new();
+        let mut virtual_paths = rustc_hash::FxHashMap::default();
         virtual_paths.insert(generated.clone(), generated.clone());
 
         // The includer resolves it and DECLARES it: that half must keep
@@ -3372,7 +3373,7 @@ mod tests {
         std::fs::write(&tu, "#include \"made.h\"\n#include \"sub/../up.h\"\n").unwrap();
         let doubled = PathBuf::from(format!("{}/inc//made.h", d.display()));
         let up = d.join("inc/up.h");
-        let mut map = std::collections::HashMap::new();
+        let mut map = rustc_hash::FxHashMap::default();
         map.insert(d.join("inc/made.h"), doubled.clone());
         map.insert(d.join("inc/sub/../up.h"), up.clone());
         let virtual_paths = super::VirtualPaths::new(&map);
@@ -3409,7 +3410,7 @@ mod tests {
             .set_modified(before)
             .unwrap();
         assert_eq!(super::file_key(&made), None, "the fixture has no key");
-        let mut map = std::collections::HashMap::new();
+        let mut map = rustc_hash::FxHashMap::default();
         map.insert(made.clone(), made.clone());
         let declared = super::VirtualPaths::new(&map);
         let includes = super::extract_includes(
@@ -3439,7 +3440,7 @@ mod tests {
         let absent = d.join("not-generated-by-anything.h");
         assert!(!absent.exists());
 
-        let empty = std::collections::HashMap::new();
+        let empty = rustc_hash::FxHashMap::default();
         let empty = super::VirtualPaths::new(&empty);
         assert!(
             super::extract_includes(

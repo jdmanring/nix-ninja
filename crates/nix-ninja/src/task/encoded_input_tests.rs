@@ -91,7 +91,7 @@ fn a_kept_placeholder_is_the_one_made_afresh() {
         built("2kv2vqgrga5y6m5fxz98878rg29yygkv-ninja-build.drv", "dev"),
         built("qfy4xvpy89qp6pd8aj8ywzr7k4hdghqs-other.drv", "out"),
     ];
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = rustc_hash::FxHashSet::default();
     for _ in 0..2 {
         for st in &stores {
             for input in &inputs {

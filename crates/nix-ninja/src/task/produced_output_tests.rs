@@ -7,7 +7,7 @@ use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StorePath;
 use n2::graph::{BuildId, FileId, GraphFiles};
 use nix_ninja_task::derived_file::DerivedFile;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -42,7 +42,7 @@ fn opaque(name: &str) -> DerivedFile {
 /// and a produced node registered by an upload (Opaque).
 fn fixture() -> (GraphFiles, HashMap<FileId, DerivedFile>) {
     let mut files = GraphFiles::default();
-    let mut derived = HashMap::new();
+    let mut derived = HashMap::default();
     let json = files.id_from_canonical(JSON.to_string());
     files.by_id[json].input = Some(BuildId::from(0usize));
     derived.insert(json, built(JSON));

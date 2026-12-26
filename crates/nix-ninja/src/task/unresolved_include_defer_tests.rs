@@ -262,7 +262,7 @@ fn first_miss(
         .next()
 }
 use deps_infer::c_include_parser;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 
 fn graph_of(text: &str) -> n2::graph::Graph {
@@ -533,7 +533,7 @@ fn a_spelling_the_task_already_carries_is_not_a_miss() {
             .collect(),
         Default::default(),
     );
-    let mut vp: HashMap<PathBuf, PathBuf> = HashMap::new();
+    let mut vp: HashMap<PathBuf, PathBuf> = HashMap::default();
     let rel = PathBuf::from("libsecret/secret-enum-types.h");
     vp.insert(rel.clone(), rel);
     let got = first_miss(
@@ -699,7 +699,7 @@ fn an_absolute_spelling_the_virtual_map_holds_relatively_resolves() {
     .unwrap();
     let held = d.join("held-QtCore");
     std::fs::write(&held, "").unwrap();
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(PathBuf::from("include/QtCore/QtCore"), held);
     let g = graph_of(
             "rule syncqt\n  command = syncqt $out\n\
@@ -871,7 +871,7 @@ fn a_produced_header_on_disk_but_not_held_is_still_the_miss() {
     std::env::set_current_dir(&build).unwrap();
     let (idx, rep) = qt_widgets_index();
     let on_disk = first_miss(&idx, std::slice::from_ref(&tu), &cmd, &build, None, &[]);
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(
         PathBuf::from("include/QtWidgets/QWidget"),
         build.join("include/QtWidgets/QWidget"),
@@ -1126,7 +1126,7 @@ fn a_climb_out_of_a_tree_in_the_view_lands_in_the_view() {
             input("0000000000000000000000000000000a-tree", "t"),
             input("0000000000000000000000000000000b-sibling.h", "sibling.h"),
         ],
-        &HashMap::new(),
+        &HashMap::default(),
     )
     .expect("a view");
     let climbed = view.join("t/sub/../../sibling.h").exists();

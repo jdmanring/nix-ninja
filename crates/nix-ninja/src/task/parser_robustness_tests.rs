@@ -95,7 +95,7 @@ const TEXTS: &[&str] = &[
 fn no_text_reader_panics_on_damaged_text() {
     let dir = Scratch::new(format!("nn-robust-text-{}", std::process::id()));
     let b = &*dir;
-    let none = HashMap::new();
+    let none = HashMap::default();
     let at = Path::new("/nonexistent/s.cmake");
     let mut readers = readers![
         capnp_import_names,

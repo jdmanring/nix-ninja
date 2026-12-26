@@ -47,7 +47,7 @@ fn an_include_is_resolved_through_the_roots_and_an_absent_one_is_not() {
         Path::new(""),
         &["../gst/x86/".into()],
         &["../gst/x86/yadif.asm".into()],
-        &HashMap::new(),
+        &HashMap::default(),
     );
     assert_eq!(
         got,
@@ -59,7 +59,7 @@ fn an_include_is_resolved_through_the_roots_and_an_absent_one_is_not() {
         Path::new(""),
         &[],
         &["../gst/x86/yadif.asm".into()],
-        &HashMap::new(),
+        &HashMap::default(),
     );
     assert!(bare.is_empty(), "{bare:?}");
     let _ = fs::remove_dir_all(&d);

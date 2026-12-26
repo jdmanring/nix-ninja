@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use clang_sys::*;
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_uint, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -22,7 +22,7 @@ fn ensure_libclang_loaded() -> Result<()> {
 pub fn retrieve_c_includes(cmdline: &str, files: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     ensure_libclang_loaded()?;
 
-    let mut all_includes = HashSet::new();
+    let mut all_includes = HashSet::default();
 
     // Build compiler arguments from cmdline once
     let args = build_clang_args(cmdline)?;
@@ -139,7 +139,7 @@ fn parse_file_includes(
     file_path: &Path,
     args: &[CString],
 ) -> Result<HashSet<PathBuf>> {
-    let mut includes = HashSet::new();
+    let mut includes = HashSet::default();
 
     // A Unix path is bytes, and libclang takes it as bytes: a name that is
     // not UTF-8 is still a file to parse, never a panic.

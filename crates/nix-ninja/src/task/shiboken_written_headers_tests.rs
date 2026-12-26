@@ -52,7 +52,7 @@ fn distinct_wrapper_sources_predict_distinct_headers() {
     .map(PathBuf::from)
     .collect();
     let got = shiboken_written_headers("shiboken6 x.h t.xml", &outs);
-    let unique: std::collections::HashSet<_> = got.iter().collect();
+    let unique: rustc_hash::FxHashSet<_> = got.iter().collect();
     assert_eq!((got.len(), unique.len()), (5, 5), "{got:?}");
 }
 

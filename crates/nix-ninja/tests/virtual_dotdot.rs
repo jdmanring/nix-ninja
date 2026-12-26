@@ -20,13 +20,13 @@
 //! it; dav1d, p11-kit and svt-av1 are the same class one spelling out.
 
 use deps_infer::c_include_parser::canonicalize_cached;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::PathBuf;
 
 #[test]
 fn a_dotdot_spelling_resolves_to_its_declared_generated_header() {
     let declared = PathBuf::from("/b/config.h");
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(declared.clone(), declared.clone());
 
     // What a compile edge in `/b/coregrind` does with `#include "../config.h"`.
@@ -44,7 +44,7 @@ fn a_dotdot_spelling_resolves_to_its_declared_generated_header() {
 #[test]
 fn a_dot_spelling_resolves_to_its_declared_generated_header() {
     let declared = PathBuf::from("gen/version.h");
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(declared.clone(), declared.clone());
 
     let got = canonicalize_cached(PathBuf::from("./gen/version.h"), Some(&vp)).unwrap();

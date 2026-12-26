@@ -7,7 +7,8 @@ use super::{
     lexical_join, referenced_file_rel, rewrite_cmdline, rewritten_cd_dir, riding_trees,
     undeclared_outputs, StoreDir,
 };
-use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap as HashMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// freerdp 3.32.1's `cmake/GenerateManpages.cmake`, verbatim.
@@ -234,7 +235,7 @@ fn the_composed_template_path_is_recovered() {
 /// with a `${` still in it names nothing and stat-ing it is noise.
 #[test]
 fn an_unknown_reference_yields_nothing_rather_than_a_partial_path() {
-    let vars = HashMap::from([("A".to_string(), "/x".to_string())]);
+    let vars = HashMap::from_iter([("A".to_string(), "/x".to_string())]);
     assert_eq!(
         expand_cmake_vars("${A}/lit/${B}", &vars),
         None,
@@ -270,7 +271,7 @@ fn only_real_set_calls_are_read() {
             unset(A)
             set(REAL "${A}/kept")
         "#;
-    let defs = HashMap::from([("A".to_string(), "/a".to_string())]);
+    let defs = HashMap::from_iter([("A".to_string(), "/a".to_string())]);
     assert_eq!(
         cmake_script_referenced_paths(script, &defs),
         vec!["/a/kept".to_string()]
@@ -282,7 +283,7 @@ fn only_real_set_calls_are_read() {
 #[test]
 fn a_name_set_by_the_script_feeds_the_next_one() {
     let script = "set(ROOT \"${SRC}/integration\")\nset(F \"${ROOT}/env/vars.in\")\n";
-    let defs = HashMap::from([("SRC".to_string(), "/b/s".to_string())]);
+    let defs = HashMap::from_iter([("SRC".to_string(), "/b/s".to_string())]);
     let got = cmake_script_referenced_paths(script, &defs);
     assert!(
         got.contains(&"/b/s/integration/env/vars.in".to_string()),
@@ -328,7 +329,7 @@ fn an_include_chain_is_followed_four_files_deep() {
     let got = cmake_script_included_paths(
         &d.join("s.cmake"),
         "include(\"${CMAKE_CURRENT_LIST_DIR}/f0.cmake\")\n",
-        &HashMap::new(),
+        &HashMap::default(),
         &d,
     );
     let want: Vec<String> = (0..5)
@@ -425,8 +426,12 @@ find_package(Python3 3.8 REQUIRED)
 find_package(Ninja 1.7.2 REQUIRED)
 "#;
     std::fs::write(&lists, text).unwrap();
-    let got =
-        cmake_script_included_paths(&lists, text, &HashMap::new(), &root.join("build/src/gn"));
+    let got = cmake_script_included_paths(
+        &lists,
+        text,
+        &HashMap::default(),
+        &root.join("build/src/gn"),
+    );
     let _ = std::fs::remove_dir_all(&root);
     let conf = root.join(".cmake.conf").display().to_string();
     let find = root.join("cmake/FindNinja.cmake").display().to_string();
@@ -453,7 +458,7 @@ fn the_gn_build_step_carries_the_composed_source_tree_and_not_the_root() {
             root.join("build/src/gn").display()
         );
     let build = root.join("build");
-    let got = cmake_list_composed_dirs(&lists, &text, &HashMap::new(), &build, &build);
+    let got = cmake_list_composed_dirs(&lists, &text, &HashMap::default(), &build, &build);
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(got, vec![root.join("src/3rdparty/gn")], "{got:?}");
 }
@@ -706,7 +711,7 @@ fn a_find_package_without_a_module_path_names_nothing() {
     let got = cmake_script_included_paths(
         Path::new("/src/CMakeLists.txt"),
         "find_package(Ninja 1.7.2 REQUIRED)\n",
-        &HashMap::new(),
+        &HashMap::default(),
         Path::new("/src/build"),
     );
     assert!(got.is_empty(), "{got:?}");
@@ -715,7 +720,7 @@ fn a_find_package_without_a_module_path_names_nothing() {
 /// A value that is not path-shaped is not a candidate to stat.
 #[test]
 fn a_non_path_value_is_not_offered() {
-    let got = cmake_script_referenced_paths("set(V \"1.2.3\")\n", &HashMap::new());
+    let got = cmake_script_referenced_paths("set(V \"1.2.3\")\n", &HashMap::default());
     assert!(got.is_empty(), "{got:?}");
 }
 

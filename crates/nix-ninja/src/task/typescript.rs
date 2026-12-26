@@ -209,7 +209,7 @@ pub fn undeclared_tsconfig_writers<'a>(
     builds: impl Iterator<Item = (&'a str, &'a [FileId])>,
     build_dir: &Path,
 ) -> HashMap<PathBuf, Vec<FileId>> {
-    let mut writers: HashMap<PathBuf, Vec<FileId>> = HashMap::new();
+    let mut writers: HashMap<PathBuf, Vec<FileId>> = HashMap::default();
     for (cmdline, outs) in builds {
         if !cmdline.contains("generate_css_js_files.js") {
             continue;

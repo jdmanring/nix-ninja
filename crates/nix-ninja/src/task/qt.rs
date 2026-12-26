@@ -207,7 +207,7 @@ pub fn moc_virtual_paths(
     store_dir: &StoreDir,
     realise: bool,
 ) -> (HashMap<PathBuf, PathBuf>, Vec<DerivedFile>) {
-    let mut map: HashMap<PathBuf, PathBuf> = HashMap::new();
+    let mut map: HashMap<PathBuf, PathBuf> = HashMap::default();
     let mut unbuilt: Vec<DerivedFile> = Vec::new();
     for df in inputs {
         match df.derived_path {

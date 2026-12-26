@@ -3,7 +3,7 @@ use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::DerivedFile;
-use std::collections::HashSet;
+use rustc_hash::FxHashSet as HashSet;
 use std::path::{Path, PathBuf};
 
 fn store() -> StoreDir {
@@ -47,7 +47,7 @@ fn a_dropped_entry_does_not_unreference_its_twin() {
         b"x86_64-linux".to_vec().into(),
         b"/b".to_vec().into(),
     );
-    let mut set: HashSet<String> = HashSet::new();
+    let mut set: HashSet<String> = HashSet::default();
     for i in [&shown, &staged, &gone] {
         drv.inputs.insert(i.derived_path.clone());
         set.insert(i.to_encoded(&st));

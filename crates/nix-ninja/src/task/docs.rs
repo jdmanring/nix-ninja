@@ -355,7 +355,7 @@ pub(super) fn rst_invocation(args: &[String]) -> Option<Vec<PathBuf>> {
 /// so. Capped so a cycle terminates.
 pub(super) fn rst_include_closure(root: &Path, docs: &[PathBuf], cap: usize) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = rustc_hash::FxHashSet::default();
     let mut queue: Vec<PathBuf> = docs
         .iter()
         .map(|d| {

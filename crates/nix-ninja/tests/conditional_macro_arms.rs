@@ -42,7 +42,7 @@
 //! to buy coverage that never runs inside a build. It reaches the same `pub`
 //! function from outside the allowlist, the pattern
 //! `crates/nix-ninja/tests/directory_seed_scan.rs` already sets.
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -95,7 +95,7 @@ fn every_arm_of_a_multi_define_macro_is_declared_including_the_generated_one() {
     .unwrap();
     // The arm gcc takes is generated: declared virtual, not on disk.
     let wanted = d.join("entry_x86_tls.h");
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(wanted.clone(), wanted.clone());
     // The arm for another architecture is checked in.
     fs::write(d.join("entry_ppc64le_tls.h"), "\n").unwrap();
@@ -148,7 +148,7 @@ fn the_arm_gcc_takes_is_declared_when_it_resolves() {
     let got = scan(
         &format!("gcc -I{} -c core.c", d.display()),
         d.join("core.c"),
-        HashMap::new(),
+        HashMap::default(),
     );
 
     assert!(
@@ -212,7 +212,7 @@ fn an_undef_between_arms_does_not_discard_earlier_arms() {
     fs::write(d.join("setup.h"), "#include INL_H\n").unwrap();
     // Every arm is generated, so only the arms collected from the TU can
     // declare any of them and nothing on disk answers for the include site.
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     for a in ["arm_a-inl.h", "arm_b_libgcc-inl.h", "arm_c_win32-inl.h"] {
         let p = d.join(a);
         vp.insert(p.clone(), p);

@@ -4,9 +4,9 @@ use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_builder_rpc_client::BuilderRpcClient;
 use nix_ninja_task::derived_file::{split_encoded_list, DerivedFile, ENCODED_LIST_SEP};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Arc;
 use std::{
-    collections::{HashMap, HashSet},
     env, fs,
     path::{Path, PathBuf},
 };
@@ -574,7 +574,7 @@ mod tests {
         // `!build_path.is_dir()` keeps both entries, because neither build
         // path exists. Creating them to make the fixture look realistic
         // silently destroys that discrimination.
-        let mut built_paths = HashMap::new();
+        let mut built_paths = HashMap::default();
         built_paths.insert(d.join("build/include/kernel-abi"), dir_out);
         built_paths.insert(d.join("build/verbs.h"), file_out);
 
@@ -622,7 +622,7 @@ mod tests {
         std::fs::create_dir_all(file_out.parent().unwrap()).unwrap();
         std::fs::write(&file_out, b"#pragma once\n").unwrap();
 
-        let mut built_paths = HashMap::new();
+        let mut built_paths = HashMap::default();
         built_paths.insert(
             d.join("build/third_party/utf8_range/libutf8_validity.so"),
             alias_out,
@@ -922,7 +922,7 @@ mod tests {
 
         let ag = build.join("a/ag");
         let mc = ag.join("mocs_compilation.cpp");
-        let mut built = HashMap::new();
+        let mut built = HashMap::default();
         built.insert(mc.clone(), store_mc);
         built.insert(ag.clone(), store_tree);
         let mut map = built;
@@ -1021,7 +1021,7 @@ mod tests {
                     self.store.display()
                 ),
             ];
-            let mut built = HashMap::new();
+            let mut built = HashMap::default();
             if with_tree {
                 lines.push("/1fake9placeholder:gen/ag:gen/ag".to_string());
                 built.insert(PathBuf::from("gen/ag"), self.tree.clone());

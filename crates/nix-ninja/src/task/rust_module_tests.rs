@@ -13,7 +13,7 @@ fn rust_module_files(root: &Path) -> Vec<PathBuf> {
 #[test]
 fn a_produced_crate_root_names_the_produced_modules_it_declares() {
     let b = Path::new("/nn-absent/build/src/nouveau/headers");
-    let produced: std::collections::HashMap<PathBuf, &str> = [
+    let produced: rustc_hash::FxHashMap<PathBuf, &str> = [
         (
             b.join("lib.rs"),
             "mod nvh_hwref_gp100_mmu;\npub mod nvh_classes_cl85b5;\n",

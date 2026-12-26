@@ -1,7 +1,7 @@
 use super::{
     fallback_skip_reason, fallback_tu_is_generated_absent, generated_not_yet_written, FallbackSkip,
 };
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::path::PathBuf;
 
 /// The example-nix shape: declared virtual, not on disk. Skipped,
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 fn a_declared_virtual_file_that_is_absent_is_skipped() {
     let bd = std::env::temp_dir();
     let g = PathBuf::from("src/nix/nix.p/unpack-channel.nix.gen.hh");
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(g.clone(), g.clone());
     assert!(generated_not_yet_written(&bd, &g, Some(&vp)));
 }
@@ -21,7 +21,7 @@ fn a_declared_virtual_file_that_is_absent_is_skipped() {
 #[test]
 fn an_absent_file_nobody_declared_is_not_skipped() {
     let bd = std::env::temp_dir();
-    let vp: HashMap<PathBuf, PathBuf> = HashMap::new();
+    let vp: HashMap<PathBuf, PathBuf> = HashMap::default();
     let missing = PathBuf::from("no-such-header-anywhere.h");
     assert!(!generated_not_yet_written(&bd, &missing, Some(&vp)));
     assert!(!generated_not_yet_written(&bd, &missing, None));
@@ -37,7 +37,7 @@ fn a_declared_virtual_file_that_exists_is_still_uploaded() {
     std::fs::create_dir_all(&bd).unwrap();
     let rel = PathBuf::from("real.h");
     std::fs::write(bd.join(&rel), b"#pragma once\n").unwrap();
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(rel.clone(), rel.clone());
     assert!(!generated_not_yet_written(&bd, &rel, Some(&vp)));
     std::fs::remove_dir_all(&bd).ok();
@@ -138,7 +138,7 @@ fn a_non_compile_skips_the_fallback_and_nothing_else_does() {
 fn a_generated_tu_absent_from_disk_skips_the_fallback() {
     let bd = std::env::temp_dir();
     let g = PathBuf::from("gen/ui/gfx/memory_buffer_sources_jumbo_1.cc");
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(g.clone(), g.clone());
     let cmd = format!("cc -c {g} -o out.o -Igen", g = g.display());
     assert!(fallback_tu_is_generated_absent(&cmd, &bd, Some(&vp)));
@@ -152,7 +152,7 @@ fn a_present_tu_still_runs_the_fallback() {
     std::fs::create_dir_all(&bd).unwrap();
     let rel = PathBuf::from("tu.c");
     std::fs::write(bd.join(&rel), b"int x;\n").unwrap();
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(rel.clone(), rel.clone());
     let cmd = "cc -c tu.c -o tu.o";
     assert!(!fallback_tu_is_generated_absent(cmd, &bd, Some(&vp)));
@@ -165,7 +165,7 @@ fn a_present_tu_still_runs_the_fallback() {
 #[test]
 fn an_undeclared_absent_tu_still_runs_the_fallback() {
     let bd = std::env::temp_dir();
-    let vp: HashMap<PathBuf, PathBuf> = HashMap::new();
+    let vp: HashMap<PathBuf, PathBuf> = HashMap::default();
     assert!(!fallback_tu_is_generated_absent(
         "cc -c no-such-tu.cc -o tu.o",
         &bd,
@@ -186,7 +186,7 @@ fn an_undeclared_absent_tu_still_runs_the_fallback() {
 fn the_output_is_not_mistaken_for_the_tu() {
     let bd = std::env::temp_dir();
     let g = PathBuf::from("gen/jumbo_1.cc");
-    let mut vp = HashMap::new();
+    let mut vp = HashMap::default();
     vp.insert(g.clone(), g.clone());
     // TU before -o: must skip.
     assert!(fallback_tu_is_generated_absent(
@@ -222,7 +222,7 @@ fn the_output_is_not_mistaken_for_the_tu() {
 fn a_generated_tu_is_recognised_however_it_is_spelled() {
     let bd = std::env::temp_dir();
     let g = PathBuf::from("tests/suite_nn_absent.c");
-    let vp = HashMap::from([(g.clone(), g.clone())]);
+    let vp = HashMap::from_iter([(g.clone(), g.clone())]);
     for tu in [
         bd.join(&g).display().to_string(),
         format!("./{}", g.display()),
