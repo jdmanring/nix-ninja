@@ -1744,14 +1744,27 @@ fn read_lines(path: &Path, build_dir: &Path) -> std::io::Result<Option<Vec<Strin
 /// unless the name lies under `NIX_BUILD_TOP`. The sync is what keeps a
 /// machine that stops from leaving an empty file under the name. A directory
 /// Nix made for one build is gone with the build then, synced or not, and
-/// each sync was 2 to 4 ms of a loaded btrfs build disk, some eleven times a
-/// run: one driver runs for each translation unit on the compiler route.
+/// each sync was over 1 ms of a btrfs build disk, nine times in a drive of
+/// qemu-img: one driver runs for each translation unit on the compiler route.
 pub(crate) fn sync_record(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
     let top = std::env::var_os("NIX_BUILD_TOP").map(PathBuf::from);
+    #[cfg(test)]
+    let top = BUILD_TOP.take().unwrap_or(top);
     if outlives_its_build(top.as_deref(), path) {
+        #[cfg(test)]
+        SYNCS.set(SYNCS.get() + 1);
         file.sync_all()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many records this thread synced, for the tests.
+    static SYNCS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The build's directory this thread's next `sync_record` takes in place
+    /// of the environment's, which the pinned shell sets for every test.
+    static BUILD_TOP: std::cell::Cell<Option<Option<PathBuf>>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether a file at `path` can be read after the build that wrote it: its
@@ -3542,6 +3555,34 @@ mod tests {
             &top.join("state/emitted.v1")
         ));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Both writers of a record ask `sync_record`: a record outside the
+    /// build's directory is synced once and one inside it not at all.
+    #[test]
+    fn both_record_writers_sync_by_the_rule() {
+        let d = std::env::temp_dir().join(format!("nn-sync-calls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let elsewhere = d.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(d.join("build.ninja"), "rule r\n").unwrap();
+        let lines = || super::write_lines(&d.join("local.v1"), &d, &["a".into()], false).unwrap();
+        let state = || crate::ninja_state::write_atomically(&d.join(".ninja_log"), b"x").unwrap();
+        let writers: [(&str, &dyn Fn()); 2] = [("configure's", &lines), ("ninja's", &state)];
+        for (whose, write) in writers {
+            for (top, want) in [
+                (None, 1),
+                (Some(d.clone()), 0),
+                (Some(elsewhere.clone()), 1),
+            ] {
+                super::BUILD_TOP.set(Some(top.clone()));
+                let before = super::SYNCS.get();
+                write();
+                assert_eq!(super::SYNCS.get() - before, want, "{whose}, top {top:?}");
+                assert!(super::BUILD_TOP.take().is_none(), "{whose} asked the rule");
+            }
+        }
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

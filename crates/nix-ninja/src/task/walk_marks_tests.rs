@@ -28,3 +28,21 @@ fn marks_last_one_step_and_the_two_kinds_are_apart() {
     marks.declare(far);
     assert!(marks.declared(far) && !marks.declared(a));
 }
+
+/// When the step count runs out the marks are dropped with it. Counting on
+/// from 1 over marks that were kept would read an old step's as this one's.
+#[test]
+fn marks_are_dropped_when_the_step_count_runs_out() {
+    let (a, b) = (FileId::from(3), FileId::from(4));
+    let mut marks = WalkMarks::default();
+    marks.next_step();
+    marks.declare(a);
+    marks.step = u32::MAX;
+    marks.declare(b);
+    marks.next_step();
+    assert!(
+        !marks.declared(a),
+        "marked at step 1, which is counted again"
+    );
+    assert!(!marks.declared(b) && marks.first_visit(a));
+}

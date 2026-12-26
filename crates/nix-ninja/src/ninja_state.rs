@@ -149,7 +149,7 @@ pub fn mtime_ns(path: &Path) -> Option<i64> {
     i64::try_from(d.as_nanos()).ok()
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = crate::local::unique_sibling(path);
     let mut f = std::fs::File::create(&tmp)?;
     f.write_all(bytes)?;
