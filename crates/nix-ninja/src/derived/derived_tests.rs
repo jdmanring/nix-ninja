@@ -1,4 +1,4 @@
-use super::{DerivedFile, InputSet};
+use super::{DerivedFile, InputSet, Kinds};
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use std::path::{Path, PathBuf};
 
@@ -65,6 +65,60 @@ fn a_kept_hash_leaves_the_order_as_it_was() {
         plain.replace(PathBuf::from(p));
     }
     assert!(set.paths().eq(plain.iter()));
+}
+
+/// Each kind is what the reader that asks for it tested by name, and a set
+/// answers for one put in either way, and for none it does not hold.
+#[test]
+fn a_set_gives_the_files_of_a_kind() {
+    let paths = [
+        "a.py",
+        "d/b.py",
+        ".py",
+        "a.pyc",
+        "x.template",
+        "t.grd",
+        "t.grdp",
+        "t.grdx",
+        "gcc",
+        "d.py/README",
+        "n/node_modules/p/bin/p",
+        "node_modules.txt",
+        "h.h",
+        "..",
+    ];
+    let ext = |p: &str, of: &[&str]| {
+        let ext = Path::new(p).extension();
+        ext.is_some_and(|e| of.iter().any(|o| e == *o))
+    };
+    type Holds<'a> = &'a dyn Fn(&str) -> bool;
+    let wanted: [(Kinds, Holds); 5] = [
+        (Kinds::PYTHON, &|p| ext(p, &["py"])),
+        (Kinds::TEMPLATE, &|p| ext(p, &["template"])),
+        (Kinds::GRD, &|p| ext(p, &["grd", "grdp"])),
+        (Kinds::PROGRAM, &|p| {
+            ext(p, &["py"]) || Path::new(p).extension().is_none()
+        }),
+        (Kinds::NODE_MODULES, &|p| p.contains("node_modules")),
+    ];
+    for (kind, by_name) in wanted {
+        let mut set = InputSet::default();
+        for (i, p) in paths.iter().enumerate() {
+            assert_eq!(
+                set.of_kind(kind).count(),
+                paths[..i].iter().filter(|p| by_name(p)).count()
+            );
+            if i % 2 == 0 {
+                set.put(file("a", p));
+            } else {
+                set.put_if_absent(&file("a", p));
+            }
+        }
+        let all = set
+            .iter()
+            .filter(|f| by_name(f.build_path.to_str().unwrap()));
+        assert!(set.of_kind(kind).eq(all), "{kind:?}");
+    }
 }
 
 /// One file a build path: `put` takes the place of the one there,

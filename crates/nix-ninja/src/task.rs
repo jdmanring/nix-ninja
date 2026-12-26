@@ -1,4 +1,4 @@
-use crate::derived::{DerivedFile, InputSet};
+use crate::derived::{DerivedFile, InputSet, Kinds};
 use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
@@ -6701,9 +6701,12 @@ impl Runner {
                 Path::new(prog),
             ))
         });
-        for i in input_set.iter() {
-            let py_file = i.build_path.last_ext().is_some_and(|e| e == "py")
-                && Path::new(&i.build_path).is_file();
+        // An input that is the program has its name, so its kinds.
+        let kinds = program
+            .as_deref()
+            .map_or(Kinds::PYTHON, |p| Kinds::PYTHON | Kinds::of(p));
+        for i in input_set.of_kind(kinds) {
+            let py_file = i.is_of(Kinds::PYTHON) && Path::new(&i.build_path).is_file();
             if py_file
                 || program.as_ref().is_some_and(|p| {
                     p.last_name() == i.build_path.last_name()
@@ -6907,8 +6910,8 @@ impl Runner {
         // carries the package for the program it names; this carries it for
         // every bin an input set holds.
         let mut bin_pkgs: Vec<PathBuf> = input_set
-            .paths()
-            .filter_map(|p| node_bin_package(p))
+            .of_kind(Kinds::NODE_MODULES)
+            .filter_map(|i| node_bin_package(&i.build_path))
             .filter(|pkg| self.config.build_dir.join(pkg).is_dir())
             .collect();
         // Rollup loads a `--plugin <name>` by PACKAGE NAME from its own
@@ -7010,11 +7013,8 @@ impl Runner {
         // rule: a declared file argument implies the directory the
         // tool actually resolves from.
         let tmpl_dirs: rustc_hash::FxHashSet<PathBuf> = input_set
-            .iter()
-            .filter(|i| {
-                i.build_path.last_ext().is_some_and(|e| e == "template")
-                    && Path::new(&i.build_path).is_file()
-            })
+            .of_kind(Kinds::TEMPLATE)
+            .filter(|i| Path::new(&i.build_path).is_file())
             .map(|i| parent_dir_or_here(&i.build_path))
             .collect();
         for dir in tmpl_dirs {
@@ -7050,9 +7050,8 @@ impl Runner {
         // resolution finds the DerivedFile.
         let mut qrc_defer_out: Option<DeferMiss> = None;
         let mut grd_list: Vec<PathBuf> = input_set
-            .paths()
-            .filter(|p| p.last_ext().is_some_and(|e| e == "grd" || e == "grdp"))
-            .cloned()
+            .of_kind(Kinds::GRD)
+            .map(|i| i.build_path.clone())
             .collect();
         // A GRD AN EDGE PRODUCES IS NOT ON DISK WHEN ITS CONSUMER RESOLVES,
         // so both passes below would skip it and every member it names would
@@ -7490,6 +7489,11 @@ impl Runner {
         );
         let links = carries_cc && !object_shaped_outputs(out_names());
         let compiles_only = cmdline.as_deref().is_some_and(is_lone_cc_compile);
+        // Every program a scoped key waits for is of this kind.
+        let programs = std::cell::LazyCell::new(|| {
+            let programs = inputs.iter().filter(|i| i.is_of(Kinds::PROGRAM));
+            programs.collect::<Vec<_>>()
+        });
         let forwarded = |key: &str| {
             !(compiles_only && unread_by_a_compile(key))
                 && (links || !link_scoped(key))
@@ -7497,7 +7501,10 @@ impl Runner {
                 && scoped_key_reaches(
                     key,
                     cmdline.as_deref(),
-                    inputs.iter().map(|i| Path::new(&i.build_path)),
+                    // Made only where a key asks for the inputs.
+                    std::iter::once_with(|| programs.iter())
+                        .flatten()
+                        .map(|i| i.build_path.as_path()),
                 )
         };
         // The map does not change, so neither does the order of its keys.

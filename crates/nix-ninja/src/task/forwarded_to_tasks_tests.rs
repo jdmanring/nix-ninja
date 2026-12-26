@@ -383,3 +383,32 @@ fn an_input_is_named_by_its_whole_last_component() {
     assert!(named("node.py") && named("third_party/node/node.py"));
     assert!(!named("a/xnode.py") && !named("node.py/a") && !named("de.py") && !named(""));
 }
+
+/// `new_task` shows a scoped key only the inputs of this kind.
+#[test]
+fn every_program_a_scoped_key_waits_for_is_named_as_a_program() {
+    use crate::derived::Kinds;
+    let keys = [
+        "GETTEXTDATADIRS",
+        "NODEJS_EXECUTABLE",
+        "PERL5LIB",
+        "GDK_PIXBUF_MODULE_FILE",
+        "NIX_RUSTFLAGS",
+        "NIX_RUSTDOCFLAGS",
+        "RUSTC_BOOTSTRAP",
+    ];
+    for key in keys {
+        for program in super::command_scoped(key).unwrap() {
+            let kinds = Kinds::of(std::path::Path::new(program));
+            assert_eq!(kinds, kinds | Kinds::PROGRAM, "{key}: {program}");
+        }
+    }
+    let source = include_str!("../task.rs");
+    let arms = source.split("fn command_scoped").nth(1).unwrap();
+    let arms = arms.split("_ => None").next().unwrap();
+    assert_eq!(
+        arms.matches("=> Some(&[").count(),
+        keys.len(),
+        "every key is above"
+    );
+}

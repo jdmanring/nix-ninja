@@ -6,6 +6,7 @@
 //! copy. Changing one through the handle copies the record first if another
 //! holder has it, so a clone is still a value of its own.
 
+use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::DerivedFile as Record;
@@ -21,11 +22,60 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone)]
 pub struct DerivedFile(Arc<Kept>);
 
-/// The record, and the hash of its build path once a set has asked for it:
-/// every step that reads the file asks again.
+/// The record, and what a set asks of its build path, once one has: every
+/// step that reads the file asks again.
 struct Kept {
     record: Record,
-    path_hash: OnceLock<u64>,
+    path: OnceLock<OfPath>,
+}
+
+#[derive(Clone, Copy)]
+struct OfPath {
+    hash: u64,
+    kinds: Kinds,
+}
+
+/// What a path's name makes the file, for the readers that look for one kind
+/// among a step's inputs. Files of one name are of the same kinds.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Kinds(u8);
+
+impl Kinds {
+    pub const PYTHON: Kinds = Kinds(1);
+    pub const TEMPLATE: Kinds = Kinds(2);
+    /// `.grd` and `.grdp`.
+    pub const GRD: Kinds = Kinds(4);
+    /// Named as a program is: `.py`, or no extension.
+    pub const PROGRAM: Kinds = Kinds(8);
+    const OTHER: Kinds = Kinds(16);
+    /// Below a `node_modules`, or in a directory whose name holds that.
+    pub const NODE_MODULES: Kinds = Kinds(32);
+
+    pub fn of(path: &Path) -> Kinds {
+        let named = match path.last_ext() {
+            None => Kinds::PROGRAM,
+            Some(ext) if ext == "py" => Kinds::PYTHON | Kinds::PROGRAM,
+            Some(ext) if ext == "template" => Kinds::TEMPLATE,
+            Some(ext) if ext == "grd" || ext == "grdp" => Kinds::GRD,
+            Some(_) => Kinds::OTHER,
+        };
+        if path.to_str().is_none_or(|p| p.contains("node_modules")) {
+            named | Kinds::NODE_MODULES
+        } else {
+            named
+        }
+    }
+
+    fn any_of(self, kinds: Kinds) -> bool {
+        self.0 & kinds.0 != 0
+    }
+}
+
+impl std::ops::BitOr for Kinds {
+    type Output = Kinds;
+    fn bitor(self, other: Kinds) -> Kinds {
+        Kinds(self.0 | other.0)
+    }
 }
 
 impl Clone for Kept {
@@ -39,18 +89,25 @@ impl From<Record> for Kept {
     fn from(record: Record) -> Self {
         Kept {
             record,
-            path_hash: OnceLock::new(),
+            path: OnceLock::new(),
         }
     }
 }
 
 impl DerivedFile {
-    fn path_hash(&self) -> u64 {
-        *self.0.path_hash.get_or_init(|| {
+    fn of_path(&self) -> OfPath {
+        *self.0.path.get_or_init(|| {
             let mut fx = FxHasher::default();
             self.build_path.hash(&mut fx);
-            fx.finish()
+            OfPath {
+                hash: fx.finish(),
+                kinds: Kinds::of(&self.build_path),
+            }
         })
+    }
+
+    pub fn is_of(&self, kinds: Kinds) -> bool {
+        self.of_path().kinds.any_of(kinds)
     }
 }
 
@@ -112,7 +169,7 @@ impl Deref for DerivedFile {
 impl DerefMut for DerivedFile {
     fn deref_mut(&mut self) -> &mut Record {
         let kept = Arc::make_mut(&mut self.0);
-        kept.path_hash = OnceLock::new();
+        kept.path = OnceLock::new();
         &mut kept.record
     }
 }
@@ -120,7 +177,12 @@ impl DerefMut for DerivedFile {
 /// A step's inputs, one for each build path. The path is the record's own, so
 /// the set holds no second copy of it.
 #[derive(Default)]
-pub struct InputSet(HashSet<ByPath, BuildHasherDefault<PathHasher>>);
+pub struct InputSet {
+    files: HashSet<ByPath, BuildHasherDefault<PathHasher>>,
+    /// The kinds of every file put in, so a kind that is not there costs no
+    /// walk over the set. One taken out leaves its kinds.
+    kinds: Kinds,
+}
 
 /// Fx, which can be handed what it answered before.
 #[derive(Default)]
@@ -166,7 +228,7 @@ impl Borrow<Path> for ByPath {
 
 impl Hash for ByPath {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u128(self.0.path_hash().into());
+        state.write_u128(self.0.of_path().hash.into());
     }
 }
 
@@ -182,28 +244,37 @@ impl Eq for ByPath {}
 impl InputSet {
     /// Adds `file`, in the place of one with its build path.
     pub fn put(&mut self, file: DerivedFile) {
-        self.0.replace(ByPath(file));
+        self.kinds = self.kinds | file.of_path().kinds;
+        self.files.replace(ByPath(file));
     }
 
     /// Adds `file` unless one with its build path is there.
     pub fn put_if_absent(&mut self, file: &DerivedFile) {
-        self.0.insert(ByPath(file.clone()));
+        self.kinds = self.kinds | file.of_path().kinds;
+        self.files.insert(ByPath(file.clone()));
+    }
+
+    /// The files of any of `kinds`, in the order `iter` has them.
+    pub fn of_kind(&self, kinds: Kinds) -> impl Iterator<Item = &DerivedFile> {
+        let there = self.kinds.any_of(kinds);
+        let files = there.then(|| self.iter().filter(move |f| f.is_of(kinds)));
+        files.into_iter().flatten()
     }
 
     pub fn get(&self, build_path: &Path) -> Option<&DerivedFile> {
-        self.0.get(build_path).map(|f| &f.0)
+        self.files.get(build_path).map(|f| &f.0)
     }
 
     pub fn contains(&self, build_path: &Path) -> bool {
-        self.0.contains(build_path)
+        self.files.contains(build_path)
     }
 
     pub fn remove(&mut self, build_path: &Path) -> bool {
-        self.0.remove(build_path)
+        self.files.remove(build_path)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &DerivedFile> {
-        self.0.iter().map(|f| &f.0)
+        self.files.iter().map(|f| &f.0)
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
@@ -211,7 +282,7 @@ impl InputSet {
     }
 
     pub fn into_files(self) -> Vec<DerivedFile> {
-        self.0.into_iter().map(|f| f.0).collect()
+        self.files.into_iter().map(|f| f.0).collect()
     }
 }
 
