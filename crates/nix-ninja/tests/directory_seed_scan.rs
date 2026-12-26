@@ -135,7 +135,7 @@ fn a_virtual_path_resolving_to_a_directory_falls_through_clean() {
     let got = deps_infer::c_include_parser::retrieve_c_includes_checked(
         &format!("gcc -c {} -o tu.o", tu.display()),
         vec![tu.clone()],
-        Some(virtual_paths),
+        Some(&virtual_paths),
     );
     // The DISCRIMINATOR is which failure is absent. A clean scan here is
     // only meaningful because the same call errors when either probe loses
@@ -202,7 +202,7 @@ fn a_directory_that_is_both_seed_and_virtual_key_is_refused_at_the_hit() {
     let got = deps_infer::c_include_parser::retrieve_c_includes_checked(
         "gcc -c x.c -o x.o",
         built_paths.keys().cloned().collect(),
-        Some(built_paths),
+        Some(&built_paths),
     );
     match got {
         Ok(_) => panic!("expected the directory output to be refused"),
@@ -266,7 +266,7 @@ fn a_directory_reached_through_the_normalized_probe_is_refused_too() {
     let got = deps_infer::c_include_parser::retrieve_c_includes_checked(
         &format!("gcc -c {} -o tu.o", tu.display()),
         vec![tu.clone()],
-        Some(virtual_paths),
+        Some(&virtual_paths),
     );
     if let Err(e) = got {
         panic!("the normalized probe must refuse the directory, got: {e:#}");

@@ -65,7 +65,7 @@ impl Drop for Scratch {
 }
 
 fn scan(cmd: &str, file: PathBuf, vp: HashMap<PathBuf, PathBuf>) -> Vec<PathBuf> {
-    deps_infer::c_include_parser::retrieve_c_includes_checked(cmd, vec![file], Some(vp))
+    deps_infer::c_include_parser::retrieve_c_includes_checked(cmd, vec![file], Some(&vp))
         .expect("scan")
         .includes
 }

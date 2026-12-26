@@ -14,7 +14,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 pub fn retrieve_c_includes(
     cmdline: &str,
     files: Vec<PathBuf>,
-    virtual_paths: Option<HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Vec<PathBuf>> {
     Ok(retrieve_c_includes_checked(cmdline, files, virtual_paths)?.includes)
 }
@@ -58,7 +58,7 @@ pub struct Scan {
 pub fn retrieve_c_includes_checked(
     cmdline: &str,
     files: Vec<PathBuf>,
-    virtual_paths: Option<HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Scan> {
     let includes = gcc_include_parser::parse_include_dirs(cmdline)?;
     let defines = cmdline_path_defines(cmdline);
@@ -189,7 +189,7 @@ fn cmdline_path_defines(cmdline: &str) -> Vec<(String, String)> {
 fn bfs_parse_includes(
     files: Vec<PathBuf>,
     include_dirs: &[PathBuf],
-    virtual_paths: Option<HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Scan> {
     bfs_parse_includes_with_defines(files, include_dirs, virtual_paths, Vec::new())
 }
@@ -197,7 +197,7 @@ fn bfs_parse_includes(
 fn bfs_parse_includes_with_defines(
     files: Vec<PathBuf>,
     include_dirs: &[PathBuf],
-    virtual_paths: Option<HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
     cmdline_defines: Vec<(String, String)>,
 ) -> Result<Scan> {
     // Set by any file carrying a directive this parser cannot expand.
@@ -232,7 +232,7 @@ fn bfs_parse_includes_with_defines(
     let mut live_uses: rustc_hash::FxHashSet<(String, Vec<String>)> = Default::default();
     let mut scans: Vec<Arc<ScanResult>> = Vec::new();
     let mut resolved: rustc_hash::FxHashSet<(PathBuf, String, String)> = Default::default();
-    let virtual_paths = virtual_paths.as_ref().map(VirtualPaths::new);
+    let virtual_paths = virtual_paths.map(VirtualPaths::new);
 
     // Initialize queue with starting files
     for file in files {
@@ -2397,7 +2397,7 @@ mod tests {
             includes,
             incomplete,
             ..
-        } = retrieve_c_includes_checked(&cmd, vec![d.join("cpu.c")], Some(vp)).unwrap();
+        } = retrieve_c_includes_checked(&cmd, vec![d.join("cpu.c")], Some(&vp)).unwrap();
         assert!(
             includes.contains(&gen),
             "the -D-named generated header must be declared: {includes:?}"
@@ -2414,7 +2414,7 @@ mod tests {
         );
         let mut vp2 = HashMap::new();
         vp2.insert(gen.clone(), gen.clone());
-        let got2 = retrieve_c_includes_checked(&cmd2, vec![d.join("cpu.c")], Some(vp2)).unwrap();
+        let got2 = retrieve_c_includes_checked(&cmd2, vec![d.join("cpu.c")], Some(&vp2)).unwrap();
         assert!(got2.includes.contains(&gen), "{:?}", got2.includes);
 
         // NEGATIVE CONTROL: with no -D the use is undefined and the scan
@@ -2423,7 +2423,7 @@ mod tests {
         let cmd3 = format!("gcc -I{} -c cpu.c", d.display());
         let mut vp3 = HashMap::new();
         vp3.insert(gen.clone(), gen.clone());
-        let got3 = retrieve_c_includes_checked(&cmd3, vec![d.join("cpu.c")], Some(vp3)).unwrap();
+        let got3 = retrieve_c_includes_checked(&cmd3, vec![d.join("cpu.c")], Some(&vp3)).unwrap();
         assert!(!got3.includes.contains(&gen));
         assert!(
             got3.incomplete,
@@ -2478,7 +2478,7 @@ mod tests {
             includes,
             incomplete,
             ..
-        } = retrieve_c_includes_checked(&cmd, vec![d.join("apic.c")], Some(vp)).unwrap();
+        } = retrieve_c_includes_checked(&cmd, vec![d.join("apic.c")], Some(&vp)).unwrap();
         assert!(includes.contains(&gen), "{includes:?}");
         assert!(includes.contains(&local), "{includes:?}");
         assert!(!incomplete, "a commented macro include is a resolvable one");

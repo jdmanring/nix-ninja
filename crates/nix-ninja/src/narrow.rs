@@ -535,7 +535,7 @@ fn narrow_compile_timed(
                 )
                 .chain(copies.iter().cloned())
                 .collect(),
-            Some(view.clone()),
+            Some(&view),
             // As discovery does: the BOM pass reads a generated file through
             // the view, or an include on its first line is missed and dropped.
             Some(&view),

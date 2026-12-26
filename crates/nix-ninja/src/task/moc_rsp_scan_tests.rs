@@ -62,8 +62,7 @@ fn a_moc_over_a_generated_header_walks_its_source_tree_includes() {
     let prev = std::env::current_dir().unwrap();
     std::env::set_current_dir(&build).unwrap();
     let virt: HashMap<PathBuf, PathBuf> = [(header.clone(), realised.clone())].into();
-    let walked =
-        c_include_parser::retrieve_c_includes_checked(&scan, seeds.clone(), Some(virt.clone()));
+    let walked = c_include_parser::retrieve_c_includes_checked(&scan, seeds.clone(), Some(&virt));
     let dotdot = c_include_parser::seed_dotdot_dirs(&scan, &seeds, Some(&virt));
     std::env::set_current_dir(prev).unwrap();
     let names: Vec<String> = walked

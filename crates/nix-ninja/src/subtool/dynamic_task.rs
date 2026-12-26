@@ -33,7 +33,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     let rpc_client = Arc::new(BuilderRpcClient::connect_from_env_retaining(None, false)?);
 
     // Stage 1: Prepare build environment
-    let (build_dir, built_paths) = prepare_build_environment(store_dir)?;
+    let (build_dir, mut built_paths) = prepare_build_environment(store_dir)?;
 
     // Stage 2: Discover dynamic dependencies
     let discovered = discover_dynamic_dependencies(
@@ -41,7 +41,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
         store_dir,
         &build_dir,
         &drv,
-        built_paths,
+        &mut built_paths,
         None,
         &[],
         &|| None,
@@ -247,16 +247,13 @@ pub fn expand_directory_outputs(built_paths: &mut HashMap<PathBuf, PathBuf>) {
     }
 }
 
-/// The seeds and the resolution map one discovery reads, in that order:
-/// seeds from the declared outputs alone, then the map widened to the
-/// files inside directory outputs. A function so the order is tested.
-pub fn scan_inputs(
-    built_paths: HashMap<PathBuf, PathBuf>,
-) -> (Vec<PathBuf>, HashMap<PathBuf, PathBuf>) {
-    let files = scan_seeds(&built_paths);
-    let mut built_paths = built_paths;
-    expand_directory_outputs(&mut built_paths);
-    (files, built_paths)
+/// The seeds one discovery reads, and its resolution map made in place, in
+/// that order: seeds from the declared outputs alone, then the map widened
+/// to the files inside directory outputs. A function so the order is tested.
+pub fn scan_inputs(built_paths: &mut HashMap<PathBuf, PathBuf>) -> Vec<PathBuf> {
+    let files = scan_seeds(built_paths);
+    expand_directory_outputs(built_paths);
+    files
 }
 
 /// The headers `tree_reached_headers` finds for this task: its command, its
@@ -291,7 +288,7 @@ pub fn discover_dynamic_dependencies(
     store_dir: &StoreDir,
     build_dir: &Path,
     drv: &Derivation,
-    built_paths: HashMap<PathBuf, PathBuf>,
+    built_paths: &mut HashMap<PathBuf, PathBuf>,
     producer: Option<&crate::task::ProducerIndex>,
     carried_trees: &[PathBuf],
     task_view: &dyn Fn() -> Option<PathBuf>,
@@ -304,10 +301,11 @@ pub fn discover_dynamic_dependencies(
     let drv_name = drv.name.clone();
 
     let t_inputs = crate::task::PhaseTimer::new(&crate::task::DYN_SCAN_INPUTS_US);
-    let (files, built_paths) = scan_inputs(built_paths);
+    let files = scan_inputs(built_paths);
+    let built_paths = &*built_paths;
     t_inputs.report();
     let t_trees = crate::task::PhaseTimer::new(&crate::task::DYN_THROUGH_TREES_US);
-    let through_trees = through_tree_headers(drv, build_dir, store_dir.to_path(), &built_paths);
+    let through_trees = through_tree_headers(drv, build_dir, store_dir.to_path(), built_paths);
     t_trees.report();
 
     let (mut found, defer) = discover_c_includes(
@@ -927,12 +925,13 @@ mod tests {
         let mut built = HashMap::new();
         built.insert(mc.clone(), store_mc);
         built.insert(ag.clone(), store_tree);
-        let (seeds, map) = scan_inputs(built);
+        let mut map = built;
+        let seeds = scan_inputs(&mut map);
         assert_eq!(seeds, vec![mc.clone()], "a directory output became a seed");
 
         let cmd = format!("g++ -I{} -c {}", src.display(), mc.display());
         let scan =
-            deps_infer::c_include_parser::retrieve_c_includes_checked(&cmd, seeds, Some(map))
+            deps_infer::c_include_parser::retrieve_c_includes_checked(&cmd, seeds, Some(&map))
                 .unwrap();
         let _ = fs::remove_dir_all(&t);
 

@@ -254,7 +254,7 @@ pub(super) fn moc_walk(
         &task.build_dir,
         scan,
         seeds,
-        Some(map),
+        Some(&map),
         None,
         None,
         &[],

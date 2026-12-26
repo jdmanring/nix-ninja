@@ -717,7 +717,7 @@ pub fn gir_header_closure(
     let scan = match deps_infer::c_include_parser::retrieve_c_includes_checked(
         cmdline,
         seeds.clone(),
-        produced,
+        produced.as_ref(),
     ) {
         Ok(s) => s,
         Err(e) => {

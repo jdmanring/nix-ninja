@@ -9339,7 +9339,7 @@ fn build_task_derivation(
                 &task.build_dir,
                 cmdline,
                 files,
-                Some(virtual_paths),
+                Some(&virtual_paths),
                 task.depfile.as_deref().map(Path::new),
                 defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
                     .then_some(task.producer_index.as_deref())
@@ -10979,25 +10979,19 @@ fn handle_derivation_result(
             // locally (real work). Naming which dominates decides whether
             // anything is left to optimize here or whether it is the build.
             let t_realise = std::time::Instant::now();
-            let built_paths =
+            let mut built_paths =
                 local::build_derived_files(rpc_client, &config.store_dir, &built_inputs)?;
             DYN_REALISE_US.fetch_add(
                 t_realise.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
 
-            // The narrowing walk reads the same realised view discovery
-            // does; built only when the switch is on, so an unset run pays
-            // nothing for it, and only for a compile: a link that writes a
-            // depfile is on this arm too (CMake's `-Wl,--dependency-file`)
-            // and is no compile to walk or to count as kept whole.
-            let narrow_view = (crate::narrow::enabled()
-                && command_is_compile(task.cmdline.as_deref()))
-            .then(|| {
-                let mut view = built_paths.clone();
-                dynamic_task::expand_directory_outputs(&mut view);
-                view
-            });
+            // The narrowing walk reads the realised view discovery reads,
+            // which discovery leaves in `built_paths`. Only a compile is
+            // narrowed: a link that writes a depfile is on this arm too
+            // (CMake's `-Wl,--dependency-file`) and is no compile to walk or
+            // to count as kept whole.
+            let narrows = crate::narrow::enabled() && command_is_compile(task.cmdline.as_deref());
 
             let t_discover = std::time::Instant::now();
             let (
@@ -11012,7 +11006,7 @@ fn handle_derivation_result(
                 &config.store_dir,
                 &config.build_dir,
                 &drv,
-                built_paths,
+                &mut built_paths,
                 defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
                     .then_some(task.producer_index.as_deref())
                     .flatten(),
@@ -11088,7 +11082,7 @@ fn handle_derivation_result(
                 }
             }
 
-            let discovered_bps: Vec<PathBuf> = if narrow_view.is_some() {
+            let discovered_bps: Vec<PathBuf> = if narrows {
                 discovered_deps
                     .iter()
                     .map(|d| d.build_path.clone())
@@ -11109,13 +11103,13 @@ fn handle_derivation_result(
             );
             DYN_UPDATE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-            if let (Some(view), Some(cmd)) = (narrow_view, task.cmdline.as_deref()) {
+            if let (true, Some(cmd)) = (narrows, task.cmdline.as_deref()) {
                 crate::narrow::narrow_compile(
                     &mut drv,
                     cmd,
                     &config.build_dir,
                     &config.store_dir,
-                    view,
+                    built_paths,
                     &discovered_bps,
                     &outer_output_paths(),
                 );
@@ -23479,7 +23473,7 @@ fn bom_first_line_directive(read: &Path) -> Option<(bool, PathBuf)> {
 pub fn scan_c_includes(
     cmdline: &str,
     files: Vec<PathBuf>,
-    virtual_paths: Option<HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
     declared: Option<&HashMap<PathBuf, PathBuf>>,
     store_dir: &Path,
 ) -> Result<c_include_parser::Scan> {
@@ -23529,8 +23523,7 @@ pub fn scan_c_includes(
         if seeds.is_empty() {
             continue;
         }
-        let more =
-            c_include_parser::retrieve_c_includes_checked(cmdline, seeds, declared.cloned())?;
+        let more = c_include_parser::retrieve_c_includes_checked(cmdline, seeds, declared)?;
         scan.incomplete |= more.incomplete;
         for p in more.includes {
             if includes_seen.insert(p.clone()) {
@@ -23810,7 +23803,7 @@ pub fn discover_c_includes(
     build_dir: &Path,
     cmdline: &str,
     files: Vec<PathBuf>,
-    virtual_paths: Option<HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
     depfile: Option<&Path>,
     producer: Option<&ProducerIndex>,
     carried_trees: &[PathBuf],
@@ -23820,9 +23813,6 @@ pub fn discover_c_includes(
     // and the two travel together.
     view: &EdgeView,
 ) -> Result<(Discovered, Option<DeferMiss>)> {
-    // The virtual set is consumed by the scan below; the UPLOAD filter
-    // further down needs it too, so keep a copy. See generated_not_yet_written.
-    let virtual_declared: Option<HashMap<PathBuf, PathBuf>> = virtual_paths.clone();
     // UPSTREAM #17, THE READ-BACK HALF: a depfile already on disk is the
     // COMPILER'S OWN answer to the question the BFS scan approximates, so
     // when one exists and is FRESH it replaces the scan outright. Fresh
@@ -23903,22 +23893,16 @@ pub fn discover_c_includes(
     // run, where the sandbox is fresh again. Deriving this only inside the
     // scan branch would fix run one and break run two, which is a shape this
     // project has shipped before.
-    let dotdot_dirs = c_include_parser::seed_dotdot_dirs(cmdline, &files, virtual_paths.as_ref());
-    // The scan below takes the map; the transitive-climb pass reads it after.
-    let climb_paths = virtual_paths.clone();
+    let dotdot_dirs = c_include_parser::seed_dotdot_dirs(cmdline, &files, virtual_paths);
     // THE PERSISTENT DISCOVERY CACHE answers from the previous attempt's map
     // before the scan runs. A hit replays the recorded `Discovered` with no
     // deferral: the task's Built inputs still order it behind its producers,
     // and producer outputs are deterministic for a fixed outer derivation,
     // so the bytes the replay carries are the bytes a recompute would upload.
     // Only no-defer answers are ever recorded (see the record site below).
-    if let Some(cached) = crate::discovery_cache::lookup(
-        cmdline,
-        &files,
-        virtual_paths.as_ref(),
-        depfile,
-        carried_trees,
-    ) {
+    if let Some(cached) =
+        crate::discovery_cache::lookup(cmdline, &files, virtual_paths, depfile, carried_trees)
+    {
         if explain {
             eprintln!(
                 "nix-ninja: discovery {seed}: cache hit, replaying {} input(s)",
@@ -23932,7 +23916,7 @@ pub fn discover_c_includes(
         AsRef::<Path>::as_ref(store_dir),
         depfile,
         &files,
-        virtual_declared.as_ref(),
+        virtual_paths,
     ) {
         Some(deps) => {
             // NAMING THE FILE, because "a read-back happened" leaves the
@@ -23963,7 +23947,7 @@ pub fn discover_c_includes(
                 cmdline,
                 files.clone(),
                 virtual_paths,
-                virtual_declared.as_ref(),
+                virtual_paths,
                 store_dir.to_path(),
             )?;
             t_scan.report();
@@ -24001,7 +23985,7 @@ pub fn discover_c_includes(
                 // nobody declared (a real defect), still runs the fallback
                 // exactly as before.
                 let tu_generated_absent =
-                    fallback_tu_is_generated_absent(cmdline, build_dir, virtual_declared.as_ref());
+                    fallback_tu_is_generated_absent(cmdline, build_dir, virtual_paths);
                 // A COMMAND THAT DOES NOT COMPILE HAS NO PREPROCESSOR TO OFFER.
                 // The fallback runs `-MM` through the command's own first word,
                 // so a generation step (grit, rollup, lit) asks a python
@@ -24133,7 +24117,7 @@ pub fn discover_c_includes(
         store_dir.to_path(),
         &files,
         &c_includes,
-        climb_paths.as_ref(),
+        virtual_paths,
         dotdot_dirs,
     );
     let c_includes = {
@@ -24234,14 +24218,8 @@ pub fn discover_c_includes(
         let walk = defer_walk(&files, &c_includes, store_dir.to_path());
         t_walk.report();
         let t_find = PhaseTimer::new(&DYN_DEFER_FIND_US);
-        let candidates = find_unresolved_miss(
-            idx,
-            &walk,
-            cmdline,
-            build_dir,
-            virtual_declared.as_ref(),
-            carried_trees,
-        );
+        let candidates =
+            find_unresolved_miss(idx, &walk, cmdline, build_dir, virtual_paths, carried_trees);
         t_find.report();
         if candidates.is_empty() {
             return None;
@@ -24385,7 +24363,7 @@ pub fn discover_c_includes(
         // derivation of the edge that generates it. Uploading it as an
         // opaque source would be a second, contentless spelling of an input
         // the task already has.
-        if generated_not_yet_written(build_dir, &include, virtual_declared.as_ref()) {
+        if generated_not_yet_written(build_dir, &include, virtual_paths) {
             continue;
         }
 
@@ -24505,13 +24483,12 @@ pub fn discover_c_includes(
     };
     // Only no-defer answers enter the persistent cache. A deferred edge's
     // answer depends on which producers have run, which changes as the run
-    // proceeds; `virtual_declared` is the untouched clone of the map the
-    // lookup keyed on, taken before the scan consumed the original.
+    // proceeds; the map is the one the lookup keyed on.
     if defer_miss.is_none() {
         crate::discovery_cache::record(
             cmdline,
             &files,
-            virtual_declared.as_ref(),
+            virtual_paths,
             depfile,
             carried_trees,
             &discovered,
