@@ -1958,6 +1958,7 @@ pub struct Runner {
     /// The stamp outputs whose records the last `new_task` merged, read
     /// by the record step that follows it to work out `covers`.
     stamp_records_merged: Vec<FileId>,
+    walk_marks: WalkMarks,
     /// One shared copy of every file any stamp record holds. Records
     /// compound down a stamp chain, so each held its own deep copy of the
     /// same files: a 60-edge chain over 6,000 files kept 41 MB of copies in
@@ -2227,6 +2228,7 @@ impl Runner {
             stamp_inputs: HashMap::new(),
             stamp_input_files: HashMap::new(),
             stamp_records_merged: Vec::new(),
+            walk_marks: WalkMarks::default(),
             stamp_files: Default::default(),
             co_outputs: HashMap::new(),
             pch_sources: HashMap::new(),
@@ -4393,8 +4395,10 @@ impl Runner {
         // `#include "moc_X.cpp"` from a qdbusxml2cpp-generated unit (whose
         // includes cannot be read before it is written, so `tu_includes`
         // holds nothing) lost `| src/moc_X.cpp` that way on all 22 units.
-        let direct: rustc_hash::FxHashSet<FileId> = build.ordering_ins().iter().copied().collect();
-        let mut seen: rustc_hash::FxHashSet<FileId> = rustc_hash::FxHashSet::default();
+        self.walk_marks.next_step();
+        for fid in build.ordering_ins() {
+            self.walk_marks.declare(*fid);
+        }
         let mut source_aliases: Vec<(String, String)> = Vec::new();
         // A `.qrc` entry can name a file no edge has produced yet (a
         // compiled shader), which exists nowhere at scan time. Collected in
@@ -4414,9 +4418,10 @@ impl Runner {
             .is_some_and(|c| c.split_whitespace().any(|t| t == "-include-pch"));
         let mut followed = Default::default();
         while let Some((fid, via_phony)) = worklist.pop() {
-            if !seen.insert(fid) {
+            if !self.walk_marks.first_visit(fid) {
                 continue;
             }
+            let declared = self.walk_marks.declared(fid);
             if let Some(alias_ins) = self.phony_aliases.get(&fid) {
                 worklist.extend(alias_ins.iter().map(|f| (*f, true)));
                 // A phony can share its name with a tree a step writes:
@@ -4517,7 +4522,7 @@ impl Runner {
             // header on the edge itself) are never filtered.
             if compile_filter_drops(
                 via_phony && is_gcc_task,
-                direct.contains(&fid),
+                declared,
                 Path::new(files.by_id[fid].name.as_str()),
                 &tu_includes,
             ) {
@@ -4528,7 +4533,7 @@ impl Runner {
             // `link_filter_drops`.
             if link_filter_drops(
                 via_phony && pure_link,
-                direct.contains(&fid),
+                declared,
                 Path::new(files.by_id[fid].name.as_str()),
                 build.cmdline.as_deref().unwrap_or(""),
             ) {
@@ -4540,7 +4545,7 @@ impl Runner {
                 if let Some((links, target)) = declared_source_alias(
                     &self.config.build_dir,
                     &files.by_id[fid].name,
-                    direct.contains(&fid),
+                    declared,
                     is_gcc_task,
                 ) {
                     let uploaded = upload_referenced_file(
@@ -8772,6 +8777,53 @@ fn verbose_log_path(task: &Task) -> PathBuf {
 }
 
 const VERBOSE_LOG_SUFFIX: &str = ".nn-verbose-log";
+
+/// Which file ids one step's input walk has met, and which the step declares
+/// itself: marks by id, kept from step to step. Two hash sets built for each
+/// step were the largest cost of preparing one, since a compile that orders
+/// after a phony of generated headers meets every one of them (qemu-img: 2.5%
+/// of the driver's time, all of it on the thread that prepares steps).
+#[derive(Default)]
+struct WalkMarks {
+    step: u32,
+    /// (declared, met) for each id: the step that last set it.
+    marks: Vec<[u32; 2]>,
+}
+
+impl WalkMarks {
+    /// Forgets every mark. Called before the first one, too: no id is
+    /// marked at step 0, which a fresh mark also reads as.
+    fn next_step(&mut self) {
+        self.step = self.step.checked_add(1).unwrap_or_else(|| {
+            self.marks.clear();
+            1
+        });
+    }
+
+    /// Sets a mark and says whether it was unset.
+    fn set(&mut self, fid: FileId, which: usize) -> bool {
+        let at = fid.index();
+        if at >= self.marks.len() {
+            self.marks.resize(at + 1, [0; 2]);
+        }
+        std::mem::replace(&mut self.marks[at][which], self.step) != self.step
+    }
+
+    fn declare(&mut self, fid: FileId) {
+        self.set(fid, 0);
+    }
+
+    fn declared(&self, fid: FileId) -> bool {
+        self.marks
+            .get(fid.index())
+            .is_some_and(|m| m[0] == self.step)
+    }
+
+    /// Whether the walk meets `fid` for the first time in this step.
+    fn first_visit(&mut self, fid: FileId) -> bool {
+        self.set(fid, 1)
+    }
+}
 
 /// `shell_words::split`, keeping the last few answers of each thread: preparing
 /// one step asks for the words of the same command up to a dozen times.
@@ -26238,6 +26290,8 @@ fn wrapper_defines_outer_path(wrapper_vars: &HashMap<String, String>, outer: &[S
 
 #[cfg(test)]
 mod define_names_outer_path_tests;
+#[cfg(test)]
+mod walk_marks_tests;
 
 /// The program's build-root-relative spelling: absolute programs relativized
 /// against the build dir, relative ones resolved against the command's own
