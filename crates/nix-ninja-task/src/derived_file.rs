@@ -9,6 +9,7 @@ use harmonia_store_path::StorePath;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{symlink, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
@@ -26,8 +27,8 @@ pub fn write_shown(out: &mut String, store_dir: &StoreDir, path: &SingleDerivedP
     static KEPT: LazyLock<RwLock<HashMap<SingleDerivedPath, Arc<str>>>> =
         LazyLock::new(Default::default);
     let fresh = || StorePathOrPlaceholder::from(path);
-    if matches!(path, SingleDerivedPath::Opaque(_)) {
-        write!(out, "{}", store_dir.display(&fresh())).expect("a String takes any write");
+    if let SingleDerivedPath::Opaque(path) = path {
+        write!(out, "{}/{path}", store_dir.to_str()).expect("a String takes any write");
         return;
     }
     if let Some(text) = KEPT.read().unwrap().get(path) {
@@ -158,16 +159,15 @@ impl DerivedFile {
     }
 
     pub fn absolute_path(&self, store_dir: &StoreDir) -> PathBuf {
-        let base_path = PathBuf::from(
-            store_dir
-                .display(&StorePathOrPlaceholder::from(&self.derived_path))
-                .to_string(),
-        );
-        if let Some(rel_path) = &self.rel_path {
-            base_path.join(rel_path)
-        } else {
-            base_path
+        let rel = self.rel_path.as_deref();
+        // Room for the whole path: one is made for every file a step has.
+        let mut shown = String::with_capacity(128 + rel.map_or(0, |r| r.as_os_str().len()));
+        write_shown(&mut shown, store_dir, &self.derived_path);
+        let mut path = PathBuf::from(shown);
+        if let Some(rel) = rel {
+            path.push(rel);
         }
+        path
     }
 }
 
@@ -337,9 +337,10 @@ pub fn placement_link_text(source_path: &Path) -> PathBuf {
 /// Whether the file is named as a shared library, `libfoo.so.1` included: the
 /// loader takes one without an execute bit, as a prebuilt one often is.
 fn shared_library_name(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
+    path.file_name().is_some_and(|n| {
+        let n = n.as_bytes();
+        n.ends_with(b".so") || n.windows(4).any(|w| w == b".so.")
+    })
 }
 
 /// Creates symlinks for derived files under the specified prefix.
@@ -404,21 +405,28 @@ pub fn create_symlinks<'a>(
 /// calls where it is there, and most are: a step's files share a few. Kept by
 /// their spelling, which hashes in one pass where a path does by component.
 #[derive(Default)]
-pub struct Made(std::collections::HashSet<std::ffi::OsString>);
+pub struct Made {
+    known: std::collections::HashSet<std::ffi::OsString>,
+    /// The last one asked for: a step's files arrive a directory at a time.
+    last: Option<std::ffi::OsString>,
+}
 
 impl Made {
     /// `create_dir_all`, asked once for each directory and those above it.
     pub fn dir(&mut self, dir: &Path) -> std::io::Result<()> {
-        if self.0.contains(dir.as_os_str()) {
+        if self.last.as_deref() == Some(dir.as_os_str()) {
             return Ok(());
         }
-        fs::create_dir_all(dir)?;
-        for above in dir.ancestors() {
-            if self.0.contains(above.as_os_str()) {
-                break;
+        if !self.known.contains(dir.as_os_str()) {
+            fs::create_dir_all(dir)?;
+            for above in dir.ancestors() {
+                if self.known.contains(above.as_os_str()) {
+                    break;
+                }
+                self.known.insert(above.into());
             }
-            self.0.insert(above.into());
         }
+        self.last = Some(dir.into());
         Ok(())
     }
 }
@@ -443,36 +451,33 @@ pub fn create_symlinks_with<'a>(
     // The individually declared file is the authoritative one, so the tree
     // goes last and fills only what is missing, which is what link_tree
     // already does.
-    let mut inputs: Vec<_> = inputs
-        .into_iter()
-        .map(|input| {
-            let source_path = input.absolute_path(store_dir);
-            let source = fs::symlink_metadata(&source_path);
-            let is_dir = source
-                .as_ref()
-                .is_ok_and(|s| s.is_dir() || (s.is_symlink() && source_path.is_dir()));
-            (is_dir, source_path, source, input)
-        })
-        .collect();
-    inputs.sort_by_key(|(is_dir, ..)| *is_dir);
+    let mut trees = Vec::new();
     let mut made = Made::default();
     let mut bytes = Vec::new();
-    for (source_is_dir, source_path, source, input) in inputs {
-        let dest_path = prefix.join(&input.build_path);
+    let mut dest_path = PathBuf::new();
+    for input in inputs {
+        let source_path = input.absolute_path(store_dir);
+        let by_name = copied_by_name(&input.build_path);
+        let (source, opened) = match look_at(&source_path, by_name) {
+            Ok((source, opened)) => (Ok(source), opened),
+            Err(e) => (Err(e), None),
+        };
+        if source
+            .as_ref()
+            .is_ok_and(|s| s.is_dir() || (s.is_symlink() && source_path.is_dir()))
+        {
+            trees.push((source_path, input));
+            continue;
+        }
+        dest_path.as_mut_os_string().clear();
+        dest_path.push(prefix);
+        dest_path.push(&input.build_path);
 
         // Create parent directories if they don't exist. An ABSOLUTE
         // build_path silently discards `prefix` in the join above (Rust
         // Path::join semantics) and escapes the build dir, so name the
         // path in the error - a bare EACCES here cost a diagnosis cycle.
-        if let Some(parent) = dest_path.parent() {
-            made.dir(parent).map_err(|e| {
-                anyhow::anyhow!(
-                    "create_dir_all({}) for input {}: {e}",
-                    parent.display(),
-                    input.build_path.display()
-                )
-            })?;
-        }
+        make_parent(&mut made, &dest_path, input)?;
 
         // AN ALIAS OUTPUT IS DANGLING IN ITS OWN STORE PATH, AND THAT IS THE
         // CORRECT STATE RATHER THAN A BROKEN INPUT. `exists()` follows the
@@ -503,28 +508,13 @@ pub fn create_symlinks_with<'a>(
         // per-file links inside overwrite on their own. `remove_file` on
         // it is EISDIR (materialize-all, qtsvg, 2026-08-23). A dangling
         // placement is one to remove as well.
-        if overwrite && !source_is_dir {
+        if overwrite {
             match fs::remove_file(&dest_path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     return Err(anyhow!("remove_file({}): {e}", dest_path.display()))
                 }
                 _ => {}
             }
-        }
-
-        // A DIRECTORY INPUT IS LINKED FILE BY FILE, NOT AS A DIRECTORY.
-        // The syncqt include tree arrives as one store path, and symlinking
-        // the directory itself makes it read-only: the rule's individually
-        // declared public headers then have nowhere to land, and any task
-        // that writes into the tree dies EACCES inside the store. Linking the
-        // CONTENTS leaves the directory a real, writable one and lets the
-        // per-file links for the declared outputs sit beside the undeclared
-        // ones. First writer wins, and a file already present is left alone -
-        // it is the same content by construction, since both spellings came
-        // from the same task.
-        if source_is_dir {
-            link_tree(&source_path, &dest_path)?;
-            continue;
         }
 
         // Python scripts are COPIED, not symlinked: a script that takes
@@ -593,30 +583,7 @@ pub fn create_symlinks_with<'a>(
         // for the proof and for why the predicate is narrow. A program has an
         // execute bit and a library is named as one; most inputs are neither.
         let copy_not_link = !source.is_symlink()
-            && (input
-                .build_path
-                .extension()
-                .is_some_and(|e| e == "py" || e == "mjs" || e == "js" || e == "cjs")
-                || header_like(&input.build_path)
-                || matches!(
-                    input.build_path.extension().and_then(|e| e.to_str()),
-                    Some(
-                        "vert"
-                            | "tesc"
-                            | "tese"
-                            | "geom"
-                            | "frag"
-                            | "comp"
-                            | "glsl"
-                            | "glsllib"
-                            | "svg"
-                            | "svgz"
-                    )
-                )
-                || input
-                    .build_path
-                    .components()
-                    .any(|c| c.as_os_str() == "node_modules")
+            && (by_name
                 || copy_required.contains(&input.build_path)
                 || ((source.permissions().mode() & 0o111 != 0
                     || shared_library_name(&source_path))
@@ -624,7 +591,7 @@ pub fn create_symlinks_with<'a>(
         // The call that places it says whether the name is taken, and it
         // rarely is.
         let placed = if copy_not_link {
-            copy_input(&source_path, &source, &dest_path, &mut bytes)
+            copy_input(&source_path, opened, &source, &dest_path, &mut bytes)
         } else if source.is_symlink() {
             // A STORE OBJECT THAT IS ITSELF A SYMLINK CARRIES A NAME, NOT A
             // PLACE. `copy_outputs_to_placeholders` stores an alias output as a
@@ -649,10 +616,85 @@ pub fn create_symlinks_with<'a>(
         }
     }
 
+    // A DIRECTORY INPUT IS LINKED FILE BY FILE, NOT AS A DIRECTORY.
+    // The syncqt include tree arrives as one store path, and symlinking
+    // the directory itself makes it read-only: the rule's individually
+    // declared public headers then have nowhere to land, and any task
+    // that writes into the tree dies EACCES inside the store. Linking the
+    // CONTENTS leaves the directory a real, writable one and lets the
+    // per-file links for the declared outputs sit beside the undeclared
+    // ones. First writer wins, and a file already present is left alone -
+    // it is the same content by construction, since both spellings came
+    // from the same task.
+    for (source_path, input) in trees {
+        let dest_path = prefix.join(&input.build_path);
+        make_parent(&mut made, &dest_path, input)?;
+        link_tree(&source_path, &dest_path)?;
+    }
+
     Ok(made)
 }
 
-/// Copies one input to a name nothing has, `bytes` being a buffer to reuse.
+fn make_parent(made: &mut Made, dest_path: &Path, input: &DerivedFile) -> Result<()> {
+    let Some(parent) = dest_path.parent() else {
+        return Ok(());
+    };
+    made.dir(parent).map_err(|e| {
+        anyhow!(
+            "create_dir_all({}) for input {}: {e}",
+            parent.display(),
+            input.build_path.display()
+        )
+    })
+}
+
+/// Whether an input is placed as a copy for its name alone. The reason for
+/// each name is where `create_symlinks_with` asks.
+fn copied_by_name(build_path: &Path) -> bool {
+    matches!(
+        build_path.extension().and_then(|e| e.to_str()),
+        Some(
+            "py" | "mjs"
+                | "js"
+                | "cjs"
+                | "vert"
+                | "tesc"
+                | "tese"
+                | "geom"
+                | "frag"
+                | "comp"
+                | "glsl"
+                | "glsllib"
+                | "svg"
+                | "svgz"
+        )
+    ) || header_like(build_path)
+        || build_path
+            .as_os_str()
+            .as_bytes()
+            .split(|b| *b == b'/')
+            .any(|c| c == b"node_modules")
+}
+
+/// What an input is in the store, a link asked about as the link it is. One
+/// that will be read is opened first and asked through the open file, which
+/// spares finding it by name twice; a link refuses to open that way.
+fn look_at(source_path: &Path, read: bool) -> std::io::Result<(fs::Metadata, Option<fs::File>)> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if read {
+        let opened = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(source_path);
+        if let Ok(file) = opened {
+            return Ok((file.metadata()?, Some(file)));
+        }
+    }
+    Ok((fs::symlink_metadata(source_path)?, None))
+}
+
+/// Copies one input to a name nothing has, `bytes` being a buffer to reuse
+/// and `opened` the source where it is open already.
 ///
 /// The copy takes the store file's mode, writable by its owner, and its time.
 /// Every store file is 0444, and a later task that has to overwrite
@@ -662,6 +704,7 @@ pub fn create_symlinks_with<'a>(
 /// each run; a link stats through to the store's time as well.
 fn copy_input(
     source_path: &Path,
+    opened: Option<fs::File>,
     source: &fs::Metadata,
     dest_path: &Path,
     bytes: &mut Vec<u8>,
@@ -673,7 +716,10 @@ fn copy_input(
         .create_new(true)
         .mode(source.permissions().mode() & 0o777 | 0o200)
         .open(dest_path)?;
-    let mut from = fs::File::open(source_path)?;
+    let mut from = match opened {
+        Some(file) => file,
+        None => fs::File::open(source_path)?,
+    };
     let len = source.len() as usize;
     if len <= COPY_IN_ONE {
         bytes.resize(len, 0);
@@ -1106,6 +1152,149 @@ mod link_tree_tests {
     impl Drop for Tmp {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The names placed as copies, against the rule as it was written over
+    /// path components.
+    #[test]
+    fn a_name_is_copied_exactly_where_its_components_say_so() {
+        let by_components = |p: &Path| {
+            super::header_like(p)
+                || p.extension().is_some_and(|e| {
+                    [
+                        "py", "mjs", "js", "cjs", "vert", "tesc", "tese", "geom", "frag", "comp",
+                        "glsl", "glsllib", "svg", "svgz",
+                    ]
+                    .iter()
+                    .any(|x| e == *x)
+                })
+                || p.components().any(|c| c.as_os_str() == "node_modules")
+        };
+        let mut copied = 0;
+        for name in [
+            "a.py",
+            "a.pyc",
+            ".py",
+            "py",
+            "a.h",
+            "a.h.in",
+            "a.c",
+            "a.svgz",
+            "d.svg/x",
+            "a.JS",
+            "a.inl",
+            "a.o",
+            "a",
+            "x.glsllib",
+            "lib.so.1",
+            "node_modules",
+            "a..h",
+            "a.",
+        ] {
+            for dir in [
+                "",
+                "../",
+                "./",
+                "/",
+                "a//",
+                "node_modules/",
+                "./node_modules/./b/",
+                "node_modules2/",
+                "x-node_modules/",
+                "../node_modules//",
+            ] {
+                let p = PathBuf::from(format!("{dir}{name}"));
+                assert_eq!(super::copied_by_name(&p), by_components(&p), "{p:?}");
+                copied += usize::from(by_components(&p));
+            }
+        }
+        assert!((60..150).contains(&copied), "both answers appear: {copied}");
+    }
+
+    /// An input is looked at once and placed by what it is: a header as a
+    /// writable copy with the store file's time, an alias as its text though
+    /// it is named as a header, a file as a link, and a tree after all of
+    /// them wherever it stood in the list, so that it does not take a name a
+    /// file was declared for.
+    #[test]
+    fn each_kind_of_input_is_placed_as_what_it_is() {
+        use super::{create_symlinks_with, DerivedFile};
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = Tmp::new("kinds");
+        let store = tmp.path().join("store");
+        let build = tmp.path().join("build");
+        fs::create_dir_all(&store).unwrap();
+        let store_dir = harmonia_store_path::StoreDir::new(store.clone()).unwrap();
+        let at = |name: &str| store.join(format!("{}-{name}", "0".repeat(32)));
+        fs::create_dir_all(at("tree")).unwrap();
+        fs::write(at("tree").join("a.h"), b"of the tree").unwrap();
+        fs::write(at("tree").join("other"), b"other").unwrap();
+        fs::write(at("a.h"), b"declared").unwrap();
+        let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let file = fs::File::options().write(true).open(at("a.h")).unwrap();
+        file.set_modified(then).unwrap();
+        fs::set_permissions(at("a.h"), fs::Permissions::from_mode(0o444)).unwrap();
+        fs::write(at("a.c"), b"source").unwrap();
+        std::os::unix::fs::symlink("a.h", at("alias.h")).unwrap();
+        let input = |name: &str, build_path: &str| {
+            DerivedFile::from_encoded(&store_dir, &format!("{}:{build_path}:", at(name).display()))
+                .unwrap()
+        };
+        let mut inputs = vec![
+            input("tree", "inc"),
+            input("a.h", "inc/a.h"),
+            input("a.c", "../a.c"),
+            input("alias.h", "inc/alias.h"),
+        ];
+        let copies = Default::default();
+        create_symlinks_with(&build, &store_dir, &inputs, false, &copies).unwrap();
+        // Named twice, one file is one placement.
+        create_symlinks_with(&build, &store_dir, &inputs[1..], false, &copies).unwrap();
+
+        let copy = fs::symlink_metadata(build.join("inc/a.h")).unwrap();
+        assert!(copy.is_file());
+        assert_eq!(copy.permissions().mode() & 0o700, 0o600);
+        assert_eq!(copy.modified().unwrap(), then);
+        assert_eq!(fs::read(build.join("inc/a.h")).unwrap(), b"declared");
+        assert_eq!(fs::read_link(build.join("../a.c")).unwrap(), at("a.c"));
+        assert_eq!(
+            fs::read_link(build.join("inc/alias.h")).unwrap(),
+            Path::new("a.h")
+        );
+        assert_eq!(
+            fs::read_link(build.join("inc/other")).unwrap(),
+            at("tree").join("other")
+        );
+        // Absent, it is named as the source, whichever way it is placed.
+        for name in ["gone.h", "gone.c"] {
+            inputs[0] = input(name, name);
+            let e = create_symlinks_with(&build, &store_dir, &inputs, false, &copies)
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(e.contains("symlink source does not exist"), "{e}");
+        }
+    }
+
+    /// A path in the store is the store directory, the store path and the
+    /// place inside it, joined as a path is.
+    #[test]
+    fn a_store_location_is_its_encoded_text() {
+        let store_dir = harmonia_store_path::StoreDir::default();
+        let object = "/nix/store/w4699964nkcyi96xqsdim4877jhblnbx-a.h";
+        for (rel, want) in [
+            ("", object.to_string()),
+            ("x/y.h", format!("{object}/x/y.h")),
+        ] {
+            let input =
+                super::DerivedFile::from_encoded(&store_dir, &format!("{object}:b/a.h:{rel}"))
+                    .unwrap();
+            assert_eq!(input.absolute_path(&store_dir), Path::new(&want));
+            assert_eq!(
+                input.to_encoded(&store_dir),
+                format!("{object}:b/a.h:{rel}")
+            );
         }
     }
 
