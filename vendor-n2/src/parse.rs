@@ -53,7 +53,7 @@ pub struct Parser<'text> {
     scanner: Scanner<'text>,
     pub vars: Vars<'text>,
     /// Reading EvalStrings is very hot when parsing, so we always read into
-    /// this buffer and then clone it afterwards.
+    /// this buffer and then move its parts out.
     eval_buf: Vec<EvalPart<&'text str>>,
 }
 
@@ -355,7 +355,7 @@ impl<'text> Parser<'text> {
         if self.eval_buf.is_empty() {
             return self.scanner.parse_error(format!("Expected a string"));
         }
-        Ok(EvalString::new(self.eval_buf.clone()))
+        Ok(self.eval_buf.drain(..).collect())
     }
 
     /// Read a variable name as found after a '$' in an eval.

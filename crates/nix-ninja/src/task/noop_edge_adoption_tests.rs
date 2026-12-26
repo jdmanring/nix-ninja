@@ -118,6 +118,13 @@ fn a_noop_command_is_one_that_writes_nothing() {
         "cd ../../; true",
         "cd ../.. && true",
         "cd out ; :",
+        // Every way the last word can be written.
+        "true \n",
+        "tr'ue'",
+        "tru\\e",
+        "python3 -c \"\"",
+        "python3 -c pass\\ ",
+        "true # nothing to do",
     ] {
         assert!(is_noop_command(c), "{c}");
     }

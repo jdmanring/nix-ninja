@@ -198,7 +198,7 @@ struct Task {
     system: String,
     /// `--allow-host-commands`: see `host_commands`.
     allow_host_commands: bool,
-    wrapper_vars: HashMap<String, String>,
+    wrapper_vars: Arc<HashMap<String, String>>,
     /// A forwarded variable defines a macro to a real outer path
     /// (`Runner::outer_defining`).
     wrapper_defines_outer: bool,
@@ -2001,6 +2001,16 @@ impl StepThreads {
     }
 }
 
+/// The variables a step is given and what follows from them.
+#[derive(Clone)]
+struct ForwardedSet {
+    vars: Arc<HashMap<String, String>>,
+    defines_outer: bool,
+    /// The store paths the values name, in order.
+    store_paths: Vec<StorePath>,
+    environment: Option<(StorePath, Arc<BTreeSet<StorePath>>)>,
+}
+
 /// Runner is an async runtime that spawns threads for each task.
 pub struct Runner {
     pub derived_files: HashMap<FileId, DerivedFile>,
@@ -2176,6 +2186,8 @@ pub struct Runner {
     wrapper_store_paths: HashMap<String, Vec<StorePath>>,
     /// `environment_path`'s uploads, one per distinct forwarded set.
     environments: HashMap<BTreeSet<StorePath>, (StorePath, Arc<BTreeSet<StorePath>>)>,
+    /// By which of `wrapper_vars` are chosen (`forwarded_set`).
+    forwarded_sets: HashMap<Vec<bool>, ForwardedSet>,
     store_regex: Regex,
     permits: JobPermits,
     /// Inputs per unit of admission weight (`inputs_per_weight`).
@@ -2338,6 +2350,7 @@ impl Runner {
             outer_defining,
             wrapper_store_paths,
             environments: HashMap::default(),
+            forwarded_sets: HashMap::default(),
             store_regex,
         })
     }
@@ -2435,13 +2448,12 @@ impl Runner {
                     .lookup(f)
                     .is_some_and(|fid| graph.files.by_id[fid].input.is_some())
             }) {
-                for fid in
-                    tsconfig_reference_nodes(&dep, |p| graph.files.lookup(p), &undeclared_tsconfigs)
-                {
-                    for out in build.outs() {
-                        add_co_output(&mut self.co_outputs, *out, fid);
-                    }
-                }
+                let nodes = tsconfig_reference_nodes(
+                    &dep,
+                    |p| graph.files.lookup(p),
+                    &undeclared_tsconfigs,
+                );
+                add_co_outputs(&mut self.co_outputs, build.outs(), &nodes);
             }
         }
         // A CLANG PRECOMPILED HEADER NAMES ITS HEADER ONLY INSIDE ITSELF. A
@@ -2701,21 +2713,7 @@ impl Runner {
                  task derivation that cannot succeed"
             );
         }
-        if build.outs().len() > 1 {
-            let outs = Arc::new(build.outs().to_vec());
-            // MERGED, never replaced: `build_producer_index` already recorded
-            // the ts project references on these outputs, and an insert here
-            // erased them the moment the edge started.
-            for fid in build.outs() {
-                if !self.co_outputs.contains_key(fid) {
-                    self.co_outputs.insert(*fid, outs.clone());
-                    continue;
-                }
-                for o in outs.iter() {
-                    add_co_output(&mut self.co_outputs, *fid, *o);
-                }
-            }
-        }
+        add_step_outputs(&mut self.co_outputs, build.outs());
         let mut seen = HashSet::default();
         let place: Vec<DerivedFile> = closure
             .iter()
@@ -2988,21 +2986,7 @@ impl Runner {
 
         // Record co-outputs BEFORE building the task, same ordering
         // argument as the stamp edges above.
-        if build.outs().len() > 1 {
-            let outs = Arc::new(build.outs().to_vec());
-            // MERGED, never replaced: `build_producer_index` already recorded
-            // the ts project references on these outputs, and an insert here
-            // erased them the moment the edge started.
-            for fid in build.outs() {
-                if !self.co_outputs.contains_key(fid) {
-                    self.co_outputs.insert(*fid, outs.clone());
-                    continue;
-                }
-                for o in outs.iter() {
-                    add_co_output(&mut self.co_outputs, *fid, *o);
-                }
-            }
-        }
+        add_step_outputs(&mut self.co_outputs, build.outs());
 
         // Record soname links BEFORE building the task, same ordering.
         {
@@ -3909,11 +3893,7 @@ impl Runner {
                 fids.push(fid);
             }
         }
-        for tf in &tree_fids {
-            for fid in &fids {
-                add_co_output(&mut self.co_outputs, *fid, *tf);
-            }
-        }
+        add_co_outputs(&mut self.co_outputs, &fids, &tree_fids);
 
         // A DEFERRAL REACHES THE SCHEDULER HERE, not in a store write. The
         // task's miss was answered by the producer index in
@@ -4214,7 +4194,7 @@ impl Runner {
         Some(Task {
             system: self.config.system.clone(),
             allow_host_commands: self.config.allow_host_commands,
-            wrapper_vars: HashMap::default(),
+            wrapper_vars: Default::default(),
             wrapper_defines_outer: false,
             input_srcs: Vec::new(),
             environment: None,
@@ -4282,6 +4262,36 @@ impl Runner {
         let entry = (env, Arc::new(set.clone()));
         self.environments.insert(set, entry.clone());
         Ok(Some(entry))
+    }
+
+    /// What a step is given of `wrapper_vars`, chosen in that map's order.
+    /// Most steps of a build choose the same few sets.
+    fn forwarded_set(&mut self, chosen: Vec<bool>) -> Result<ForwardedSet> {
+        if let Some(set) = self.forwarded_sets.get(&chosen) {
+            return Ok(set.clone());
+        }
+        let vars: HashMap<String, String> = self
+            .wrapper_vars
+            .iter()
+            .zip(&chosen)
+            .filter(|(_, chosen)| **chosen)
+            .map(|((k, v), _)| (k.clone(), v.clone()))
+            .collect();
+        // `wrapper_store_paths` has the keys of `Runner::wrapper_vars`.
+        let paths: BTreeSet<StorePath> = self
+            .wrapper_store_paths
+            .iter()
+            .filter(|(k, _)| vars.contains_key(*k))
+            .flat_map(|(_, v)| v.iter().cloned())
+            .collect();
+        let set = ForwardedSet {
+            defines_outer: self.outer_defining.iter().any(|k| vars.contains_key(k)),
+            store_paths: paths.iter().cloned().collect(),
+            environment: self.environment_path(paths)?,
+            vars: Arc::new(vars),
+        };
+        self.forwarded_sets.insert(chosen, set.clone());
+        Ok(set)
     }
 
     /// Resolves one edge into the [`Task`] its derivation is emitted from:
@@ -5203,11 +5213,11 @@ impl Runner {
                                 // that expands to the tree gets its sources too,
                                 // and the `.h` suffix clears the gcc filter.
                                 if is_syncqt && !syncqt_headers.is_empty() {
-                                    for out in build.outs() {
-                                        for h in &syncqt_headers {
-                                            add_co_output(&mut self.co_outputs, *out, *h);
-                                        }
-                                    }
+                                    add_co_outputs(
+                                        &mut self.co_outputs,
+                                        build.outs(),
+                                        &syncqt_headers,
+                                    );
                                 }
                                 // A MOC OVER A GENERATED HEADER READS ITS INCLUDES
                                 // through the `-I` flags above, which the token
@@ -7444,25 +7454,10 @@ impl Runner {
                     inputs.iter().map(|i| Path::new(&i.build_path)),
                 )
         };
-        let wrapper_vars: HashMap<String, String> = self
-            .wrapper_vars
-            .iter()
-            .filter(|(k, _)| forwarded(k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let wrapper_defines_outer = self
-            .outer_defining
-            .iter()
-            .any(|k| wrapper_vars.contains_key(k));
-        // `wrapper_store_paths` has the keys of `Runner::wrapper_vars`.
-        let environment_set: BTreeSet<StorePath> = self
-            .wrapper_store_paths
-            .iter()
-            .filter(|(k, _)| wrapper_vars.contains_key(*k))
-            .flat_map(|(_, v)| v.iter().cloned())
-            .collect();
-        let environment = self.environment_path(environment_set.clone())?;
-        let mut input_srcs: Vec<StorePath> = environment_set.into_iter().collect();
+        // The map does not change, so neither does the order of its keys.
+        let chosen: Vec<bool> = self.wrapper_vars.keys().map(|k| forwarded(k)).collect();
+        let given = self.forwarded_set(chosen)?;
+        let mut input_srcs = given.store_paths;
         if let Some(cmdline) = &cmdline {
             let found_store_paths =
                 extract_store_paths(&self.config.store_dir, &self.store_regex, cmdline)?;
@@ -7477,10 +7472,10 @@ impl Runner {
         Ok(Task {
             system: self.config.system.clone(),
             allow_host_commands: self.config.allow_host_commands,
-            wrapper_vars,
-            wrapper_defines_outer,
+            wrapper_vars: given.vars,
+            wrapper_defines_outer: given.defines_outer,
             input_srcs,
-            environment,
+            environment: given.environment,
             build_dir: self.config.build_dir.clone(),
             build_deps: build.dependencies.clone(),
             store_dir: self.config.store_dir.clone(),
@@ -8423,6 +8418,14 @@ fn link_scoped(key: &str) -> bool {
 /// Whether a forwarded KEY reaches a task: always unless the key is
 /// command-scoped, and then only when the command names a consumer or an
 /// input carries one by file name.
+/// Whether the last component of `path`, a normalized one, is `name`.
+fn is_named(path: &Path, name: &str) -> bool {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .strip_suffix(name.as_bytes())
+        .is_some_and(|dir| dir.last().is_none_or(|b| *b == b'/'))
+}
+
 fn scoped_key_reaches<'a>(
     key: &str,
     cmdline: Option<&str>,
@@ -8441,10 +8444,7 @@ fn scoped_key_reaches<'a>(
             gresource_preprocess_programs(c)
                 .iter()
                 .any(|t| programs.contains(&t.as_str()))
-        }) || inputs.any(|i| {
-            i.file_name()
-                .is_some_and(|n| programs.iter().any(|p| n == *p))
-        })
+        }) || inputs.any(|i| programs.iter().any(|p| is_named(i, p)))
     })
 }
 
@@ -13233,6 +13233,9 @@ pub fn carries_split_placeholder<'a>(
 /// Last-wins scan of `-flto*` / `-fno-lto` over one flag string, from a
 /// starting state.
 fn scan_lto_flags(flags: &str, start: bool) -> bool {
+    if !flags.contains("lto") {
+        return start;
+    }
     let mut lto = start;
     for tok in flags.split_whitespace() {
         if tok == "-fno-lto" {
@@ -15989,6 +15992,13 @@ pub fn configure_time_outputs(
 /// splits to `cd`, `out;make;`, `true`), so a directory word carrying one
 /// is not a directory and the command is not a no-op.
 pub fn is_noop_command(cmdline: &str) -> bool {
+    // Every step of the graph is asked, and splitting its command is the cost.
+    // The last word of a no-op is `true`, `:`, `pass` or empty, so the text
+    // ends in one of these unless a comment follows.
+    let end = cmdline.trim_end().bytes().last();
+    if !matches!(end, Some(b'e' | b':' | b's' | b'"' | b'\'' | b'\\')) && !cmdline.contains('#') {
+        return false;
+    }
     let Ok(args) = command_words(cmdline) else {
         return false;
     };
@@ -26821,12 +26831,49 @@ fn output_names(files: &graph::GraphFiles, build: &Build) -> Vec<String> {
 /// others do not have.
 type CoOutputs = HashMap<FileId, Arc<Vec<FileId>>>;
 
-/// Records that whoever is given `out` is given `beside` too.
-fn add_co_output(co_outputs: &mut CoOutputs, out: FileId, beside: FileId) {
-    let list = co_outputs.entry(out).or_insert_with(|| Arc::new(vec![out]));
-    if !list.contains(&beside) {
-        Arc::make_mut(list).push(beside);
+/// Records that whoever is given one of `outs` is given `beside` too.
+///
+/// Outputs that shared a list share the longer one: a walk follows each list
+/// it meets, and with one for each output it pushes the square of their
+/// number (`siblings_to_follow`).
+fn add_co_outputs(co_outputs: &mut CoOutputs, outs: &[FileId], beside: &[FileId]) {
+    // By address. The list that was there is kept beside the longer one, so
+    // no other can take its address.
+    let mut longer: HashMap<*const Vec<FileId>, [Arc<Vec<FileId>>; 2]> = HashMap::default();
+    for out in outs {
+        let list = co_outputs
+            .entry(*out)
+            .or_insert_with(|| Arc::new(vec![*out]));
+        let [_, new] = longer.entry(Arc::as_ptr(list)).or_insert_with(|| {
+            let mut new = list.clone();
+            for b in beside {
+                if !new.contains(b) {
+                    Arc::make_mut(&mut new).push(*b);
+                }
+            }
+            [list.clone(), new]
+        });
+        *list = new.clone();
     }
+}
+
+/// Records the outputs of a step that starts. What is there already, such as
+/// the project references `build_producer_index` reads from the graph, stays.
+fn add_step_outputs(co_outputs: &mut CoOutputs, outs: &[FileId]) {
+    if outs.len() < 2 {
+        return;
+    }
+    let all = Arc::new(outs.to_vec());
+    let mut known = Vec::new();
+    for out in outs {
+        match co_outputs.entry(*out) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(all.clone());
+            }
+            _ => known.push(*out),
+        }
+    }
+    add_co_outputs(co_outputs, &known, outs);
 }
 
 /// The outputs written beside `fid`, once in a walk for each list: none where

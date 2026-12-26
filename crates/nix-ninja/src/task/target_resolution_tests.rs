@@ -355,14 +355,33 @@ fn unknown_target_resolves_empty() {
 #[test]
 fn a_list_of_outputs_is_followed_once_in_a_walk() {
     let ids = |v: &[usize]| v.iter().map(|&i| FileId::from(i)).collect::<Vec<_>>();
-    let shared = Arc::new(ids(&[1, 2, 3]));
-    let mut co: CoOutputs = (1..4).map(|i| (FileId::from(i), shared.clone())).collect();
-    add_co_output(&mut co, FileId::from(2), FileId::from(1));
-    add_co_output(&mut co, FileId::from(3), FileId::from(4));
+    let mut co = CoOutputs::default();
+    add_step_outputs(&mut co, &ids(&[1, 2, 3]));
+    add_co_outputs(&mut co, &ids(&[2]), &ids(&[1]));
+    add_co_outputs(&mut co, &ids(&[3]), &ids(&[4]));
     let mut followed = Default::default();
     let mut next = |i: usize| siblings_to_follow(&co, &mut followed, FileId::from(i)).to_vec();
     assert_eq!(next(2), ids(&[1, 2, 3]));
     assert_eq!(next(1), ids(&[]), "the same list again");
     assert_eq!(next(3), ids(&[1, 2, 3, 4]), "a longer one");
     assert_eq!(next(5), ids(&[]), "no other outputs");
+}
+
+// Outputs that gain a file together keep one list. qemu's generator steps have
+// hundreds of outputs and one more that a no-op step declares: with a list for
+// each, every compile followed all of them.
+#[test]
+fn outputs_that_gain_a_file_together_still_share_one_list() {
+    let ids = |v: &[usize]| v.iter().map(|&i| FileId::from(i)).collect::<Vec<_>>();
+    let mut co = CoOutputs::default();
+    // Known before the step starts: 2 has a project reference.
+    add_co_outputs(&mut co, &ids(&[2]), &ids(&[9]));
+    add_step_outputs(&mut co, &ids(&[1, 2, 3, 4]));
+    assert_eq!(*co[&FileId::from(2)], ids(&[2, 9, 1, 3, 4]));
+    add_co_outputs(&mut co, &ids(&[1, 2, 3]), &ids(&[7, 3, 8]));
+    let list = |i: usize| co[&FileId::from(i)].clone();
+    assert_eq!(*list(1), ids(&[1, 2, 3, 4, 7, 8]));
+    assert!(Arc::ptr_eq(&list(1), &list(3)));
+    assert_eq!(*list(4), ids(&[1, 2, 3, 4]), "it gained nothing");
+    assert_eq!(*list(2), ids(&[2, 9, 1, 3, 4, 7, 8]));
 }

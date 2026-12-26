@@ -110,6 +110,8 @@ pub struct Loader {
     /// every declared per-edge concurrency limit is silently dropped.
     pub pools: SmallMap<String, usize>,
     builddir: Option<String>,
+    /// Where `evaluate_path` expands a path, kept from one to the next.
+    path: String,
 }
 
 /// The scope an edge is evaluated in: the innermost bindings first, then
@@ -131,17 +133,18 @@ impl Loader {
         loader
     }
 
-    /// Convert a path string to a FileId.
-    fn path(&mut self, mut path: String) -> FileId {
+    /// The FileId of a path as the manifest spells it.
+    fn evaluate_path(&mut self, path: EvalString<&str>, envs: &[&dyn eval::Env]) -> FileId {
         // Perf: this is called while parsing build.ninja files.  We go to
         // some effort to avoid allocating in the common case of a path that
         // refers to a file that is already known.
-        canonicalize_path(&mut path);
-        self.graph.files.id_from_canonical(path)
-    }
-
-    fn evaluate_path(&mut self, path: EvalString<&str>, envs: &[&dyn eval::Env]) -> FileId {
-        self.path(path.evaluate(envs))
+        self.path.clear();
+        path.evaluate_into(&mut self.path, envs);
+        canonicalize_path(&mut self.path);
+        match self.graph.files.lookup(&self.path) {
+            Some(id) => id,
+            None => self.graph.files.id_from_canonical(self.path.clone()),
+        }
     }
 
     fn evaluate_paths(

@@ -376,3 +376,10 @@ fn a_lone_compile_is_told_from_what_may_read_more() {
         assert!(!super::unread_by_a_compile(k), "{k}");
     }
 }
+
+#[test]
+fn an_input_is_named_by_its_whole_last_component() {
+    let named = |p: &str| super::is_named(std::path::Path::new(p), "node.py");
+    assert!(named("node.py") && named("third_party/node/node.py"));
+    assert!(!named("a/xnode.py") && !named("node.py/a") && !named("de.py") && !named(""));
+}
