@@ -41,6 +41,9 @@ pub static KEPT_WHOLE: AtomicU64 = AtomicU64::new(0);
 /// Carried headers kept and walked because a reached file spells their name
 /// and the walk had taken another file of it.
 pub static SAME_NAME_KEPT: AtomicU64 = AtomicU64::new(0);
+/// Headers walked because a directory the compiler wrapper adds holds a
+/// name some reached file spells, and the walk had taken another file of it.
+pub static WRAPPER_COPIES: AtomicU64 = AtomicU64::new(0);
 /// Thread time in narrowing, in microseconds: all of it, and of it the
 /// include walk, the reading of each reached file, and the rewrite.
 static TOOK_US: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
@@ -505,11 +508,24 @@ fn narrow_compile_timed(
     // is kept without being read here: discovery walked it. Every round
     // adds a header; a walk still adding them at the bound keeps the
     // compile whole.
+    //
+    // THE WALK SEARCHES THE WRAPPER'S DIRECTORIES TOO. The compiler does:
+    // its wrapper adds an `-isystem` for every build input, and a header
+    // found only there can include one of the package's own, which the
+    // walk would otherwise never reach and the compile would lose. Where
+    // one of those directories holds a name some reached file spells and
+    // the walk took another file of that name, that copy is walked as
+    // well, so the answer does not rest on the order the directories are
+    // searched in or on which of the wrapper's variables this compiler
+    // reads.
+    let wrapper = wrapper_dirs();
+    let walk_cmd = format!("{cmdline}{}", wrapper.flags);
     let mut same_name: Vec<PathBuf> = Vec::new();
+    let mut copies: Vec<PathBuf> = Vec::new();
     for _ in 0..SAME_NAME_ROUNDS {
         let began = std::time::Instant::now();
         let scan = crate::task::scan_c_includes(
-            cmdline,
+            &walk_cmd,
             std::iter::once(unit.clone())
                 .chain(roots.iter().cloned())
                 .chain(
@@ -517,6 +533,7 @@ fn narrow_compile_timed(
                         .iter()
                         .map(|p| unstaged(p, build_dir, &view, outer)),
                 )
+                .chain(copies.iter().cloned())
                 .collect(),
             Some(view.clone()),
             // As discovery does: the BOM pass reads a generated file through
@@ -546,6 +563,11 @@ fn narrow_compile_timed(
         // A macro's value is a spelling too: a carried header of that
         // name the walk did not reach is the same divergence.
         spelled.extend(s.path_uses.iter().map(|(_, v)| plain_tail(v)));
+        let more = wrapper_copies(&spelled, &s.includes, &copies, store_dir, outer);
+        if !more.is_empty() {
+            copies.extend(more);
+            continue;
+        }
         // A header the walk read in the outer derivation's own output is
         // carried under its staged name.
         let staged: Vec<PathBuf> = s
@@ -567,6 +589,7 @@ fn narrow_compile_timed(
                 NARROWED_TASKS.fetch_add(1, Ordering::Relaxed);
                 DROPPED_INPUTS.fetch_add(n as u64, Ordering::Relaxed);
                 SAME_NAME_KEPT.fetch_add(same_name.len() as u64, Ordering::Relaxed);
+                WRAPPER_COPIES.fetch_add(copies.len() as u64, Ordering::Relaxed);
                 return;
             }
             Err(more) => same_name.extend(more),
@@ -587,6 +610,152 @@ fn wrapper_flags() -> &'static str {
             .collect::<Vec<_>>()
             .join(" ")
     })
+}
+
+/// The include directories among the wrapper's flags.
+pub struct WrapperDirs {
+    /// As words to add to a command line, each directory once, in the
+    /// order and under the flag of its first mention.
+    pub flags: String,
+    pub dirs: Vec<PathBuf>,
+}
+
+fn wrapper_dirs() -> &'static WrapperDirs {
+    static DIRS: std::sync::OnceLock<WrapperDirs> = std::sync::OnceLock::new();
+    DIRS.get_or_init(|| include_dirs_in(wrapper_flags()))
+}
+
+/// The directories `flags` adds to the search. The wrapper expands its
+/// variables unquoted, so a word ends at white space and nowhere else.
+pub fn include_dirs_in(flags: &str) -> WrapperDirs {
+    const KINDS: [&str; 4] = ["-isystem", "-idirafter", "-iquote", "-I"];
+    let mut out = WrapperDirs {
+        flags: String::new(),
+        dirs: Vec::new(),
+    };
+    let mut words = flags.split_whitespace();
+    while let Some(word) = words.next() {
+        let Some((kind, glued)) = KINDS
+            .iter()
+            .find_map(|k| word.strip_prefix(k).map(|rest| (*k, rest)))
+        else {
+            continue;
+        };
+        let dir = match glued {
+            "" => words.next(),
+            // `-I=dir` is a directory under the sysroot, which no wrapper
+            // variable carries; it is left to the compiler.
+            d if d.starts_with('=') => None,
+            d => Some(d),
+        };
+        let Some(dir) = dir.map(PathBuf::from) else {
+            continue;
+        };
+        if !out.dirs.contains(&dir) {
+            out.flags.push_str(&format!(
+                " {kind} {}",
+                shell_words::quote(&dir.to_string_lossy())
+            ));
+            out.dirs.push(dir);
+        }
+    }
+    out
+}
+
+/// The wrapper's directories by whether what they hold can change while a
+/// build is driven. One in the store cannot, the outer derivation's own
+/// output excepted: it is listed once, and what it holds under a name is
+/// kept. Any other is asked each time.
+pub struct Held {
+    /// Each with the names of its entries.
+    fixed: Vec<(PathBuf, HashSet<std::ffi::OsString>)>,
+    live: Vec<PathBuf>,
+    /// The files the fixed ones hold under a spelled name, links resolved.
+    under: RwLock<rustc_hash::FxHashMap<PathBuf, Arc<[PathBuf]>>>,
+}
+
+impl Held {
+    pub fn new(dirs: &[PathBuf], store_dir: &StoreDir, outer: &[String]) -> Held {
+        let (fixed, live): (Vec<PathBuf>, Vec<PathBuf>) = dirs.iter().cloned().partition(|d| {
+            d.starts_with(store_dir.to_path()) && !outer.iter().any(|root| d.starts_with(root))
+        });
+        let entries = |d: &Path| {
+            std::fs::read_dir(d)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect()
+        };
+        Held {
+            fixed: fixed
+                .into_iter()
+                .map(|d| {
+                    let e = entries(&d);
+                    (d, e)
+                })
+                .collect(),
+            live,
+            under: RwLock::default(),
+        }
+    }
+
+    /// The files the directories hold under a spelled name, where the walk
+    /// has not read them: neither among `reached` nor among `walked`, the
+    /// copies given to it as roots already. Each is named as the walk names
+    /// a store file, with its links resolved.
+    pub fn copies(
+        &self,
+        spelled: &[PathBuf],
+        reached: &[PathBuf],
+        walked: &[PathBuf],
+    ) -> Vec<PathBuf> {
+        let file = |p: PathBuf| p.is_file().then(|| std::fs::canonicalize(p).ok()).flatten();
+        let have: HashSet<&Path> = reached.iter().chain(walked).map(PathBuf::as_path).collect();
+        let mut more: Vec<PathBuf> = Vec::new();
+        for name in spelled {
+            let known = self.under.read().unwrap().get(name).cloned();
+            let kept = known.unwrap_or_else(|| {
+                let first = name.components().next().map(|c| c.as_os_str().to_owned());
+                let found: Arc<[PathBuf]> = self
+                    .fixed
+                    .iter()
+                    .filter(|(_, entries)| first.as_ref().is_some_and(|f| entries.contains(f)))
+                    .filter_map(|(d, _)| file(d.join(name)))
+                    .collect();
+                self.under
+                    .write()
+                    .unwrap()
+                    .insert(name.clone(), found.clone());
+                found
+            });
+            let live = self.live.iter().filter_map(|d| file(d.join(name)));
+            for p in kept.iter().cloned().chain(live) {
+                if !have.contains(p.as_path()) && !more.contains(&p) {
+                    more.push(p);
+                }
+            }
+        }
+        more
+    }
+}
+
+/// `Held::copies` over the wrapper's directories. The store and the outer
+/// outputs are those of the first call: they do not change in a process.
+fn wrapper_copies(
+    spelled: &[PathBuf],
+    reached: &[PathBuf],
+    walked: &[PathBuf],
+    store_dir: &StoreDir,
+    outer: &[String],
+) -> Vec<PathBuf> {
+    static HELD: std::sync::OnceLock<Held> = std::sync::OnceLock::new();
+    let dirs = &wrapper_dirs().dirs;
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+    HELD.get_or_init(|| Held::new(dirs, store_dir, outer))
+        .copies(spelled, reached, walked)
 }
 
 /// Whether the compiler wrapper reads compile flags from this variable.
@@ -1139,6 +1308,9 @@ pub fn stats_clause() -> String {
             String::new()
         } else {
             format!(", {same} header(s) kept for a name spelled twice")
+        } + &match WRAPPER_COPIES.load(Ordering::Relaxed) {
+            0 => String::new(),
+            n => format!(", {n} more walked in the wrapper's directories"),
         },
         s(ALL),
         s(WALK),

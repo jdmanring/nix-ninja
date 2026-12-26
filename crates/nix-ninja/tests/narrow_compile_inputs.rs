@@ -8,8 +8,8 @@ use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_ninja::narrow::{
-    compile_unit, include_spellings, narrow_compile, unmodelled_directive, DROPPED_INPUTS,
-    KEPT_WHOLE, NARROWED_TASKS, SAME_NAME_KEPT,
+    compile_unit, include_dirs_in, include_spellings, narrow_compile, unmodelled_directive, Held,
+    DROPPED_INPUTS, KEPT_WHOLE, NARROWED_TASKS, SAME_NAME_KEPT, WRAPPER_COPIES,
 };
 use nix_ninja_task::derived_file::DerivedFile;
 use std::collections::HashMap;
@@ -259,7 +259,11 @@ fn run_at(
     // are set before every compile here; one test reads their effect.
     std::env::set_var(
         "NIX_CFLAGS_COMPILE_nn_narrow_test",
-        "-DWRAPPED_HAS=WRAPPED_GTH",
+        format!(
+            "-DWRAPPED_HAS=WRAPPED_GTH -isystem {} -isystem {}",
+            wrapper_dirs()[0].display(),
+            wrapper_dirs()[1].display()
+        ),
     );
     let root = fixture_root(name);
     let fx = Fixture { root: root.clone() };
@@ -1180,4 +1184,154 @@ fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
         "nothing is dropped"
     );
     assert!(drv.inputs.contains(&t.derived_path));
+}
+
+/// Two directories only the compiler wrapper's flags name, as it names the
+/// include directory of every build input. `dep.h` is in the first alone;
+/// `twice.h` is in both, and only the second copy includes anything.
+fn wrapper_dirs() -> [PathBuf; 2] {
+    let d = std::env::temp_dir().join(format!("nn-narrow-wrapper-{}", std::process::id()));
+    let dirs = [d.join("one"), d.join("two")];
+    static WRITTEN: std::sync::Once = std::sync::Once::new();
+    WRITTEN.call_once(|| {
+        write(&dirs[0].join("dep.h"), "#include \"unread.h\"\nint dep;\n");
+        write(&dirs[0].join("twice.h"), "int t;\n");
+        write(&dirs[1].join("twice.h"), "#include <gen/q.h>\nint t;\n");
+        // More headers deep than the walk has rounds.
+        for i in 1..12 {
+            let next = format!("#include <chain{}.h>\n", i + 1);
+            write(&dirs[i % 2].join(format!("chain{i}.h")), &next);
+        }
+        write(&dirs[0].join("chain12.h"), "#include \"unread.h\"\n");
+    });
+    dirs
+}
+
+/// The compiler searches the directories its wrapper adds, so the walk
+/// does: a header found only there can include one of the package's own.
+/// The control is the unit without the include, which drops the header.
+#[test]
+fn a_header_found_only_through_the_wrapper_keeps_what_it_includes() {
+    let cmd = "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o";
+    let (_, with, _) = run(
+        "wrapdep",
+        "#include \"a.h\"\n#include <dep.h>\nint main(){return a+dep;}\n",
+        cmd,
+    );
+    assert_eq!(
+        carried(&with),
+        vec!["a.h", "data.pak", "unit.cc", "unread.h"],
+        "dep.h is in a directory the wrapper names and includes unread.h"
+    );
+    let (_, without, _) = run("wrapnone", "#include \"a.h\"\nint main(){return a;}\n", cmd);
+    assert_eq!(carried(&without), vec!["a.h", "data.pak", "unit.cc"]);
+}
+
+/// Which of two directories the compiler takes a name from depends on their
+/// kinds and on which of the wrapper's variables it reads, so every copy is
+/// walked: the walk takes `twice.h` from the first directory, and the copy
+/// in the second is the one that includes `gen/q.h`.
+#[test]
+fn every_copy_a_wrapper_directory_holds_of_a_name_is_walked() {
+    let before = WRAPPER_COPIES.load(Ordering::Relaxed);
+    let (_, drv, _) = run(
+        "wraptwice",
+        "#include \"a.h\"\n#include <twice.h>\nint main(){return a+t;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "gen/q.h", "unit.cc"],
+        "the second copy of twice.h includes gen/q.h"
+    );
+    assert!(WRAPPER_COPIES.load(Ordering::Relaxed) > before);
+}
+
+/// The directories are searched in the walk itself, so a chain of headers
+/// through them is one walk however long it is. Found a copy at a time, a
+/// chain longer than the rounds allowed would keep the compile whole.
+#[test]
+fn a_chain_through_the_wrappers_directories_is_one_walk() {
+    let (before, after, _) = run(
+        "wrapchain",
+        "#include \"a.h\"\n#include <chain1.h>\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+    );
+    assert_ne!(before, after, "narrowed, not kept whole");
+    assert_eq!(
+        carried(&after),
+        vec!["a.h", "data.pak", "unit.cc", "unread.h"],
+        "the twelfth header of the chain includes unread.h"
+    );
+}
+
+/// The words of the wrapper's flags that name an include directory, glued
+/// or apart, each directory once under its first flag.
+#[test]
+fn the_wrappers_include_directories_are_read_from_its_flags() {
+    let d = include_dirs_in(
+        "-O2 -isystem /s/a/include -I/s/b -idirafter /s/c -iquote/s/d -I=/sys \
+         -DX=-I/no -isystem /s/a/include -I /s/e -frandom-seed=x -isystem",
+    );
+    let dirs: Vec<&str> = d.dirs.iter().map(|p| p.to_str().unwrap()).collect();
+    assert_eq!(dirs, ["/s/a/include", "/s/b", "/s/c", "/s/d", "/s/e"]);
+    assert_eq!(
+        d.flags,
+        " -isystem /s/a/include -I /s/b -idirafter /s/c -iquote /s/d -I /s/e"
+    );
+}
+
+/// A directory in the store is listed once and its answers kept; any other,
+/// and the outer derivation's own output, is asked each time. A copy the
+/// walk has read, or was already given, is not named again.
+#[test]
+fn a_store_directory_is_asked_once_and_any_other_each_time() {
+    let root = std::env::temp_dir().join(format!("nn-narrow-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let sd = store_dir(&root);
+    let st = sd.to_path().to_path_buf();
+    let (fixed, own, live) = (
+        st.join("1-dep/include"),
+        st.join(OUTER).join("include"),
+        root.join("live"),
+    );
+    for d in [&fixed, &own, &live] {
+        write(&d.join("sub/x.h"), "int x;\n");
+    }
+    let held = Held::new(
+        &[fixed.clone(), own.clone(), live.clone()],
+        &sd,
+        &[st.join(OUTER).display().to_string()],
+    );
+    let ask = |name: &str, reached: &[PathBuf], walked: &[PathBuf]| {
+        held.copies(&[PathBuf::from(name)], reached, walked)
+    };
+    let real = |d: &Path, name: &str| std::fs::canonicalize(d.join(name)).unwrap();
+    let all = vec![
+        real(&fixed, "sub/x.h"),
+        real(&own, "sub/x.h"),
+        real(&live, "sub/x.h"),
+    ];
+    assert_eq!(ask("sub/x.h", &[], &[]), all);
+    assert_eq!(ask("sub/x.h", &all[..1], &all[1..2]), all[2..]);
+    assert!(ask("sub/none.h", &[], &[]).is_empty());
+    // A copy is named with its links resolved, as the walk names it.
+    std::os::unix::fs::symlink("x.h", fixed.join("sub/link.h")).unwrap();
+    assert_eq!(ask("sub/link.h", &[], &[]), all[..1]);
+    assert!(ask("sub/link.h", &all[..1], &[]).is_empty());
+    // A file that appears later: seen in the two that are asked each time.
+    for d in [&fixed, &own, &live] {
+        write(&d.join("sub/none.h"), "int n;\n");
+        write(&d.join("late/y.h"), "int y;\n");
+    }
+    assert_eq!(
+        ask("sub/none.h", &[], &[]),
+        vec![real(&own, "sub/none.h"), real(&live, "sub/none.h")]
+    );
+    assert_eq!(
+        ask("late/y.h", &[], &[]),
+        vec![real(&own, "late/y.h"), real(&live, "late/y.h")],
+        "late/ was not among the store directory's entries when it was listed"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
