@@ -257,7 +257,7 @@ fn first_miss(
     vp: Option<&HashMap<PathBuf, PathBuf>>,
     carried: &[PathBuf],
 ) -> Option<DeferMiss> {
-    find_unresolved_miss(idx, files, cmdline, build_dir, vp, carried)
+    find_unresolved_miss(idx, files, &[], cmdline, build_dir, vp, carried)
         .into_iter()
         .next()
 }
@@ -337,6 +337,35 @@ fn an_unresolved_spelling_inside_an_indexed_tree_defers() {
     let miss = got.expect("the unordered tree header must defer");
     assert_eq!(miss.fids, vec![rep]);
     assert_eq!(miss.header, "QtWidgets/QWidget");
+}
+
+/// What the walk read of a file stands in for reading it again: handed the
+/// unit's own directives the answer is the one above, and handed those of an
+/// empty file for the unit there is nothing to miss, so the file itself was
+/// not read.
+#[test]
+fn the_walks_reading_of_a_file_is_the_one_searched() {
+    let _g = super::CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let prev = std::env::current_dir().unwrap();
+    let d = super::Scratch::new(format!("nn-defer-walked-{}", std::process::id()));
+    let (tu, cmd) = gtk_fixture(&d);
+    let empty = d.join("empty.cpp");
+    std::fs::write(&empty, "int main(){return 0;}\n").unwrap();
+    std::env::set_current_dir(d.join("build")).unwrap();
+    let (idx, rep) = qt_widgets_index();
+    let build = d.join("build");
+    // A second file before the unit, so each reading has to find its own.
+    let files = [empty.clone(), tu.clone()];
+    let search = |read_at: &Path| {
+        let read = |p: &Path| c_include_parser::scan_directives(p).unwrap();
+        let walked = [(empty.clone(), read(&empty)), (tu.clone(), read(read_at))];
+        find_unresolved_miss(&idx, &files, &walked, &cmd, &build, None, &[])
+    };
+    let (own, other) = (search(&tu), search(&empty));
+    std::env::set_current_dir(prev).unwrap();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].fids, vec![rep]);
+    assert!(other.is_empty(), "the unit was read again: {}", other.len());
 }
 
 /// NEGATIVE CONTROL, SAME SHAPE, DIFFERENT ANSWER: the same argv, but

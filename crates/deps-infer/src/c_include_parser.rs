@@ -45,6 +45,11 @@ pub struct Scan {
     /// walk does not read, is not listed, though the walk used its quoted
     /// values all the same.
     pub path_uses: Vec<(String, String)>,
+    /// Each file the walk read, as the walk came to it, with what it read
+    /// there: a caller that goes over the same files again has their
+    /// directives without asking the filesystem whether each has changed
+    /// since the walk, a moment ago, asked.
+    pub scans: Vec<(PathBuf, Arc<ScanResult>)>,
 }
 
 /// The same walk, plus whether the scan KNOWS it is incomplete.
@@ -230,7 +235,7 @@ fn bfs_parse_includes_with_defines(
     // Uses outside a branch of their own macro, and each file's scan, for the
     // verdict on what stays undefined.
     let mut live_uses: rustc_hash::FxHashSet<(String, Vec<String>)> = Default::default();
-    let mut scans: Vec<Arc<ScanResult>> = Vec::new();
+    let mut scans: Vec<(PathBuf, Arc<ScanResult>)> = Vec::new();
     let mut resolved: rustc_hash::FxHashSet<(PathBuf, String, String)> = Default::default();
     let virtual_paths = virtual_paths.map(VirtualPaths::new);
 
@@ -285,7 +290,7 @@ fn bfs_parse_includes_with_defines(
                     pending_uses.push((dir.to_path_buf(), u.clone()));
                 }
             }
-            scans.push(scan);
+            scans.push((source.path, scan));
         }
 
         // One level a batch: a longer chain left at the end is incomplete.
@@ -349,7 +354,7 @@ fn bfs_parse_includes_with_defines(
         let hash = name_hash(name);
         scans
             .iter()
-            .any(|s| defines(s).binary_search(&hash).is_ok())
+            .any(|(_, s)| defines(s).binary_search(&hash).is_ok())
     };
     let mut dead_uses: Vec<String> = Vec::new();
     let mut path_uses: Vec<(String, String)> = Vec::new();
@@ -389,6 +394,7 @@ fn bfs_parse_includes_with_defines(
         incomplete,
         dead_uses,
         path_uses,
+        scans,
     })
 }
 

@@ -23325,6 +23325,7 @@ fn preprocessor_deps(
 fn find_unresolved_miss(
     idx: &ProducerIndex,
     files: &[PathBuf],
+    walked: &[(PathBuf, Arc<c_include_parser::ScanResult>)],
     cmdline: &str,
     build_dir: &Path,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
@@ -23364,16 +23365,24 @@ fn find_unresolved_miss(
     let on_disk = |cand: &Path| -> bool {
         c_include_parser::canonicalize_cached(cand.to_path_buf(), None).is_ok_and(|o| o.is_some())
     };
+    // What the walk read of each file, by the path it came to the file at.
+    let walked: rustc_hash::FxHashMap<&std::ffi::OsStr, &Arc<c_include_parser::ScanResult>> =
+        walked.iter().map(|(p, s)| (p.as_os_str(), s)).collect();
     for file in files {
         // Read through the virtual map: a generated header the task holds is
         // a realised store copy, while its includer directory is the spelled
         // build path.
-        let read = virtual_paths
-            .and_then(|v| v.get(file))
-            .cloned()
-            .unwrap_or_else(|| file.clone());
-        let Ok(scan) = c_include_parser::scan_directives(&read) else {
-            continue;
+        let scan = match walked.get(file.as_os_str()) {
+            Some(scan) => Arc::clone(scan),
+            None => {
+                let read = virtual_paths
+                    .and_then(|v| v.get(file))
+                    .map_or(file.as_path(), PathBuf::as_path);
+                let Ok(scan) = c_include_parser::scan_directives(read) else {
+                    continue;
+                };
+                scan
+            }
         };
         let includer_dir = file.parent().unwrap_or(file);
         for d in scan.directives.iter().filter(|d| idx.may_hit(&d.name)) {
@@ -23524,6 +23533,7 @@ pub fn scan_c_includes(
         checked.insert(file.into_os_string());
         let Some(more) = found else { continue };
         scan.incomplete |= more.incomplete;
+        scan.scans.extend(more.scans);
         let seen = includes_seen.as_mut().expect("made before a walk");
         for p in more.includes {
             if seen.insert(p.clone()) {
@@ -23959,6 +23969,8 @@ pub fn discover_c_includes(
         }
         return Ok((cached, None));
     }
+    // What the walk read of each file, for the search for a miss below.
+    let mut walk_scans = Vec::new();
     let c_includes = match depfile_read_back(
         build_dir,
         AsRef::<Path>::as_ref(store_dir),
@@ -23990,6 +24002,7 @@ pub fn discover_c_includes(
             let c_include_parser::Scan {
                 includes: scanned,
                 incomplete,
+                scans,
                 ..
             } = scan_c_includes(
                 cmdline,
@@ -23999,6 +24012,7 @@ pub fn discover_c_includes(
                 store_dir.to_path(),
             )?;
             t_scan.report();
+            walk_scans = scans;
             // THE SCAN NOW SAYS WHEN IT CANNOT ANSWER, AND THIS IS WHAT
             // ACTS ON IT. A computed include through a function-like macro
             // needs real expansion against the command line's -D set, which
@@ -24266,8 +24280,15 @@ pub fn discover_c_includes(
         let walk = defer_walk(&files, &c_includes, store_dir.to_path());
         t_walk.report();
         let t_find = PhaseTimer::new(&DYN_DEFER_FIND_US);
-        let candidates =
-            find_unresolved_miss(idx, &walk, cmdline, build_dir, virtual_paths, carried_trees);
+        let candidates = find_unresolved_miss(
+            idx,
+            &walk,
+            &walk_scans,
+            cmdline,
+            build_dir,
+            virtual_paths,
+            carried_trees,
+        );
         t_find.report();
         if candidates.is_empty() {
             return None;
