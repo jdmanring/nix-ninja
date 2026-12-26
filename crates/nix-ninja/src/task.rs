@@ -26268,6 +26268,8 @@ fn wrapper_defines_outer_path(wrapper_vars: &HashMap<String, String>, outer: &[S
 #[cfg(test)]
 mod define_names_outer_path_tests;
 #[cfg(test)]
+mod encoded_input_tests;
+#[cfg(test)]
 mod walk_marks_tests;
 
 /// The program's build-root-relative spelling: absolute programs relativized
