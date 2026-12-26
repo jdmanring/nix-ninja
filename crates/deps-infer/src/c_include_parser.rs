@@ -968,8 +968,12 @@ fn may_be_predefined(name: &str) -> bool {
 
 /// Parse a file's include directives, memoized across translation units.
 pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
+    scan_directives_keyed(path, file_key(path))
+}
+
+/// `scan_directives` for a caller that has asked `file_key` already.
+fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<ScanResult>> {
     use std::sync::atomic::Ordering::Relaxed;
-    let key = file_key(path);
 
     if let Some((len, mtime)) = key {
         if let Ok(cache) = DIRECTIVE_CACHE.read() {
@@ -1299,20 +1303,20 @@ pub fn extract_includes(
     // loudly; swallowing every NotFound here would turn every genuinely
     // absent header into a silently under-declared task, which is the
     // failure shape this whole module exists to prevent.
-    let scan = match scan_directives(path) {
-        Ok(scan) => scan,
-        Err(e) => {
-            if is_declared_virtual(path, virtual_paths.map(|v| v.map)) && !path.exists() {
-                return Ok(SourceWithIncludes {
-                    path: spelled.to_path_buf(),
-                    includes: Vec::new(),
-                    dotdot_dirs: Vec::new(),
-                    scan: None,
-                });
-            }
-            return Err(e);
-        }
-    };
+    //
+    // Asked before the read and not after it fails: the first pass meets
+    // every generated header of every compile here, and each paid for an
+    // open that failed and an error written out and thrown away.
+    let key = file_key(path);
+    if key.is_none() && is_declared_virtual(path, virtual_paths.map(|v| v.map)) && !path.exists() {
+        return Ok(SourceWithIncludes {
+            path: spelled.to_path_buf(),
+            includes: Vec::new(),
+            dotdot_dirs: Vec::new(),
+            scan: None,
+        });
+    }
+    let scan = scan_directives_keyed(path, key)?;
     // Quoted includes resolve from where the file was REACHED (spelled),
     // which differs from the canonical parent when the file was reached
     // through a symlink; see the caller.

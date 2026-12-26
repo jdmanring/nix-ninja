@@ -23659,7 +23659,7 @@ pub(crate) fn tree_reached_headers(
         for (root, dir) in &trees {
             if let Ok(rest) = abs.strip_prefix(root) {
                 let c = dir.join(rest);
-                if c.is_file() {
+                if deps_infer::c_include_parser::is_dir_once(&c) == Some(false) {
                     return Some(Hit::Tree(abs, c));
                 }
             }
@@ -23683,7 +23683,7 @@ pub(crate) fn tree_reached_headers(
     // (spelled, content, reached through a tree)
     let mut pending: Vec<(PathBuf, PathBuf, bool)> = carried
         .iter()
-        .filter(|(_, c)| c.is_file())
+        .filter(|(_, c)| deps_infer::c_include_parser::is_dir_once(c) == Some(false))
         .map(|(b, c)| (lexical_join(build_dir, b), c.clone(), false))
         .collect();
     let mut queued: HashSet<PathBuf> = pending.iter().map(|(s, _, _)| s.clone()).collect();
