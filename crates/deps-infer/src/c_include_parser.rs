@@ -207,7 +207,7 @@ fn bfs_parse_includes_with_defines(
 ) -> Result<Scan> {
     // Set by any file carrying a directive this parser cannot expand.
     let mut incomplete = false;
-    let blocks = dir_blocks(include_dirs);
+    let known = Dirs::of(include_dirs);
     let mut visited = rustc_hash::FxHashSet::default();
     let mut dotdot_dirs: Vec<PathBuf> = Vec::new();
     let mut result = Vec::new();
@@ -256,7 +256,7 @@ fn bfs_parse_includes_with_defines(
         let sources_with_includes = all_sources_and_includes(
             current_batch.into_iter().map(Ok::<_, std::io::Error>),
             include_dirs,
-            &blocks,
+            &known,
             virtual_paths.as_ref(),
         )?;
 
@@ -327,7 +327,7 @@ fn bfs_parse_includes_with_defines(
                 let hit = try_resolve(dir, &tail, virtual_paths.as_ref())
                     .map(|p| (dir.clone(), p))
                     .or_else(|| {
-                        resolve_first(include_dirs, &blocks, &tail, virtual_paths.as_ref())
+                        resolve_first(include_dirs, &known, &tail, virtual_paths.as_ref())
                             .map(|(i, p)| (i.clone(), p))
                     });
                 if let Some((head, p)) = hit {
@@ -413,7 +413,7 @@ pub struct SourceWithIncludes {
 pub fn all_sources_and_includes<I, E>(
     paths: I,
     includes: &[PathBuf],
-    blocks: &[u32],
+    known: &Dirs,
     virtual_paths: Option<&VirtualPaths>,
 ) -> Result<Vec<SourceWithIncludes>>
 where
@@ -453,7 +453,7 @@ where
             // Keeps the SPELLED location: bfs resolves a later computed
             // include from this file's parent, and the compiler resolves from
             // where the file was reached, not from its canonical home.
-            let mut source = extract_includes(&path, &spelled, includes, blocks, virtual_paths)?;
+            let mut source = extract_includes(&path, &spelled, includes, known, virtual_paths)?;
             // A preprocessed Fortran source needs the file its line markers
             // name, which no include directive mentions.
             for origin in fortran_pp_origins(&path, &spelled) {
@@ -1340,13 +1340,13 @@ fn fortran_pp_origins(path: &Path, spelled: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// `blocks` are `dir_blocks` of `include_dirs`, taken once by a walk that
-/// reads many files against one list, or nothing.
+/// `known` is `Dirs::of(include_dirs)`, taken once by a walk that reads many
+/// files against one list, or `Dirs::NONE`.
 pub fn extract_includes(
     path: &Path,
     spelled: &Path,
     include_dirs: &[PathBuf],
-    blocks: &[u32],
+    known: &Dirs,
     virtual_paths: Option<&VirtualPaths>,
 ) -> Result<SourceWithIncludes> {
     // A GENERATED HEADER IS RESOLVABLE BEFORE IT EXISTS, AND SCANNING IT
@@ -1480,7 +1480,7 @@ pub fn extract_includes(
                     continue;
                 }
             }
-            if let Some((i, p)) = resolve_first(include_dirs, blocks, &d.name, virtual_paths) {
+            if let Some((i, p)) = resolve_first(include_dirs, known, &d.name, virtual_paths) {
                 push_both(i, &d.name, p);
             }
         }
@@ -1525,7 +1525,8 @@ pub fn seed_dotdot_dirs(
     let virtual_paths = virtual_paths.map(VirtualPaths::unscreened);
     let mut out: Vec<PathBuf> = Vec::new();
     for f in files {
-        let Ok(source) = extract_includes(f, f, &include_dirs, &[], virtual_paths.as_ref()) else {
+        let Ok(source) = extract_includes(f, f, &include_dirs, &Dirs::NONE, virtual_paths.as_ref())
+        else {
             continue;
         };
         for d in source.dotdot_dirs {
@@ -1684,7 +1685,7 @@ mod virtual_lookup_agreement_tests {
             PathBuf::from("nn-screen-gen"),
         ];
         for tail in ["x.h", "sub/../x.h"] {
-            let got = super::resolve_first(&heads, &[], Path::new(tail), Some(&v));
+            let got = super::resolve_first(&heads, &super::Dirs::NONE, Path::new(tail), Some(&v));
             assert_eq!(
                 got,
                 Some((&heads[1], PathBuf::from("nn-screen-gen/x.h"))),
@@ -1694,7 +1695,12 @@ mod virtual_lookup_agreement_tests {
         // `-I.` joins to `./nn-screen-gen/x.h`, a key only normalizing finds.
         let dot = [PathBuf::from(".")];
         assert_eq!(
-            super::resolve_first(&dot, &[], Path::new("nn-screen-gen/x.h"), Some(&v)),
+            super::resolve_first(
+                &dot,
+                &super::Dirs::NONE,
+                Path::new("nn-screen-gen/x.h"),
+                Some(&v)
+            ),
             Some((&dot[0], PathBuf::from("nn-screen-gen/x.h")))
         );
         assert!(v.for_tail(Path::new("y.h")).is_none());
@@ -1790,7 +1796,7 @@ fn try_resolve(
     tail: &Path,
     virtual_paths: Option<&VirtualPaths>,
 ) -> Option<PathBuf> {
-    resolve_first(std::slice::from_ref(head), &[], tail, virtual_paths).map(|(_, p)| p)
+    resolve_first(std::slice::from_ref(head), &Dirs::NONE, tail, virtual_paths).map(|(_, p)| p)
 }
 
 /// The first of `heads` under which `tail` resolves, with what it resolves
@@ -1804,7 +1810,9 @@ fn try_resolve(
 /// the answer is unchanged: the virtual map first, then the memo, then the
 /// disk.
 ///
-/// `blocks` are `dir_blocks` of the same `heads`, or nothing. A block that
+/// `known` is `Dirs::of` the same `heads`, or `Dirs::NONE`. A dir's id in
+/// the memo is then read from it: finding the id hashes the dir's whole
+/// path, and it was found again for every dir of every include. A block that
 /// has answered for this spelling is asked once and not dir by dir: a
 /// compile searched through the compiler wrapper's directories has a hundred
 /// of them, and a name none holds was looked up in every one for each file
@@ -1813,12 +1821,16 @@ fn try_resolve(
 /// every probe before the answer succeeded.
 fn resolve_first<'h>(
     heads: &'h [PathBuf],
-    blocks: &[u32],
+    known: &Dirs,
     tail: &Path,
     virtual_paths: Option<&VirtualPaths>,
 ) -> Option<(&'h PathBuf, PathBuf)> {
     let virtual_paths = virtual_paths.and_then(|v| v.for_tail(tail));
-    let blocks = if virtual_paths.is_none() { blocks } else { &[] };
+    let blocks: &[u32] = if virtual_paths.is_none() {
+        &known.blocks
+    } else {
+        &[]
+    };
     let split = heads.len() - blocks.len() * BLOCK;
     let mut joined = PathBuf::new();
     let join = |buf: &mut PathBuf, head: &Path| {
@@ -1875,7 +1887,8 @@ fn resolve_first<'h>(
             if t.is_none() {
                 t = c.id(tail);
             }
-            if let (Some(h), Some(t)) = (c.id(head), t) {
+            let h = known.ids.get(span.start + at).copied();
+            if let (Some(h), Some(t)) = (h.or_else(|| c.id(head)), t) {
                 if let Some(&v) = c.pairs.get(&(h, t)) {
                     if v == PAIR_MISS {
                         continue;
@@ -1924,6 +1937,38 @@ fn resolve_first<'h>(
 
 /// How many include dirs one remembered answer covers.
 const BLOCK: usize = 32;
+
+/// What a walk learns of its include dirs before it reads a file: each
+/// dir's id in the include-search memo, in order, and the blocks that end
+/// the list (`dir_blocks`).
+pub struct Dirs {
+    ids: Vec<u32>,
+    blocks: Vec<u32>,
+}
+
+impl Dirs {
+    /// For a caller that asks about a file or two: every id is looked up as
+    /// it is needed and no block answers.
+    pub const NONE: Dirs = Dirs {
+        ids: Vec::new(),
+        blocks: Vec::new(),
+    };
+
+    pub fn of(heads: &[PathBuf]) -> Dirs {
+        let known: Option<Vec<u32>> = {
+            let c = PAIR_CACHE.read().unwrap();
+            heads.iter().map(|h| c.id(h)).collect()
+        };
+        let ids = known.unwrap_or_else(|| {
+            let mut w = PAIR_CACHE.write().unwrap();
+            heads.iter().map(|h| w.intern(h)).collect()
+        });
+        Dirs {
+            ids,
+            blocks: dir_blocks(heads),
+        }
+    }
+}
 
 /// How often a block answered for all its dirs, for the tests.
 #[cfg(test)]
@@ -2289,11 +2334,39 @@ mod tests {
         let want = std::fs::canonicalize(d.join("b/x.h")).unwrap();
         for pass in ["first", "second"] {
             assert_eq!(
-                super::resolve_first(&heads, &[], Path::new("x.h"), None),
+                super::resolve_first(&heads, &super::Dirs::NONE, Path::new("x.h"), None),
                 Some((&heads[1], want.clone())),
                 "{pass} search"
             );
         }
+    }
+
+    /// A DIR'S ID IS ITS OWN, IN A BLOCK TOO. Forty dirs, the file in the
+    /// twelfth: its place in the block is 3, and the fourth dir of the list
+    /// has already answered that it does not hold the name. Reading the id
+    /// at the place in the block would take that answer for the twelfth.
+    #[test]
+    fn a_dir_in_a_block_is_looked_up_under_its_own_id() {
+        let scratch = Scratch::new("nn-dir-ids");
+        let d = scratch.0.clone();
+        let heads: Vec<PathBuf> = (0..40).map(|i| d.join(format!("d{i:02}"))).collect();
+        for h in &heads {
+            std::fs::create_dir(h).unwrap();
+        }
+        std::fs::write(heads[11].join("own.h"), "").unwrap();
+        let name = Path::new("own.h");
+        assert_eq!(
+            super::resolve_first(&heads[..8], &super::Dirs::NONE, name, None),
+            None,
+            "the first eight do not hold it, and now say so from the memo"
+        );
+        assert_eq!(
+            super::resolve_first(&heads, &super::Dirs::of(&heads), name, None),
+            Some((
+                &heads[11],
+                std::fs::canonicalize(heads[11].join("own.h")).unwrap()
+            )),
+        );
     }
 
     /// A BLOCK OF DIRS ANSWERS ONCE FOR A SPELLING, and only where the dirs
@@ -2326,6 +2399,7 @@ mod tests {
         std::fs::write(heads[38].join("walk.h"), "").unwrap();
         let canon = |at: usize, name: &str| std::fs::canonicalize(heads[at].join(name)).unwrap();
         let blocks = super::dir_blocks(&heads);
+        let known = super::Dirs::of(&heads);
         assert_eq!(blocks.len(), 1, "one whole block ends forty dirs");
         assert_eq!(
             super::dir_blocks(&heads),
@@ -2338,7 +2412,7 @@ mod tests {
         let n = answers();
         for (pass, asked) in [("first", 0), ("second", 1)] {
             assert_eq!(
-                super::resolve_first(&heads, &blocks, Path::new("late.h"), None),
+                super::resolve_first(&heads, &known, Path::new("late.h"), None),
                 Some((&heads[37], canon(37, "late.h"))),
                 "{pass} search"
             );
@@ -2351,7 +2425,7 @@ mod tests {
         let n = answers();
         for (pass, asked) in [("first", 0), ("second", 1)] {
             assert_eq!(
-                super::resolve_first(&heads, &blocks, Path::new("absent.h"), None),
+                super::resolve_first(&heads, &known, Path::new("absent.h"), None),
                 None
             );
             assert_eq!(
@@ -2363,7 +2437,7 @@ mod tests {
         let n = answers();
         for _ in 0..2 {
             assert_eq!(
-                super::resolve_first(&heads, &blocks, Path::new("early.h"), None),
+                super::resolve_first(&heads, &known, Path::new("early.h"), None),
                 Some((&heads[3], canon(3, "early.h")))
             );
         }
@@ -2380,11 +2454,16 @@ mod tests {
         assert_ne!(turned_blocks, blocks, "a block is its dirs in order");
         for _ in 0..2 {
             assert_eq!(
-                super::resolve_first(&heads, &blocks, Path::new("twice.h"), None),
+                super::resolve_first(&heads, &known, Path::new("twice.h"), None),
                 Some((&heads[10], canon(10, "twice.h")))
             );
             assert_eq!(
-                super::resolve_first(&turned, &turned_blocks, Path::new("twice.h"), None),
+                super::resolve_first(
+                    &turned,
+                    &super::Dirs::of(&turned),
+                    Path::new("twice.h"),
+                    None
+                ),
                 Some((&heads[30], canon(30, "twice.h")))
             );
         }
@@ -2396,7 +2475,7 @@ mod tests {
         let vp = HashMap::from([(heads[20].join("late.h"), made.clone())]);
         let v = super::VirtualPaths::new(&vp);
         assert_eq!(
-            super::resolve_first(&heads, &blocks, Path::new("late.h"), Some(&v)),
+            super::resolve_first(&heads, &known, Path::new("late.h"), Some(&v)),
             Some((&heads[20], made))
         );
 
@@ -2428,7 +2507,7 @@ mod tests {
         let heads = [d.join("a"), d.join("b")];
         let want = std::fs::canonicalize(d.join("b/x.h")).unwrap();
         assert_eq!(
-            super::resolve_first(&heads, &[], Path::new("x.h"), Some(&v)),
+            super::resolve_first(&heads, &super::Dirs::NONE, Path::new("x.h"), Some(&v)),
             Some((&heads[1], want))
         );
     }
@@ -3253,7 +3332,7 @@ mod tests {
             &tu,
             &tu,
             std::slice::from_ref(&d),
-            &[],
+            &super::Dirs::NONE,
             Some(&virtual_paths),
         )
         .unwrap()
@@ -3268,7 +3347,7 @@ mod tests {
             &generated,
             &generated,
             std::slice::from_ref(&d),
-            &[],
+            &super::Dirs::NONE,
             Some(&virtual_paths),
         )
         .unwrap();
@@ -3298,9 +3377,10 @@ mod tests {
         map.insert(d.join("inc/sub/../up.h"), up.clone());
         let virtual_paths = super::VirtualPaths::new(&map);
         let dirs = [d.join("inc")];
-        let includes = super::extract_includes(&tu, &tu, &dirs, &[], Some(&virtual_paths))
-            .unwrap()
-            .includes;
+        let includes =
+            super::extract_includes(&tu, &tu, &dirs, &super::Dirs::NONE, Some(&virtual_paths))
+                .unwrap()
+                .includes;
         let bytes: Vec<&[u8]> = includes.iter().map(|p| path_bytes(p)).collect();
         assert_eq!(
             bytes,
@@ -3329,14 +3409,21 @@ mod tests {
                 &absent,
                 &absent,
                 std::slice::from_ref(&d),
-                &[],
+                &super::Dirs::NONE,
                 Some(&empty)
             )
             .is_err(),
             "an undeclared missing file must still be an error"
         );
         assert!(
-            super::extract_includes(&absent, &absent, std::slice::from_ref(&d), &[], None).is_err(),
+            super::extract_includes(
+                &absent,
+                &absent,
+                std::slice::from_ref(&d),
+                &super::Dirs::NONE,
+                None
+            )
+            .is_err(),
             "and with no virtual map at all"
         );
 

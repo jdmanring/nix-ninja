@@ -12,7 +12,7 @@
 //! `nix-ninja-task`'s `src` allowlist, so a test file there re-keys the
 //! task binary and every output a consumer has already built against it.
 
-use deps_infer::c_include_parser::extract_includes;
+use deps_infer::c_include_parser::{extract_includes, Dirs};
 use std::path::PathBuf;
 
 #[test]
@@ -31,7 +31,7 @@ fn a_directory_shadowing_a_header_name_is_skipped() {
     std::fs::write(&src, "#include <memory>\n").unwrap();
 
     let dirs = vec![first.clone(), second.clone()];
-    let got = extract_includes(&src, &src, &dirs, &[], None)
+    let got = extract_includes(&src, &src, &dirs, &Dirs::NONE, None)
         .expect("scan must not fail")
         .includes;
 
