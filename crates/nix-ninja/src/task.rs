@@ -10993,6 +10993,9 @@ fn handle_derivation_result(
             // to count as kept whole.
             let narrows = crate::narrow::enabled() && command_is_compile(task.cmdline.as_deref());
 
+            // Discovery and narrowing ask about the same files, and nothing
+            // between here and the end of narrowing places or writes one.
+            let one_look = deps_infer::c_include_parser::OneLook::begin();
             let t_discover = std::time::Instant::now();
             let (
                 Discovered {
@@ -11114,6 +11117,7 @@ fn handle_derivation_result(
                     &outer_output_paths(),
                 );
             }
+            drop(one_look);
 
             name_built_inputs(rpc_client, config, task, &mut drv)?;
             let t_addrv = std::time::Instant::now();
@@ -23871,6 +23875,7 @@ pub fn discover_c_includes(
     // and the two travel together.
     view: &EdgeView,
 ) -> Result<(Discovered, Option<DeferMiss>)> {
+    let _one_look = deps_infer::c_include_parser::OneLook::begin();
     // UPSTREAM #17, THE READ-BACK HALF: a depfile already on disk is the
     // COMPILER'S OWN answer to the question the BFS scan approximates, so
     // when one exists and is FRESH it replaces the scan outright. Fresh

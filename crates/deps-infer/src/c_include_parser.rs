@@ -610,6 +610,70 @@ fn read_meta(path: &Path) -> Option<Meta> {
     })
 }
 
+/// A path's bytes to what the filesystem said of it.
+type Looked = rustc_hash::FxHashMap<Box<[u8]>, Option<Meta>>;
+
+thread_local! {
+    /// What the discovery running on this thread has been told about paths
+    /// outside the store: `None` while none runs.
+    static LOOKED: std::cell::RefCell<Option<Looked>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While one lives, this thread asks about a path outside the store once and
+/// repeats the answer, an absent path's included.
+///
+/// One compile's discovery asked about each generated header it declares
+/// fourteen times (its kind as a seed, its key before each read, its kind
+/// again as the answer of the virtual map), and each time the answer was
+/// that it is not there yet: 1.3 of the 1.8 million questions in a drive of
+/// qemu's `qemu-img` repeated one the same thread had asked. A discovery
+/// writes nothing it then asks about, and what another thread places while
+/// it runs was seen by some of its questions and not by others before; it
+/// is now seen by all or by none.
+///
+/// The one made first on a thread owns the answers and drops them with
+/// itself; one made while it lives changes nothing.
+#[must_use]
+pub struct OneLook(bool);
+
+impl OneLook {
+    pub fn begin() -> OneLook {
+        LOOKED.with(|l| {
+            let mut l = l.borrow_mut();
+            let first = l.is_none();
+            if first {
+                *l = Some(Default::default());
+            }
+            OneLook(first)
+        })
+    }
+}
+
+impl Drop for OneLook {
+    fn drop(&mut self) {
+        if self.0 {
+            LOOKED.with(|l| *l.borrow_mut() = None);
+        }
+    }
+}
+
+/// `read_meta`, or what it answered for `path` earlier under this thread's
+/// `OneLook`.
+fn looked(path: &Path) -> Option<Meta> {
+    LOOKED.with(|l| {
+        let mut l = l.borrow_mut();
+        let Some(seen) = l.as_mut() else {
+            return read_meta(path);
+        };
+        if let Some(m) = seen.get(path_bytes(path)) {
+            return *m;
+        }
+        let m = read_meta(path);
+        seen.insert(path_bytes(path).into(), m);
+        m
+    })
+}
+
 const STORE_PREFIX: &str = "/nix/store/";
 
 /// The metadata kept for one store, with the directories under it that can
@@ -650,7 +714,7 @@ static STORE_META: LazyLock<MetaCache> = LazyLock::new(|| MetaCache::new(own_out
 #[doc(hidden)]
 pub fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> {
     if !path_bytes(path).starts_with(prefix.as_bytes()) {
-        return read_meta(path);
+        return looked(path);
     }
     // The kept answer is asked for first. A path under a writable directory
     // is never kept, so a hit says it is under none, and comparing each path
@@ -749,7 +813,13 @@ pub fn is_dir_once(path: &Path) -> Option<bool> {
 /// under: nothing for a file with no usable time, whose parse is then not
 /// kept. A store path is asked once.
 pub fn file_key(path: &Path) -> Option<(u64, u128)> {
-    meta(path).and_then(|m| Some((m.len, m.mtime?)))
+    meta(path).and_then(Meta::key)
+}
+
+impl Meta {
+    fn key(self) -> Option<(u64, u128)> {
+        Some((self.len, self.mtime?))
+    }
 }
 
 /// Strip `#\s*<kw>\s+` from a directive line, returning the trimmed rest.
@@ -1326,8 +1396,10 @@ pub fn extract_includes(
     // Asked before the read and not after it fails: the first pass meets
     // every generated header of every compile here, and each paid for an
     // open that failed and an error written out and thrown away.
-    let key = file_key(path);
-    if key.is_none() && is_declared_virtual(path, virtual_paths.map(|v| v.map)) && !path.exists() {
+    // One question for both: the file's key, and whether anything is there.
+    let there = meta(path);
+    let key = there.and_then(Meta::key);
+    if there.is_none() && is_declared_virtual(path, virtual_paths.map(|v| v.map)) {
         return Ok(SourceWithIncludes {
             path: spelled.to_path_buf(),
             includes: Vec::new(),

@@ -165,3 +165,45 @@ fn a_file_dated_before_1970_is_still_a_file() {
     assert_eq!(is_dir_once(&d.join("absent")), None);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Under a `OneLook` a path outside the store is asked once on that thread:
+/// a file that appears after the first question stays absent for it, another
+/// thread sees the file at once, and the answers go with the guard.
+#[test]
+fn a_discovery_asks_about_a_path_outside_the_store_once() {
+    use deps_infer::c_include_parser::{file_key, OneLook};
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("nn-onelook-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let late = dir.join("late.h");
+    let grows = dir.join("grows.h");
+    std::fs::write(&grows, "a").unwrap();
+    {
+        let _outer = OneLook::begin();
+        assert_eq!(file_key(&late), None);
+        assert_eq!(file_key(&grows).map(|k| k.0), Some(1));
+        std::fs::write(&late, "x").unwrap();
+        std::fs::write(&grows, "abc").unwrap();
+        {
+            // One made inside another neither restarts nor ends it.
+            let _inner = OneLook::begin();
+            assert_eq!(file_key(&late), None);
+        }
+        assert_eq!(file_key(&late), None, "the first answer is repeated");
+        assert_eq!(file_key(&grows).map(|k| k.0), Some(1));
+        let (late, grows) = (late.clone(), grows.clone());
+        std::thread::spawn(move || {
+            assert!(file_key(&late).is_some(), "another thread asks for itself");
+            assert_eq!(file_key(&grows).map(|k| k.0), Some(3));
+        })
+        .join()
+        .unwrap();
+    }
+    assert!(
+        file_key(&late).is_some(),
+        "asked again once the guard is gone"
+    );
+    assert_eq!(file_key(&grows).map(|k| k.0), Some(3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
