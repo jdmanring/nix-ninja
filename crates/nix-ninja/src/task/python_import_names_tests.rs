@@ -316,3 +316,54 @@ fn an_unreadable_directory_does_not_abort_the_search() {
     assert_eq!(got, Some(d.join("zzz/holder")));
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// A listing says what each entry is; a link is what it leads to.
+#[test]
+fn a_listed_entry_is_a_directory_or_leads_to_one() {
+    let d = std::env::temp_dir().join(format!("nn-listed-dir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("dir")).unwrap();
+    std::fs::write(d.join("file"), "").unwrap();
+    for (name, to) in [("to-dir", "dir"), ("to-file", "file"), ("to-none", "none")] {
+        std::os::unix::fs::symlink(to, d.join(name)).unwrap();
+    }
+    let mut dirs: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .flatten()
+        .filter(super::listed_dir)
+        .map(|e| e.file_name())
+        .collect();
+    dirs.sort();
+    assert_eq!(dirs, ["dir", "to-dir"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A bracket left open joins the lines it spans, trimmed, and a comment ends
+/// its line.
+#[test]
+fn a_logical_line_runs_to_the_bracket_that_closes_it() {
+    let text = "a = 1 # (\nb = f(x, # y\n    [z,\n  w])\n  c = '#'\n)\nd[\n e";
+    let lines = super::py_logical_lines(text);
+    assert_eq!(
+        lines,
+        ["a = 1", "b = f(x, [z, w])", "  c = '#'", ")", "d[ e"]
+    );
+    assert!(super::py_logical_lines("").is_empty());
+}
+
+/// A path expression begins with a call or with a name bound to a path; a
+/// line holding neither is not read.
+#[test]
+fn a_path_expression_begins_with_a_call_or_a_bound_name() {
+    let none = Default::default();
+    let bound = std::iter::once(("HERE".to_string(), std::path::PathBuf::from("/s"))).collect();
+    let of = |line| super::py_path_expressions(line, &none);
+    assert_eq!(of("x = os.path.join(A, 'b')"), ["os.path.join(A, 'b')"]);
+    assert_eq!(of("x = pathlib.Path(A)"), ["pathlib.Path(A)"]);
+    assert_eq!(of("x = PurePath(A)"), ["PurePath(A)"]);
+    assert!(of("x = HERE.parent").is_empty());
+    assert_eq!(
+        super::py_path_expressions("x = HERE.parent", &bound),
+        ["HERE.parent"]
+    );
+}
