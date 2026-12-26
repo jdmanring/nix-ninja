@@ -3,10 +3,10 @@ use anyhow::Result;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
-use nix_ninja_task::derived_file::create_symlinks;
+use nix_ninja_task::derived_file::{create_symlinks, Made};
 use rustc_hash::FxHashMap as HashMap;
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::io::{Read, Write};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn build_derived_files(
@@ -303,7 +303,10 @@ fn place_realised(
             );
         }
     }
-    let mut symlink_files: Vec<DerivedFile> = Vec::new();
+    // Links and trees, whose names may already be taken by the files.
+    let mut others: Vec<&DerivedFile> = Vec::new();
+    let mut placed = Ok(());
+    let mut made = Made::default();
     let mut residue: Vec<(PathBuf, String)> = Vec::new();
     let mut announced = std::time::Instant::now();
     let items: Vec<(&DerivedFile, PathBuf)> = opaque_files
@@ -341,46 +344,47 @@ fn place_realised(
             announced = std::time::Instant::now();
         }
         let dest = prefix.join(&df.build_path);
-        match read? {
-            Restored::Unchanged => symlink_files.push((*df).clone()),
+        let bytes = match read? {
+            Restored::Unchanged => None,
+            Restored::File(bytes) => Some(bytes),
+            Restored::Name => {
+                others.push(df);
+                continue;
+            }
             // Neither guessed at nor built again: see `restored_output`.
-            Restored::Residue(p) => residue.push((df.build_path.clone(), p)),
+            Restored::Residue(p) => {
+                residue.push((df.build_path.clone(), p));
+                continue;
+            }
             Restored::Link(real) => {
                 if let Some(parent) = dest.parent() {
-                    std::fs::create_dir_all(parent)?;
+                    made.dir(parent)?;
                 }
-                if dest.is_symlink() || dest.exists() {
-                    std::fs::remove_file(&dest)?;
+                match std::fs::remove_file(&dest) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
                 }
                 std::os::unix::fs::symlink(real, &dest)?;
+                continue;
             }
-            Restored::File(bytes) => {
-                if let Some(parent) = dest.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let tmp = unique_sibling(&dest);
-                write_restored(&tmp, &bytes, target)?;
-                if dest.is_symlink() || dest.exists() {
-                    let _ = std::fs::remove_file(&dest);
-                }
-                std::fs::rename(&tmp, &dest)?;
+        };
+        if placed.is_ok() {
+            let parent = dest.parent().map_or(Ok(()), |p| made.dir(p));
+            match parent.and_then(|()| place_file(target, &dest, bytes.as_deref())) {
+                Ok(true) => {}
+                Ok(false) => others.push(df),
+                Err(e) => placed = Err(e),
             }
         }
     }
     // Residue outranks a placement error: it names the file the restore
     // could not reach, and returning the other error would lose the finding.
-    let placed = create_symlinks(
-        prefix,
-        store_dir,
-        symlink_files.iter().map(|df| &**df),
-        true,
-    );
     if !residue.is_empty() {
         return Err(PlaceholderResidue(residue).into());
     }
     placed?;
-    refresh_placed_mtimes(prefix, store_dir, &symlink_files)?;
-    scrub_placed_runpaths(prefix, store_dir, &opaque_files)?;
+    create_symlinks(prefix, store_dir, others.iter().map(|df| &***df), true)?;
+    refresh_placed_mtimes(prefix, store_dir, &others)?;
     Ok(())
 }
 
@@ -391,6 +395,8 @@ const PLACE_BATCH: usize = 256;
 enum Restored {
     /// It names no outer output, and is placed as it is.
     Unchanged,
+    /// The same, for a link.
+    Name,
     /// The text of a link, with the real outer path in it.
     Link(String),
     /// A file's bytes, with the real outer path in them.
@@ -414,7 +420,7 @@ fn restored_output(target: &Path, restore: &[(String, String)]) -> Result<Restor
     // and no file read through the link shows it.
     if let Ok(text) = std::fs::read_link(target) {
         match crate::task::restore_placed(text.as_os_str().as_encoded_bytes(), restore) {
-            Ok(None) => {}
+            Ok(None) => return Ok(Restored::Name),
             Ok(Some(real)) => return Ok(Restored::Link(String::from_utf8(real)?)),
             Err(p) => return Ok(Restored::Residue(p)),
         }
@@ -438,46 +444,6 @@ fn restored_output(target: &Path, restore: &[(String, String)]) -> Result<Restor
     })
 }
 
-/// Scrub every placement that is a regular file by now, whichever route
-/// made it one: a link `refresh_placed_mtimes` turned into bytes, a
-/// `$ORIGIN`-relative file `create_symlinks` copied, or a placeholder
-/// restore. Placed links and directories are not read. A failure leaves
-/// the file as placed and is counted on one line, since the only later
-/// symptom is the fixup audit's refusal.
-///
-/// DEFER(a refused library inside a placed directory output): the files of
-/// a directory input are not walked here, though `refresh_tree_mtimes`
-/// walks them.
-fn scrub_placed_runpaths(prefix: &Path, store_dir: &StoreDir, files: &[DerivedFile]) -> Result<()> {
-    let mut failed: Vec<String> = Vec::new();
-    for df in files {
-        let dest = prefix.join(&df.build_path);
-        if !dest.is_file() || dest.is_symlink() {
-            continue;
-        }
-        // The store file was read a moment ago and its first page is in
-        // memory; the copy is a new file, whose first read goes to the disk.
-        // Placing changes no header, so the store file says as well whether
-        // there is a runpath to look for.
-        if std::fs::File::open(df.absolute_path(store_dir))
-            .and_then(|mut f| linked_elf_head(&mut f))
-            .is_ok_and(|head| head.is_none())
-        {
-            continue;
-        }
-        if let Err(e) = scrub_placed_runpath(&dest, dest.parent().unwrap_or(Path::new(""))) {
-            failed.push(format!("{}: {e}", dest.display()));
-        }
-    }
-    match failed.first() {
-        Some(first) => Err(anyhow::anyhow!(
-            "runpath scrub failed on {} placed file(s); first {first}",
-            failed.len()
-        )),
-        None => Ok(()),
-    }
-}
-
 /// Outputs left unplaced because the restore could not reach their
 /// placeholder (`task::placeholder_residue`). `cli::run` fails the run with
 /// it; nothing is built again. Only the placement in this file
@@ -498,25 +464,9 @@ impl std::fmt::Display for PlaceholderResidue {
 
 impl std::error::Error for PlaceholderResidue {}
 
-/// Write a restored copy, carrying the store object's mode PLUS owner write.
-///
-/// A union, not a swap, and both halves were wrong on their own. The store's
-/// mode alone leaves a read-only file in a writable build tree, so a later
-/// step cannot replace it. A fresh file's mode alone drops the executable
-/// bit: `fs::write` creates 0666 and clearing read-only only ORs write bits
-/// in, so a generated script carrying an outer output path lands
-/// non-executable.
-fn write_restored(tmp: &Path, data: &[u8], target: &Path) -> std::io::Result<()> {
-    std::fs::write(tmp, data)?;
-    if let Ok(md) = std::fs::metadata(target) {
-        let mode = md.permissions().mode() | 0o200;
-        let _ = std::fs::set_permissions(tmp, std::fs::Permissions::from_mode(mode));
-    }
-    Ok(())
-}
-
-/// Give every placed build product a plausible mtime, because `make` stats
-/// THROUGH the symlink and nix gives every store file mtime 1.
+/// Places one built file as bytes of its own with a time of its own, because
+/// `make` stats THROUGH a symlink and nix gives every store file mtime 1.
+/// False, and nothing done, for a directory.
 ///
 /// A symlink into the store is right for IDENTITY and wrong for anything
 /// `make` will stat: the object reads as older than every source, so the
@@ -548,61 +498,26 @@ fn write_restored(tmp: &Path, data: &[u8], target: &Path) -> std::io::Result<()>
 /// four passes to two and reads as a partial success. The acceptance test is
 /// bison reaching ONE, with guile as the floor.
 ///
-/// A failure fails the run: a link left behind reads as older than every
-/// source to real ninja.
-fn refresh_placed_mtimes(
-    prefix: &Path,
-    store_dir: &StoreDir,
-    files: &[DerivedFile],
-) -> std::io::Result<()> {
-    for df in files {
-        let src = df.absolute_path(store_dir);
-        let dest = prefix.join(&df.build_path);
-        // A TREE IS PLACED FILE BY FILE, SO IT IS REFRESHED FILE BY FILE.
-        // `create_symlinks` links a directory input's CONTENTS rather than
-        // the directory, and each of those links is a placement with the
-        // same mtime 1 that every other placement has. Skipping the whole
-        // input here left an autogen or syncqt tree reading as older than
-        // every source, which is the rebuild-every-pass defect this
-        // function exists for. Reachable from a plain target since target
-        // resolution began expanding an edge's co-outputs; before that it
-        // needed NIX_NINJA_MATERIALIZE_ALL.
-        if src.is_dir() {
-            refresh_tree_mtimes(&src, &dest)?;
-            continue;
-        }
-        if !dest.is_symlink() {
-            touch_placed_copy(prefix, &dest, &src)?;
-            continue;
-        }
-        // A SYMLINK IS SOMETIMES A NAME RATHER THAN A PRODUCT, and replacing
-        // one with content changes what the file MEANS. A versioned shared
-        // library is the case that matters: `libfoo.so` and `libfoo.so.1` are
-        // aliases of `libfoo.so.1.2.3` pointing at a SIBLING, and turning them
-        // into three real files loses the soname relationship, freezes each
-        // copy at the bytes it had when the copy was taken, and makes CMake's
-        // install-time RPATH rewrite skip them because CMake believes it
-        // created a link there.
-        //
-        // Only a link that RESOLVES TO THE FILE ABOUT TO BE COPIED is one
-        // this function placed, and only those are what the mtime problem is
-        // about: an object `make` will stat against its source. Asking where
-        // the link actually points, rather than trusting the caller's list,
-        // makes converting an alias structurally impossible rather than
-        // merely unlikely. An alias resolves to a sibling and is skipped.
-        if !placement_is_ours(&dest, &src) {
-            continue;
-        }
-        refresh_one(&dest, &src)?;
+/// `bytes` is the content where it is not the store file's own (a restored
+/// placeholder). The file is written beside `dest` and renamed over it, a link
+/// a run before left there included, so no reader sees part of it.
+///
+/// The mode is the store file's PLUS owner write. The store's mode alone
+/// leaves a read-only file in a writable build tree, so a later step cannot
+/// replace it; a new file's mode alone drops the execute bit of a generated
+/// script.
+fn place_file(src: &Path, dest: &Path, bytes: Option<&[u8]>) -> std::io::Result<bool> {
+    static DIAG: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("NIX_NINJA_DIAG").is_some());
+    let failed = |e: std::io::Error| {
+        std::io::Error::new(e.kind(), format!("placing {}: {e}", dest.display()))
+    };
+    let from = std::fs::File::open(src).map_err(failed)?;
+    let source = from.metadata().map_err(failed)?;
+    if source.is_dir() {
+        return Ok(false);
     }
-    Ok(())
-}
-
-/// Replace one placed symlink with the bytes it points at, carrying a fresh
-/// mtime and the store mode plus owner write. A failure is the run's: the
-/// link it leaves reads as older than every source to real ninja.
-fn refresh_one(dest: &Path, src: &Path) -> std::io::Result<()> {
-    if std::env::var_os("NIX_NINJA_DIAG").is_some() {
+    if *DIAG {
         eprintln!(
             "nix-ninja: DIAG refresh copies {} from {}",
             dest.display(),
@@ -610,18 +525,55 @@ fn refresh_one(dest: &Path, src: &Path) -> std::io::Result<()> {
         );
     }
     let tmp = unique_sibling(dest);
-    let res = clone_or_copy(src, &tmp)
-        .and_then(|_| std::fs::metadata(src))
-        .and_then(|md| {
-            let mut perm = md.permissions();
-            perm.set_mode(perm.mode() | 0o200);
-            std::fs::set_permissions(&tmp, perm)
-        })
-        .and_then(|_| std::fs::rename(&tmp, dest));
-    if res.is_err() {
+    let write = || {
+        let to = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        let read = match bytes {
+            Some(bytes) => {
+                to.write_all_at(bytes, 0)?;
+                &to
+            }
+            // Its first page is in memory, and the new file's may not be.
+            None => {
+                clone_or_copy(&from, &source, &to)?;
+                &from
+            }
+        };
+        scrub_placed_runpath(read, &to, dest.parent().unwrap_or(Path::new("")))?;
+        let mut mode = source.permissions();
+        mode.set_mode(mode.mode() | 0o200);
+        to.set_permissions(mode)?;
+        std::fs::rename(&tmp, dest)
+    };
+    write().map(|()| true).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
+        failed(e)
+    })
+}
+
+/// Gives the files of every placed TREE what `place_file` gives a file.
+/// `create_symlinks` links a directory input's CONTENTS rather than the
+/// directory, and each of those links reads as mtime 1. Left so, an autogen or
+/// syncqt tree is older than every source and is made again on every pass.
+///
+/// A placed link that is not a tree is a NAME: `libfoo.so` and `libfoo.so.1`
+/// point at a sibling, `libfoo.so.1.2.3`, and stay links.
+fn refresh_placed_mtimes(
+    prefix: &Path,
+    store_dir: &StoreDir,
+    files: &[&DerivedFile],
+) -> std::io::Result<()> {
+    for df in files {
+        let src = df.absolute_path(store_dir);
+        if src.is_dir() {
+            refresh_tree_mtimes(&src, &prefix.join(&df.build_path))?;
+        }
     }
-    res.map_err(|e| std::io::Error::other(format!("refreshing {}: {e}", dest.display())))
+    Ok(())
 }
 
 /// Every file placed under a directory input, walked in step with the
@@ -639,59 +591,10 @@ fn refresh_tree_mtimes(src: &Path, dest: &Path) -> std::io::Result<()> {
         if from.is_dir() {
             refresh_tree_mtimes(&from, &to)?;
         } else if to.is_symlink() && placement_is_ours(&to, &from) {
-            refresh_one(&to, &from)?;
+            place_file(&from, &to, None)?;
         }
     }
     Ok(())
-}
-
-/// A COPY PLACEMENT CARRIES THE STORE'S MTIME TOO. `create_symlinks` places
-/// the `copy_not_link` suffixes (headers, `.py`, `.svg`, shaders) as regular
-/// files stamped with their source's time, which rcc needs inside a task and
-/// which reads as older than every source to real ninja here. A regular file
-/// still at its source's exact mtime is such a copy; it is stamped now, its
-/// bytes untouched. A file the build wrote has a time of its own.
-///
-/// File inputs only: `link_tree` places a tree's files as links, so a
-/// regular file inside a placed tree is the build tree's own and keeps its
-/// time (`refresh_tree_mtimes`). A destination resolving outside the build
-/// tree (a directory linked into the store) is left alone, as in
-/// `ninja_state`. The stamp is the kernel's `UTIME_NOW`, the clock
-/// `refresh_one` and `mark_start` read; it needs ownership, not write
-/// access, so the file is opened read-only.
-fn touch_placed_copy(prefix: &Path, dest: &Path, src: &Path) -> std::io::Result<()> {
-    use std::os::unix::io::AsRawFd;
-    let at = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    if !dest.is_file() || at(dest).is_none() || at(dest) != at(src) {
-        return Ok(());
-    }
-    let inside = std::fs::canonicalize(dest)
-        .ok()
-        .zip(std::fs::canonicalize(prefix).ok())
-        .is_some_and(|(d, p)| d.starts_with(p));
-    if !inside {
-        return Ok(());
-    }
-    let stamp = |f: std::fs::File| {
-        let now = [
-            libc::timespec {
-                tv_sec: 0,
-                tv_nsec: libc::UTIME_OMIT,
-            },
-            libc::timespec {
-                tv_sec: 0,
-                tv_nsec: libc::UTIME_NOW,
-            },
-        ];
-        // SAFETY: a valid open fd and a two-element timespec array.
-        match unsafe { libc::futimens(f.as_raw_fd(), now.as_ptr()) } {
-            0 => Ok(()),
-            _ => Err(std::io::Error::last_os_error()),
-        }
-    };
-    std::fs::File::open(dest)
-        .and_then(stamp)
-        .map_err(|e| std::io::Error::other(format!("stamping {}: {e}", dest.display())))
 }
 
 /// This symlink is the one this placement created, rather than a name the
@@ -720,8 +623,12 @@ fn placement_is_ours(dest: &Path, src: &Path) -> bool {
     // An output that is a link in the store is a NAME. Materializing it as
     // content is what loses the soname relationship, so it is refused on the
     // source's own type rather than on where anything resolves to.
-    if std::fs::symlink_metadata(src).is_ok_and(|m| m.file_type().is_symlink()) {
+    if !std::fs::symlink_metadata(src).is_ok_and(|m| !m.file_type().is_symlink()) {
         return false;
+    }
+    // Placement writes the source's own path as the link's text.
+    if std::fs::read_link(dest).is_ok_and(|text| text == src) {
+        return true;
     }
     match (std::fs::canonicalize(dest), std::fs::canonicalize(src)) {
         (Ok(a), Ok(b)) => a == b,
@@ -729,25 +636,45 @@ fn placement_is_ours(dest: &Path, src: &Path) -> bool {
     }
 }
 
-/// Reflink `src` to `dest`, falling back to a byte copy.
+/// Shares `from`'s blocks with `to`, or copies its bytes.
 ///
 /// `FICLONE` is the same ioctl `cp --reflink` uses. It fails with `EXDEV`
 /// across devices and `EOPNOTSUPP` on a filesystem without copy-on-write,
 /// and both are ordinary rather than exceptional - the fallback is a plain
 /// copy, which is correct and only costs the bytes.
-fn clone_or_copy(src: &Path, dest: &Path) -> std::io::Result<()> {
+///
+/// A file built a moment ago is copied to begin with. Its blocks are not on
+/// the disk yet, and sharing them has btrfs write them out first: 0.19 ms
+/// against 0.05 for 90 KB, 4.0 against 1.5 for 8 MB. Sharing one that has
+/// settled takes half the time of a copy.
+fn clone_or_copy(
+    mut from: &std::fs::File,
+    source: &std::fs::Metadata,
+    mut to: &std::fs::File,
+) -> std::io::Result<()> {
     use std::os::unix::io::AsRawFd;
     const FICLONE: libc::c_ulong = 0x4004_9409;
-    let sf = std::fs::File::open(src)?;
-    let df = std::fs::File::create(dest)?;
-    let rc = unsafe { libc::ioctl(df.as_raw_fd(), FICLONE, sf.as_raw_fd()) };
-    if rc == 0 {
-        return Ok(());
+    // The kernel writes out what has been in memory for 30 seconds.
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed();
+    let fresh = now.is_ok_and(|now| source.ctime() + 30 > now.as_secs() as i64);
+    if fresh && source.len() <= COPY_FRESH {
+        let mut bytes = vec![0u8; source.len().min(128 * 1024) as usize];
+        loop {
+            match from.read(&mut bytes)? {
+                0 => return Ok(()),
+                n => to.write_all(&bytes[..n])?,
+            }
+        }
     }
-    drop(df);
-    std::fs::copy(src, dest)?;
+    // SAFETY: both descriptors are open for the length of the call.
+    if unsafe { libc::ioctl(to.as_raw_fd(), FICLONE, from.as_raw_fd()) } != 0 {
+        std::io::copy(&mut from, &mut to)?;
+    }
     Ok(())
 }
+
+/// The longest file copied where its blocks could be shared.
+const COPY_FRESH: u64 = 8 * 1024 * 1024;
 
 /// Drop from a placed ELF file's runpath every absolute entry that repeats
 /// the expansion of an EARLIER `$ORIGIN` entry against `dir`, the directory
@@ -766,61 +693,44 @@ fn clone_or_copy(src: &Path, dest: &Path) -> std::io::Result<()> {
 /// The drop changes no lookup in the build tree: the loader reaches that
 /// directory through the earlier `$ORIGIN` entry first. That holds while
 /// the lexical expansion and the kernel's agree, which a symlinked
-/// directory between the file and the climb's target would break; and an
-/// in-place write reaches every hard link of the file, where placements
-/// are fresh inodes.
+/// directory between the file and the climb's target would break.
 ///
 /// `Ok` for anything the scrub does not apply to (not ELF64 little-endian,
 /// not an executable or shared library, no runpath, nothing to drop); `Err`
-/// from the open, read, seek or write.
+/// from the read or the write. `read` holds the same header and tables as
+/// `write`, the file being placed.
 ///
 /// DEFER(a refused install naming a deepened task build dir): the
 /// expansion assumes the placed file's dir is the one the task ran in.
 /// DEFER(an ELF32 output refused for the same entry): ELF64 only.
-fn scrub_placed_runpath(path: &Path, dir: &Path) -> std::io::Result<()> {
-    // Read-only until there is something to drop: most placements are not
-    // rewritten, and a write open of a running or read-only file fails.
-    let mut f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
-    let Some(head) = linked_elf_head(&mut f)? else {
+fn scrub_placed_runpath(
+    read: &std::fs::File,
+    write: &std::fs::File,
+    dir: &Path,
+) -> std::io::Result<()> {
+    let Some(head) = linked_elf_head(read)? else {
         return Ok(());
     };
-    let mut data = head.to_vec();
-    f.read_to_end(&mut data)?;
-    let Some((off, len)) = runpath_string(&data) else {
+    let Some((off, old)) = runpath_string(read, &head)? else {
         return Ok(());
     };
-    let Some(new) = std::str::from_utf8(&data[off..off + len])
+    let Some(new) = std::str::from_utf8(&old)
         .ok()
         .and_then(|old| scrub_runpath(old, dir))
     else {
         return Ok(());
     };
     let mut bytes = new.into_bytes();
-    bytes.resize(len, 0);
-    // Every placement route leaves the file owner-writable: a refresh and a
-    // restore add owner write, and `create_symlinks` clears read-only on the
-    // copies it makes. The write goes only to the inode that was read.
-    let mut w = std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
-    let (r, m) = (f.metadata()?, w.metadata()?);
-    if (r.dev(), r.ino()) != (m.dev(), m.ino()) {
-        return Err(std::io::Error::other("replaced between read and write"));
-    }
-    w.seek(SeekFrom::Start(off as u64))?;
-    w.write_all(&bytes)
+    bytes.resize(old.len(), 0);
+    write.write_all_at(&bytes, off)
 }
 
 /// The header of an ELF64 little-endian executable or shared library, None for
 /// any other file. An object carries no runpath, and objects are most of what
 /// is placed, so they are never read whole.
-fn linked_elf_head(f: &mut std::fs::File) -> std::io::Result<Option<[u8; 0x40]>> {
+fn linked_elf_head(f: &std::fs::File) -> std::io::Result<Option<[u8; 0x40]>> {
     let mut head = [0u8; 0x40];
-    match f.read_exact(&mut head) {
+    match f.read_exact_at(&mut head, 0) {
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
         r => r?,
     }
@@ -829,44 +739,78 @@ fn linked_elf_head(f: &mut std::fs::File) -> std::io::Result<Option<[u8; 0x40]>>
     Ok((crate::task::is_elf64_le(&head) && linked).then_some(head))
 }
 
-/// The file offset and length of an ELF64 little-endian file's
-/// `DT_RUNPATH` string (else `DT_RPATH`), mapped through the `PT_LOAD`
-/// segments the way the loader maps `DT_STRTAB`; `None` for anything the
-/// walk cannot read.
-fn runpath_string(data: &[u8]) -> Option<(usize, usize)> {
-    let at = |o: usize, n: usize| data.get(o..o.checked_add(n)?);
-    let u16le = |o| Some(u16::from_le_bytes(at(o, 2)?.try_into().ok()?) as usize);
-    let u32le = |o| Some(u32::from_le_bytes(at(o, 4)?.try_into().ok()?));
-    let u64le = |o| usize::try_from(u64::from_le_bytes(at(o, 8)?.try_into().ok()?)).ok();
-    // A field read past the end of the address space is a miss, not a panic.
-    let fld = |base: usize, off: usize| u64le(base.saturating_add(off));
-    // Elf64_Phdr: p_type u32 at +0, p_offset +8, p_vaddr +0x10, p_filesz +0x20.
-    let (phoff, phentsize) = (u64le(0x20)?, u16le(0x36)?);
-    let phdrs = (0..u16le(0x38)?).filter_map(|i| phoff.checked_add(i.checked_mul(phentsize)?));
-    let dynamic = phdrs.clone().find(|&p| u32le(p) == Some(2))?;
-    let (dyn_off, dyn_size) = (fld(dynamic, 8)?, fld(dynamic, 0x20)?);
+/// The file offset and bytes of an ELF64 little-endian file's `DT_RUNPATH`
+/// string (else `DT_RPATH`), mapped through the `PT_LOAD` segments the way the
+/// loader maps `DT_STRTAB`; `None` for anything the walk cannot read. Only the
+/// tables on the way are read: the rest of a library can be tens of megabytes.
+fn runpath_string(f: &std::fs::File, head: &[u8; 0x40]) -> std::io::Result<Option<(u64, Vec<u8>)>> {
+    let len = f.metadata()?.len();
+    let window = |off: u64, n: u64| -> std::io::Result<Option<Vec<u8>>> {
+        if off.checked_add(n).is_none_or(|end| end > len) {
+            return Ok(None);
+        }
+        let mut bytes = vec![0u8; n as usize];
+        f.read_exact_at(&mut bytes, off)?;
+        Ok(Some(bytes))
+    };
+    let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+    let half = |at: usize| u16::from_le_bytes([head[at], head[at + 1]]);
+    // Elf64_Phdr, 0x38 bytes: p_type u32 at +0, p_offset +8, p_vaddr +0x10,
+    // p_filesz +0x20.
+    let (entry, count) = (half(0x36), half(0x38));
+    if entry < 0x38 {
+        return Ok(None);
+    }
+    let table = window(word(head, 0x20), u64::from(entry) * u64::from(count))?;
+    let segments = |kind: u8| {
+        let entries = table.iter().flat_map(|t| t.chunks_exact(entry.into()));
+        entries.filter(move |p| p[..4] == [kind, 0, 0, 0])
+    };
+    let Some(dynamic) = segments(2).next() else {
+        return Ok(None);
+    };
+    let Some(dynamic) = window(word(dynamic, 8), word(dynamic, 0x20))? else {
+        return Ok(None);
+    };
     // Elf64_Dyn: d_tag at +0, d_val at +8. DT_STRTAB is an address; the
     // runpath tags are offsets into that table.
     let (mut strtab, mut runpath, mut rpath) = (None, None, None);
-    for e in (dyn_off..dyn_off.saturating_add(dyn_size)).step_by(16) {
-        match u64le(e)? {
+    for e in dynamic.as_chunks::<16>().0 {
+        match word(e, 0) {
             0 => break,
-            5 => strtab = fld(e, 8),
-            29 => runpath = fld(e, 8),
-            15 => rpath = fld(e, 8),
+            5 => strtab = Some(word(e, 8)),
+            29 => runpath = Some(word(e, 8)),
+            15 => rpath = Some(word(e, 8)),
             _ => {}
         }
     }
-    let vaddr = strtab?.checked_add(runpath.or(rpath)?)?;
-    let off = phdrs.filter(|&p| u32le(p) == Some(1)).find_map(|p| {
-        let (o, va, sz) = (fld(p, 8)?, fld(p, 0x10)?, fld(p, 0x20)?);
-        if !(va..va.checked_add(sz)?).contains(&vaddr) {
-            return None;
+    let address = strtab
+        .zip(runpath.or(rpath))
+        .and_then(|(t, s)| t.checked_add(s));
+    let off = address.and_then(|at| {
+        segments(1).find_map(|p| {
+            let into = at.checked_sub(word(p, 0x10))?;
+            (into < word(p, 0x20)).then(|| word(p, 8).checked_add(into))?
+        })
+    });
+    let Some(off) = off else {
+        return Ok(None);
+    };
+    let mut n = 4096;
+    loop {
+        let rest = len.saturating_sub(off);
+        let Some(mut bytes) = window(off, rest.min(n))? else {
+            return Ok(None);
+        };
+        if let Some(end) = bytes.iter().position(|&b| b == 0) {
+            bytes.truncate(end);
+            return Ok(Some((off, bytes)));
         }
-        o.checked_add(vaddr - va)
-    })?;
-    let len = data.get(off..)?.iter().position(|&b| b == 0)?;
-    Some((off, len))
+        if n >= rest {
+            return Ok(None);
+        }
+        n *= 2;
+    }
 }
 
 /// `runpath` without each absolute entry equal to the lexical expansion of
@@ -1057,6 +1001,100 @@ mod scrub_runpath_tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// Every shape an output has, over what an earlier run left: a file and a
+    /// header are bytes with a new time, a file built just now and one from
+    /// long ago alike; a link that names a sibling stays one; a tree's files
+    /// are bytes, and what the build tree has in it stays.
+    #[test]
+    fn each_shape_of_output_is_placed_as_itself() {
+        let d = scratch("shapes");
+        let store_root = d.join("store");
+        let build = d.join("build");
+        std::fs::create_dir_all(store_root.join("deep")).unwrap();
+        std::fs::create_dir_all(build.join("tree")).unwrap();
+        let store_dir = StoreDir::new(&store_root).unwrap();
+        let object = |name: &str| {
+            store_root.join(format!(
+                "1ccccccccccccccccccccccccccccccc-ninja-build-{name}"
+            ))
+        };
+        let one = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let old = |p: &Path| {
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(one).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o444)).unwrap();
+        };
+        for (name, bytes) in [("x.o", vec![7u8; 300_000]), ("gen.h", b"h".to_vec())] {
+            std::fs::write(object(name), bytes).unwrap();
+            old(&object(name));
+        }
+        std::os::unix::fs::symlink("x.o", object("alias")).unwrap();
+        std::fs::create_dir_all(object("tree").join("sub")).unwrap();
+        for name in ["sub/a", "kept"] {
+            std::fs::write(object("tree").join(name), "the store's").unwrap();
+            old(&object("tree").join(name));
+        }
+        std::fs::write(build.join("tree/kept"), "the build's").unwrap();
+        std::os::unix::fs::symlink("/nonexistent", build.join("x.o")).unwrap();
+        let (mut files, mut paths) = (Vec::new(), Vec::new());
+        for (name, at) in [
+            ("tree", "tree"),
+            ("alias", "lib/alias"),
+            ("x.o", "x.o"),
+            ("gen.h", "inc/gen.h"),
+        ] {
+            let encoded = format!("{}:{at}:", object(name).display());
+            let df = DerivedFile::from_encoded(&store_dir, &encoded).unwrap();
+            let SingleDerivedPath::Opaque(sp) = df.derived_path.clone() else {
+                unreachable!("an encoded store file is opaque")
+            };
+            files.push(df);
+            paths.push(sp);
+        }
+        for _ in 0..2 {
+            with_out(None, || place_realised(&store_dir, &build, &files, &paths)).unwrap();
+            for (at, bytes) in [
+                ("x.o", &[7u8; 300_000][..]),
+                ("inc/gen.h", b"h"),
+                ("tree/sub/a", b"the store's"),
+            ] {
+                let md = std::fs::symlink_metadata(build.join(at)).unwrap();
+                assert!(md.is_file() && md.modified().unwrap() > one, "{at}");
+                assert_eq!(md.permissions().mode() & 0o777, 0o644, "{at}");
+                assert_eq!(std::fs::read(build.join(at)).unwrap(), bytes, "{at}");
+            }
+            let alias = std::fs::read_link(build.join("lib/alias")).unwrap();
+            assert_eq!(alias, Path::new("x.o"));
+            let kept = std::fs::read_to_string(build.join("tree/kept")).unwrap();
+            assert_eq!(kept, "the build's");
+        }
+        let left: Vec<_> = std::fs::read_dir(&build).unwrap().flatten().collect();
+        assert_eq!(left.len(), 4, "nothing written beside them stays: {left:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A file whose blocks have settled is shared, one built just now is
+    /// copied, and both are the same file.
+    #[test]
+    fn shared_or_copied_the_bytes_are_the_same() {
+        let d = scratch("clone");
+        std::fs::create_dir_all(&d).unwrap();
+        let bytes: Vec<u8> = (0..500_000u32).map(|i| (i % 253) as u8).collect();
+        std::fs::write(d.join("a"), &bytes).unwrap();
+        std::fs::write(d.join("empty"), b"").unwrap();
+        std::fs::File::create(d.join("long"))
+            .and_then(|f| f.set_len(super::COPY_FRESH + 1))
+            .unwrap();
+        for name in ["a", "empty", "long"] {
+            let from = std::fs::File::open(d.join(name)).unwrap();
+            let to = std::fs::File::create(d.join("to")).unwrap();
+            super::clone_or_copy(&from, &from.metadata().unwrap(), &to).unwrap();
+            let same = std::fs::read(d.join("to")).unwrap() == std::fs::read(d.join(name)).unwrap();
+            assert!(same, "{name}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Outputs are read on several threads, a batch at a time. Each is placed
     /// with its own bytes, and the refused ones are named in the order given.
     #[test]
@@ -1205,6 +1243,41 @@ mod scrub_runpath_tests {
         }
     }
 
+    /// Only the tables on the way to the string are read, so a string longer
+    /// than one read still comes whole, and a file cut short, or whose tables
+    /// point past its end, is one that has none and not an error.
+    #[test]
+    fn a_long_runpath_is_read_whole_and_a_cut_file_has_none() {
+        if !have("gcc") || !have("readelf") {
+            eprintln!("SKIP: gcc and readelf are both needed to link a real library");
+            return;
+        }
+        let d = scratch("long");
+        let long = format!("/{}", "x".repeat(9000));
+        let flag = format!("-Wl,--enable-new-dtags,-rpath,{long}");
+        let (src, _) = place(&d, "long", &["-shared", "-fPIC", &flag], "x.so", None);
+        let read = |path: &Path| {
+            let f = std::fs::File::open(path).unwrap();
+            let head = super::linked_elf_head(&f).unwrap().expect("linked");
+            super::runpath_string(&f, &head).unwrap()
+        };
+        let bytes = std::fs::read(&src).unwrap();
+        let (off, got) = read(&src).expect("a runpath");
+        assert!(String::from_utf8_lossy(&got).contains(&long));
+        assert_eq!(bytes[off as usize..][..got.len()], got);
+        assert_eq!(bytes[off as usize + got.len()], 0);
+        let cut = d.join("cut");
+        for keep in [0x40, 0x100, off as usize + 5000] {
+            std::fs::write(&cut, &bytes[..keep]).unwrap();
+            assert_eq!(read(&cut), None, "cut at {keep}");
+        }
+        let mut far = bytes.clone();
+        far[0x20..0x28].copy_from_slice(&u64::MAX.to_le_bytes());
+        std::fs::write(&cut, &far).unwrap();
+        assert_eq!(read(&cut), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn an_object_and_a_library_without_the_repeat_are_left_byte_for_byte() {
         if !have("gcc") || !have("readelf") {
@@ -1285,10 +1358,9 @@ mod refresh_tree_mtimes_tests {
         // product: `placement_is_ours` must refuse it.
         std::fs::write(build.join("kept.cpp"), b"the build tree's").unwrap();
         std::os::unix::fs::symlink("kept.cpp", build.join("alias.cpp")).unwrap();
-        // A header the copy arm placed as a file input of its own: a regular
-        // file at the store's time. And the build tree's own 0444 file at
-        // mtime 1 inside the placed tree (cmake `file(COPY)` keeps both),
-        // which placement never wrote and must neither stamp nor fail on.
+        // The build tree's own 0444 file at mtime 1 inside the placed tree
+        // (cmake `file(COPY)` keeps both), which placement never wrote and
+        // must neither stamp nor fail on.
         let one = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
         let stamp = |p: &std::path::Path| {
             std::fs::File::options()
@@ -1299,13 +1371,9 @@ mod refresh_tree_mtimes_tests {
         };
         std::fs::write(store.join("ui_c.h"), b"uic").unwrap();
         std::fs::write(build.join("ui_c.h"), b"uic").unwrap();
-        let hstore = store_root.join(format!("{hash}-ninja-build-h.h"));
-        std::fs::write(&hstore, b"h").unwrap();
-        std::fs::write(d.join("build/h.h"), b"h").unwrap();
-        for p in [store.join("ui_c.h"), build.join("ui_c.h"), hstore.clone()] {
+        for p in [store.join("ui_c.h"), build.join("ui_c.h")] {
             stamp(&p);
         }
-        stamp(&d.join("build/h.h"));
         std::fs::set_permissions(
             build.join("ui_c.h"),
             std::os::unix::fs::PermissionsExt::from_mode(0o444),
@@ -1315,17 +1383,7 @@ mod refresh_tree_mtimes_tests {
         let store_dir = StoreDir::new(&store_root).unwrap();
         let df =
             DerivedFile::from_encoded(&store_dir, &format!("{}:gen:", store.display())).unwrap();
-        let hf =
-            DerivedFile::from_encoded(&store_dir, &format!("{}:h.h:", hstore.display())).unwrap();
-        refresh_placed_mtimes(&d.join("build"), &store_dir, &[df, hf]).expect("refreshed");
-        assert!(
-            std::fs::metadata(d.join("build/h.h"))
-                .unwrap()
-                .modified()
-                .unwrap()
-                > one,
-            "h.h was placed as a copy at the store's time and must read as new"
-        );
+        refresh_placed_mtimes(&d.join("build"), &store_dir, &[&df]).expect("refreshed");
         assert_eq!(
             std::fs::metadata(build.join("ui_c.h"))
                 .unwrap()
@@ -1360,8 +1418,8 @@ mod refresh_tree_mtimes_tests {
 }
 
 #[cfg(test)]
-mod write_restored_tests {
-    use super::write_restored;
+mod placed_mode_tests {
+    use super::place_file;
     use std::os::unix::fs::PermissionsExt;
 
     /// PER TEST, not per process. Both tests removed the shared directory on
@@ -1388,7 +1446,8 @@ mod write_restored_tests {
         std::fs::write(&target, b"#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o555)).unwrap();
         let tmp = d.join("gen.sh.tmp");
-        write_restored(&tmp, b"#!/bin/sh\n", &target).unwrap();
+        assert!(place_file(&target, &tmp, Some(b"#!/bin/sh\nrestored")).unwrap());
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"#!/bin/sh\nrestored");
         assert_eq!(mode_of(&tmp), 0o755, "executable bit lost");
         std::fs::remove_dir_all(&d).ok();
     }
@@ -1402,7 +1461,11 @@ mod write_restored_tests {
         std::fs::write(&target, b"x").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o444)).unwrap();
         let tmp = d.join("config.h.tmp");
-        write_restored(&tmp, b"x", &target).unwrap();
+        assert!(place_file(&target, &tmp, None).unwrap());
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"x");
+        assert!(!place_file(&d, &tmp, None).unwrap(), "a directory");
+        let err = place_file(&d.join("gone"), &tmp, None).unwrap_err();
+        assert!(err.to_string().contains("config.h.tmp"), "{err}");
         assert_eq!(mode_of(&tmp), 0o644);
         std::fs::remove_dir_all(&d).ok();
     }
@@ -1703,7 +1766,7 @@ mod unique_sibling_tests {
 
 #[cfg(test)]
 mod placed_mtime_tests {
-    use super::{clone_or_copy, placement_is_ours, unique_sibling};
+    use super::{place_file, placement_is_ours};
 
     /// THE CASE THE FIRST GUARD MISSED, and it is the one brotli actually
     /// has. When the alias is ITSELF a declared output, both sides of a
@@ -1812,9 +1875,7 @@ mod placed_mtime_tests {
             "a symlink into the store reads as mtime 1 through stat"
         );
 
-        let tmp = unique_sibling(&dest);
-        clone_or_copy(&store_file, &tmp).unwrap();
-        std::fs::rename(&tmp, &dest).unwrap();
+        assert!(place_file(&store_file, &dest, None).unwrap());
 
         assert!(
             !dest.is_symlink(),
