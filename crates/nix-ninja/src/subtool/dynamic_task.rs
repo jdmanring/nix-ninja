@@ -4,8 +4,8 @@ use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_builder_rpc_client::BuilderRpcClient;
-use nix_ninja_task::derived_file::{split_encoded_list, ENCODED_LIST_SEP};
-use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use nix_ninja_task::derived_file::split_encoded_list;
+use rustc_hash::FxHashMap as HashMap;
 use std::sync::Arc;
 use std::{
     env, fs,
@@ -13,7 +13,7 @@ use std::{
 };
 
 use crate::task::{
-    discover_c_includes, encoded_build_path, new_opaque_files, sort_encoded_inputs,
+    discover_c_includes, encoded_build_path, join_encoded_inputs, new_opaque_files,
     tree_reached_headers,
 };
 
@@ -364,14 +364,17 @@ pub fn update_derivation_with_discoveries(
         .find(|(k, _)| k.as_ref() == key)
         .map_or("", |(_, v)| std::str::from_utf8(v).unwrap());
 
-    // Parse existing derivation inputs into a HashSet for deduplication
-    let mut input_set: HashSet<String> = split_encoded_list(drv_inputs)
-        .map(|s| s.to_string())
+    // Borrowed from here on: the list names every input of the step, and the
+    // discovered ones are written out once, before anything borrows them.
+    let encoded: Vec<String> = discovered_deps
+        .iter()
+        .map(|dep| dep.to_encoded(store_dir))
         .collect();
+    let mut entries: Vec<&str> = Vec::new();
 
-    // ONE BUILD PATH, ONE CLAIMANT, ON THE MERGE PATH TOO. The set above
-    // dedupes whole ENCODED entries, so a second upload of one file under a
-    // different store path is added beside the first and the task dies in
+    // ONE BUILD PATH, ONE CLAIMANT, ON THE MERGE PATH TOO. Telling whole
+    // ENCODED entries apart is not enough: a second upload of one file under a
+    // different store path would be added beside the first and the task die in
     // sandbox setup: "Two different files claim one build path." The pass
     // that exists for this in `build_task_derivation` groups by build path,
     // but it runs over the STATIC input set and never sees this merge, so
@@ -409,47 +412,47 @@ pub fn update_derivation_with_discoveries(
     // comes from the path asked about, so before this guard such a task
     // refused with exactly the message above. The bytes are the same file,
     // so keeping either is correct.
-    let mut claimed: HashSet<String> = input_set
-        .iter()
-        .map(|e| encoded_build_path(e).to_string())
-        .collect();
+    //
+    // The first entry at each build path. An entry met again has its path
+    // claimed, so only then is the list searched for the entry itself.
+    let mut claimed: HashMap<&str, &str> = HashMap::default();
+    for entry in split_encoded_list(drv_inputs) {
+        let first = *claimed.entry(encoded_build_path(entry)).or_insert(entry);
+        if std::ptr::eq(first, entry) || (first != entry && !entries.contains(&entry)) {
+            entries.push(entry);
+        }
+    }
 
     let mut new_deps = Vec::new();
-    for derived_file in discovered_deps {
-        let encoded = derived_file.to_encoded(store_dir);
-
-        // Skip if already in input set
-        if input_set.contains(&encoded) {
+    for (derived_file, encoded) in discovered_deps.into_iter().zip(&encoded) {
+        let encoded = encoded.as_str();
+        let bp = encoded_build_path(encoded);
+        if let Some(first) = claimed.get(bp) {
+            // Skip if already in input set
+            if *first != encoded && !entries.contains(&encoded) {
+                eprintln!(
+                    "nix-ninja: {bp} is already claimed by a declared input; keeping that one and dropping the discovered upload"
+                );
+            }
             continue;
         }
-
-        let bp = encoded_build_path(&encoded).to_string();
-        if !claimed.insert(bp.clone()) {
-            eprintln!(
-                "nix-ninja: {bp} is already claimed by a declared input; keeping that one and dropping the discovered upload"
-            );
-            continue;
-        }
-
-        new_deps.push(derived_file.clone());
-        input_set.insert(encoded);
+        claimed.insert(bp, encoded);
+        entries.push(encoded);
         drv.inputs.insert(derived_file.derived_path.clone());
+        new_deps.push(derived_file);
     }
 
     if !new_deps.is_empty() {
-        // BY BUILD PATH, as at both emission sites (`sort_encoded_inputs`).
+        // BY BUILD PATH, as at both emission sites (`join_encoded_inputs`).
         // A Built entry here still opens with its producer's placeholder, so
         // a whole-string sort orders it by the producer's drv hash: a
         // producer that re-keys with identical output reorders this list,
         // the resolved derivation differs, and early cutoff never fires
         // (qtwebengine rounds 224742 and 070457: one 6,108-entry set, 585
         // entries moved).
-        let mut inputs: Vec<String> = input_set.into_iter().collect();
-        sort_encoded_inputs(&mut inputs);
-        drv.env.insert(
-            b"NIX_NINJA_INPUTS"[..].into(),
-            inputs.join(ENCODED_LIST_SEP).into_bytes().into(),
-        );
+        let merged = join_encoded_inputs(entries);
+        drv.env
+            .insert(b"NIX_NINJA_INPUTS"[..].into(), merged.into_bytes().into());
     }
 
     Ok(new_deps)
@@ -499,6 +502,7 @@ fn copy_dir_all(src: PathBuf, dst: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nix_ninja_task::derived_file::ENCODED_LIST_SEP;
 
     #[test]
     fn a_copied_tree_keeps_contents_modes_links_and_empty_directories() {
@@ -780,6 +784,84 @@ mod tests {
             vec!["gen/a/first.h", "gen/m/mid.h", "gen/z/last.h"],
             "{emitted}"
         );
+    }
+
+    /// The merge over every list of up to three entries and every pair of
+    /// offers, among two stores' copies of two paths, against sets of whole
+    /// strings: what is listed, what is new, and what becomes an input.
+    #[test]
+    fn a_merge_keeps_what_sets_of_entries_kept() {
+        use rustc_hash::FxHashSet as HashSet;
+        let store_dir = StoreDir::new(std::path::Path::new("/nix/store")).unwrap();
+        let file = |n: usize| {
+            let hash = [
+                "f6m77zjnky9zy1vsiwfz3d9886x4pn3b",
+                "hz96sb8291vrix4ln92a6jbacypqh8qb",
+            ];
+            let path = format!("/nix/store/{}-x.h", hash[n % 2]);
+            DerivedFile::new(
+                SingleDerivedPath::Opaque(store_dir.parse(&path).unwrap()),
+                PathBuf::from(["z.h", "a/x.h"][n / 2]),
+                None,
+            )
+        };
+        let lists = (0..5usize.pow(5)).map(|mut n| {
+            let mut picked = [0; 5];
+            for p in &mut picked {
+                (*p, n) = (n % 5, n / 5);
+            }
+            let some = |at: &[usize]| -> Vec<DerivedFile> {
+                at.iter().filter(|p| **p < 4).map(|p| file(*p)).collect()
+            };
+            (some(&picked[..3]), some(&picked[3..]))
+        });
+        for (listed, offers) in lists {
+            let old: Vec<String> = listed.iter().map(|d| d.to_encoded(&store_dir)).collect();
+            let old = old.join(ENCODED_LIST_SEP);
+            let mut drv = Derivation::new(
+                "ninja-build".parse().unwrap(),
+                b"x86_64-linux"[..].into(),
+                b"/b"[..].into(),
+            );
+            let key = b"NIX_NINJA_INPUTS";
+            drv.env
+                .insert(key[..].into(), old.clone().into_bytes().into());
+
+            let mut set: HashSet<String> = split_encoded_list(&old).map(str::to_string).collect();
+            let mut paths: HashSet<String> = set
+                .iter()
+                .map(|e| encoded_build_path(e).to_string())
+                .collect();
+            let mut new = Vec::new();
+            for offer in &offers {
+                let entry = offer.to_encoded(&store_dir);
+                if !set.contains(&entry) && paths.insert(encoded_build_path(&entry).to_string()) {
+                    set.insert(entry);
+                    new.push(offer.clone());
+                }
+            }
+            let mut want: Vec<String> = set.into_iter().collect();
+            want.sort_by(|a, b| {
+                let by_path = encoded_build_path(a).cmp(encoded_build_path(b));
+                by_path.then_with(|| a.cmp(b))
+            });
+            let want = if new.is_empty() {
+                old.clone()
+            } else {
+                want.join(ENCODED_LIST_SEP)
+            };
+
+            let got = update_derivation_with_discoveries(&mut drv, offers, Vec::new(), &store_dir)
+                .unwrap();
+            assert!(got == new, "{old}");
+            assert_eq!(
+                std::str::from_utf8(&drv.env[&key[..]]).unwrap(),
+                want,
+                "{old}"
+            );
+            let inputs = new.iter().map(|d| d.derived_path.clone()).collect();
+            assert_eq!(drv.inputs, inputs, "{old}");
+        }
     }
 
     /// TWO OFFERS AND NO DECLARED INPUT, which the case above cannot reach

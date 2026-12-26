@@ -505,7 +505,7 @@ fn a_copied_tsconfig_lists_its_files_in_the_gen_dir() {
 /// The one-pass sort gives exactly the order the old comparator gave.
 #[test]
 fn sorting_encoded_inputs_keeps_the_emitted_order() {
-    let mut v: Vec<String> = [
+    let v: Vec<String> = [
         "/nix/store/b-x:gen/z.h",
         "/nix/store/a-x:gen/z.h",
         "/nix/store/c-x:a/b.h",
@@ -522,8 +522,8 @@ fn sorting_encoded_inputs_keeps_the_emitted_order() {
             .cmp(super::encoded_build_path(b))
             .then(a.cmp(b))
     });
-    super::sort_encoded_inputs(&mut v);
-    assert_eq!(v, want);
+    let got = super::join_encoded_inputs(v.iter().map(String::as_str).collect());
+    assert_eq!(got, want.join(super::ENCODED_LIST_SEP));
 }
 
 /// blink's gperf edge shape: `--gperf gperf`, and the `=` spelling.

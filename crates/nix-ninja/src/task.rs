@@ -9775,8 +9775,7 @@ fn build_task_derivation(
     // and content-addressed early cutoff never fires - the set was equal,
     // the bytes were not (qsvgutils.cpp.o re-ran on an edit to
     // qsvgrenderer.cpp, measured 2026-08-23). The build path is stable.
-    let mut inputs: Vec<String> = input_set.into_iter().collect();
-    sort_encoded_inputs(&mut inputs);
+    let inputs = join_encoded_inputs(input_set.iter().map(String::as_str).collect());
 
     // THE ABI GENERATION IS IN THE KEY, and it is the only thing that is once
     // the builder path stops moving. Absent unless a stable builder is
@@ -9787,10 +9786,8 @@ fn build_task_derivation(
             .insert(b"NIX_NINJA_TASK_ABI"[..].into(), abi.into_bytes().into());
     }
 
-    drv.env.insert(
-        b"NIX_NINJA_INPUTS"[..].into(),
-        inputs.join(ENCODED_LIST_SEP).into_bytes().into(),
-    );
+    drv.env
+        .insert(b"NIX_NINJA_INPUTS"[..].into(), inputs.into_bytes().into());
 
     // Configure-time alias symlinks (see Runner::alias_symlinks). Encoded
     // `link=target` space-separated; alias_symlink_entry already refused
@@ -10532,12 +10529,12 @@ fn build_dynamic_task_derivation(
     }
 
     // Encode built inputs for NIX_NINJA_INPUTS so dynamic task can process them
-    let mut inputs: Vec<String> = built_inputs
+    let inputs: Vec<String> = built_inputs
         .iter()
         .map(|input| input.to_encoded(store_dir))
         .collect();
     // Same ordering rule as build_task_derivation, same reason.
-    sort_encoded_inputs(&mut inputs);
+    let inputs = join_encoded_inputs(inputs.iter().map(String::as_str).collect());
     // THE GENERATION BELONGS HERE TOO, and leaving it on the plain derivation
     // alone closes half the class. A dynamic task derivation's OUTPUT is not
     // determined by the plain derivation it embeds: `-t dynamic-task` runs
@@ -10550,10 +10547,8 @@ fn build_dynamic_task_derivation(
             .insert(b"NIX_NINJA_TASK_ABI"[..].into(), abi.into_bytes().into());
     }
 
-    drv.env.insert(
-        b"NIX_NINJA_INPUTS"[..].into(),
-        inputs.join(ENCODED_LIST_SEP).into_bytes().into(),
-    );
+    drv.env
+        .insert(b"NIX_NINJA_INPUTS"[..].into(), inputs.into_bytes().into());
     // Same E2BIG hazard as the task derivation: see the passAsFile
     // comment in build_task_derivation.
     drv.env
@@ -25093,28 +25088,22 @@ fn absolute_include_dirs(cmdline: &str, build_dir: &Path) -> String {
 /// emitted order. Each key is located ONCE: a comparator re-splitting both
 /// strings per comparison was a fifth of a qtwebengine task's resolve
 /// (thousands of inputs per devtools task).
-pub(crate) fn sort_encoded_inputs(inputs: &mut [String]) {
-    let mut idx: Vec<(usize, usize, usize)> = inputs
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let bp = encoded_build_path(s);
-            let start = bp.as_ptr() as usize - s.as_ptr() as usize;
-            (i, start, start + bp.len())
-        })
+pub(crate) fn join_encoded_inputs(inputs: Vec<&str>) -> String {
+    let mut by_path: Vec<(&str, &str)> = inputs
+        .into_iter()
+        .map(|entry| (encoded_build_path(entry), entry))
         .collect();
-    idx.sort_unstable_by(|&(a, a0, a1), &(b, b0, b1)| {
-        inputs[a][a0..a1]
-            .cmp(&inputs[b][b0..b1])
-            .then_with(|| inputs[a].cmp(&inputs[b]))
-    });
-    let sorted: Vec<String> = idx
-        .iter()
-        .map(|&(i, _, _)| std::mem::take(&mut inputs[i]))
-        .collect();
-    for (slot, v) in inputs.iter_mut().zip(sorted) {
-        *slot = v;
+    // The stable sort: it takes a list that is in order but for the entries
+    // added at its end as it stands, and discovery adds to such a list.
+    by_path.sort();
+    let mut out = String::with_capacity(by_path.iter().map(|(_, e)| e.len() + 1).sum());
+    for (_, entry) in by_path {
+        if !out.is_empty() {
+            out.push_str(ENCODED_LIST_SEP);
+        }
+        out.push_str(entry);
     }
+    out
 }
 
 pub(crate) fn encoded_build_path(e: &str) -> &str {
