@@ -23432,9 +23432,13 @@ fn find_unresolved_miss(
 /// edge writes it is asked again.
 fn bom_first_line_directive(read: &Path) -> Option<(bool, PathBuf)> {
     use std::io::Read;
-    type BomCache = LazyLock<Mutex<HashMap<PathBuf, Option<(bool, PathBuf)>>>>;
+    // By the path's bytes and under a lock readers share: every compile asks
+    // for every file it reaches, and nearly every answer is a kept "none".
+    type BomCache = LazyLock<
+        std::sync::RwLock<rustc_hash::FxHashMap<std::ffi::OsString, Option<(bool, PathBuf)>>>,
+    >;
     static CACHE: BomCache = LazyLock::new(Default::default);
-    if let Some(hit) = CACHE.lock().unwrap().get(read) {
+    if let Some(hit) = CACHE.read().unwrap().get(read.as_os_str()) {
         return hit.clone();
     }
     let mut head = Vec::new();
@@ -23461,9 +23465,9 @@ fn bom_first_line_directive(read: &Path) -> Option<(bool, PathBuf)> {
         Some((quoted, PathBuf::from(&body[..end])))
     });
     CACHE
-        .lock()
+        .write()
         .unwrap()
-        .insert(read.to_path_buf(), parsed.clone());
+        .insert(read.as_os_str().to_os_string(), parsed.clone());
     parsed
 }
 
@@ -23493,24 +23497,66 @@ pub fn scan_c_includes(
     let mut scan =
         c_include_parser::retrieve_c_includes_checked(cmdline, files.clone(), virtual_paths)?;
     let dirs = include_dirs_as_given(cmdline);
-    let mut checked: HashSet<PathBuf> = HashSet::new();
+    // By the path's bytes: two spellings of one file are each asked, and the
+    // second finds what the first added already there.
+    let mut checked: rustc_hash::FxHashSet<std::ffi::OsString> = Default::default();
     let mut pending: Vec<PathBuf> = files.into_iter().chain(scan.includes.clone()).collect();
     // MEMBERSHIP IS A SET, ORDER IS THE VEC, as in `defer_walk`: the BOM
     // walk below tests `scan.includes` for every include a BOM closure
     // yields, and a `Vec::contains` over a closure a jumbo TU reaches in
     // the tens of thousands is quadratic in that. The Vec keeps
-    // first-occurrence order, so the scan's answer is unchanged.
-    let mut includes_seen: HashSet<PathBuf> = scan.includes.iter().cloned().collect();
+    // first-occurrence order, so the scan's answer is unchanged. Made when
+    // a file with a mark is met, which for most compiles is never.
+    let mut includes_seen: Option<HashSet<PathBuf>> = None;
     while let Some(file) = pending.pop() {
-        if file.starts_with(store_dir) || !checked.insert(file.clone()) {
+        if file.starts_with(store_dir) || checked.contains(file.as_os_str()) {
             continue;
         }
+        let found = bom_includes(
+            &file,
+            cmdline,
+            &dirs,
+            declared,
+            store_dir,
+            &mut includes_seen,
+            &scan.includes,
+        )?;
+        checked.insert(file.into_os_string());
+        let Some(more) = found else { continue };
+        scan.incomplete |= more.incomplete;
+        let seen = includes_seen.as_mut().expect("made before a walk");
+        for p in more.includes {
+            if seen.insert(p.clone()) {
+                // The first walk judged its macro includes without this
+                // file's defines, so neither verdict stands.
+                scan.dead_uses.clear();
+                scan.path_uses.clear();
+                scan.includes.push(p.clone());
+                pending.push(p);
+            }
+        }
+    }
+    Ok(scan)
+}
+
+/// The walk from the include on `file`'s first line, where the file opens
+/// with a byte order mark and the include names something the scan has not
+/// reached; `seen` is made from `reached` the first time it is wanted.
+fn bom_includes(
+    file: &Path,
+    cmdline: &str,
+    dirs: &[String],
+    declared: Option<&HashMap<PathBuf, PathBuf>>,
+    store_dir: &Path,
+    seen: &mut Option<HashSet<PathBuf>>,
+    reached: &[PathBuf],
+) -> Result<Option<c_include_parser::Scan>> {
+    {
         let read = declared
-            .and_then(|v| v.get(&file))
-            .cloned()
-            .unwrap_or_else(|| file.clone());
-        let Some((quoted, name)) = bom_first_line_directive(&read) else {
-            continue;
+            .and_then(|v| v.get(file))
+            .map_or(file, PathBuf::as_path);
+        let Some((quoted, name)) = bom_first_line_directive(read) else {
+            return Ok(None);
         };
         let includer_dir = file.parent().unwrap_or(Path::new(""));
         let hit = quoted
@@ -23524,7 +23570,7 @@ pub fn scan_c_includes(
                     .map(|p| (base, p))
             });
         let Some((base, canonical)) = hit else {
-            continue;
+            return Ok(None);
         };
         let spelled = lexical_join(Path::new(""), &base.join(&name));
         let mut seeds = Vec::new();
@@ -23532,24 +23578,13 @@ pub fn scan_c_includes(
             seeds.push(spelled);
         }
         seeds.push(canonical);
-        seeds.retain(|s| !includes_seen.contains(s));
+        let seen = seen.get_or_insert_with(|| reached.iter().cloned().collect());
+        seeds.retain(|s| !seen.contains(s));
         if seeds.is_empty() {
-            continue;
+            return Ok(None);
         }
-        let more = c_include_parser::retrieve_c_includes_checked(cmdline, seeds, declared)?;
-        scan.incomplete |= more.incomplete;
-        for p in more.includes {
-            if includes_seen.insert(p.clone()) {
-                // The first walk judged its macro includes without this
-                // file's defines, so neither verdict stands.
-                scan.dead_uses.clear();
-                scan.path_uses.clear();
-                scan.includes.push(p.clone());
-                pending.push(p);
-            }
-        }
+        c_include_parser::retrieve_c_includes_checked(cmdline, seeds, declared).map(Some)
     }
-    Ok(scan)
 }
 
 /// The files under a directory: their paths from it, and their names.

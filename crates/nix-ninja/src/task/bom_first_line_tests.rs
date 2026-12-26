@@ -71,3 +71,34 @@ fn a_unit_without_a_marked_include_line_keeps_the_walks_answer() {
     assert_eq!(fixed, unfixed);
     assert_eq!(fixed, vec![unit]);
 }
+
+/// A marked first line that names a header the walk reached by another line
+/// adds nothing: what the walk reached is what the pass starts from.
+#[test]
+fn a_marked_include_the_walk_already_reached_is_not_declared_again() {
+    let d = Scratch::new(format!("nn-bom-known-{}", std::process::id()));
+    let lines = [BOM, b"#include \"h.h\"\n#include \"h.h\""].concat();
+    let (cmd, unit) = fixture(&d, "twice.cpp", &lines);
+    let (fixed, unfixed) = walks(&cmd, &unit);
+    assert!(unfixed.contains(&d.join("inc/h.h")), "{unfixed:?}");
+    assert_eq!(fixed, unfixed);
+}
+
+/// The first line is read from the copy a file is declared at, where it has
+/// one: a built file's bytes are in its realised copy, not at its path.
+#[test]
+fn a_marked_line_is_read_from_the_declared_copy() {
+    let d = Scratch::new(format!("nn-bom-copy-{}", std::process::id()));
+    let (cmd, unit) = fixture(&d, "plain.cpp", b"int b;");
+    let copy = d.join("copy.cpp");
+    fs::write(&copy, [BOM, b"#include \"h.h\"\n"].concat()).unwrap();
+    let declared = std::collections::HashMap::from([(unit.clone(), copy)]);
+    let store = Path::new("/nix/store");
+    let reached = |declared| {
+        scan_c_includes(&cmd, vec![unit.clone()], None, declared, store)
+            .unwrap()
+            .includes
+    };
+    assert!(!reached(None).contains(&d.join("inc/h.h")));
+    assert!(reached(Some(&declared)).contains(&d.join("inc/h.h")));
+}
