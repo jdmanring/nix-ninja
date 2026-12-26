@@ -9,7 +9,6 @@
 pub mod aterm;
 
 use std::collections::HashMap;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -20,7 +19,7 @@ use harmonia_protocol::log::{ActivityType, LogMessage};
 use harmonia_protocol::store_path::StoreDir;
 use harmonia_protocol::types::{DaemonError, DaemonErrorKind, DaemonStore};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
-use harmonia_store_derivation::derivation::{Derivation, DerivationInputs};
+use harmonia_store_derivation::derivation::{Derivation, DerivationInputs, DerivationT};
 use harmonia_store_derivation::derived_path::{
     DerivedPath, OutputName, OutputSpec, SingleDerivedPath,
 };
@@ -2482,10 +2481,20 @@ impl BuilderRpcClient {
         // harmonia 4ec1435 split a derivation's inputs into the "full"
         // representation, DerivationInputs { srcs, drvs }, and the ATerm
         // printer now takes that rather than the flat BTreeSet we hold.
-        // map_inputs is harmonia's own conversion point and the From impl
-        // beside it does the splitting, so this is a shape change at the
-        // boundary and not a semantic one.
-        let full = drv.clone().map_inputs(|i| DerivationInputs::from(&i));
+        // The From impl does the splitting, so this is a shape change at the
+        // boundary and not a semantic one. Field by field, because cloning
+        // the derivation to convert it copied an input set of hundreds of
+        // paths and dropped it; the rest is shared bytes.
+        let full = DerivationT {
+            name: drv.name.clone(),
+            outputs: drv.outputs.clone(),
+            inputs: DerivationInputs::from(&drv.inputs),
+            platform: drv.platform.clone(),
+            builder: drv.builder.clone(),
+            args: drv.args.clone(),
+            env: drv.env.clone(),
+            structured_attrs: drv.structured_attrs.clone(),
+        };
         let bytes = aterm::print_derivation_aterm(store_dir, &full);
         let refs: StorePathSet = drv.inputs.iter().map(|p| p.root_path().clone()).collect();
         let name = format!("{}.drv", drv.name);
@@ -2494,7 +2503,7 @@ impl BuilderRpcClient {
                 .pool
                 .acquire_retrying(&format!("add_drv_to_store {name}"), upload_allowance())
                 .await?;
-            let source = BufReader::new(Cursor::new(bytes.clone()));
+            let source = bytes.as_slice();
             bounded(
                 &format!("add_drv_to_store {name}"),
                 upload_allowance(),
@@ -2619,7 +2628,7 @@ impl BuilderRpcClient {
                     .pool
                     .acquire_retrying(&what, upload_allowance())
                     .await?;
-                let source = BufReader::new(Cursor::new(bytes));
+                let source = bytes;
                 if self.in_drv {
                     bounded(
                         &what,
