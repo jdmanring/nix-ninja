@@ -138,3 +138,30 @@ fn own_outputs_come_from_the_attrs_file_under_structured_attrs() {
         "every output the attrs file names, store paths only"
     );
 }
+
+/// A file whose time is before 1970 is there: its kind is answered, and only
+/// its key is not, so nothing read from it is kept. Reading such a file as
+/// absent dropped it from the files a compile's discovery starts from.
+#[test]
+fn a_file_dated_before_1970_is_still_a_file() {
+    use deps_infer::c_include_parser::{file_key, is_dir_once};
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = std::env::temp_dir().join(format!("nn-oldtime-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    let old = d.join("old.h");
+    std::fs::write(&old, "x").unwrap();
+    let before = UNIX_EPOCH - Duration::from_secs(3600);
+    for p in [&old, &d.join("sub")] {
+        std::fs::File::open(p)
+            .unwrap()
+            .set_modified(before)
+            .unwrap();
+    }
+    assert_eq!(std::fs::metadata(&old).unwrap().modified().unwrap(), before);
+    assert_eq!(is_dir_once(&old), Some(false));
+    assert_eq!(is_dir_once(&d.join("sub")), Some(true));
+    assert_eq!(file_key(&old), None);
+    assert_eq!(is_dir_once(&d.join("absent")), None);
+    let _ = std::fs::remove_dir_all(&d);
+}

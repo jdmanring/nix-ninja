@@ -589,17 +589,20 @@ pub fn scan_stats() -> (u64, u64) {
 pub struct Meta {
     pub is_dir: bool,
     pub len: u64,
-    pub mtime: u128,
+    /// Nanoseconds since 1970, or nothing for a time before it or one the
+    /// filesystem does not give: the file is there all the same, and a
+    /// question about its kind must not read it as absent.
+    pub mtime: Option<u128>,
 }
 
+/// `None` only where nothing is at `path`, links followed.
 fn read_meta(path: &Path) -> Option<Meta> {
     let md = std::fs::metadata(path).ok()?;
     let mtime = md
         .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
     Some(Meta {
         is_dir: md.is_dir(),
         len: md.len(),
@@ -662,7 +665,7 @@ pub fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> 
     // A SECOND GUARD: Nix stamps every valid store object with mtime 1 s, so
     // a store path carrying a real time is not a registered object, whatever
     // `writable` missed, and is asked again every time.
-    if m.mtime == STORE_MTIME_NS {
+    if m.mtime == Some(STORE_MTIME_NS) {
         cache
             .kept
             .write()
@@ -733,14 +736,20 @@ fn meta(path: &Path) -> Option<Meta> {
 
 /// Whether `path` is a directory, following links: `None` when nothing is
 /// there. A store path is asked once.
+///
+/// `Some(false)` is anything else that is there, so it stands for "a regular
+/// file" only where nothing but files, directories and links can be: the
+/// content of a store object, which is what its callers that mean a file
+/// hand it.
 pub fn is_dir_once(path: &Path) -> Option<bool> {
     meta(path).map(|m| m.is_dir)
 }
 
 /// A file's size and modification time, the key a cached parse of it is kept
-/// under. A store path is asked once.
+/// under: nothing for a file with no usable time, whose parse is then not
+/// kept. A store path is asked once.
 pub fn file_key(path: &Path) -> Option<(u64, u128)> {
-    meta(path).map(|m| (m.len, m.mtime))
+    meta(path).and_then(|m| Some((m.len, m.mtime?)))
 }
 
 /// Strip `#\s*<kw>\s+` from a directive line, returning the trimmed rest.
