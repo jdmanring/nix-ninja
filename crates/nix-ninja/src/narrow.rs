@@ -288,7 +288,13 @@ fn unmodelled_kind_in(
         }) || line.starts_with(b"export module")
             || line.starts_with(b"export import")
             || line.starts_with(b"module;")
-            || line.starts_with(b"module "))
+            // A name, a partition, the fragment's `;` or a comment follows
+            // in a declaration. In C `module` is an identifier like any
+            // other, and `module = f();` opens a line in seven nss sources.
+            || line
+                .strip_prefix(b"module ")
+                .and_then(|r| r.trim_ascii_start().first())
+                .is_some_and(|b| b.is_ascii_alphabetic() || b"_:;/".contains(b)))
         .then_some("module")
     })
 }
