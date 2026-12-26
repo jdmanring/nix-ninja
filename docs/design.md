@@ -331,7 +331,7 @@ are described above and are not repeated here.
 | `NIX_NINJA_RPC_HOST_ROUTE` | `1` makes a driver outside a build treat the daemon as the host's although `NIX_BUILD_TOP` is set, for reproducing a build's derivations from a shell. |
 | `NIX_NINJA_RAW_OUTER_PATHS` | Set to anything, every task is written with the outer derivation's real output paths and with what a link-time optimized link needs. A diagnostic; no build needs it. |
 | `NIX_NINJA_NO_LOCAL_EDGES` | Set to anything, the few commands the driver runs itself in the build directory (a cargo build, an ExternalProject step) become tasks like any other. A gate uses it as its control. |
-| `NIX_NINJA_DIAG`, `NIX_NINJA_DEBUG_DISCOVERY`, `NIX_NINJA_DEBUG_DEFER` | Set to anything, print on stderr where each output is placed from, how each compile's includes were found, and why a compile waited for a generated header. |
+| `NIX_NINJA_DIAG`, `NIX_NINJA_DEBUG_DISCOVERY`, `NIX_NINJA_DEBUG_DEFER` | Set to anything, print on stderr where each output is placed from, how each compile's includes were found, and why a compile waited for a generated header. With narrowing on, `NIX_NINJA_DIAG` also names each compile kept whole and the rule that kept it, with the file where a file's directive decided it. |
 | `NIX_NINJA_SYSTEM` | Overrides the system string emitted into task derivations when set and non-empty. `--system` overrides both it and the host platform. Linux and darwin (`macos` maps to `darwin`) are mapped; any other platform answers a value naming the override. |
 
 `NIX_NINJA_IMPLICIT_INPUTS_LIMIT`, `NIX_NINJA_PLACEMENT_WIDTH`,
