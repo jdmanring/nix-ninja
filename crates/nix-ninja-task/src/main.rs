@@ -1769,17 +1769,27 @@ fn spawn_process(dir: &Path, cmdline: &str, prelude: Option<&str>) -> Result<i32
     if let Some(log_path) = env::var_os("NIX_NINJA_VERBOSE_LOG") {
         return spawn_process_teed(dir, cmdline, prelude, Path::new(&log_path));
     }
-    let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", cmdline])
-        .current_dir(dir)
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
+    let mut cmd = shell_command(dir, cmdline);
+    cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
     if let Some(p) = prelude {
         cmd.env(prelude::TASK_PRELUDE_VAR, p);
     }
 
     let output = cmd.status()?;
     Ok(exit_code(output))
+}
+
+/// `/bin/sh -c CMDLINE` in DIR. The directory is named only where it is not
+/// the one this process is in: a command given one is started by a fork, which
+/// copies this process's page tables, and one without by `posix_spawn`, which
+/// does not.
+fn shell_command(dir: &Path, cmdline: &str) -> Command {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", cmdline]);
+    if dir != Path::new(".") {
+        cmd.current_dir(dir);
+    }
+    cmd
 }
 
 /// Run the command with its output copied to `log_path` as well as to this
@@ -1811,11 +1821,8 @@ fn spawn_process_teed(
         })?;
     }
     let (mut from_command, to_command) = std::io::pipe()?;
-    let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", cmdline])
-        .current_dir(dir)
-        .stdout(to_command.try_clone()?)
-        .stderr(to_command);
+    let mut cmd = shell_command(dir, cmdline);
+    cmd.stdout(to_command.try_clone()?).stderr(to_command);
     if let Some(p) = prelude {
         cmd.env(prelude::TASK_PRELUDE_VAR, p);
     }
@@ -1871,6 +1878,18 @@ mod cd_prologue_tests {
         let run = |c| super::spawn_process(std::path::Path::new("."), c, None).unwrap();
         assert_eq!(run("kill -9 $$"), 137);
         assert_eq!(run("exit 3"), 3);
+    }
+
+    /// Naming the directory the process is already in would bring back the
+    /// fork; leaving out another one would run the command in the wrong place.
+    #[test]
+    fn a_command_names_only_a_directory_that_is_not_this_one() {
+        let dir = |d: &str| {
+            let cmd = super::shell_command(std::path::Path::new(d), ":");
+            cmd.get_current_dir().map(|d| d.to_path_buf())
+        };
+        assert_eq!(dir("."), None);
+        assert_eq!(dir("/tmp"), Some("/tmp".into()));
     }
 
     #[test]
