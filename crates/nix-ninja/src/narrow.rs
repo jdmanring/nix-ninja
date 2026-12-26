@@ -29,6 +29,7 @@ use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 /// The switch. Part of the invocation record (`cli::invocation`), so a later
 /// pass with it flipped reuses no derivation the other setting wrote.
@@ -230,85 +231,130 @@ pub fn unmodelled_directive(text: &[u8]) -> bool {
 fn unmodelled_kind(text: &[u8], settled: &[&str]) -> Option<&'static str> {
     let spliced = &phase2(text);
     let asked = !has_include_asked(spliced, &[(HAS_INCLUDE, Asks::Word)]).unread;
-    unmodelled_kind_in(text, spliced, asked, settled)
+    unmodelled_in(text, spliced, asked).kind(settled)
+}
+
+/// What keeps a compile whole in one file, apart from the compile: the
+/// macros an `#include` of it names alone on its line, in order, up to the
+/// first directive nothing can settle, and that directive's kind.
+#[derive(Default)]
+struct Unmodelled {
+    settle: Vec<Vec<u8>>,
+    then: Option<&'static str>,
+}
+
+impl Unmodelled {
+    /// The first kind found, as `WHY` spells it, for a compile whose walk
+    /// has an answer for each macro of `settled`.
+    fn kind(&self, settled: &[&str]) -> Option<&'static str> {
+        let open = |name: &Vec<u8>| !settled.iter().any(|s| s.as_bytes() == name.as_slice());
+        if self.settle.iter().any(open) {
+            Some("computed include")
+        } else {
+            self.then
+        }
+    }
+}
+
+/// What one line holds that the walk does not model.
+enum Line<'a> {
+    Kind(&'static str),
+    /// `#include NAME` and nothing more: modelled where the walk settled
+    /// `NAME`.
+    IncludeOf(&'a [u8]),
 }
 
 /// `unmodelled_kind` for a file read once: `text` as it is on disk,
 /// `spliced` the same after `phase2`, and `asked` whether every
 /// `__has_include` in it could be read (`has_include_asked`).
-fn unmodelled_kind_in(
-    raw: &[u8],
-    text: &[u8],
-    asked: bool,
-    settled: &[&str],
-) -> Option<&'static str> {
+fn unmodelled_in(raw: &[u8], text: &[u8], asked: bool) -> Unmodelled {
+    let fixed = |kind| Unmodelled {
+        settle: Vec::new(),
+        then: Some(kind),
+    };
     if raw.split(|b| *b == b'\n').any(spliced_include) {
-        return Some("spliced include");
+        return fixed("spliced include");
     }
     if !asked {
-        return Some("__has_include");
+        return fixed("__has_include");
     }
     // `??=` spells `#` and `??/` a backslash where the compiler reads
     // trigraphs. The walk reads neither.
     if text.windows(3).any(|w| w == b"??=" || w == b"??/") {
-        return Some("trigraph");
+        return fixed("trigraph");
     }
-    text.split(|b| *b == b'\n').find_map(|line| {
-        if line
-            .windows(2)
-            .enumerate()
-            .any(|(i, w)| w == b"*/" && after_hash(&line[i + 2..]).is_some())
-        {
-            return Some("comment at #");
-        }
-        let line = line.trim_ascii_start();
-        if let Some(d) = after_hash(line) {
-            let d = d.trim_ascii_start();
-            if d.starts_with(b"/") {
-                return Some("comment at #");
-            }
-            if d.starts_with(b"include_next") || d.starts_with(b"import") {
-                return Some("include_next or import");
-            }
-            for kw in [&b"include"[..], b"embed"] {
-                if let Some(rest) = d.strip_prefix(kw) {
-                    let rest = rest.trim_ascii_start();
-                    if rest.starts_with(b"\"") || rest.starts_with(b"<") {
-                        return None;
-                    }
-                    let name_len = rest
-                        .iter()
-                        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-                        .count();
-                    let (name, after) = rest.split_at(name_len);
-                    let after = after.trim_ascii();
-                    let alone =
-                        after.is_empty() || after.starts_with(b"/*") || after.starts_with(b"//");
-                    return (!(kw == b"include"
-                        && alone
-                        && settled.iter().any(|s| s.as_bytes() == name)))
-                    .then_some("computed include");
+    let mut settle = Vec::new();
+    for line in text.split(|b| *b == b'\n') {
+        match line_kind(line) {
+            None => {}
+            Some(Line::IncludeOf(name)) => settle.push(name.to_vec()),
+            Some(Line::Kind(kind)) => {
+                return Unmodelled {
+                    settle,
+                    then: Some(kind),
                 }
             }
-            return None;
         }
-        (line.strip_prefix(b"import").is_some_and(|r| {
-            r.starts_with(b" ")
-                || r.starts_with(b"<")
-                || r.starts_with(b"\"")
-                || r.starts_with(b":")
-        }) || line.starts_with(b"export module")
-            || line.starts_with(b"export import")
-            || line.starts_with(b"module;")
-            // A name, a partition, the fragment's `;` or a comment follows
-            // in a declaration. In C `module` is an identifier like any
-            // other, and `module = f();` opens a line in seven nss sources.
-            || line
-                .strip_prefix(b"module ")
-                .and_then(|r| r.trim_ascii_start().first())
-                .is_some_and(|b| b.is_ascii_alphabetic() || b"_:;/".contains(b)))
-        .then_some("module")
-    })
+    }
+    Unmodelled { settle, then: None }
+}
+
+fn line_kind(line: &[u8]) -> Option<Line<'_>> {
+    if line
+        .windows(2)
+        .enumerate()
+        .any(|(i, w)| w == b"*/" && after_hash(&line[i + 2..]).is_some())
+    {
+        return Some(Line::Kind("comment at #"));
+    }
+    let line = line.trim_ascii_start();
+    if let Some(d) = after_hash(line) {
+        let d = d.trim_ascii_start();
+        if d.starts_with(b"/") {
+            return Some(Line::Kind("comment at #"));
+        }
+        if d.starts_with(b"include_next") || d.starts_with(b"import") {
+            return Some(Line::Kind("include_next or import"));
+        }
+        for kw in [&b"include"[..], b"embed"] {
+            if let Some(rest) = d.strip_prefix(kw) {
+                let rest = rest.trim_ascii_start();
+                if rest.starts_with(b"\"") || rest.starts_with(b"<") {
+                    return None;
+                }
+                let name_len = rest
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                    .count();
+                let (name, after) = rest.split_at(name_len);
+                let after = after.trim_ascii();
+                let alone =
+                    after.is_empty() || after.starts_with(b"/*") || after.starts_with(b"//");
+                return Some(if kw == b"include" && alone {
+                    Line::IncludeOf(name)
+                } else {
+                    Line::Kind("computed include")
+                });
+            }
+        }
+        return None;
+    }
+    (line.strip_prefix(b"import").is_some_and(|r| {
+        r.starts_with(b" ")
+            || r.starts_with(b"<")
+            || r.starts_with(b"\"")
+            || r.starts_with(b":")
+    }) || line.starts_with(b"export module")
+        || line.starts_with(b"export import")
+        || line.starts_with(b"module;")
+        // A name, a partition, the fragment's `;` or a comment follows
+        // in a declaration. In C `module` is an identifier like any
+        // other, and `module = f();` opens a line in seven nss sources.
+        || line
+            .strip_prefix(b"module ")
+            .and_then(|r| r.trim_ascii_start().first())
+            .is_some_and(|b| b.is_ascii_alphabetic() || b"_:;/".contains(b)))
+    .then_some(Line::Kind("module"))
 }
 
 /// Drops from `NIX_NINJA_INPUTS` every header-shaped entry not in `reached`
@@ -345,16 +391,34 @@ pub fn narrow_to_reached(
         let bp = PathBuf::from(encoded_build_path(e));
         !header_like(&bp) || keep.contains(&norm(&bp))
     });
+    if dropped.is_empty() {
+        return Ok(0);
+    }
+    // A path ends with a name only where their last components are the
+    // same, so the names are looked up by it: every dropped entry against
+    // every spelling was 3 ms a compile on qemu's `qemu-img`.
+    let mut by_last: HashMap<&std::ffi::OsStr, Vec<&PathBuf>> = HashMap::new();
+    let mut no_last: Vec<&PathBuf> = Vec::new();
+    for sp in spelled {
+        match sp.file_name() {
+            Some(last) => by_last.entry(last).or_default().push(sp),
+            None => no_last.push(sp),
+        }
+    }
     let same_name: Vec<PathBuf> = dropped
         .iter()
         .map(|e| PathBuf::from(encoded_build_path(e)))
-        .filter(|bp| spelled.iter().any(|sp| bp.ends_with(sp)))
+        .filter(|bp| {
+            bp.file_name()
+                .and_then(|last| by_last.get(last))
+                .into_iter()
+                .flatten()
+                .chain(&no_last)
+                .any(|sp| bp.ends_with(sp))
+        })
         .collect();
     if !same_name.is_empty() {
         return Err(same_name);
-    }
-    if dropped.is_empty() {
-        return Ok(0);
     }
     let path_of = |e: &str| e.split(':').next().unwrap_or("").to_string();
     let still_named: HashSet<String> = kept.iter().map(|e| path_of(e)).collect();
@@ -587,9 +651,85 @@ fn unstaged(
         .unwrap_or_else(|| carried.to_path_buf())
 }
 
-/// Reads every reached file (a generated one through the view, as the walk
+/// What narrowing reads in one file, kept for every compile that reaches it:
+/// a header is reached by many, and reading, splicing and searching each
+/// again for each compile was most of narrowing's time in the driver (7 of
+/// 11 ms a compile on qemu's `qemu-img`).
+struct FileFacts {
+    /// What the file asks with `__has_include` itself.
+    asked: Asked,
+    /// The operands of its include directives.
+    spellings: Vec<PathBuf>,
+    unmodelled: Unmodelled,
+    /// What it asks with each macro it has been asked about so far. Few
+    /// macros ask, so a list.
+    uses: Mutex<Vec<Use>>,
+}
+
+/// A macro, what it does in a question, and what one file asks with it.
+type Use = (Vec<u8>, Asks, Arc<Asked>);
+
+impl FileFacts {
+    /// What the file at `read` asks with `word`, read from it the first time.
+    fn uses(&self, read: &Path, word: &[u8], kind: Asks) -> std::io::Result<Arc<Asked>> {
+        let known = |uses: &Vec<Use>| {
+            uses.iter()
+                .find(|(w, k, _)| w == word && *k == kind)
+                .map(|(_, _, a)| a.clone())
+        };
+        if let Some(hit) = known(&self.uses.lock().unwrap()) {
+            return Ok(hit);
+        }
+        let asked = Arc::new(has_include_asked(
+            &phase2(&std::fs::read(read)?),
+            &[(word, kind)],
+        ));
+        let mut uses = self.uses.lock().unwrap();
+        if let Some(hit) = known(&uses) {
+            return Ok(hit);
+        }
+        uses.push((word.to_vec(), kind, asked.clone()));
+        Ok(asked)
+    }
+}
+
+/// `FileFacts` of the file at `read`, from the record kept under its size
+/// and modification time where they still hold (`file_key`, the key the
+/// include scan keeps its own parse under, with the same limit: an edit of
+/// the same size within the filesystem's time step is not seen).
+fn facts_of(read: &Path) -> std::io::Result<Arc<FileFacts>> {
+    type Facts = RwLock<rustc_hash::FxHashMap<PathBuf, ((u64, u128), Arc<FileFacts>)>>;
+    static FACTS: LazyLock<Facts> = LazyLock::new(Default::default);
+    let key = deps_infer::c_include_parser::file_key(read);
+    if let Some(key) = key {
+        if let Some((k, f)) = FACTS.read().unwrap().get(read) {
+            if *k == key {
+                return Ok(f.clone());
+            }
+        }
+    }
+    let raw = std::fs::read(read)?;
+    let text = phase2(&raw);
+    let asked = has_include_asked(&text, &[(HAS_INCLUDE, Asks::Word)]);
+    let f = Arc::new(FileFacts {
+        unmodelled: unmodelled_in(&raw, &text, !asked.unread),
+        spellings: directive_spellings(&text),
+        asked,
+        uses: Mutex::default(),
+    });
+    if let Some(key) = key {
+        FACTS
+            .write()
+            .unwrap()
+            .insert(read.to_path_buf(), (key, f.clone()));
+    }
+    Ok(f)
+}
+
+/// Asks every reached file (a generated one through the view, as the walk
 /// read it). `outside` is the text that defines macros outside them: the
-/// command line and the compiler wrapper's flags. An error naming the reason when a file outside the store, or
+/// command line and the compiler wrapper's flags. An error naming the
+/// reason when a file outside the store, or
 /// inside the outer derivation's own output, uses
 /// a directive the walk does not model, or any file cannot be read
 /// (unreachable in practice: the walk already read every file it reports,
@@ -636,36 +776,28 @@ fn inspect_reached(
     let vetoes = |p: &Path| {
         !p.starts_with(store_dir.to_path()) || outer.iter().any(|root| p.starts_with(root))
     };
-    let read = |p: &PathBuf| {
-        std::fs::read(view.get(p).unwrap_or(p))
-            .map(|raw| {
-                let spliced = phase2(&raw);
-                (raw, spliced)
-            })
-            .map_err(|_| ("unreadable", p.clone()))
-    };
-    // Each file's text is kept for the passes below, which nearly every
-    // compile runs: the C library defines a macro that asks.
-    let mut texts: Vec<Vec<u8>> = Vec::with_capacity(reached.len());
+    // What each file holds is kept for the passes below, which nearly
+    // every compile runs: the C library defines a macro that asks.
+    let mut facts: Vec<Arc<FileFacts>> = Vec::with_capacity(reached.len());
     for p in reached {
-        let (raw, text) = read(p)?;
-        let asked = has_include_asked(&text, &[(HAS_INCLUDE, Asks::Word)]);
+        let read = view.get(p).unwrap_or(p);
+        let f = facts_of(read).map_err(|_| ("unreadable", p.clone()))?;
         if vetoes(p) {
-            if let Some(why) = unmodelled_kind_in(&raw, &text, !asked.unread, settled) {
+            if let Some(why) = f.unmodelled.kind(settled) {
                 return Err((why, p.clone()));
             }
         }
-        learn(&asked, &mut macros);
-        spelled.extend(asked.names);
-        spelled.extend(directive_spellings(&text));
-        texts.push(text);
+        learn(&f.asked, &mut macros);
+        spelled.extend(f.asked.names.iter().cloned());
+        spelled.extend(f.spellings.iter().cloned());
+        facts.push(f);
     }
     // A MACRO THAT STANDS FOR `__has_include` asks wherever it is used,
     // which may be another file than the one defining it, a store header
     // among them (googletest's `GTEST_INTERNAL_HAS_INCLUDE`). A macro that
     // asks in any other form (glibc's `__glibc_has_include(header)`) is
     // not followed: a file of the tree that uses one keeps the compile
-    // whole. The texts are searched once more for each layer of macros
+    // whole. The files are asked once more for each layer of macros
     // defined by such macros.
     let mut rounds = 0;
     let mut grew = !macros.is_empty();
@@ -676,14 +808,18 @@ fn inspect_reached(
         }
         grew = false;
         let known: Vec<(Vec<u8>, Asks)> = macros.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        let words: Vec<(&[u8], Asks)> = known.iter().map(|(k, v)| (k.as_slice(), *v)).collect();
-        for (p, text) in reached.iter().zip(&texts) {
-            let asked = has_include_asked(text, &words);
-            if asked.unread && vetoes(p) {
-                return Err(("__has_include", p.clone()));
+        for (p, f) in reached.iter().zip(&facts) {
+            for (word, kind) in &known {
+                let read = view.get(p).unwrap_or(p);
+                let asked = f
+                    .uses(read, word, *kind)
+                    .map_err(|_| ("unreadable", p.clone()))?;
+                if asked.unread && vetoes(p) {
+                    return Err(("__has_include", p.clone()));
+                }
+                grew |= learn(&asked, &mut macros);
+                spelled.extend(asked.names.iter().cloned());
             }
-            grew |= learn(&asked, &mut macros);
-            spelled.extend(asked.names);
         }
     }
     // A MACRO THAT ASKS, NAMED OUTSIDE THE FILES: the command line can give

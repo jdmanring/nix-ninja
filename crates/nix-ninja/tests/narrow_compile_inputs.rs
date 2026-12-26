@@ -225,6 +225,35 @@ fn run_with(
     prep: impl Fn(&Path),
     also_keep: &[&str],
 ) -> (Derivation, Derivation, Vec<DerivedFile>) {
+    let _ = std::fs::remove_dir_all(fixture_root(name));
+    run_at(name, unit_body, cmd, prep, also_keep, false)
+}
+
+/// `run_with` over the tree a call with `keep` left, so a file neither
+/// `setup` nor `prep` writes is the same file in both compiles.
+fn run_again(
+    name: &str,
+    unit_body: &str,
+    cmd: &str,
+    prep: impl Fn(&Path),
+    also_keep: &[&str],
+) -> (Derivation, Derivation, Vec<DerivedFile>) {
+    run_at(name, unit_body, cmd, prep, also_keep, false)
+}
+
+fn fixture_root(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("nn-narrow-{name}-{}", std::process::id()))
+}
+
+/// One compile in the tree of `name`, which is left on disk where `keep`.
+fn run_at(
+    name: &str,
+    unit_body: &str,
+    cmd: &str,
+    prep: impl Fn(&Path),
+    also_keep: &[&str],
+    keep: bool,
+) -> (Derivation, Derivation, Vec<DerivedFile>) {
     let _cwd = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // The compiler wrapper's flags are read once for the process, so they
     // are set before every compile here; one test reads their effect.
@@ -232,8 +261,7 @@ fn run_with(
         "NIX_CFLAGS_COMPILE_nn_narrow_test",
         "-DWRAPPED_HAS=WRAPPED_GTH",
     );
-    let root = std::env::temp_dir().join(format!("nn-narrow-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fixture_root(name);
     let fx = Fixture { root: root.clone() };
     let (drv, view, inputs) = setup(&fx.root, name, unit_body);
     prep(&fx.root);
@@ -256,6 +284,9 @@ fn run_with(
         &[format!("{}/{OUTER}", sd.to_path().display())],
     );
     std::env::set_current_dir(back).unwrap();
+    if keep {
+        std::mem::forget(fx);
+    }
     (before, after, inputs)
 }
 
@@ -946,6 +977,74 @@ fn a_macro_that_asks_in_its_own_way_keeps_its_users_whole() {
     );
 }
 
+/// WHAT A FILE ASKS WITH A MACRO IS KEPT BY WHAT THE MACRO IS. `user.h` is
+/// one unchanged file in two compiles. In the first `HAS` is the word alone
+/// and its question is read; in the second `HAS` asks in its own form, and
+/// the answer kept from the first must not be the one used.
+#[test]
+fn a_kept_answer_is_for_the_macro_as_the_compile_defines_it() {
+    let dep = "00000000000000000000000000000009-dep/include";
+    let has =
+        |root: &Path, body: &str| write(&store_dir(root).to_path().join(dep).join("has.h"), body);
+    let unit = "#include <has.h>\n#include \"user.h\"\n#include \"a.h\"\nint main(){return a;}\n";
+    let cmd = format!("g++ -I{{n}} -I{{st}}/{dep} -c {{n}}/unit.cc -o {{n}}/unit.o");
+    let _ = std::fs::remove_dir_all(fixture_root("kinds"));
+    let (_, drv, _) = run_at(
+        "kinds",
+        unit,
+        &cmd,
+        |root| {
+            has(root, "#define HAS __has_include\n");
+            write(
+                &root.join("build/kinds/user.h"),
+                "#if HAS(\"unread.h\")\n#endif\n",
+            );
+        },
+        &[],
+        true,
+    );
+    assert!(fixture_root("kinds").join("build/kinds/user.h").exists());
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "unit.cc", "unread.h"]
+    );
+    let (before, after, _) = run_again(
+        "kinds",
+        unit,
+        &cmd,
+        |root| has(root, "#define HAS(x) __has_include(x)\n"),
+        &[],
+    );
+    assert_eq!(before, after, "the first compile's answer was used");
+}
+
+/// WHAT A FILE HOLDS IS KEPT UNDER ITS SIZE AND TIME, so a file that changed
+/// is read again. One tree is narrowed twice at one path: with the fixture's
+/// plain header, then with one whose `__has_include` cannot be read.
+#[test]
+fn a_header_that_changed_is_read_again() {
+    let unit = "#include \"a.h\"\nint main(){return a;}\n";
+    let cmd = "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o";
+    let (_, drv, _) = run_with("reread", unit, cmd, |_| {}, &[]);
+    assert_eq!(carried(&drv), vec!["a.h", "data.pak", "unit.cc"]);
+    let (before, after, _) = run_with(
+        "reread",
+        unit,
+        cmd,
+        |root| {
+            write(
+                &root.join("build/reread/a.h"),
+                "#if __has_include(X_H)\n#endif\nint a;\n",
+            )
+        },
+        &[],
+    );
+    assert_eq!(
+        before, after,
+        "the header as it was the first time was used"
+    );
+}
+
 /// THE STATS LINE NAMES WHY. A compile kept whole for a trigraph is counted
 /// under that reason, beside the total.
 #[test]
@@ -1060,8 +1159,21 @@ fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
     drv.inputs.insert(s.derived_path.clone());
     drv.inputs.insert(t.derived_path.clone());
     let reached = vec![PathBuf::from("/build/source/src/s.h")];
-    let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &[PathBuf::from("t.h")]);
-    assert_eq!(n, Err(vec![PathBuf::from("../../dist/t.h")]));
+    // Among other names, by its last component, and by more than one.
+    for spelled in [
+        vec![PathBuf::from("t.h")],
+        vec![PathBuf::from("u.h"), PathBuf::from("dist/t.h")],
+        // An empty name, as a macro whose value is `..` leaves, is the end
+        // of every path.
+        vec![PathBuf::new()],
+    ] {
+        let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &spelled);
+        assert_eq!(n, Err(vec![PathBuf::from("../../dist/t.h")]), "{spelled:?}");
+    }
+    // The last component alone is not the name.
+    let mut other = drv.clone();
+    let n = narrow_to_reached(&mut other, &sd, bd, &reached, &[PathBuf::from("src/t.h")]);
+    assert_eq!(n, Ok(1));
     assert_eq!(
         drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap().as_ref(),
         whole.as_bytes(),
