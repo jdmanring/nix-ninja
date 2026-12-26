@@ -46,7 +46,7 @@ fn a_directory_shadowing_a_header_name_is_skipped() {
 
     // And the whole chain: the queued path is read, so a directory here
     // is the EISDIR that killed the package.
-    for p in &got {
+    for p in got.iter() {
         assert!(
             std::fs::read(p).is_ok(),
             "a resolved include cannot be read: {}",

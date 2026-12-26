@@ -268,16 +268,17 @@ fn bfs_parse_includes_with_defines(
                 && !(is_declared_virtual(&source.path, virtual_paths.as_ref().map(|v| v.map))
                     && meta(&source.path).is_none())
             {
-                for dir in source.dotdot_dirs {
-                    if !dotdot_dirs.contains(&dir) {
-                        dotdot_dirs.push(dir);
+                for dir in source.dotdot_dirs.iter() {
+                    if !dotdot_dirs.contains(dir) {
+                        dotdot_dirs.push(dir.clone());
                     }
                 }
             }
-            for include in source.includes {
-                if visited.insert(include.clone()) {
+            for include in source.includes.iter() {
+                if !visited.contains(include) {
+                    visited.insert(include.clone());
                     queue.push_back(include.clone());
-                    result.push(include);
+                    result.push(include.clone());
                 }
             }
             let Some(scan) = source.scan else { continue };
@@ -410,10 +411,10 @@ fn bfs_parse_includes_with_defines(
 #[derive(Debug)]
 pub struct SourceWithIncludes {
     pub path: PathBuf,
-    pub includes: Vec<PathBuf>,
+    pub includes: Arc<[PathBuf]>,
     /// Directories a `..` SPELLING has to walk through, which is not the
     /// same question as which files are inputs. See `dotdot_prefix`.
-    pub dotdot_dirs: Vec<PathBuf>,
+    pub dotdot_dirs: Arc<[PathBuf]>,
     /// None for a generated file that is not written yet.
     pub scan: Option<Arc<ScanResult>>,
 }
@@ -465,10 +466,15 @@ where
             let mut source = extract_includes(&path, &spelled, includes, known, virtual_paths)?;
             // A preprocessed Fortran source needs the file its line markers
             // name, which no include directive mentions.
-            for origin in fortran_pp_origins(&path, &spelled) {
-                if !source.includes.contains(&origin) {
-                    source.includes.push(origin);
+            let origins = fortran_pp_origins(&path, &spelled);
+            if !origins.is_empty() {
+                let mut all = source.includes.to_vec();
+                for origin in origins {
+                    if !all.contains(&origin) {
+                        all.push(origin);
+                    }
                 }
+                source.includes = all.into();
             }
             Ok(source)
         })());
@@ -1349,6 +1355,42 @@ fn fortran_pp_origins(path: &Path, spelled: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// What a file's directives resolve to under one list of include dirs, when
+/// no answer came from the virtual map: the disk's answers alone, which the
+/// search keeps for the life of the process (`PairCache`), so asking again
+/// gives the same.
+struct Resolved {
+    /// The directives these answers are to. Another parse of the file, after
+    /// its bytes changed, is another allocation, and this one stays alive
+    /// here, so its address is not given to a new one.
+    scan: Arc<ScanResult>,
+    includes: Arc<[PathBuf]>,
+    dotdot_dirs: Arc<[PathBuf]>,
+}
+
+type ResolvedMemo = rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<PathKey, Resolved>>;
+
+/// List of include dirs, then the file as it was reached, to `Resolved`.
+/// 5,545 compiles of qemu search 437 different lists, so a header was
+/// resolved again for each compile that reached it with the same list.
+static RESOLVED: LazyLock<RwLock<ResolvedMemo>> = LazyLock::new(Default::default);
+
+/// How many answers `RESOLVED` holds before it is emptied and begun again:
+/// some hundred MB of them, where a graph of tens of thousands of compiles
+/// with their own lists would keep adding.
+const RESOLVED_CAP: usize = 100_000;
+static RESOLVED_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread was answered by `RESOLVED`.
+    static RESOLVED_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Probes that failed with an I/O error: the search took them for misses and
+/// kept nothing, so neither does `RESOLVED`.
+static PROBE_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// `known` is `Dirs::of(include_dirs)`, taken once by a walk that reads many
 /// files against one list, or `Dirs::NONE`.
 pub fn extract_includes(
@@ -1411,12 +1453,34 @@ pub fn extract_includes(
     if there.is_none() && is_declared_virtual(path, virtual_paths.map(|v| v.map)) {
         return Ok(SourceWithIncludes {
             path: spelled.to_path_buf(),
-            includes: Vec::new(),
-            dotdot_dirs: Vec::new(),
+            includes: Default::default(),
+            dotdot_dirs: Default::default(),
             scan: None,
         });
     }
     let scan = scan_directives_keyed(path, key)?;
+    let kept_under = known.list.filter(|_| {
+        virtual_paths.is_none_or(|v| {
+            scan.directives
+                .iter()
+                .all(|d| v.for_tail(&d.name).is_none())
+        })
+    });
+    if let Some(list) = kept_under {
+        let memo = RESOLVED.read().unwrap();
+        let kept = memo.get(&list).and_then(|m| m.get(path_bytes(spelled)));
+        if let Some(r) = kept.filter(|r| Arc::ptr_eq(&r.scan, &scan)) {
+            #[cfg(test)]
+            RESOLVED_HITS.with(|n| n.set(n.get() + 1));
+            return Ok(SourceWithIncludes {
+                path: spelled.to_path_buf(),
+                includes: r.includes.clone(),
+                dotdot_dirs: r.dotdot_dirs.clone(),
+                scan: Some(scan),
+            });
+        }
+    }
+    let errors = PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed);
     // Quoted includes resolve from where the file was REACHED (spelled),
     // which differs from the canonical parent when the file was reached
     // through a symlink; see the caller.
@@ -1495,9 +1559,28 @@ pub fn extract_includes(
         }
     }
 
+    let (includes, dotdot_dirs): (Arc<[PathBuf]>, Arc<[PathBuf]>) =
+        (result.into(), dotdot_dirs.into());
+    if let Some(list) =
+        kept_under.filter(|_| errors == PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed))
+    {
+        let kept = Resolved {
+            scan: scan.clone(),
+            includes: includes.clone(),
+            dotdot_dirs: dotdot_dirs.clone(),
+        };
+        let mut memo = RESOLVED.write().unwrap();
+        if RESOLVED_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= RESOLVED_CAP {
+            RESOLVED_N.store(1, std::sync::atomic::Ordering::Relaxed);
+            memo.clear();
+        }
+        memo.entry(list)
+            .or_default()
+            .insert(PathKey(Arc::from(spelled)), kept);
+    }
     Ok(SourceWithIncludes {
         path: spelled.to_path_buf(),
-        includes: result,
+        includes,
         dotdot_dirs,
         scan: Some(scan),
     })
@@ -1540,9 +1623,9 @@ pub fn seed_dotdot_dirs(
         else {
             continue;
         };
-        for d in source.dotdot_dirs {
-            if !out.contains(&d) {
-                out.push(d);
+        for d in source.dotdot_dirs.iter() {
+            if !out.contains(d) {
+                out.push(d.clone());
             }
         }
     }
@@ -1918,6 +2001,7 @@ fn resolve_first<'h>(
             cache = None;
             join(&mut joined, head);
             let Ok(result) = probe_disk(&joined) else {
+                PROBE_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 sure = false;
                 continue;
             };
@@ -1962,6 +2046,9 @@ const BLOCK: usize = 32;
 pub struct Dirs {
     ids: Vec<u32>,
     blocks: Vec<u32>,
+    /// The list's own number, by its dirs' ids in order: what a file's
+    /// resolved includes are kept under (`RESOLVED`).
+    list: Option<u32>,
 }
 
 impl Dirs {
@@ -1970,6 +2057,7 @@ impl Dirs {
     pub const NONE: Dirs = Dirs {
         ids: Vec::new(),
         blocks: Vec::new(),
+        list: None,
     };
 
     pub fn of(heads: &[PathBuf]) -> Dirs {
@@ -1981,9 +2069,16 @@ impl Dirs {
             let mut w = PAIR_CACHE.write().unwrap();
             heads.iter().map(|h| w.intern(h)).collect()
         });
+        let known = PAIR_CACHE.read().unwrap().lists.get(&*ids).copied();
+        let list = known.unwrap_or_else(|| {
+            let mut w = PAIR_CACHE.write().unwrap();
+            let next = u32::try_from(w.lists.len()).expect("fewer than 2^32 lists of dirs");
+            *w.lists.entry(ids.as_slice().into()).or_insert(next)
+        });
         Dirs {
             ids,
             blocks: dir_blocks(heads),
+            list: Some(list),
         }
     }
 }
@@ -2075,6 +2170,8 @@ struct PairCache {
     pairs: rustc_hash::FxHashMap<(u32, u32), u32>,
     /// Each block of include dirs a walk has searched, by its dirs' ids.
     blocks: rustc_hash::FxHashMap<Box<[u32]>, u32>,
+    /// Each whole list a walk has searched, by its dirs' ids.
+    lists: rustc_hash::FxHashMap<Box<[u32]>, u32>,
     /// (block, tail) -> the place in the block of the first dir the tail
     /// resolves under, with the result: `PAIR_MISS` twice for none.
     firsts: rustc_hash::FxHashMap<(u32, u32), (u32, u32)>,
@@ -3444,9 +3541,80 @@ mod tests {
         .unwrap()
         .includes;
         assert_eq!(
-            includes,
+            *includes,
             [std::fs::canonicalize(d.join("inner.h")).unwrap()]
         );
+    }
+
+    /// What a file's includes resolve to is kept by the list of dirs and the
+    /// place the file was reached at, and given again only where the search
+    /// would find the same: not to another list, not through another place,
+    /// not once the file's text has changed, and not where the build's own
+    /// map may hold one of the names.
+    #[test]
+    fn a_files_includes_are_resolved_once_for_a_list_of_dirs() {
+        let _g = scan_lock();
+        let scratch = Scratch::new("nn-resolved");
+        let d = std::fs::canonicalize(&scratch.0).unwrap();
+        for sub in ["src", "one", "two", "else"] {
+            std::fs::create_dir(d.join(sub)).unwrap();
+        }
+        for f in [
+            "src/beside.h",
+            "one/a.h",
+            "two/a.h",
+            "two/b.h",
+            "else/beside.h",
+        ] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let unit = d.join("src/u.c");
+        std::fs::write(&unit, "#include \"beside.h\"\n#include <a.h>\n").unwrap();
+        let (one, two) = (
+            vec![d.join("one"), d.join("two")],
+            vec![d.join("two"), d.join("one")],
+        );
+        let ask = |dirs: &[PathBuf], spelled: &Path, map: Option<&super::VirtualPaths>| {
+            let before = super::RESOLVED_HITS.with(|n| n.get());
+            let known = super::Dirs::of(dirs);
+            let got = super::extract_includes(&unit, spelled, dirs, &known, map).unwrap();
+            let hit = super::RESOLVED_HITS.with(|n| n.get()) - before;
+            let names: Vec<String> = got
+                .includes
+                .iter()
+                .map(|p| p.strip_prefix(&d).unwrap().display().to_string())
+                .collect();
+            (names.join(" "), hit)
+        };
+        let is = |names: &str, hit: u64| (names.to_string(), hit);
+
+        assert_eq!(ask(&one, &unit, None), is("src/beside.h one/a.h", 0));
+        assert_eq!(ask(&one, &unit, None), is("src/beside.h one/a.h", 1));
+        assert_eq!(ask(&two, &unit, None), is("src/beside.h two/a.h", 0));
+        let elsewhere = d.join("else/u.c");
+        assert_eq!(ask(&one, &elsewhere, None), is("else/beside.h one/a.h", 0));
+        assert_eq!(ask(&one, &unit, None), is("src/beside.h one/a.h", 1));
+
+        // The build makes an a.h of its own, and then a file of another name.
+        let made = |name: &str| HashMap::from_iter([(d.join(name), d.join("made.h"))]);
+        let (same, other) = (made("one/a.h"), made("one/z.h"));
+        let (same, other) = (
+            super::VirtualPaths::new(&same),
+            super::VirtualPaths::new(&other),
+        );
+        assert_eq!(
+            ask(&one, &unit, Some(&same)),
+            is("src/beside.h one/a.h made.h", 0)
+        );
+        assert_eq!(ask(&one, &unit, None), is("src/beside.h one/a.h", 1));
+        assert_eq!(
+            ask(&one, &unit, Some(&other)),
+            is("src/beside.h one/a.h", 1)
+        );
+
+        std::fs::write(&unit, "#include <b.h>\n").unwrap();
+        assert_eq!(ask(&one, &unit, None), is("two/b.h", 0));
+        assert_eq!(ask(&one, &unit, None), is("two/b.h", 1));
     }
 
     /// THE NEGATIVE CONTROL, and it is the half that matters: the fix must
