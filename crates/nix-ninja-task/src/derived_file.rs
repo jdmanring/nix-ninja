@@ -883,7 +883,9 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
     // Only a target confined to the link's own directory. Anything with
     // a separator could climb out of the build tree, where nothing
     // recreates it.
-    if let Some(target) = alias_link_target(build_path) {
+    let kind = fs::symlink_metadata(build_path).map(|md| md.file_type());
+    let is_link = kind.as_ref().is_ok_and(|k| k.is_symlink());
+    if let Some(target) = is_link.then(|| alias_link_target(build_path)).flatten() {
         if target_path.exists() || target_path.is_symlink() {
             fs::remove_file(target_path).ok();
         }
@@ -896,7 +898,7 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
         })?;
         return Ok(());
     }
-    if build_path.is_dir() {
+    if kind.is_ok_and(|k| k.is_dir()) || is_link && build_path.is_dir() {
         copy_tree(build_path, target_path, copy_written)?;
         return Ok(());
     }
@@ -918,10 +920,19 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
 /// leave memory. `io::copy` between two files makes the same call.
 fn copy_written(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     let mut from = fs::File::open(from)?;
-    let mode = from.metadata()?.permissions();
-    let mut to = fs::File::create(to)?;
-    let mut buf = vec![0u8; 128 * 1024];
+    let source = from.metadata()?;
+    let mode = source.permissions();
+    let mut to = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode.mode() & 0o7777)
+        .open(to)?;
+    // One byte over the length: a small file and its end are two reads.
+    let len = usize::try_from(source.len()).unwrap_or(usize::MAX);
+    let mut buf = vec![0u8; len.saturating_add(1).min(128 * 1024)];
     loop {
         match from.read(&mut buf) {
             Ok(0) => break,
@@ -929,6 +940,11 @@ fn copy_written(from: &Path, to: &Path) -> std::io::Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
         }
+    }
+    // It has the mode already unless it was there before or the umask took a
+    // bit, and setting it changes the inode once more.
+    if to.metadata()?.permissions() == mode {
+        return Ok(());
     }
     to.set_permissions(mode)
 }

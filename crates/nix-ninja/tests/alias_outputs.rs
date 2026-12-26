@@ -1013,3 +1013,31 @@ fn a_directory_is_made_once() {
     assert!(made.dir(&d.join("file/below")).is_err());
     std::fs::remove_dir_all(&d).ok();
 }
+
+/// A stored output has the bytes and the mode of what the command wrote, over
+/// a target that is there already as over none.
+#[test]
+fn a_stored_output_keeps_its_mode() {
+    use nix_ninja_task::derived_file::store_output;
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = dir("mode");
+    let long = vec![b'x'; 300 * 1024];
+    for (bytes, name) in [(&b""[..], "none"), (b"one", "small"), (&long, "long")] {
+        for mode in [0o644, 0o755, 0o444, 0o600, 0o666, 0o4755] {
+            let from = d.join(format!("{name}-{mode:o}"));
+            std::fs::write(&from, bytes).unwrap();
+            std::fs::set_permissions(&from, std::fs::Permissions::from_mode(mode)).unwrap();
+            for there in [false, true] {
+                let to = d.join(format!("{name}-{mode:o}-{there}"));
+                if there {
+                    std::fs::write(&to, "longer than what replaces it").unwrap();
+                }
+                store_output(&from, &to).unwrap();
+                assert_eq!(std::fs::read(&to).unwrap(), bytes);
+                let got = std::fs::metadata(&to).unwrap().permissions().mode() & 0o7777;
+                assert_eq!(got, mode, "{name} {mode:o} {there}");
+            }
+        }
+    }
+}

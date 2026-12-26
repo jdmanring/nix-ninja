@@ -67,7 +67,7 @@ pub fn fix_rpaths(
                 anyhow::anyhow!("symlink_metadata({}): {e}", output.build_path.display())
             }
         })?;
-        if md.is_file() && is_elf_dynamic(&output.build_path)? {
+        if md.is_file() && file_is_elf_dynamic(&output.build_path)? {
             let canonical_path = fs::canonicalize(&output.build_path)
                 .map_err(|e| anyhow!("canonicalize({}): {e}", output.build_path.display()))?;
             fix_rpath(store_dir, &canonical_path, &copied)?;
@@ -224,6 +224,11 @@ pub fn is_elf_dynamic(path: &Path) -> Result<bool> {
     if path.is_dir() {
         return Ok(false);
     }
+    file_is_elf_dynamic(path)
+}
+
+/// `is_elf_dynamic` for a path known to be no directory.
+fn file_is_elf_dynamic(path: &Path) -> Result<bool> {
     let mut file = fs::File::open(path).map_err(|e| anyhow!("read({}): {e}", path.display()))?;
     if !is_linked_elf(&mut file).map_err(|e| anyhow!("read({}): {e}", path.display()))? {
         return Ok(false);

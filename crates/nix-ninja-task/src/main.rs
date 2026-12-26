@@ -9,6 +9,7 @@ use nix_ninja_task::patchelf;
 use nix_ninja_task::prelude;
 use std::env;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -629,10 +630,6 @@ fn main() -> Result<()> {
         }
     }
 
-    if let Some(desc) = cli.description {
-        println!("nix-ninja-task: {desc}");
-    }
-
     // CMake's AUTOGEN plan carries CONFIGURE-TIME ABSOLUTE PATHS, and no
     // rewrite reaches them. See rewrite_autogen_info.
     rewrite_autogen_info(&cli.cmdline, &build_dir)?;
@@ -677,7 +674,15 @@ fn main() -> Result<()> {
     }
 
     // Spawn cmdline process via sh like ninja upstream does.
-    println!("nix-ninja-task: Running: /bin/sh -c \"{}\"", cli.cmdline);
+    // In one piece: each line written wakes the daemon that reads it.
+    let mut running = String::new();
+    if let Some(desc) = &cli.description {
+        running += &format!("nix-ninja-task: {desc}\n");
+    }
+    println!(
+        "{running}nix-ninja-task: Running: /bin/sh -c \"{}\"",
+        cli.cmdline
+    );
     // A prelude the build supplies is sourced first, for settings that must
     // be computed when the task runs (a thread count from NIX_BUILD_CORES)
     // rather than fixed in the derivation.
@@ -734,11 +739,16 @@ fn main() -> Result<()> {
         .map(|raw| split_encoded_list(&raw).map(PathBuf::from).collect())
         .unwrap_or_default();
     let mut unwritten_required = Vec::new();
+    let mut maybe_trees = Vec::new();
     for output in &outputs {
         let bp = &output.build_path;
         // A link whose target is elsewhere was written: `exists` follows it,
         // and the stand-in below would be written through it.
-        let absent = fs::symlink_metadata(bp).is_err();
+        let written = fs::symlink_metadata(bp);
+        let absent = written.is_err();
+        if written.is_ok_and(|md| !md.is_file()) {
+            maybe_trees.push(output);
+        }
         if absent && required.contains(bp) {
             unwritten_required.push(bp);
             continue;
@@ -800,7 +810,7 @@ fn main() -> Result<()> {
     // zero having written five forwarding headers or five hundred, and the
     // difference does not surface until a translation unit three tasks later
     // fails on a header nobody can trace back here.
-    for output in &outputs {
+    for output in maybe_trees {
         if output.build_path.is_dir() {
             let mut n = 0usize;
             // AN UNREADABLE ENTRY MANUFACTURES A LOW COUNT, and a low count
@@ -870,15 +880,16 @@ fn main() -> Result<()> {
         }
     }
 
-    eprintln!(
-        "{}",
-        summary_line(
-            started.elapsed().as_secs_f64(),
-            command_secs,
-            children_peak_rss_kib()
-        )
+    let done = summary_line(
+        started.elapsed().as_secs_f64(),
+        command_secs,
+        children_peak_rss_kib(),
     );
-    Ok(())
+    // Standard error is not buffered: `eprintln!` would write the end of the
+    // line by itself.
+    std::io::stderr().write_all((done + "\n").as_bytes())?;
+    // Nothing left has an end of its own to come to, only memory to free.
+    std::process::exit(0)
 }
 
 /// The one line a successful task ends with: its whole time, the command's
