@@ -372,7 +372,7 @@ fn place_realised(
     let placed = create_symlinks(
         prefix,
         store_dir,
-        symlink_files.iter().map(|df| (**df).clone()).collect(),
+        symlink_files.iter().map(|df| &**df),
         true,
     );
     if !residue.is_empty() {

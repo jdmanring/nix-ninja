@@ -3,7 +3,7 @@ use clap::Parser;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{
     copy_tree, copy_tree_keeping_links, create_symlinks_with, materialize_store_links,
-    split_encoded_list, store_output, DerivedFile,
+    split_encoded_list, store_output, DerivedFile, Made,
 };
 use nix_ninja_task::patchelf;
 use nix_ninja_task::prelude;
@@ -138,23 +138,20 @@ fn main() -> Result<()> {
     let root = build_root(env::var_os("NIX_BUILD_TOP"));
     let cli_build_dir = task_build_dir(cli.build_dir.clone(), &root);
     let build_dir = {
-        let escapes = |dir: &std::path::Path| -> usize {
-            inputs
-                .iter()
-                .filter(|i| {
-                    let mut p = dir.to_path_buf();
-                    for c in i.build_path.components() {
-                        match c {
-                            std::path::Component::ParentDir => {
-                                p.pop(); // false at "/" and that is the clamp
-                            }
-                            std::path::Component::CurDir => {}
-                            other => p.push(other),
+        let escapes = |dir: &std::path::Path| -> bool {
+            inputs.iter().any(|i| {
+                let mut p = dir.to_path_buf();
+                for c in i.build_path.components() {
+                    match c {
+                        std::path::Component::ParentDir => {
+                            p.pop(); // false at "/" and that is the clamp
                         }
+                        std::path::Component::CurDir => {}
+                        other => p.push(other),
                     }
-                    !p.starts_with(&root)
-                })
-                .count()
+                }
+                !p.starts_with(&root)
+            })
         };
         let max_up = inputs
             .iter()
@@ -166,7 +163,7 @@ fn main() -> Result<()> {
             .map(|r| r.components().count())
             .unwrap_or(usize::MAX);
         let mut b = cli_build_dir.clone();
-        if below_build != usize::MAX && max_up > below_build && escapes(&b) > 0 {
+        if below_build != usize::MAX && max_up > below_build && escapes(&b) {
             for i in 0..(max_up - below_build) {
                 b.push(format!("nnd{i}"));
             }
@@ -207,7 +204,7 @@ fn main() -> Result<()> {
         for input in &inputs {
             if input.build_path.extension().is_some_and(|e| e == "py") {
                 if let Some(parent) = input.build_path.parent() {
-                    if !v.contains(&parent.to_path_buf()) {
+                    if !v.iter().any(|p| p == parent) {
                         v.push(parent.to_path_buf());
                     }
                 }
@@ -276,10 +273,10 @@ fn main() -> Result<()> {
         archive_copy.extend(inputs.iter().map(|i| i.build_path.clone()));
     }
     // Over a copied source tree an input replaces the configure-time file.
-    create_symlinks_with(
+    let mut made = create_symlinks_with(
         &build_dir,
         &cli.store_dir,
-        inputs.clone(),
+        &inputs,
         cli.source.is_some(),
         &archive_copy,
     )?;
@@ -352,7 +349,7 @@ fn main() -> Result<()> {
             if !nix_ninja_task::derived_file::confined_relative_dir(&cwd, p) {
                 continue;
             }
-            let _ = fs::create_dir_all(p);
+            let _ = made.dir(&build_dir.join(p));
         }
     }
     let aliases = optional_inline_or_pass_as_file("NIX_NINJA_ALIASES")?;
@@ -368,15 +365,14 @@ fn main() -> Result<()> {
                 continue;
             }
             if let Some(parent) = link.parent() {
-                let _ = fs::create_dir_all(parent);
+                let _ = made.dir(&build_dir.join(parent));
             }
-            if !link.exists() && !link.is_symlink() {
-                if let Err(e) = std::os::unix::fs::symlink(target, link) {
-                    println!(
-                        "nix-ninja-task: alias symlink {} -> {target}: {e}",
-                        link.display()
-                    );
-                }
+            match std::os::unix::fs::symlink(target, link) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => println!(
+                    "nix-ninja-task: alias symlink {} -> {target}: {e}",
+                    link.display()
+                ),
+                _ => {}
             }
         }
     }
@@ -504,7 +500,7 @@ fn main() -> Result<()> {
     // directory because if the output is a shared library the filename must
     // match the soname and it must be in a directory to add to the linking
     // binary's RUNPATH.
-    create_output_dirs(&outputs)?;
+    create_output_dirs(&build_dir, &outputs, &mut made)?;
 
     // Ninja rspfile: the runner contract says this file exists before
     // the command runs. Content may arrive inline or via passAsFile
@@ -785,8 +781,8 @@ fn main() -> Result<()> {
 
     // Fix ELF RPATH to ensure it's linked against /nix/store paths rather
     // than relative path binaries in the build dir.
-    patchelf::fix_rpaths(cli.store_dir.to_path(), &outputs, || {
-        patchelf::copied_input_locations(&build_dir, &inputs, &cli.store_dir)
+    patchelf::fix_rpaths(cli.store_dir.to_path(), &outputs, |placed| {
+        patchelf::copied_input_location(&build_dir, &inputs, &cli.store_dir, placed)
     })?;
 
     // Outputs must be created in build directory and then copied out because
@@ -1149,21 +1145,16 @@ fn copy_outputs_to_placeholders(store_dir: &StoreDir, outputs: &[DerivedFile]) -
     Ok(())
 }
 
-fn create_output_dirs(outputs: &Vec<DerivedFile>) -> Result<()> {
-    let mut dirs: Vec<&std::path::Path> = Vec::new();
+fn create_output_dirs(build_dir: &Path, outputs: &[DerivedFile], made: &mut Made) -> Result<()> {
     for output in outputs {
         if let Some(parent) = output.build_path.parent() {
-            if dirs.contains(&parent) {
-                continue;
-            }
-            std::fs::create_dir_all(parent).map_err(|e| {
+            made.dir(&build_dir.join(parent)).map_err(|e| {
                 anyhow::anyhow!(
                     "create_dir_all({}) for output {}: {e}",
                     parent.display(),
                     output.build_path.display()
                 )
             })?;
-            dirs.push(parent);
         }
     }
     Ok(())

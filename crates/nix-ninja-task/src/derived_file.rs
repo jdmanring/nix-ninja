@@ -9,7 +9,7 @@ use harmonia_store_path::StorePath;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -334,6 +334,14 @@ pub fn placement_link_text(source_path: &Path) -> PathBuf {
     source_path.to_path_buf()
 }
 
+/// Whether the file is named as a shared library, `libfoo.so.1` included: the
+/// loader takes one without an execute bit, as a prebuilt one often is.
+fn shared_library_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
+}
+
 /// Creates symlinks for derived files under the specified prefix.
 ///
 /// For each derived file, creates a symlink at `prefix/${derived_file.build_path}`
@@ -383,26 +391,50 @@ fn link_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-pub fn create_symlinks(
+pub fn create_symlinks<'a>(
     prefix: &std::path::Path,
     store_dir: &StoreDir,
-    inputs: Vec<DerivedFile>,
+    inputs: impl IntoIterator<Item = &'a DerivedFile>,
     overwrite: bool,
 ) -> Result<()> {
-    create_symlinks_with(prefix, store_dir, inputs, overwrite, &Default::default())
+    create_symlinks_with(prefix, store_dir, inputs, overwrite, &Default::default()).map(drop)
+}
+
+/// The directories known to exist. Asking the filesystem to make one costs two
+/// calls where it is there, and most are: a step's files share a few. Kept by
+/// their spelling, which hashes in one pass where a path does by component.
+#[derive(Default)]
+pub struct Made(std::collections::HashSet<std::ffi::OsString>);
+
+impl Made {
+    /// `create_dir_all`, asked once for each directory and those above it.
+    pub fn dir(&mut self, dir: &Path) -> std::io::Result<()> {
+        if self.0.contains(dir.as_os_str()) {
+            return Ok(());
+        }
+        fs::create_dir_all(dir)?;
+        for above in dir.ancestors() {
+            if self.0.contains(above.as_os_str()) {
+                break;
+            }
+            self.0.insert(above.into());
+        }
+        Ok(())
+    }
 }
 
 /// `create_symlinks` with the EXTRA copy list a task computes from its own
 /// command line. Split rather than given a default argument because Rust has
 /// none, and the local-mode caller (`local.rs`) drives a build dir with no
-/// command line, so it passes the empty set by using the name above.
-pub fn create_symlinks_with(
+/// command line, so it passes the empty set by using the name above. Returns
+/// the directories it made or found.
+pub fn create_symlinks_with<'a>(
     prefix: &std::path::Path,
     store_dir: &StoreDir,
-    inputs: Vec<DerivedFile>,
+    inputs: impl IntoIterator<Item = &'a DerivedFile>,
     overwrite: bool,
     copy_required: &std::collections::HashSet<std::path::PathBuf>,
-) -> Result<()> {
+) -> Result<Made> {
     // DIRECTORY INPUTS LAST. A tree and an individually declared file can
     // name the same build path from the same rule - the tree output carries
     // a copy of every public forwarding header, and each is also its own
@@ -411,33 +443,35 @@ pub fn create_symlinks_with(
     // The individually declared file is the authoritative one, so the tree
     // goes last and fills only what is missing, which is what link_tree
     // already does.
-    let mut inputs: Vec<(bool, PathBuf, DerivedFile)> = inputs
+    let mut inputs: Vec<_> = inputs
         .into_iter()
         .map(|input| {
             let source_path = input.absolute_path(store_dir);
-            (source_path.is_dir(), source_path, input)
+            let source = fs::symlink_metadata(&source_path);
+            let is_dir = source
+                .as_ref()
+                .is_ok_and(|s| s.is_dir() || (s.is_symlink() && source_path.is_dir()));
+            (is_dir, source_path, source, input)
         })
         .collect();
     inputs.sort_by_key(|(is_dir, ..)| *is_dir);
-    // A compile's headers share a few directories: 296 of the 307 calls to make
-    // one, for 300 inputs, found it there.
-    let mut made: std::collections::HashSet<PathBuf> = Default::default();
-    for (source_is_dir, source_path, input) in inputs {
+    let mut made = Made::default();
+    let mut bytes = Vec::new();
+    for (source_is_dir, source_path, source, input) in inputs {
         let dest_path = prefix.join(&input.build_path);
 
         // Create parent directories if they don't exist. An ABSOLUTE
         // build_path silently discards `prefix` in the join above (Rust
         // Path::join semantics) and escapes the build dir, so name the
         // path in the error - a bare EACCES here cost a diagnosis cycle.
-        if let Some(parent) = dest_path.parent().filter(|p| !made.contains(*p)) {
-            fs::create_dir_all(parent).map_err(|e| {
+        if let Some(parent) = dest_path.parent() {
+            made.dir(parent).map_err(|e| {
                 anyhow::anyhow!(
                     "create_dir_all({}) for input {}: {e}",
                     parent.display(),
                     input.build_path.display()
                 )
             })?;
-            made.insert(parent.to_path_buf());
         }
 
         // AN ALIAS OUTPUT IS DANGLING IN ITS OWN STORE PATH, AND THAT IS THE
@@ -456,7 +490,7 @@ pub fn create_symlinks_with(
         // not exist`. brotli, the package the alias fix was written for, is
         // consumed by nothing, so its alias is never placed as an input and
         // the case could not appear there.
-        let Ok(source) = fs::symlink_metadata(&source_path) else {
+        let Ok(source) = source else {
             return Err(anyhow!(
                 "nix-ninja-task: symlink source does not exist: {:?}",
                 source_path
@@ -467,34 +501,17 @@ pub fn create_symlinks_with(
         // below, over whatever the directory already holds (in the outer
         // build dir that is CMake's configure-time content), and the
         // per-file links inside overwrite on their own. `remove_file` on
-        // it is EISDIR (materialize-all, qtsvg, 2026-08-23).
-        // `exists()` FOLLOWS THE LINK, SO A DANGLING PLACEMENT IS INVISIBLE
-        // HERE. Before aliases were stored as link text nothing placed could
-        // dangle, so this read correctly; now an alias whose sibling is
-        // absent is skipped rather than replaced, and the stale link falls
-        // through to the duplicate check to be reported as a conflict. The
-        // link itself is what is asked about.
-        let mut dest = fs::symlink_metadata(&dest_path).ok();
-        if overwrite && dest.is_some() && !source_is_dir {
-            fs::remove_file(&dest_path)
-                .map_err(|e| anyhow::anyhow!("remove_file({}): {e}", dest_path.display()))?;
-            dest = None;
+        // it is EISDIR (materialize-all, qtsvg, 2026-08-23). A dangling
+        // placement is one to remove as well.
+        if overwrite && !source_is_dir {
+            match fs::remove_file(&dest_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(anyhow!("remove_file({}): {e}", dest_path.display()))
+                }
+                _ => {}
+            }
         }
 
-        // TWO INPUTS CAN NAME ONE DESTINATION, and when they name the same
-        // SOURCE that is a duplicate rather than a conflict. The driver keys
-        // its input set by the build path as SPELLED, so one file discovered
-        // by two routes arrives twice - once relative to the build dir and
-        // once as a `../` climb that resolves back to it. Measured on qtsvg
-        // 6.11.1, 2026-08-22: `src/svg/.../Qt6SvgPrivateTargets.cmake` and
-        // `../../../build/src/build/src/svg/.../Qt6SvgPrivateTargets.cmake`,
-        // same store path, same destination.
-        // The second symlink then fails EEXIST, and the message names a real
-        // store path and a real destination, so it reads as a collision
-        // between two different files.
-        // Skip when the link already points where this one would; refuse
-        // when it points somewhere else, because that IS a conflict and
-        // silently keeping the first would be a wrong build with no symptom.
         // A DIRECTORY INPUT IS LINKED FILE BY FILE, NOT AS A DIRECTORY.
         // The syncqt include tree arrives as one store path, and symlinking
         // the directory itself makes it read-only: the rule's individually
@@ -508,81 +525,6 @@ pub fn create_symlinks_with(
         if source_is_dir {
             link_tree(&source_path, &dest_path)?;
             continue;
-        }
-
-        // COMPARE AGAINST WHAT A PLACEMENT WOULD HAVE WRITTEN, NOT AGAINST
-        // THE STORE PATH. An alias output is placed as its link TEXT, so a
-        // second input naming the same alias object finds the destination
-        // pointing at `libfoo.so.1.2.3` while `source_path` is the store path
-        // - unequal, and the arm below then calls one object a conflict with
-        // itself:
-        //     /build/.../libgtest_main.so is already a symlink to
-        //     libgtest_main.so.1.17.0, and a second input wants it to point
-        //     at /nix/store/...-lib-libgtest_main.so/lib/libgtest_main.so
-        // The two routes are the co-output expansion handing a consumer both
-        // the versioned library and the alias, which is correct; placing the
-        // alias twice is idempotent and must read as a duplicate.
-        // A genuine collision - two DIFFERENT objects claiming one build path
-        // - still compares unequal and still aborts, because their texts
-        // differ too.
-        if dest.as_ref().is_some_and(|d| d.is_symlink()) {
-            match fs::read_link(&dest_path) {
-                // ONE ARM, DELIBERATELY. `placement_link_text` returns
-                // `source_path` unchanged for any source that is not a
-                // symlink, so this already covers every legitimate case. A
-                // second arm comparing the raw `source_path` would uniquely
-                // accept one thing: a placement left by a driver that pointed
-                // AT the alias store object, which is a link to a link to
-                // nothing. That is the broken shape, and blessing it would
-                // carry it silently across an upgrade.
-                Ok(existing) if existing == placement_link_text(&source_path) => continue,
-                Ok(existing) => {
-                    // THE MESSAGE STATES WHAT IT MEASURED. It used to assert
-                    // the claimants were DIFFERENT without opening either,
-                    // and in both witnessed instances (dav1d's
-                    // `vcs_version.h`, dtc's `version_gen.h`) they held
-                    // identical bytes: the store paths differ because one is
-                    // a bare upload and the other sits inside a directory
-                    // output, which is how each entered the store rather than
-                    // what it holds. A reader took the sentence for a
-                    // measurement and drew a class distinction from it.
-                    // This path is already fatal, so two reads cost nothing,
-                    // and the answer points at the class instead of away from
-                    // it: identical bytes are one content arriving under two
-                    // names, which is the duplicate-upload family.
-                    let resolved = dest_path.parent().map(|d| d.join(&existing));
-                    let verdict = match (
-                        resolved.as_deref().map(fs::read).transpose(),
-                        fs::read(&source_path),
-                    ) {
-                        (Ok(Some(a)), Ok(b)) if a == b => {
-                            "The two claimants hold IDENTICAL bytes, so this is one \
-                             content entering the store under two names rather than a \
-                             conflict."
-                        }
-                        (Ok(Some(_)), Ok(_)) => "The two claimants hold DIFFERENT bytes.",
-                        _ => {
-                            "Whether the two claimants agree was not established, \
-                             because at least one could not be read."
-                        }
-                    };
-                    return Err(anyhow!(
-                        "nix-ninja-task: {} is already a symlink to {}, and a \
-                         second input wants it to point at {}. Two files claim \
-                         one build path. {}",
-                        dest_path.display(),
-                        existing.display(),
-                        source_path.display(),
-                        verdict
-                    ));
-                }
-                Err(e) => {
-                    return Err(anyhow!(
-                        "nix-ninja-task: read_link({}): {e}",
-                        dest_path.display()
-                    ))
-                }
-            }
         }
 
         // Python scripts are COPIED, not symlinked: a script that takes
@@ -648,7 +590,8 @@ pub fn create_symlinks_with(
         // `$ORIGIN/../orc` and died on `liborc-0.4.so.0` at exit 127 across
         // five task derivations while the library and a correct alias chain
         // sat in the build tree's `orc/`. See `origin_relative_executable`
-        // for the proof and for why the predicate is narrow.
+        // for the proof and for why the predicate is narrow. A program has an
+        // execute bit and a library is named as one; most inputs are neither.
         let copy_not_link = !source.is_symlink()
             && (input
                 .build_path
@@ -675,76 +618,197 @@ pub fn create_symlinks_with(
                     .components()
                     .any(|c| c.as_os_str() == "node_modules")
                 || copy_required.contains(&input.build_path)
-                || origin_relative_executable(&source_path));
-        if copy_not_link {
-            // THE DUPLICATE CHECK ABOVE ASKS ONLY ABOUT LINKS, and a copied
-            // header is not one. The driver keys its input set by the build
-            // path as SPELLED, so one file discovered by two routes arrives
-            // twice, once relative and once as a `../` climb resolving back
-            // to the same destination; qtsvg measured that shape. While
-            // every placement was a symlink the second arrival compared link
-            // texts and was skipped. A regular file reaches neither arm, so
-            // it fell through to a copy onto an existing destination, and a
-            // store file is 0444, which makes that EACCES rather than a
-            // duplicate. Same bytes is the same file arriving twice.
-            if dest.is_some_and(|d| d.is_file()) {
-                match (fs::read(&dest_path), fs::read(&source_path)) {
-                    (Ok(a), Ok(b)) if a == b => continue,
-                    _ => {
-                        return Err(anyhow!(
-                            "nix-ninja-task: {} is already a file, and a second input wants \
-                             it to hold {:?}, whose bytes differ or could not be read",
-                            dest_path.display(),
-                            source_path
-                        ))
-                    }
-                }
-            }
-            // The copy takes the store file's mode, made writable, and its time.
-            // Every store file is 0444, and a later task that has to overwrite
-            // this one would die EACCES, the defect `copy_tree` repairs. rcc
-            // embeds each resource's modification time, so an svg placed at
-            // the wall clock made every resource task write different bytes on
-            // each run; a link stats through to the store's time as well.
-            fs::File::open(&source_path)
-                .and_then(|mut from| {
-                    let modified = source.modified()?;
-                    let mut mode = source.permissions();
-                    #[allow(clippy::permissions_set_readonly_false)]
-                    mode.set_readonly(false);
-                    let mut to = fs::File::create(&dest_path)?;
-                    std::io::copy(&mut from, &mut to)?;
-                    to.set_permissions(mode)?;
-                    to.set_modified(modified)
-                })
-                .map_err(|e| anyhow!("copy({:?} -> {}): {e}", source_path, dest_path.display()))?;
-            continue;
-        }
-
-        // A STORE OBJECT THAT IS ITSELF A SYMLINK CARRIES A NAME, NOT A
-        // PLACE. `copy_outputs_to_placeholders` stores an alias output as a
-        // link whose target is a bare sibling filename, because each output
-        // is its own store object and a resolved path would point at a
-        // directory the sibling is not in. Recreating the TEXT here is what
-        // makes it resolve: in the build directory the sibling is the
-        // library it names. Pointing at the store object instead would give
-        // a link to a link to nothing.
-        let link_to = if source.is_symlink() {
-            placement_link_text(&source_path)
+                || ((source.permissions().mode() & 0o111 != 0
+                    || shared_library_name(&source_path))
+                    && origin_relative_executable(&source_path)));
+        // The call that places it says whether the name is taken, and it
+        // rarely is.
+        let placed = if copy_not_link {
+            copy_input(&source_path, &source, &dest_path, &mut bytes)
+        } else if source.is_symlink() {
+            // A STORE OBJECT THAT IS ITSELF A SYMLINK CARRIES A NAME, NOT A
+            // PLACE. `copy_outputs_to_placeholders` stores an alias output as a
+            // link whose target is a bare sibling filename, because each output
+            // is its own store object and a resolved path would point at a
+            // directory the sibling is not in. Recreating the TEXT here is what
+            // makes it resolve: in the build directory the sibling is the
+            // library it names. Pointing at the store object instead would give
+            // a link to a link to nothing.
+            symlink(placement_link_text(&source_path), &dest_path)
         } else {
-            source_path
+            symlink(&source_path, &dest_path)
         };
-        symlink(&link_to, &dest_path).map_err(|e| {
-            anyhow!(
-                "Failed to create symlink from {:?} to {}: {}",
-                link_to,
-                dest_path.display(),
-                e
-            )
-        })?;
+        match placed {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                already_placed(&source_path, &dest_path, copy_not_link)?
+            }
+            placed => placed.map_err(|e| {
+                let how = if copy_not_link { "copy" } else { "symlink" };
+                anyhow!("{how}({source_path:?} -> {}): {e}", dest_path.display())
+            })?,
+        }
     }
 
-    Ok(())
+    Ok(made)
+}
+
+/// Copies one input to a name nothing has, `bytes` being a buffer to reuse.
+///
+/// The copy takes the store file's mode, writable by its owner, and its time.
+/// Every store file is 0444, and a later task that has to overwrite
+/// this one would die EACCES, the defect `copy_tree` repairs. rcc
+/// embeds each resource's modification time, so an svg placed at
+/// the wall clock made every resource task write different bytes on
+/// each run; a link stats through to the store's time as well.
+fn copy_input(
+    source_path: &Path,
+    source: &fs::Metadata,
+    dest_path: &Path,
+    bytes: &mut Vec<u8>,
+) -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let mut to = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(source.permissions().mode() & 0o777 | 0o200)
+        .open(dest_path)?;
+    let mut from = fs::File::open(source_path)?;
+    let len = source.len() as usize;
+    if len <= COPY_IN_ONE {
+        bytes.resize(len, 0);
+        from.read_exact(bytes)?;
+        to.write_all(bytes)?;
+    } else {
+        std::io::copy(&mut from, &mut to)?;
+    }
+    to.set_modified(source.modified()?)
+}
+
+/// The longest input copied by one read and one write. Nearly every one is a
+/// header, and the kernel's own copy takes four calls to find that out.
+const COPY_IN_ONE: usize = 256 * 1024;
+
+/// An input whose name in the build directory is taken: nothing to do where
+/// what is there is this input, and an error where it is not.
+///
+/// TWO INPUTS CAN NAME ONE DESTINATION, and when they name the same
+/// SOURCE that is a duplicate rather than a conflict. The driver keys
+/// its input set by the build path as SPELLED, so one file discovered
+/// by two routes arrives twice - once relative to the build dir and
+/// once as a `../` climb that resolves back to it. Measured on qtsvg
+/// 6.11.1, 2026-08-22: `src/svg/.../Qt6SvgPrivateTargets.cmake` and
+/// `../../../build/src/build/src/svg/.../Qt6SvgPrivateTargets.cmake`,
+/// same store path, same destination.
+/// The second symlink then fails EEXIST, and the message names a real
+/// store path and a real destination, so it reads as a collision
+/// between two different files.
+/// Skip when the link already points where this one would; refuse
+/// when it points somewhere else, because that IS a conflict and
+/// silently keeping the first would be a wrong build with no symptom.
+fn already_placed(source_path: &Path, dest_path: &Path, copied: bool) -> Result<()> {
+    let dest = fs::symlink_metadata(dest_path)
+        .map_err(|e| anyhow!("symlink_metadata({}): {e}", dest_path.display()))?;
+    // COMPARE AGAINST WHAT A PLACEMENT WOULD HAVE WRITTEN, NOT AGAINST
+    // THE STORE PATH. An alias output is placed as its link TEXT, so a
+    // second input naming the same alias object finds the destination
+    // pointing at `libfoo.so.1.2.3` while `source_path` is the store path
+    // - unequal, and the arm below then calls one object a conflict with
+    // itself:
+    //     /build/.../libgtest_main.so is already a symlink to
+    //     libgtest_main.so.1.17.0, and a second input wants it to point
+    //     at /nix/store/...-lib-libgtest_main.so/lib/libgtest_main.so
+    // The two routes are the co-output expansion handing a consumer both
+    // the versioned library and the alias, which is correct; placing the
+    // alias twice is idempotent and must read as a duplicate.
+    // A genuine collision - two DIFFERENT objects claiming one build path
+    // - still compares unequal and still aborts, because their texts
+    // differ too.
+    if dest.is_symlink() {
+        match fs::read_link(dest_path) {
+            // ONE ARM, DELIBERATELY. `placement_link_text` returns
+            // `source_path` unchanged for any source that is not a
+            // symlink, so this already covers every legitimate case. A
+            // second arm comparing the raw `source_path` would uniquely
+            // accept one thing: a placement left by a driver that pointed
+            // AT the alias store object, which is a link to a link to
+            // nothing. That is the broken shape, and blessing it would
+            // carry it silently across an upgrade.
+            Ok(existing) if existing == placement_link_text(source_path) => return Ok(()),
+            Ok(existing) => {
+                // THE MESSAGE STATES WHAT IT MEASURED. It used to assert
+                // the claimants were DIFFERENT without opening either,
+                // and in both witnessed instances (dav1d's
+                // `vcs_version.h`, dtc's `version_gen.h`) they held
+                // identical bytes: the store paths differ because one is
+                // a bare upload and the other sits inside a directory
+                // output, which is how each entered the store rather than
+                // what it holds. A reader took the sentence for a
+                // measurement and drew a class distinction from it.
+                // This path is already fatal, so two reads cost nothing,
+                // and the answer points at the class instead of away from
+                // it: identical bytes are one content arriving under two
+                // names, which is the duplicate-upload family.
+                let resolved = dest_path.parent().map(|d| d.join(&existing));
+                let verdict = match (
+                    resolved.as_deref().map(fs::read).transpose(),
+                    fs::read(source_path),
+                ) {
+                    (Ok(Some(a)), Ok(b)) if a == b => {
+                        "The two claimants hold IDENTICAL bytes, so this is one \
+                         content entering the store under two names rather than a \
+                         conflict."
+                    }
+                    (Ok(Some(_)), Ok(_)) => "The two claimants hold DIFFERENT bytes.",
+                    _ => {
+                        "Whether the two claimants agree was not established, \
+                         because at least one could not be read."
+                    }
+                };
+                return Err(anyhow!(
+                    "nix-ninja-task: {} is already a symlink to {}, and a \
+                     second input wants it to point at {}. Two files claim \
+                     one build path. {}",
+                    dest_path.display(),
+                    existing.display(),
+                    source_path.display(),
+                    verdict
+                ));
+            }
+            Err(e) => {
+                return Err(anyhow!(
+                    "nix-ninja-task: read_link({}): {e}",
+                    dest_path.display()
+                ))
+            }
+        }
+    }
+
+    if !copied {
+        return Err(anyhow!(
+            "Failed to create symlink from {source_path:?} to {}: something else is there",
+            dest_path.display()
+        ));
+    }
+    // THE CHECK ABOVE ASKS ONLY ABOUT LINKS, and a copied
+    // header is not one. The driver keys its input set by the build
+    // path as SPELLED, so one file discovered by two routes arrives
+    // twice, once relative and once as a `../` climb resolving back
+    // to the same destination; qtsvg measured that shape. While
+    // every placement was a symlink the second arrival compared link
+    // texts and was skipped. A regular file reaches neither arm, so
+    // it fell through to a copy onto an existing destination, and a
+    // store file is 0444, which makes that EACCES rather than a
+    // duplicate. Same bytes is the same file arriving twice.
+    match (fs::read(dest_path), fs::read(source_path)) {
+        (Ok(a), Ok(b)) if dest.is_file() && a == b => Ok(()),
+        _ => Err(anyhow!(
+            "nix-ninja-task: {} is already a file, and a second input wants \
+             it to hold {:?}, whose bytes differ or could not be read",
+            dest_path.display(),
+            source_path
+        )),
+    }
 }
 
 /// Store one output at its placeholder path. The alias, directory and
@@ -984,10 +1048,10 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         if md.is_dir() {
             copy_tree(&from, &to)?;
         } else {
-            fs::copy(&from, &to).map_err(|e| {
+            copy_written(&from, &to).map_err(|e| {
                 anyhow::anyhow!("copy({} -> {}): {e}", from.display(), to.display())
             })?;
-            // fs::copy carries the source mode, and a generated header is
+            // The copy carries the source mode, and a generated header is
             // often 0444. A later task that has to overwrite it dies EACCES,
             // which is the same defect the duplicate-output fix already met.
             // The copy has the source's mode, which is already in hand.

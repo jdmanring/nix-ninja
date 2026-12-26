@@ -310,7 +310,7 @@ fn placing_one_alias_by_two_routes_is_a_duplicate_not_a_conflict() {
         ),
     ];
 
-    create_symlinks(&build, &store_dir, inputs, false)
+    create_symlinks(&build, &store_dir, &inputs, false)
         .expect("one alias reaching the placer twice is a duplicate, not two claimants");
 
     assert_eq!(
@@ -365,7 +365,7 @@ fn a_stale_dangling_placement_is_replaced_rather_than_refused() {
     )
     .unwrap();
 
-    create_symlinks(&build, &store_dir, vec![df], true)
+    create_symlinks(&build, &store_dir, &[df], true)
         .expect("a stale dangling placement must be replaced, not called a conflict");
 
     assert_eq!(
@@ -415,7 +415,7 @@ fn two_different_aliases_on_one_build_path_still_abort() {
         .unwrap()
     };
 
-    let err = create_symlinks(&build, &store_dir, vec![enc(h1), enc(h2)], false)
+    let err = create_symlinks(&build, &store_dir, &[enc(h1), enc(h2)], false)
         .expect_err("two different aliases claiming one build path is a real conflict");
     assert!(
         err.to_string().contains("claim one build path"),
@@ -467,7 +467,7 @@ fn a_tree_placed_over_a_populated_build_dir_adds_without_replacing() {
     )
     .unwrap();
 
-    create_symlinks(&build, &store_dir, vec![df], true)
+    create_symlinks(&build, &store_dir, &[df], true)
         .expect("a directory co-output places file by file rather than aborting");
 
     assert_eq!(
@@ -606,7 +606,7 @@ fn a_header_alias_is_placed_as_text_and_not_copied() {
         ),
     ];
 
-    create_symlinks(&build, &store_dir, inputs, false)
+    create_symlinks(&build, &store_dir, &inputs, false)
         .expect("a header alias is link text, and copying it is ENOENT on a dangling source");
 
     assert!(
@@ -683,7 +683,7 @@ fn the_collision_message_reports_whether_the_claimants_agree() {
         )
         .unwrap();
 
-        let err = create_symlinks(&build, &store_dir, vec![input], false)
+        let err = create_symlinks(&build, &store_dir, &[input], false)
             .expect_err("a second claimant on one build path aborts");
         std::fs::remove_dir_all(&d).ok();
         err.to_string()
@@ -740,7 +740,7 @@ fn every_header_spelling_is_placed_as_a_copy() {
         );
     }
 
-    create_symlinks(&build, &store_dir, inputs, false).expect("headers place as copies");
+    create_symlinks(&build, &store_dir, &inputs, false).expect("headers place as copies");
 
     for ext in spellings {
         let placed = build.join(format!("include/sib.{ext}"));
@@ -797,7 +797,7 @@ fn one_header_reached_by_two_routes_is_a_duplicate_not_a_failure() {
     // resolves back to the same destination.
     let inputs = vec![enc("include/two.h"), enc("sub/../include/two.h")];
 
-    create_symlinks(&build, &store_dir, inputs, false)
+    create_symlinks(&build, &store_dir, &inputs, false)
         .expect("one file reached by two spellings is a duplicate, not a conflict");
     assert!(build.join("include/two.h").is_file());
 }
@@ -836,7 +836,7 @@ fn a_copied_header_is_writable_at_its_destination() {
     )
     .unwrap();
 
-    create_symlinks(&build, &store_dir, vec![input], false).unwrap();
+    create_symlinks(&build, &store_dir, &[input], false).unwrap();
 
     let placed = build.join("include/mode.h");
     assert!(
@@ -892,7 +892,7 @@ fn a_shader_or_an_icon_is_a_copy_and_its_neighbours_stay_links() {
         );
     }
 
-    create_symlinks(&build, &store_dir, inputs, false).expect("inputs place");
+    create_symlinks(&build, &store_dir, &inputs, false).expect("inputs place");
 
     for ext in copied {
         let placed = build.join(format!("res/x.{ext}"));
@@ -931,5 +931,85 @@ fn a_link_into_an_absent_store_path_is_stored_as_it_is() {
     std::os::unix::fs::symlink("/build/source/gone", &lost).unwrap();
     assert_eq!(alias_link_target(&lost), None);
     assert!(store_output(&lost, &d.join("stored2")).is_err());
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// A copied input keeps the store's execute bit and time and gains its owner's
+/// write bit, whichever way its length has it copied, and the same input under
+/// a second name for one place is a duplicate while another is a conflict.
+#[test]
+fn a_copied_input_is_writable_and_keeps_its_bytes_and_time() {
+    use harmonia_store_path::StoreDir;
+    use nix_ninja_task::derived_file::{create_symlinks, DerivedFile};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let d = dir("copied-input");
+    let store_root = d.join("store");
+    let build = d.join("build");
+    std::fs::create_dir_all(&build).unwrap();
+    std::fs::create_dir_all(&store_root).unwrap();
+    let store_dir = StoreDir::new(&store_root).unwrap();
+    let long: Vec<u8> = (0..600 * 1024u32).map(|i| (i % 251) as u8).collect();
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+    let store = |hash: char, bytes: &[u8], mode: u32, build_path: &str| {
+        let path = store_root.join(format!("1{}-x", hash.to_string().repeat(31)));
+        std::fs::write(&path, bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(old).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        DerivedFile::from_encoded(&store_dir, &format!("{}:{build_path}:", path.display())).unwrap()
+    };
+    let inputs = [
+        store('a', b"", 0o444, "include/empty.h"),
+        store('b', &long, 0o444, "include/long.h"),
+        store('c', b"#!/bin/sh\n", 0o555, "tool.py"),
+    ];
+    create_symlinks(&build, &store_dir, &inputs, false).unwrap();
+    for (name, bytes, exec) in [
+        ("include/empty.h", &b""[..], false),
+        ("include/long.h", &long, false),
+        ("tool.py", b"#!/bin/sh\n", true),
+    ] {
+        let path = build.join(name);
+        let md = std::fs::symlink_metadata(&path).unwrap();
+        assert!(md.is_file(), "{name} is a copy");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+        assert_eq!(md.modified().unwrap(), old, "{name}");
+        assert_ne!(md.permissions().mode() & 0o200, 0, "{name} is writable");
+        assert_eq!(md.permissions().mode() & 0o100 != 0, exec, "{name}");
+    }
+
+    // The same content under another spelling of the same place.
+    let again = store('d', &long, 0o444, "include/../include/long.h");
+    create_symlinks(&build, &store_dir, [&again], false).expect("a duplicate");
+    let other = store('0', b"other", 0o444, "include/long.h");
+    let err = create_symlinks(&build, &store_dir, [&other], false).unwrap_err();
+    assert!(err.to_string().contains("already a file"), "{err}");
+    // Asked to replace, it does, and nothing being there is not an error.
+    let new = store('f', b"new", 0o444, "include/new.h");
+    create_symlinks(&build, &store_dir, [&other, &new], true).unwrap();
+    assert_eq!(
+        std::fs::read(build.join("include/long.h")).unwrap(),
+        b"other"
+    );
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// A directory made once is not made again, by its own spelling or as the
+/// parent of one that was.
+#[test]
+fn a_directory_is_made_once() {
+    use nix_ninja_task::derived_file::Made;
+    let d = dir("made");
+    let mut made = Made::default();
+    made.dir(&d.join("a/b/c")).unwrap();
+    assert!(d.join("a/b/c").is_dir());
+    std::fs::remove_dir_all(d.join("a")).unwrap();
+    made.dir(&d.join("a/b")).unwrap();
+    assert!(!d.join("a").exists(), "known, so not asked for again");
+    made.dir(&d.join("a/x")).unwrap();
+    assert!(d.join("a/x").is_dir());
+    std::fs::write(d.join("file"), b"").unwrap();
+    assert!(made.dir(&d.join("file/below")).is_err());
     std::fs::remove_dir_all(&d).ok();
 }

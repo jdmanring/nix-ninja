@@ -10,43 +10,36 @@ use std::io::{Read as _, Seek as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Where each input placed as a COPY lives in the store, keyed by the
-/// canonical path of the copy in the build dir.
+/// Where the input placed as a COPY at `placed`, a canonical path in the build
+/// dir, lives in the store.
 ///
 /// A library with an `$ORIGIN`-relative loader path is placed as a copy
 /// (`origin_relative_executable`), so a NEEDED entry that resolves to it
 /// canonicalizes to the build dir and not the store: nix 2.36.0's `nix`
 /// binary was given `/build/source/build/src/libstore` for libnixstore and
-/// could not load it. A symlinked input needs no entry here; canonicalizing
+/// could not load it. A symlinked input has no answer here; canonicalizing
 /// it already reaches the store.
-pub fn copied_input_locations(
+pub fn copied_input_location(
     build_dir: &Path,
     inputs: &[DerivedFile],
     store_dir: &StoreDir,
-) -> HashMap<PathBuf, PathBuf> {
-    inputs
-        .iter()
-        .filter_map(|input| {
-            let placed = build_dir.join(&input.build_path);
-            let md = fs::symlink_metadata(&placed).ok()?;
-            if !md.file_type().is_file() {
-                return None;
-            }
-            Some((
-                fs::canonicalize(&placed).ok()?,
-                input.absolute_path(store_dir),
-            ))
-        })
-        .collect()
+    placed: &Path,
+) -> Option<PathBuf> {
+    // A copy keeps its name, so only an input of that name is looked at.
+    let named = |i: &&DerivedFile| i.build_path.file_name() == placed.file_name();
+    inputs.iter().rev().filter(named).find_map(|input| {
+        let copy = build_dir.join(&input.build_path);
+        let is_file = fs::symlink_metadata(&copy).is_ok_and(|md| md.is_file());
+        (is_file && fs::canonicalize(&copy).is_ok_and(|c| c == placed))
+            .then(|| input.absolute_path(store_dir))
+    })
 }
 
 pub fn fix_rpaths(
     store_dir: &Path,
     outputs: &[DerivedFile],
-    copied: impl FnOnce() -> HashMap<PathBuf, PathBuf>,
+    copied: impl Fn(&Path) -> Option<PathBuf>,
 ) -> Result<()> {
-    // Only a dynamic output needs it, and it resolves every copied header.
-    let copied = std::cell::LazyCell::new(copied);
     // ONE LINE PER TASK, not per output. This printed a line for every ELF
     // it touched, and a task whose output is a tree (Qt's syncqt, cmake
     // custom targets) has hundreds - so the log of a link-heavy target was
@@ -59,25 +52,24 @@ pub fn fix_rpaths(
         // once per name it has, and `copy_outputs_to_placeholders` stores
         // the link rather than its target, so there is nothing at this path
         // for an RPATH to belong to.
-        if fs::symlink_metadata(&output.build_path).is_ok_and(|md| md.file_type().is_symlink()) {
-            continue;
-        }
         // A DECLARED OUTPUT THE COMMAND NEVER WROTE fails here first, and
         // the message must say so: raptor2's CMake declares
         // `turtle_parser.tab.c` as the OUTPUT of a bison rule whose command
         // writes `turtle_parser.c`, and `canonicalize(...): No such file`
         // read as a task-binary fault rather than the package's.
-        let canonical_path = fs::canonicalize(&output.build_path).map_err(|e| {
+        let md = fs::symlink_metadata(&output.build_path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 anyhow::anyhow!(
                     "declared output {} was not written by the command",
                     output.build_path.display()
                 )
             } else {
-                anyhow::anyhow!("canonicalize({}): {e}", output.build_path.display())
+                anyhow::anyhow!("symlink_metadata({}): {e}", output.build_path.display())
             }
         })?;
-        if is_elf_dynamic(&canonical_path)? {
+        if md.is_file() && is_elf_dynamic(&output.build_path)? {
+            let canonical_path = fs::canonicalize(&output.build_path)
+                .map_err(|e| anyhow!("canonicalize({}): {e}", output.build_path.display()))?;
             fix_rpath(store_dir, &canonical_path, &copied)?;
             fixed += 1;
         }
@@ -144,14 +136,15 @@ pub fn fix_installed_rpaths(
         if !is_elf_dynamic(path)? {
             continue;
         }
-        let current = parse_rpath(&get_raw_rpath(path)?);
+        let (rpath, needed) = rpath_and_needed(path)?;
+        let current = parse_rpath(&rpath);
         if !current.iter().any(|e| is_step(e)) {
             continue;
         }
         let dir = path.parent().context("an installed file has a parent")?;
         let mut entries: Vec<String> = Vec::new();
         let mut unresolved = Vec::new();
-        for needed in get_needed_libs(path)? {
+        for needed in needed {
             // Of two copies the installation holds, the one beside the file,
             // then the one nearest the root: never the one the directory
             // listing happened to give first.
@@ -304,14 +297,16 @@ pub fn read_dynamic(path: &Path) -> Option<Dynamic> {
     })
 }
 
-fn fix_rpath(store_dir: &Path, elf_path: &Path, copied: &HashMap<PathBuf, PathBuf>) -> Result<()> {
-    // One `patchelf --print-rpath` per file. This used to be two: fix_rpath
-    // read the raw string to spot a trailing colon and compute_new_rpath read
-    // it again through a near-identical helper. This function runs over every
-    // output of every task derivation, so the second one was a subprocess per
-    // output across a whole distribution.
-    let current_rpath = parse_rpath(&get_raw_rpath(elf_path)?);
-    if let Some(new_rpath) = compute_new_rpath(store_dir, elf_path, &current_rpath, copied)? {
+fn fix_rpath(
+    store_dir: &Path,
+    elf_path: &Path,
+    copied: &impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<()> {
+    let (rpath, needed) = rpath_and_needed(elf_path)?;
+    let current_rpath = parse_rpath(&rpath);
+    if let Some(new_rpath) =
+        compute_new_rpath(store_dir, elf_path, &current_rpath, &needed, copied)?
+    {
         apply_rpath(elf_path, &new_rpath)?;
     }
     Ok(())
@@ -335,27 +330,34 @@ fn parse_rpath(raw: &str) -> Vec<String> {
     }
 }
 
-/// The run path as `patchelf --print-rpath` prints it: `DT_RUNPATH`, else
-/// `DT_RPATH`. patchelf is started only for a file `read_dynamic` gives up on:
-/// it reads the file whole, twice for a link.
-fn get_raw_rpath(elf_path: &Path) -> Result<String> {
+/// The run path as `patchelf --print-rpath` prints it, `DT_RUNPATH`, else
+/// `DT_RPATH`, and the needed libraries. The file is read once, and patchelf
+/// is started only for one `read_dynamic` gives up on: it reads the file
+/// whole, twice for a link.
+fn rpath_and_needed(elf_path: &Path) -> Result<(String, Vec<String>)> {
     if let Some(dynamic) = read_dynamic(elf_path) {
-        return Ok(dynamic.runpath.or(dynamic.rpath).unwrap_or_default());
+        let rpath = dynamic.runpath.or(dynamic.rpath).unwrap_or_default();
+        return Ok((rpath, dynamic.needed));
     }
-    let output = Command::new("patchelf")
-        .arg("--print-rpath")
-        .arg(elf_path)
-        .output()
-        .map_err(|e| anyhow!("Failed to execute patchelf --print-rpath: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!("patchelf --print-rpath failed: {stderr}"));
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim_end_matches('\n')
-        .to_string())
+    let print = |what: &str| {
+        let output = Command::new("patchelf")
+            .arg(what)
+            .arg(elf_path)
+            .output()
+            .map_err(|e| anyhow!("Failed to execute patchelf {what}: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(anyhow!("patchelf {what} failed: {stderr}"));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let rpath = print("--print-rpath")?.trim_end_matches('\n').to_string();
+    let needed = print("--print-needed")?
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    Ok((rpath, needed))
 }
 
 /// The RPATH a rewritten output should carry, from what it had and the store
@@ -419,20 +421,20 @@ fn compute_new_rpath(
     store_dir: &Path,
     elf_path: &Path,
     current_rpath: &[String],
-    copied: &HashMap<PathBuf, PathBuf>,
+    needed_libs: &[String],
+    copied: &impl Fn(&Path) -> Option<PathBuf>,
 ) -> Result<Option<Vec<String>>> {
     // Resolve RPATH entries with $ORIGIN expansion
     let resolved_rpath = resolve_rpath(current_rpath, elf_path)?;
 
-    let needed_libs = get_needed_libs(elf_path)?;
     let mut needed_dirs: Vec<String> = Vec::new();
 
-    for lib_name in &needed_libs {
+    for lib_name in needed_libs {
         let Some(lib_path) = resolve_needed(lib_name, &resolved_rpath, store_dir)? else {
             continue;
         };
         // A placed copy answers for its store object.
-        let lib_path = copied.get(&lib_path).cloned().unwrap_or(lib_path);
+        let lib_path = copied(&lib_path).unwrap_or(lib_path);
 
         let Some(lib_dir) = lib_path.parent() else {
             continue;
@@ -469,29 +471,6 @@ fn resolve_rpath(rpath: &[String], elf_path: &Path) -> Result<Vec<PathBuf>> {
     }
 
     Ok(resolved_paths)
-}
-
-fn get_needed_libs(elf_path: &Path) -> Result<Vec<String>> {
-    if let Some(dynamic) = read_dynamic(elf_path) {
-        return Ok(dynamic.needed);
-    }
-    let output = Command::new("patchelf")
-        .arg("--print-needed")
-        .arg(elf_path)
-        .output()
-        .map_err(|e| anyhow!("Failed to execute patchelf --print-needed: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!("patchelf --print-needed failed: {stderr}"));
-    }
-
-    let needed_str = String::from_utf8_lossy(&output.stdout);
-    Ok(needed_str
-        .lines()
-        .map(|line| line.trim().to_string())
-        .filter(|line| !line.is_empty())
-        .collect())
 }
 
 fn resolve_needed(lib_name: &str, rpath: &[PathBuf], store_dir: &Path) -> Result<Option<PathBuf>> {

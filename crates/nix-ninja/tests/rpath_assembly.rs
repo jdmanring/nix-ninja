@@ -117,7 +117,7 @@ fn nothing_new_means_leave_the_binary_alone() {
 fn a_placed_copy_maps_to_its_store_object_and_a_link_does_not() {
     use harmonia_store_path::StoreDir;
     use nix_ninja_task::derived_file::DerivedFile;
-    use nix_ninja_task::patchelf::copied_input_locations;
+    use nix_ninja_task::patchelf::copied_input_location;
 
     let d = std::env::temp_dir().join(format!("nn-rpath-copy-{}", std::process::id()));
     std::fs::remove_dir_all(&d).ok();
@@ -152,10 +152,20 @@ fn a_placed_copy_maps_to_its_store_object_and_a_link_does_not() {
     )
     .unwrap();
 
-    let got = copied_input_locations(&build, &[store.clone(), util], &store_dir);
-    let copy = std::fs::canonicalize(build.join("src/libstore/libnixstore.so.2.36.0")).unwrap();
-    assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!(got.get(&copy), Some(&store.absolute_path(&store_dir)));
+    let inputs = [store.clone(), util.clone()];
+    let at = |placed: &Path| {
+        let placed = std::fs::canonicalize(placed).unwrap();
+        copied_input_location(&build, &inputs, &store_dir, &placed)
+    };
+    assert_eq!(
+        at(&build.join("src/libstore/libnixstore.so.2.36.0")),
+        Some(store.absolute_path(&store_dir))
+    );
+    assert_eq!(at(&build.join("src/libutil/libnixutil.so.2.36.0")), None);
+    // Another file of the copy's name is not the copy.
+    let other = build.join("libnixstore.so.2.36.0");
+    std::fs::write(&other, b"ELF").unwrap();
+    assert_eq!(at(&other), None);
     std::fs::remove_dir_all(&d).ok();
 }
 
@@ -169,7 +179,7 @@ fn a_placed_copy_maps_to_its_store_object_and_a_link_does_not() {
 fn fix_rpaths_points_a_copied_library_at_its_store_directory() {
     use harmonia_store_path::StoreDir;
     use nix_ninja_task::derived_file::DerivedFile;
-    use nix_ninja_task::patchelf::{copied_input_locations, fix_rpaths};
+    use nix_ninja_task::patchelf::{copied_input_location, fix_rpaths};
     use std::process::Command;
 
     let d = std::env::temp_dir().join(format!("nn-rpath-fix-{}", std::process::id()));
@@ -225,8 +235,10 @@ fn fix_rpaths_points_a_copied_library_at_its_store_directory() {
     ]);
     let out = DerivedFile::from_encoded(&store_dir, &format!("{sp}:{}:", app.display())).unwrap();
 
-    let copied = copied_input_locations(&build, &[lib], &store_dir);
-    fix_rpaths(&store_root, &[out], || copied).unwrap();
+    fix_rpaths(&store_root, &[out], |placed| {
+        copied_input_location(&build, std::slice::from_ref(&lib), &store_dir, placed)
+    })
+    .unwrap();
 
     let printed = Command::new("patchelf")
         .arg("--print-rpath")
