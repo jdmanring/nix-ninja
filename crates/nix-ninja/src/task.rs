@@ -9193,6 +9193,7 @@ fn build_task_derivation(
     let seeds: Vec<String> = task
         .inputs
         .iter()
+        .filter(|i| begins_with(&i.build_path, SEEDED_DIR))
         .filter_map(|i| {
             let out = i.build_path.strip_prefix(SEEDED_DIR).ok()?;
             let (src, dst) = (
@@ -9576,12 +9577,12 @@ fn build_task_derivation(
     // works: the output does not exist yet, so it cannot be re-read the way
     // the pass below re-reads a stale upload.
     {
-        let built_paths: rustc_hash::FxHashSet<PathBuf> = task
+        let built_paths: HashSet<&PathBuf> = task
             .inputs
             .iter()
             .chain(discovered_inputs.iter())
             .filter(|i| matches!(i.derived_path, SingleDerivedPath::Built { .. }))
-            .map(|i| i.build_path.clone())
+            .map(|i| &i.build_path)
             .collect();
         if !built_paths.is_empty() {
             let shadowed: Vec<DerivedFile> = task
@@ -9671,10 +9672,12 @@ fn build_task_derivation(
     // The whole named directory is carried rather than the headers a scan
     // picks, for the same reason: nothing here knows which of them the
     // preprocessor will open.
-    let built: rustc_hash::FxHashSet<PathBuf> = task
+    let built: HashSet<PathBuf> = task
         .inputs
         .iter()
         .chain(discovered_inputs.iter())
+        // Asked only about what is staged.
+        .filter(|_| !outer_stage.is_empty())
         .filter(|i| matches!(i.derived_path, SingleDerivedPath::Built { .. }))
         .map(|i| normalize_build_path_lexical(&i.build_path))
         .collect();
@@ -17362,9 +17365,20 @@ pub fn source_dir_arg(
 mod source_dir_arg_tests;
 
 fn leading_parent_components(p: &Path) -> usize {
+    if !begins_with(p, "..") {
+        return 0;
+    }
     p.components()
         .take_while(|c| matches!(c, std::path::Component::ParentDir))
         .count()
+}
+
+/// Whether `p` is spelled with `start` first, which a path whose first
+/// component is `start` is. Asked of every input of every step before the
+/// path is taken apart.
+fn begins_with(p: &Path, start: &str) -> bool {
+    let bytes = p.as_os_str().as_encoded_bytes();
+    bytes.starts_with(start.as_bytes())
 }
 
 /// A source file's text for a reader that only looks for names in it. Bytes
@@ -23534,6 +23548,7 @@ fn outer_staged_input_pairs<'a>(
 ) -> Vec<(String, String)> {
     inputs
         .into_iter()
+        .filter(|p| begins_with(p, OUTER_STAGE_DIR))
         .filter_map(|p| p.strip_prefix(OUTER_STAGE_DIR).ok())
         .filter(|rest| *rest != Path::new(""))
         .flat_map(|rest| {

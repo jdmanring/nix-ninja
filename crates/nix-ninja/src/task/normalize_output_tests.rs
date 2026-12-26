@@ -540,3 +540,32 @@ fn a_long_path_with_multibyte_characters_does_not_split_a_boundary() {
     assert!(name.len() <= MAX_OUTPUT_NAME_LEN);
     assert!(name.is_ascii(), "normalize_output must emit ASCII");
 }
+
+/// Over every string of a letter, a dot and a slash up to eight long: the
+/// climbs counted, and no path under a directory missed by its first bytes.
+#[test]
+fn a_path_under_a_directory_begins_with_its_name() {
+    use super::{begins_with, leading_parent_components};
+    let mut level = vec![String::new()];
+    let (mut climbs, mut under) = (0, 0);
+    for _ in 0..8 {
+        level = level
+            .iter()
+            .flat_map(|s| ["a", ".", "/"].map(|c| format!("{s}{c}")))
+            .collect();
+        for s in &level {
+            let p = Path::new(s);
+            let up = p
+                .components()
+                .take_while(|c| *c == std::path::Component::ParentDir)
+                .count();
+            assert_eq!(leading_parent_components(p), up, "{s}");
+            climbs += up;
+            if p.strip_prefix(".a").is_ok() {
+                assert!(begins_with(p, ".a"), "{s}");
+                under += 1;
+            }
+        }
+    }
+    assert!(climbs > 100 && under > 100, "{climbs} {under}");
+}
