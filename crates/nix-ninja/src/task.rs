@@ -4618,7 +4618,7 @@ impl Runner {
                     input
                 }
             };
-            input_set.insert(input.build_path.clone(), input.clone());
+            input_set.insert(input.build_path.clone(), input);
         }
         self.stamp_records_merged = stamp_merged;
 
@@ -9227,8 +9227,7 @@ fn build_task_derivation(
         drv.inputs.insert(input.derived_path.clone());
 
         // Encode input for nix-ninja-task.
-        let encoded = &input.to_encoded(&task.store_dir);
-        input_set.insert(encoded.clone());
+        input_set.insert(input.to_encoded(&task.store_dir));
     }
 
     // Handle when rule's dep = gcc, which means we need to find all the
@@ -15769,10 +15768,15 @@ pub fn reference_surviving_inputs<'a>(
     inputs: impl Iterator<Item = &'a DerivedFile>,
     store_dir: &StoreDir,
 ) -> usize {
-    inputs
-        .filter(|i| input_set.contains(&i.to_encoded(store_dir)))
-        .filter(|i| drv.inputs.insert(i.derived_path.clone()))
-        .count()
+    // Nearly every input is referenced: only one that is not is written out.
+    let mut missing = 0;
+    for i in inputs {
+        if !drv.inputs.contains(&i.derived_path) && input_set.contains(&i.to_encoded(store_dir)) {
+            drv.inputs.insert(i.derived_path.clone());
+            missing += 1;
+        }
+    }
+    missing
 }
 
 /// The directories a relative `-I` in `scan` has to ENTER, as absolute paths
