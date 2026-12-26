@@ -66,3 +66,42 @@ fn an_input_encodes_to_the_same_bytes_as_its_three_parts_joined() {
         }
     }
 }
+
+/// A built input is shown as the text made from it afresh, the first time
+/// and from what was kept: for two outputs of one derivation, for another
+/// derivation, and under another store directory asked in between. One text
+/// is kept for every store directory, which holds only while the directory
+/// is no part of it: the comparison under the second directory is what says
+/// so.
+#[test]
+fn a_kept_placeholder_is_the_one_made_afresh() {
+    use nix_ninja_task::derived_file::write_shown;
+    let stores = [
+        store(),
+        StoreDir::new(Path::new("/tmp/other/store")).unwrap(),
+    ];
+    let built = |drv: &str, output: &str| SingleDerivedPath::Built {
+        drv_path: Arc::new(SingleDerivedPath::Opaque(
+            store().parse(&format!("/nix/store/{drv}")).unwrap(),
+        )),
+        output: output.parse().unwrap(),
+    };
+    let inputs = [
+        built("2kv2vqgrga5y6m5fxz98878rg29yygkv-ninja-build.drv", "out"),
+        built("2kv2vqgrga5y6m5fxz98878rg29yygkv-ninja-build.drv", "dev"),
+        built("qfy4xvpy89qp6pd8aj8ywzr7k4hdghqs-other.drv", "out"),
+    ];
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..2 {
+        for st in &stores {
+            for input in &inputs {
+                let fresh = st.display(&StorePathOrPlaceholder::from(input)).to_string();
+                let mut shown = String::from("before:");
+                write_shown(&mut shown, st, input);
+                assert_eq!(shown, format!("before:{fresh}"));
+                seen.insert(fresh);
+            }
+        }
+    }
+    assert_eq!(seen.len(), 3, "each input has its own text");
+}

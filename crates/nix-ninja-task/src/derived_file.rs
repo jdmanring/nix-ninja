@@ -6,10 +6,38 @@ use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_derivation::placeholder::StorePathOrPlaceholder;
 use harmonia_store_path::StoreDir;
 use harmonia_store_path::StorePath;
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, RwLock};
+
+/// Appends `path` as it is written under `store_dir`: a store path, or a
+/// built output's placeholder.
+///
+/// A placeholder is a SHA-256 over the derivation's path and the output's
+/// name, and every step that carries a built input asked for it again, to
+/// encode the input and again to compare it: it is kept by the input. The
+/// store directory is no part of a placeholder's text, so one is kept for
+/// all of them.
+pub fn write_shown(out: &mut String, store_dir: &StoreDir, path: &SingleDerivedPath) {
+    use std::fmt::Write;
+    static KEPT: LazyLock<RwLock<HashMap<SingleDerivedPath, Arc<str>>>> =
+        LazyLock::new(Default::default);
+    let fresh = || StorePathOrPlaceholder::from(path);
+    if matches!(path, SingleDerivedPath::Opaque(_)) {
+        write!(out, "{}", store_dir.display(&fresh())).expect("a String takes any write");
+        return;
+    }
+    if let Some(text) = KEPT.read().unwrap().get(path) {
+        out.push_str(text);
+        return;
+    }
+    let text: Arc<str> = store_dir.display(&fresh()).to_string().into();
+    out.push_str(&text);
+    KEPT.write().unwrap().insert(path.clone(), text);
+}
 
 /// Represents a file input or output for nix-ninja-task builds.
 ///
@@ -77,8 +105,8 @@ impl DerivedFile {
         // A store path is its directory, a 32-character hash and a name.
         let mut out =
             String::with_capacity(128 + build.len() + rel.as_ref().map_or(0, |r| r.len()));
-        let path = StorePathOrPlaceholder::from(&self.derived_path);
-        write!(out, "{}:{build}:", store_dir.display(&path)).expect("a String takes any write");
+        write_shown(&mut out, store_dir, &self.derived_path);
+        write!(out, ":{build}:").expect("a String takes any write");
         if let Some(rel) = rel {
             out.push_str(&rel);
         }

@@ -23,7 +23,6 @@
 use crate::task::{encoded_build_path, normalize_build_path_lexical};
 use deps_infer::c_include_parser::after_hash;
 use harmonia_store_derivation::derivation::Derivation;
-use harmonia_store_derivation::placeholder::StorePathOrPlaceholder;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
 use std::collections::{HashMap, HashSet};
@@ -430,12 +429,11 @@ pub fn narrow_to_reached(
         .map(|e| path_of(e))
         .filter(|p| !still_named.contains(p))
         .collect();
+    let mut shown = String::new();
     drv.inputs.retain(|dp| {
-        !gone.contains(
-            &store_dir
-                .display(&StorePathOrPlaceholder::from(dp))
-                .to_string(),
-        )
+        shown.clear();
+        nix_ninja_task::derived_file::write_shown(&mut shown, store_dir, dp);
+        !gone.contains(shown.as_str())
     });
     drv.env
         .insert(key.into(), kept.join(ENCODED_LIST_SEP).into_bytes().into());
