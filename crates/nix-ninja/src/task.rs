@@ -11299,10 +11299,12 @@ fn replace_built_inputs(
         drv.inputs.remove(&input);
         drv.inputs.insert(SingleDerivedPath::Opaque(path));
     }
-    // A placeholder is a slash and a sha256 in Nix's base 32.
-    let shape = regex::bytes::Regex::new("/[0-9a-z]{52}").expect("a literal pattern");
+    // A placeholder is a slash and a sha256 in Nix's base 32. Built once:
+    // every step with a built input came here and built it again.
+    static SHAPE: LazyLock<regex::bytes::Regex> =
+        LazyLock::new(|| regex::bytes::Regex::new("/[0-9a-z]{52}").expect("a literal pattern"));
     for text in drv.args.iter_mut().chain(drv.env.values_mut()) {
-        let new = shape.replace_all(text, |c: &regex::bytes::Captures| {
+        let new = SHAPE.replace_all(text, |c: &regex::bytes::Captures| {
             names.get(&c[0]).cloned().unwrap_or_else(|| c[0].to_vec())
         });
         if let std::borrow::Cow::Owned(new) = new {
@@ -11583,12 +11585,23 @@ fn store_paths_named_below(
 /// Returns a regex that matches store paths in `store_dir`.
 ///
 /// The hash part only matches characters of Nix's base-32 alphabet.
+///
+/// Built once for a store directory: a step that forwards a variable asked
+/// for it again, and building one takes longer than a step's use of it.
 pub(crate) fn store_path_regex(store_dir: &StoreDir) -> Result<Regex> {
+    static BUILT: LazyLock<std::sync::RwLock<HashMap<String, Regex>>> =
+        LazyLock::new(Default::default);
+    let dir: &str = store_dir.as_ref();
+    if let Some(found) = BUILT.read().unwrap().get(dir) {
+        return Ok(found.clone());
+    }
     let pattern = format!(
         r"{}\/[0-9a-df-np-sv-z]{{32}}-[0-9a-zA-Z\+\-\._\?=]+",
-        regex::escape(store_dir.as_ref())
+        regex::escape(dir)
     );
-    Ok(Regex::new(&pattern)?)
+    let new = Regex::new(&pattern)?;
+    BUILT.write().unwrap().insert(dir.to_string(), new.clone());
+    Ok(new)
 }
 
 pub(crate) fn extract_store_paths(

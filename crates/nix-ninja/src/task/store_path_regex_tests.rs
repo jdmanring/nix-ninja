@@ -53,3 +53,16 @@ fn a_prefix_map_left_side_matches_with_its_equals_sign() {
     let got: Vec<&str> = re.find_iter(&flags).map(|m| m.as_str()).collect();
     assert_eq!(got, vec![dev.to_owned(), format!("{dev}=")]);
 }
+
+/// The pattern is kept by store directory, so a second directory gets its
+/// own and the first is still the first's when asked again.
+#[test]
+fn each_store_directory_keeps_its_own_pattern() {
+    let other = VALID.replace("/nix/store", "/gnu/store");
+    let nix = store_path_regex(&StoreDir::new(Path::new("/nix/store")).unwrap()).unwrap();
+    let gnu = store_path_regex(&StoreDir::new(Path::new("/gnu/store")).unwrap()).unwrap();
+    let again = store_path_regex(&StoreDir::new(Path::new("/nix/store")).unwrap()).unwrap();
+    assert!(nix.is_match(VALID) && !nix.is_match(&other));
+    assert!(gnu.is_match(&other) && !gnu.is_match(VALID));
+    assert!(again.is_match(VALID) && !again.is_match(&other));
+}
