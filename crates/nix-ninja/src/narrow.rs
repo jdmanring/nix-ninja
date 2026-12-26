@@ -22,7 +22,7 @@
 
 use crate::task::{encoded_build_path, normalize_build_path_lexical};
 use deps_infer::c_include_parser::after_hash;
-use deps_infer::last_name::LastName;
+use deps_infer::last_name::{under, LastName};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
@@ -388,11 +388,19 @@ pub fn narrow_to_reached(
     // ONE ABSOLUTE FORM FOR BOTH SIDES: a header outside the build dir is
     // carried as `../src/s.h` and a walk through an absolute `-I` reports
     // `/build/source/src/s.h`; joining onto the build dir names both alike.
-    let norm = |p: &Path| normalize_build_path_lexical(&build_dir.join(p));
-    let keep: HashSet<PathBuf> = reached.iter().map(|p| norm(p)).collect();
+    // Compared by bytes, which is the same question once both are normal.
+    let norm = |p: &Path| normalize_build_path_lexical(&build_dir.join(p)).into_os_string();
+    let mut keep: rustc_hash::FxHashSet<std::borrow::Cow<std::ffi::OsStr>> = Default::default();
+    keep.extend(reached.iter().map(|p| {
+        if p.is_absolute() && crate::task::is_plain(p) {
+            p.as_os_str().into()
+        } else {
+            norm(p).into()
+        }
+    }));
     let (kept, dropped): (Vec<&str>, Vec<&str>) = split_encoded_list(&raw).partition(|e| {
         let bp = PathBuf::from(encoded_build_path(e));
-        !header_like(&bp) || keep.contains(&norm(&bp))
+        !header_like(&bp) || keep.contains(norm(&bp).as_os_str())
     });
     if dropped.is_empty() {
         return Ok(0);
@@ -913,7 +921,15 @@ fn inspect_reached(
     settled: &[&str],
     outside: &[&str],
 ) -> Result<Vec<PathBuf>, (&'static str, PathBuf)> {
-    let mut spelled: HashSet<PathBuf> = HashSet::default();
+    // By bytes, and copied only when new: most headers spell the same names.
+    let mut spelled: rustc_hash::FxHashSet<std::ffi::OsString> = Default::default();
+    let mut spell = |names: &[PathBuf]| {
+        for name in names {
+            if !spelled.contains(name.as_os_str()) {
+                spelled.insert(name.clone().into_os_string());
+            }
+        }
+    };
     // The macros that ask, each with what its definitions make it: one
     // definition in any other form than the name alone makes it opaque.
     let mut macros: HashMap<Vec<u8>, Asks> = HashMap::default();
@@ -941,9 +957,8 @@ fn inspect_reached(
     // derivation's own output is the exception: its headers are the
     // package's, carried one by one and dropped like tree headers, so
     // what one of them reaches has to be known.
-    let vetoes = |p: &Path| {
-        !p.starts_with(store_dir.to_path()) || outer.iter().any(|root| p.starts_with(root))
-    };
+    let vetoes =
+        |p: &Path| !under(p, store_dir.to_path()) || outer.iter().any(|root| p.starts_with(root));
     // What each file holds is kept for the passes below, which nearly
     // every compile runs: the C library defines a macro that asks.
     let mut facts: Vec<Arc<FileFacts>> = Vec::with_capacity(reached.len());
@@ -956,8 +971,8 @@ fn inspect_reached(
             }
         }
         learn(&f.asked, &mut macros);
-        spelled.extend(f.asked.names.iter().cloned());
-        spelled.extend(f.spellings.iter().cloned());
+        spell(&f.asked.names);
+        spell(&f.spellings);
         facts.push(f);
     }
     // A MACRO THAT STANDS FOR `__has_include` asks wherever it is used,
@@ -986,7 +1001,7 @@ fn inspect_reached(
                     return Err(("__has_include", p.clone()));
                 }
                 grew |= learn(&asked, &mut macros);
-                spelled.extend(asked.names.iter().cloned());
+                spell(&asked.names);
             }
         }
     }
@@ -999,7 +1014,7 @@ fn inspect_reached(
     {
         return Err(("__has_include", PathBuf::from("the command line")));
     }
-    Ok(spelled.into_iter().collect())
+    Ok(spelled.into_iter().map(PathBuf::from).collect())
 }
 
 /// A raw directive line a backslash continues onto the next: `#\`, a keyword split (`#inc\`), or an include, embed or

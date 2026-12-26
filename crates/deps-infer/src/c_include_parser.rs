@@ -207,7 +207,8 @@ fn bfs_parse_includes_with_defines(
     // Set by any file carrying a directive this parser cannot expand.
     let mut incomplete = false;
     let known = Dirs::of(include_dirs);
-    let mut visited = rustc_hash::FxHashSet::default();
+    // By bytes: what a resolved include is named by is normalized already.
+    let mut visited: rustc_hash::FxHashSet<PathKey> = Default::default();
     let mut dotdot_dirs: Vec<PathBuf> = Vec::new();
     let mut result = Vec::new();
     let mut queue = VecDeque::new();
@@ -240,7 +241,7 @@ fn bfs_parse_includes_with_defines(
 
     // Initialize queue with starting files
     for file in files {
-        if visited.insert(file.clone()) {
+        if visited.insert(PathKey(Arc::from(file.as_path()))) {
             queue.push_back(file.clone());
             result.push(file);
         }
@@ -279,8 +280,8 @@ fn bfs_parse_includes_with_defines(
                 }
             }
             for include in source.includes.iter() {
-                if !visited.contains(include) {
-                    visited.insert(include.clone());
+                if !visited.contains(path_bytes(include)) {
+                    visited.insert(PathKey(Arc::from(include.as_path())));
                     queue.push_back(include.clone());
                     result.push(include.clone());
                 }
@@ -347,10 +348,13 @@ fn bfs_parse_includes_with_defines(
                 if let Some((head, p)) = hit {
                     resolved.insert(key);
                     let spelled = lexical_normalize(&head.join(&tail));
-                    if spelled != p && spelled.is_relative() && visited.insert(spelled.clone()) {
+                    if spelled != p
+                        && spelled.is_relative()
+                        && visited.insert(PathKey(Arc::from(spelled.as_path())))
+                    {
                         result.push(spelled);
                     }
-                    if visited.insert(p.clone()) {
+                    if visited.insert(PathKey(Arc::from(p.as_path()))) {
                         queue.push_back(p.clone());
                         result.push(p);
                     }

@@ -7,7 +7,7 @@ use deps_infer::c_include_parser;
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
-use deps_infer::last_name::LastName;
+use deps_infer::last_name::{under, LastName};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -354,7 +354,14 @@ pub struct ProducerIndex {
     names: rustc_hash::FxHashSet<String>,
     /// The last component of each of `trees`.
     tree_names: rustc_hash::FxHashSet<String>,
+    may_hits: Arc<std::sync::RwLock<MayHits>>,
 }
+
+/// For each parse of a file, by its address, the places of the directives
+/// `ProducerIndex::may_hit` holds for. The parse is kept beside them, so no
+/// other is given its address. Every compile asked it of every include of
+/// every header it reaches, and the answer is the header's alone.
+type MayHits = rustc_hash::FxHashMap<usize, (Arc<c_include_parser::ScanResult>, Arc<[u32]>)>;
 
 impl ProducerIndex {
     pub fn new(
@@ -370,9 +377,26 @@ impl ProducerIndex {
         ProducerIndex {
             names: last(files.keys()),
             tree_names: last(trees.keys()),
+            may_hits: Default::default(),
             files,
             trees,
         }
+    }
+
+    /// The directives of `scan` that `may_hit` holds for, by place.
+    fn may_hits_of(&self, scan: &Arc<c_include_parser::ScanResult>) -> Arc<[u32]> {
+        let at = Arc::as_ptr(scan) as usize;
+        if let Some((_, places)) = self.may_hits.read().unwrap().get(&at) {
+            return places.clone();
+        }
+        let places: Arc<[u32]> = (0..)
+            .zip(&scan.directives)
+            .filter(|(_, d)| self.may_hit(&d.name))
+            .map(|(place, _)| place)
+            .collect();
+        let entry = (scan.clone(), places.clone());
+        self.may_hits.write().unwrap().insert(at, entry);
+        places
     }
 
     /// Whether `hit_at` can answer for `name` from any directory. A compile
@@ -17191,7 +17215,7 @@ pub(crate) fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
 /// it. Nearly every path asked about is such a one, and a compile asks about
 /// each of its inputs. A name such as `.config` is not plain here, which
 /// costs it the long way and nothing else.
-fn is_plain(p: &Path) -> bool {
+pub(crate) fn is_plain(p: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let b = p.as_os_str().as_bytes();
     let mut after_slash = true;
@@ -22903,11 +22927,11 @@ mod generated_not_yet_written_tests;
 /// so its includes are walked and is declared by no edge, so it must reach
 /// the upload like anything else the walk found. One function so the test
 /// runs the filter the site runs, not a copy of it.
-fn declared_skip_set(seeds: &[PathBuf], forced: &[PathBuf]) -> HashSet<PathBuf> {
+fn declared_skip_set<'a>(seeds: &'a [PathBuf], forced: &[PathBuf]) -> HashSet<&'a Path> {
     seeds
         .iter()
         .filter(|f| !forced.contains(f))
-        .cloned()
+        .map(PathBuf::as_path)
         .collect()
 }
 
@@ -23481,9 +23505,9 @@ fn preprocessor_deps(
 /// only for computed and macro includes that need real expansion, and a
 /// plain spelling that walks to nothing is the miss even when the scan
 /// reports itself complete.
-fn find_unresolved_miss(
+fn find_unresolved_miss<P: AsRef<Path>>(
     idx: &ProducerIndex,
-    files: &[PathBuf],
+    files: &[P],
     walked: &[(PathBuf, Arc<c_include_parser::ScanResult>)],
     cmdline: &str,
     build_dir: &Path,
@@ -23527,7 +23551,7 @@ fn find_unresolved_miss(
     // What the walk read of each file, by the path it came to the file at.
     let walked: rustc_hash::FxHashMap<&std::ffi::OsStr, &Arc<c_include_parser::ScanResult>> =
         walked.iter().map(|(p, s)| (p.as_os_str(), s)).collect();
-    for file in files {
+    for file in files.iter().map(AsRef::as_ref) {
         // Read through the virtual map: a generated header the task holds is
         // a realised store copy, while its includer directory is the spelled
         // build path.
@@ -23536,7 +23560,7 @@ fn find_unresolved_miss(
             None => {
                 let read = virtual_paths
                     .and_then(|v| v.get(file))
-                    .map_or(file.as_path(), PathBuf::as_path);
+                    .map_or(file, PathBuf::as_path);
                 let Ok(scan) = c_include_parser::scan_directives(read) else {
                     continue;
                 };
@@ -23544,7 +23568,8 @@ fn find_unresolved_miss(
             }
         };
         let includer_dir = file.parent().unwrap_or(file);
-        for d in scan.directives.iter().filter(|d| idx.may_hit(&d.name)) {
+        for &place in idx.may_hits_of(&scan).iter() {
+            let d = &scan.directives[place as usize];
             let name = &d.name;
             let key = n2::canon::to_owned_canon_path(
                 normalize_build_path_lexical(name)
@@ -23677,7 +23702,7 @@ pub fn scan_c_includes(
     // a file with a mark is met, which for most compiles is never.
     let mut includes_seen: Option<HashSet<PathBuf>> = None;
     while let Some(file) = pending.pop() {
-        if file.starts_with(store_dir) || checked.contains(file.as_os_str()) {
+        if under(&file, store_dir) || checked.contains(file.as_os_str()) {
             continue;
         }
         let found = bom_includes(
@@ -23974,12 +23999,16 @@ pub(crate) fn tree_reached_headers(
 /// resolve while no SLOW RESOLVE fired because every resolve completed).
 /// The Vec keeps first-occurrence order, so the candidates - and which
 /// miss deferral names first - are unchanged.
-fn defer_walk(files: &[PathBuf], c_includes: &[PathBuf], store_dir: &Path) -> Vec<PathBuf> {
-    let mut walk: Vec<PathBuf> = files.to_vec();
+fn defer_walk<'a>(
+    files: &'a [PathBuf],
+    c_includes: &'a [PathBuf],
+    store_dir: &Path,
+) -> Vec<&'a Path> {
+    let mut walk: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
     let mut known: rustc_hash::FxHashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
     for p in c_includes {
-        if !p.starts_with(store_dir) && known.insert(p.as_path()) {
-            walk.push(p.clone());
+        if !under(p, store_dir) && known.insert(p.as_path()) {
+            walk.push(p);
         }
     }
     walk
@@ -24520,21 +24549,32 @@ pub fn discover_c_includes(
     // past its denominator.
     let mut used_declared: HashSet<PathBuf> = HashSet::default();
 
+    // The store objects met, each with the outer output it is, if it is one. A
+    // compile reads hundreds of headers from a handful of them.
+    let mut objects: HashMap<std::ffi::OsString, Option<&Path>> = HashMap::default();
     let t_classify = PhaseTimer::new(&DYN_CLASSIFY_US);
     for include in c_includes {
         // Skip input files - we only want to discover new dependencies
-        if input_files.contains(&include) {
+        if input_files.contains(include.as_path()) {
             // THIS BRANCH IS THE MEASUREMENT: reaching it means the include
             // was declared and the preprocessor opened it. See DECLARED_HEADERS.
             if header_like(&include) {
-                used_declared.insert(include.clone());
+                used_declared.insert(include);
             }
             continue;
         }
 
         // Check if include is from Nix store or a regular file
-        if let Ok(relative) = include.strip_prefix(AsRef::<Path>::as_ref(store_dir)) {
+        let in_store = under(&include, store_dir.to_path());
+        if let (true, Ok(relative)) = (in_store, include.strip_prefix(store_dir.to_path())) {
             if let Some(hash_path) = relative.components().next().map(|c| c.as_os_str()) {
+                if let Some(outer) = objects.get(hash_path) {
+                    if let Some(rest) = outer.and_then(|root| include.strip_prefix(root).ok()) {
+                        let staged = Path::new(OUTER_STAGE_DIR).join(rest);
+                        outer_files.push((include, staged));
+                    }
+                    continue;
+                }
                 let full_path = AsRef::<Path>::as_ref(store_dir).join(hash_path);
                 let store_path: StorePath =
                     store_dir.parse(full_path.to_str().context("Path was not valid UTF-8")?)?;
@@ -24564,7 +24604,9 @@ pub fn discover_c_includes(
                 // needs the include path rewritten to wherever the task
                 // stages it, which is a larger change than this guard.
                 // Recorded in local/pending/next-rekey-batch.md.
-                if let Some(root) = outer_paths.iter().find(|o| full_path == Path::new(o)) {
+                let outer = outer_paths.iter().map(Path::new).find(|o| full_path == *o);
+                objects.insert(hash_path.to_owned(), outer);
+                if let Some(root) = outer {
                     if let Ok(rest) = include.strip_prefix(root) {
                         outer_files.push((include.clone(), Path::new(OUTER_STAGE_DIR).join(rest)));
                     }
@@ -24767,27 +24809,22 @@ fn with_transitive_climbs(
     let read: Vec<std::borrow::Cow<Path>> = seeds
         .iter()
         .chain(includes)
-        .filter(|p| !p.starts_with(store_dir))
+        .filter(|p| !under(p, store_dir))
         .map(|p| match virtual_paths.and_then(|v| v.get(p)) {
             Some(copy) => std::borrow::Cow::Borrowed(copy.as_path()),
             None if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p.as_path()),
             None => std::borrow::Cow::Owned(abs(p)),
         })
         .collect();
-    let mut seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let mut seen: rustc_hash::FxHashSet<&std::ffi::OsStr> = Default::default();
     let scanned: Vec<&Path> = read
         .iter()
         .map(|p| &**p)
-        .filter(|p| seen.insert(p))
+        .filter(|p| seen.insert(p.as_os_str()))
         .collect();
     if scanned.is_empty() {
         return dirs;
     }
-    // THE INCLUDE DIRS ABSOLUTE AND NORMALIZED. The command spells a source
-    // dir relative to the build dir (`../src/lib`), and a raw join that
-    // begins with `..` has no prefix `dotdot_prefix` will name; joined onto
-    // the build dir and normalized it is `<src>/src/lib`, whose climb is.
-    let cmd_abs = absolute_include_dirs(cmdline, build_dir);
     // EACH INCLUDE-DIR LIST IS STORED ONCE. The memo was keyed by the list's
     // whole text and the header, so every entry kept its own copy of a list
     // that runs to kilobytes, and every lookup built one: retention grew with
@@ -24797,15 +24834,17 @@ fn with_transitive_climbs(
     #[derive(Default)]
     struct ClimbMemo {
         lists: rustc_hash::FxHashMap<String, u32>,
-        climbs: rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<PathBuf, Arc<[PathBuf]>>>,
+        climbs:
+            rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<std::ffi::OsString, Arc<[PathBuf]>>>,
     }
     static MEMO: std::sync::OnceLock<std::sync::Mutex<ClimbMemo>> = std::sync::OnceLock::new();
     let memo = MEMO.get_or_init(Default::default);
-    let inc_key: String = cmd_abs
-        .split_whitespace()
-        .filter(|t| t.starts_with("-I") || t.starts_with("-iquote") || t.starts_with("-isystem"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    // With each flag's kind: `-idirafter b -I a` is searched in another order
+    // than `-I b -I a`.
+    let inc_key: String = include_dir_flags(cmdline)
+        .iter()
+        .map(|(kind, dir)| format!("{kind}{dir}\0"))
+        .collect();
     let (list, mut got) = {
         let mut m = memo.lock().unwrap();
         let next = u32::try_from(m.lists.len()).expect("fewer than 2^32 include-dir lists");
@@ -24813,7 +24852,7 @@ fn with_transitive_climbs(
         let known = m.climbs.get(&list);
         let got: Vec<Option<Arc<[PathBuf]>>> = scanned
             .iter()
-            .map(|f| known.and_then(|k| k.get(*f)).cloned())
+            .map(|f| known.and_then(|k| k.get(f.as_os_str())).cloned())
             .collect();
         (list, got)
     };
@@ -24824,13 +24863,18 @@ fn with_transitive_climbs(
         .map(|(f, _)| *f)
         .collect();
     if !new.is_empty() {
+        // THE INCLUDE DIRS ABSOLUTE AND NORMALIZED. The command spells a source
+        // dir relative to the build dir (`../src/lib`), and a raw join that
+        // begins with `..` has no prefix `dotdot_prefix` will name; joined onto
+        // the build dir and normalized it is `<src>/src/lib`, whose climb is.
+        let cmd_abs = absolute_include_dirs(cmdline, build_dir);
         let found = c_include_parser::dotdot_dirs_of_each(&cmd_abs, &new, virtual_paths);
         for (slot, dirs) in got.iter_mut().filter(|s| s.is_none()).zip(&found) {
             *slot = Some(dirs.clone());
         }
         let mut m = memo.lock().unwrap();
         let known = m.climbs.entry(list).or_default();
-        known.extend(new.iter().map(|f| f.to_path_buf()).zip(found));
+        known.extend(new.iter().map(|f| f.as_os_str().to_owned()).zip(found));
     }
     let mut cand_seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
     let cands: Vec<&Path> = got

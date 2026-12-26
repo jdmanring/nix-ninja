@@ -295,6 +295,39 @@ fn a_reached_header_climbing_through_an_empty_source_dir_adds_that_dir() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The memo of climbs tells two commands apart that name the same include
+/// directories in the same places under other flags: an `-idirafter` one is
+/// searched last, so the climb starts from the other directory.
+#[test]
+fn a_climb_is_remembered_under_the_kind_of_each_include_flag() {
+    let root = scratch("climb-kind");
+    let b = root.join("build");
+    for dir in ["build/gen", "one", "two", "far"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("far/A.h"), "").unwrap();
+    std::fs::write(b.join("gen/gen.h"), "#include \"../far/A.h\"\n").unwrap();
+    let climbs = |flags: &str| {
+        with_transitive_climbs(
+            &format!("g++ {flags} -c gen.cpp"),
+            &b,
+            Path::new("/nix/store"),
+            &[PathBuf::from("gen/gen.h")],
+            &[root.join("far/A.h")],
+            None,
+            Vec::new(),
+        )
+    };
+    let (one, two) = (root.join("one"), root.join("two"));
+    let (o, t) = (one.display(), two.display());
+    assert_eq!(climbs(&format!("-I{o} -I{t}")), std::slice::from_ref(&one));
+    assert_eq!(
+        climbs(&format!("-idirafter {o} -I{t}")),
+        std::slice::from_ref(&two)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// CMake names one build file twice, relative and absolute, and a carried
 /// output must be found under both nodes.
 #[test]

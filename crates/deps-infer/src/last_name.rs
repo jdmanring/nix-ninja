@@ -8,6 +8,25 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+/// `p.starts_with(dir)`, for a `dir` that is absolute and normalized.
+///
+/// Asked of every header a compile reaches, about the store directory. The
+/// two part, or `dir` ends, in the bytes; only where they part at a `/` or a
+/// `.` can a longer spelling still mean the same directories.
+pub fn under(p: &Path, dir: &Path) -> bool {
+    let (p_bytes, d_bytes) = (p.as_os_str().as_bytes(), dir.as_os_str().as_bytes());
+    let same = p_bytes
+        .iter()
+        .zip(d_bytes)
+        .take_while(|(a, b)| a == b)
+        .count();
+    match p_bytes.get(same) {
+        None => same == d_bytes.len(),
+        Some(b'/' | b'.') => p.starts_with(dir),
+        Some(_) => same == d_bytes.len() && d_bytes.ends_with(b"/"),
+    }
+}
+
 pub trait LastName {
     /// `Path::file_name`.
     fn last_name(&self) -> Option<&OsStr>;
@@ -38,7 +57,7 @@ impl LastName for Path {
 
 #[cfg(test)]
 mod tests {
-    use super::LastName;
+    use super::{under, LastName};
     use std::path::Path;
 
     /// Every path of up to seven characters over the ones that decide.
@@ -56,6 +75,9 @@ mod tests {
             let p = Path::new(text);
             assert_eq!(p.last_name(), p.file_name(), "{text:?}");
             assert_eq!(p.last_ext(), p.extension(), "{text:?}");
+            for dir in ["/", "/a", "/a/a"].map(Path::new) {
+                assert_eq!(under(p, dir), p.starts_with(dir), "{text:?} {dir:?}");
+            }
         }
     }
 }

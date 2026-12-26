@@ -204,25 +204,10 @@ fn a_clc_include_through_an_absolute_build_dir_root_defers() {
 #[test]
 fn defer_walk_keeps_first_occurrence_order() {
     let store = Path::new("/nix/store");
-    let walk = defer_walk(
-        &[PathBuf::from("a.cpp"), PathBuf::from("b.h")],
-        &[
-            PathBuf::from("b.h"),
-            PathBuf::from("c.h"),
-            PathBuf::from("/nix/store/hash-x/d.h"),
-            PathBuf::from("c.h"),
-            PathBuf::from("a.cpp"),
-        ],
-        store,
-    );
-    assert_eq!(
-        walk,
-        vec![
-            PathBuf::from("a.cpp"),
-            PathBuf::from("b.h"),
-            PathBuf::from("c.h"),
-        ],
-    );
+    let files = ["a.cpp", "b.h"].map(PathBuf::from);
+    let includes = ["b.h", "c.h", "/nix/store/hash-x/d.h", "c.h", "a.cpp"].map(PathBuf::from);
+    let walk = defer_walk(&files, &includes, store);
+    assert_eq!(walk, ["a.cpp", "b.h", "c.h"].map(Path::new));
 }
 
 /// The negative control for the quadratic: 60k includes must dedup in

@@ -56,7 +56,7 @@ fn a_zero_numerator_suppresses_the_ratio_instead_of_reporting_it() {
 fn the_numerator_is_counted_inside_the_filters_taken_branch() {
     let src = include_str!("../task.rs");
     // Built at runtime so this test cannot match its own text.
-    let filter = concat!("input_files.", "contains(&include)");
+    let filter = concat!("input_files.", "contains(include.as_path())");
     let counter = concat!("used_", "declared.insert");
     let feed = concat!("USED_", "HEADERS.fetch_add");
 
@@ -102,14 +102,14 @@ fn the_numerator_is_counted_inside_the_filters_taken_branch() {
 #[test]
 fn the_gate_rejects_a_count_placed_after_the_continue() {
     let bad = [
-        "if input_files.contains(&include) {",
+        "if input_files.contains(include.as_path()) {",
         "continue;",
         "used_declared.insert(x);",
     ];
     assert_eq!(
         counter_is_inside_taken_branch(
             &bad,
-            concat!("contains(&", "include)"),
+            concat!("contains(include", ".as_path())"),
             concat!("used_", "declared.insert")
         ),
         Ok(false),
