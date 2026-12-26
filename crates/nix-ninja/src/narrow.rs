@@ -40,6 +40,18 @@ pub static KEPT_WHOLE: AtomicU64 = AtomicU64::new(0);
 /// Carried headers kept and walked because a reached file spells their name
 /// and the walk had taken another file of it.
 pub static SAME_NAME_KEPT: AtomicU64 = AtomicU64::new(0);
+/// Thread time in narrowing, in microseconds: all of it, and of it the
+/// include walk, the reading of each reached file, and the rewrite.
+static TOOK_US: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const ALL: usize = 0;
+const WALK: usize = 1;
+const READ: usize = 2;
+const REWRITE: usize = 3;
+
+/// Adds the time since `since` to one of `TOOK_US`.
+fn took(part: usize, since: std::time::Instant) {
+    TOOK_US[part].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+}
 
 /// Why a compile was kept whole, one counter per reason, printed beside the
 /// total so a round says which rule keeps compiles whole.
@@ -378,6 +390,20 @@ pub fn narrow_compile(
     also_keep: &[PathBuf],
     outer: &[String],
 ) {
+    let began = std::time::Instant::now();
+    narrow_compile_timed(drv, cmdline, build_dir, store_dir, view, also_keep, outer);
+    took(ALL, began);
+}
+
+fn narrow_compile_timed(
+    drv: &mut Derivation,
+    cmdline: &str,
+    build_dir: &Path,
+    store_dir: &StoreDir,
+    view: HashMap<PathBuf, PathBuf>,
+    also_keep: &[PathBuf],
+    outer: &[String],
+) {
     let (unit, forced) = match compile_roots(cmdline) {
         Ok(r) => r,
         Err(why) => return keep_whole(why, cmdline, ""),
@@ -417,6 +443,7 @@ pub fn narrow_compile(
     // compile whole.
     let mut same_name: Vec<PathBuf> = Vec::new();
     for _ in 0..SAME_NAME_ROUNDS {
+        let began = std::time::Instant::now();
         let scan = crate::task::scan_c_includes(
             cmdline,
             std::iter::once(unit.clone())
@@ -433,6 +460,7 @@ pub fn narrow_compile(
             Some(&view),
             store_dir.to_path(),
         );
+        took(WALK, began);
         let s = match scan {
             Ok(s) if !s.incomplete => s,
             Ok(_) => return keep_whole("walk incomplete", cmdline, ""),
@@ -444,7 +472,9 @@ pub fn narrow_compile(
             .map(|(name, _)| name.as_str())
             .chain(s.dead_uses.iter().map(String::as_str))
             .collect();
+        let began = std::time::Instant::now();
         let inspected = inspect_reached(&s.includes, &view, store_dir, outer, &settled, &outside);
+        took(READ, began);
         let mut spelled = match inspected {
             Ok(sp) => sp,
             Err((why, file)) => return keep_whole(why, cmdline, &format!(", {}", file.display())),
@@ -465,7 +495,10 @@ pub fn narrow_compile(
             .chain(staged)
             .chain(also_keep.iter().cloned())
             .collect();
-        match narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled) {
+        let began = std::time::Instant::now();
+        let narrowed = narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled);
+        took(REWRITE, began);
+        match narrowed {
             Ok(n) => {
                 NARROWED_TASKS.fetch_add(1, Ordering::Relaxed);
                 DROPPED_INPUTS.fetch_add(n as u64, Ordering::Relaxed);
@@ -955,8 +988,9 @@ pub fn stats_clause() -> String {
         })
         .collect();
     let same = SAME_NAME_KEPT.load(Ordering::Relaxed);
+    let s = |part: usize| TOOK_US[part].load(Ordering::Relaxed) as f64 / 1e6;
     format!(
-        ", narrowing walked {} task(s) and dropped {} input(s), {} kept whole{}{}",
+        ", narrowing walked {} task(s) and dropped {} input(s), {} kept whole{}{}, in {:.1} s ({:.1} walking, {:.1} reading, {:.1} rewriting)",
         NARROWED_TASKS.load(Ordering::Relaxed),
         DROPPED_INPUTS.load(Ordering::Relaxed),
         KEPT_WHOLE.load(Ordering::Relaxed),
@@ -969,6 +1003,10 @@ pub fn stats_clause() -> String {
             String::new()
         } else {
             format!(", {same} header(s) kept for a name spelled twice")
-        }
+        },
+        s(ALL),
+        s(WALK),
+        s(READ),
+        s(REWRITE)
     )
 }
