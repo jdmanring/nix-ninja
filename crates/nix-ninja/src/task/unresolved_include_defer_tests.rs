@@ -343,7 +343,8 @@ fn the_walks_reading_of_a_file_is_the_one_searched() {
     let files = [empty.clone(), tu.clone()];
     let search = |read_at: &Path| {
         let read = |p: &Path| c_include_parser::scan_directives(p).unwrap();
-        let walked = [(empty.clone(), read(&empty)), (tu.clone(), read(read_at))];
+        let (of_empty, of_unit) = (read(&empty), read(read_at));
+        let walked = [(&*empty, &of_empty), (&*tu, &of_unit)];
         find_unresolved_miss(&idx, &files, &walked, &cmd, &build, None, &[])
     };
     let (own, other) = (search(&tu), search(&empty));

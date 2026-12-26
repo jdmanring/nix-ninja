@@ -23711,7 +23711,7 @@ fn preprocessor_deps(
 fn find_unresolved_miss<P: AsRef<Path>>(
     idx: &ProducerIndex,
     files: &[P],
-    walked: &[(PathBuf, Arc<c_include_parser::ScanResult>)],
+    walked: &[(&Path, &Arc<c_include_parser::ScanResult>)],
     cmdline: &str,
     build_dir: &Path,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
@@ -23753,7 +23753,7 @@ fn find_unresolved_miss<P: AsRef<Path>>(
     };
     // What the walk read of each file, by the path it came to the file at.
     let walked: rustc_hash::FxHashMap<&std::ffi::OsStr, &Arc<c_include_parser::ScanResult>> =
-        walked.iter().map(|(p, s)| (p.as_os_str(), s)).collect();
+        walked.iter().map(|(p, s)| (p.as_os_str(), *s)).collect();
     for file in files.iter().map(AsRef::as_ref) {
         // Read through the virtual map: a generated header the task holds is
         // a realised store copy, while its includer directory is the spelled

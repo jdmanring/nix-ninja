@@ -4,8 +4,6 @@ use anyhow::{anyhow, Result};
 use regex::Regex;
 use rustc_hash::FxHashMap as HashMap;
 use std::borrow::{Borrow, Cow};
-use std::collections::VecDeque;
-use std::fmt::Debug;
 use std::fs::canonicalize;
 use std::hash::Hash;
 
@@ -51,7 +49,7 @@ pub struct Scan {
     /// there: a caller that goes over the same files again has their
     /// directives without asking the filesystem whether each has changed
     /// since the walk, a moment ago, asked.
-    pub scans: Vec<(PathBuf, Arc<ScanResult>)>,
+    pub scans: Vec<(&'static Path, Parse)>,
 }
 
 /// The same walk, plus whether the scan KNOWS it is incomplete.
@@ -112,9 +110,11 @@ pub fn retrieve_c_includes_checked(
                 .is_some_and(|v| !v.is_empty() && !v.contains('"'))
         })
     };
-    let unseen = reads_unseen();
-    scan.path_uses
-        .retain(|(name, _)| !unseen && quoted_on_cmdline(name) && !in_wrapper_flags(name));
+    if !scan.path_uses.is_empty() {
+        let unseen = reads_unseen();
+        scan.path_uses
+            .retain(|(name, _)| !unseen && quoted_on_cmdline(name) && !in_wrapper_flags(name));
+    }
     Ok(scan)
 }
 
@@ -207,11 +207,12 @@ fn bfs_parse_includes_with_defines(
     // Set by any file carrying a directive this parser cannot expand.
     let mut incomplete = false;
     let known = Dirs::of(include_dirs);
-    // By bytes: what a resolved include is named by is normalized already.
-    let mut visited: rustc_hash::FxHashSet<PathKey> = Default::default();
+    let mut seen = Seen::begin();
     let mut dotdot_dirs: Vec<PathBuf> = Vec::new();
-    let mut result = Vec::new();
-    let mut queue = VecDeque::new();
+    // Every file come to, in order; those from `batch` on wait to be read.
+    let mut result: Vec<&'static Reached> = Vec::new();
+    let mut batch: Vec<&'static Reached> = Vec::new();
+    let mut next: Vec<&'static Reached> = Vec::new();
     // CROSS-FILE COMPUTED INCLUDES. Defines accumulate over the whole walk
     // and uses wait until their macro appears - preprocessing order is not
     // modeled, which can only OVER-declare (harmless: an extra input), never
@@ -220,29 +221,30 @@ fn bfs_parse_includes_with_defines(
     // ALL of them (guarded defaults vs root overrides; over-declaration is
     // the safe direction). Uses are kept for the whole walk so a value
     // arriving after the use still resolves; `resolved` dedups the pairs.
-    let mut tu_defines: rustc_hash::FxHashMap<String, Vec<String>> = Default::default();
+    let mut tu_defines: rustc_hash::FxHashMap<&str, Vec<&str>> = Default::default();
     // The command line's defines are in force before any file is read, so
     // they seed the map; a same-name define in a file is a second candidate
     // and both are declared, the walk's usual over-declaring polarity.
-    for (k, v) in cmdline_defines {
+    for (k, v) in &cmdline_defines {
         let vals = tu_defines.entry(k).or_default();
-        if !vals.contains(&v) {
+        if !vals.contains(&v.as_str()) {
             vals.push(v);
         }
     }
-    let mut pending_uses: Vec<(PathBuf, String)> = Vec::new();
-    let mut macro_aliases: Vec<(String, String)> = Vec::new();
-    // Uses outside a branch of their own macro, and each file's scan, for the
-    // verdict on what stays undefined.
-    let mut live_uses: rustc_hash::FxHashSet<(String, Vec<String>)> = Default::default();
-    let mut scans: Vec<(PathBuf, Arc<ScanResult>)> = Vec::new();
-    let mut resolved: rustc_hash::FxHashSet<(PathBuf, String, String)> = Default::default();
+    let mut pending_uses: Vec<(&'static Path, &'static str)> = Vec::new();
+    let mut macro_aliases: Vec<&'static (String, String)> = Vec::new();
+    // Each file's scan, and how many of them `tu_defines` has the defines of:
+    // none until a file uses a macro, which few walks meet.
+    let mut scans: Vec<(&'static Path, Parse)> = Vec::new();
+    let mut defined = 0;
+    let mut resolved: rustc_hash::FxHashSet<(&Path, &str, &str)> = Default::default();
     let virtual_paths = virtual_paths.map(VirtualPaths::new);
+    let virtual_paths = virtual_paths.as_ref();
 
-    // Initialize queue with starting files
     for file in files {
-        if visited.insert(PathKey(Arc::from(file.as_path()))) {
-            queue.push_back(file.clone());
+        let file = reached(&file);
+        if seen.first(file.id) {
+            batch.push(file);
             result.push(file);
         }
     }
@@ -250,28 +252,47 @@ fn bfs_parse_includes_with_defines(
     // The first batch is the files the walk was given.
     let mut seeds = true;
 
-    // Process queue in batches until empty
-    while !queue.is_empty() {
-        // Get all files currently in the queue
-        let current_batch: Vec<PathBuf> = queue.drain(..).collect();
-
-        // Scan every file of the current level
-        let sources_with_includes = all_sources_and_includes(
-            current_batch.into_iter().map(Ok::<_, std::io::Error>),
-            include_dirs,
-            &known,
-            virtual_paths.as_ref(),
-        )?;
-
-        // Process each source's includes
-        for source in sources_with_includes {
+    // Level by level until one is empty.
+    while !batch.is_empty() {
+        // Every file of a level is looked for before the first one that could
+        // not be read is reported: a later file that is not there wins.
+        let mut failed = None;
+        for &file in &batch {
+            // The canonical path is where the CONTENT is read (a virtual or
+            // symlinked file resolves to its real bytes); the path AS QUEUED
+            // is where the compiler stands when it resolves the file's quoted
+            // includes, so resolution must run from the spelled parent. nspr,
+            // 2026-08-23: canonicalizing before the scan collapsed
+            // dist/include/nspr/prtypes.h (a symlink) to its source location,
+            // so its "obsolete/protypes.h" was declared only at the source
+            // spelling and the sandbox compile died at the dist one.
+            let read = file
+                .content(virtual_paths)
+                .map_err(|e| anyhow!("{:?}", e))?
+                .ok_or_else(|| {
+                    anyhow!("Required file not found {}", file.path.to_string_lossy())
+                })?;
+            if failed.is_some() {
+                continue;
+            }
+            // A unit is read for one compile, so what it resolves to is not
+            // worth keeping; a header is reached by many.
+            let keep = !(seeds && file.unit);
+            let source =
+                match resolve_includes(read, file, include_dirs, &known, virtual_paths, keep) {
+                    Ok(source) => source,
+                    Err(e) => {
+                        failed = Some(e);
+                        continue;
+                    }
+                };
             // A generated seed is read here from its built copy, which
             // `seed_dotdot_dirs` does not open: the driver asks for that
             // one's climbs apart, and adds only what no input supplies.
             if seeds
                 && !source.dotdot_dirs.is_empty()
-                && !(is_declared_virtual(&source.path, virtual_paths.as_ref().map(|v| v.map))
-                    && meta(&source.path).is_none())
+                && !(is_declared_virtual(&file.path, virtual_paths.map(|v| v.map))
+                    && meta(&file.path).is_none())
             {
                 for dir in source.dotdot_dirs.iter() {
                     if !dotdot_dirs.contains(dir) {
@@ -279,39 +300,56 @@ fn bfs_parse_includes_with_defines(
                     }
                 }
             }
-            for include in source.includes.iter() {
-                if !visited.contains(path_bytes(include)) {
-                    visited.insert(PathKey(Arc::from(include.as_path())));
-                    queue.push_back(include.clone());
-                    result.push(include.clone());
+            for &(id, include) in source.includes.iter() {
+                if seen.first(id) {
+                    next.push(include);
+                    result.push(include);
+                }
+            }
+            // A preprocessed Fortran source needs the file its line markers
+            // name, which no include directive mentions.
+            for origin in fortran_pp_origins(&read.path, file) {
+                let origin = reached(&origin);
+                if seen.first(origin.id) {
+                    next.push(origin);
+                    result.push(origin);
                 }
             }
             let Some(scan) = source.scan else { continue };
-            for (k, v) in &scan.path_defines {
-                let vals = tu_defines.entry(k.clone()).or_default();
-                if !vals.contains(v) {
-                    vals.push(v.clone());
+            if !source.plain {
+                incomplete |= !scan.computed_unresolvable.is_empty();
+                macro_aliases.extend(scan.macro_aliases.iter());
+                if let Some(dir) = file.path.parent() {
+                    pending_uses.extend(scan.macro_uses.iter().map(|u| (dir, u.as_str())));
                 }
             }
-            if !scan.computed_unresolvable.is_empty() {
-                incomplete = true;
-            }
-            macro_aliases.extend(scan.macro_aliases.iter().cloned());
-            live_uses.extend(scan.live_uses.iter().cloned());
-            if let Some(dir) = source.path.parent() {
-                for u in &scan.macro_uses {
-                    pending_uses.push((dir.to_path_buf(), u.clone()));
-                }
-            }
-            scans.push((source.path, scan));
+            scans.push((&file.path, scan));
+        }
+        if let Some(e) = failed {
+            return Err(e);
         }
 
         seeds = false;
+        batch.clear();
+        std::mem::swap(&mut batch, &mut next);
+        if pending_uses.is_empty() && macro_aliases.is_empty() {
+            continue;
+        }
+
+        for (_, scan) in &scans[defined..] {
+            for (k, v) in &scan.path_defines {
+                let vals = tu_defines.entry(k).or_default();
+                if !vals.contains(&v.as_str()) {
+                    vals.push(v);
+                }
+            }
+        }
+        defined = scans.len();
 
         // One level a batch: a longer chain left at the end is incomplete.
         for (name, of) in &macro_aliases {
-            for v in tu_defines.get(of).cloned().unwrap_or_default() {
-                let vals = tu_defines.entry(name.clone()).or_default();
+            for v in tu_defines.get(of.as_str()).cloned().unwrap_or_default() {
+                let vals = tu_defines.entry(name).or_default();
                 if !vals.contains(&v) {
                     vals.push(v);
                 }
@@ -323,39 +361,38 @@ fn bfs_parse_includes_with_defines(
         // after. Unresolved uses stay pending for a later batch's defines;
         // one never defined stays undeclared, and the task then fails
         // loudly, which is the old behavior.
-        for (dir, name) in pending_uses.iter() {
+        for &(dir, name) in pending_uses.iter() {
             let Some(vals) = tu_defines.get(name) else {
                 continue;
             };
-            for val in vals {
-                let key = (dir.clone(), name.clone(), val.clone());
+            for &val in vals {
+                let key = (dir, name, val);
                 if resolved.contains(&key) {
                     continue;
                 }
-                let tail = PathBuf::from(val);
+                let tail = Path::new(val);
                 // The spelled declaration must join the HEAD THAT RESOLVED,
                 // not the use's includer dir: libpng's mips_init.c names
                 // "contrib/mips-msa/linux.c", which resolves through -I.
                 // (the build root), and joining the includer dir instead
                 // fabricated mips/contrib/... - a path that exists nowhere
                 // and hard-failed the upload (2026-08-23).
-                let hit = try_resolve(dir, &tail, virtual_paths.as_ref())
-                    .map(|p| (dir.clone(), p))
-                    .or_else(|| {
-                        resolve_first(include_dirs, &known, &tail, virtual_paths.as_ref())
-                            .map(|(i, p)| (i.clone(), p))
-                    });
+                let map = virtual_paths.and_then(|v| v.for_tail(tail));
+                let hit = try_resolve(dir, tail, map).map(|p| (dir, p)).or_else(|| {
+                    resolve_first(include_dirs, &known, tail, map).map(|(i, p)| (i.as_path(), p))
+                });
                 if let Some((head, p)) = hit {
                     resolved.insert(key);
-                    let spelled = lexical_normalize(&head.join(&tail));
-                    if spelled != p
-                        && spelled.is_relative()
-                        && visited.insert(PathKey(Arc::from(spelled.as_path())))
-                    {
-                        result.push(spelled);
+                    let spelled = lexical_normalize(&head.join(tail));
+                    if spelled != p && spelled.is_relative() {
+                        let spelled = reached(&spelled);
+                        if seen.first(spelled.id) {
+                            result.push(spelled);
+                        }
                     }
-                    if visited.insert(PathKey(Arc::from(p.as_path()))) {
-                        queue.push_back(p.clone());
+                    let p = reached(&p);
+                    if seen.first(p.id) {
+                        batch.push(p);
                         result.push(p);
                     }
                 }
@@ -377,29 +414,35 @@ fn bfs_parse_includes_with_defines(
     let mut dead_uses: Vec<String> = Vec::new();
     let mut path_uses: Vec<(String, String)> = Vec::new();
     for (_, name) in pending_uses {
-        if let Some(vals) = tu_defines.get(&name) {
-            if !holds(|s| &s.other_defines, &name) && !path_uses.iter().any(|(n, _)| *n == name) {
-                path_uses.extend(vals.iter().map(|v| (name.clone(), v.clone())));
+        if let Some(vals) = tu_defines.get(name) {
+            if !path_uses.iter().any(|(n, _)| *n == name) && !holds(|s| &s.other_defines, name) {
+                path_uses.extend(vals.iter().map(|v| (name.to_string(), v.to_string())));
             }
             continue;
         }
-        if dead_uses.contains(&name) {
+        if dead_uses.iter().any(|n| n == name) {
             continue;
         }
-        // One undefined macro for each place the include stands in.
-        let undefined: Option<Vec<String>> = live_uses
+        // Each place the include stands in outside a branch of its own macro,
+        // by the macros its branches need, and one undefined macro for each.
+        let mut places: Vec<&[String]> = Vec::new();
+        for (of, needed) in scans.iter().flat_map(|(_, s)| &s.live_uses) {
+            if of == name && !places.contains(&needed.as_slice()) {
+                places.push(needed);
+            }
+        }
+        let undefined: Option<Vec<String>> = places
             .iter()
-            .filter(|(of, _)| *of == name)
-            .map(|(_, needed)| {
+            .map(|needed| {
                 needed
                     .iter()
                     .find(|m| !may_be_predefined(m) && !holds(|s| &s.all_defines, m))
                     .cloned()
             })
             .collect();
-        match undefined.filter(|_| !holds(|s| &s.other_defines, &name)) {
+        match undefined.filter(|_| !holds(|s| &s.other_defines, name)) {
             Some(needed) => {
-                dead_uses.push(name);
+                dead_uses.push(name.to_string());
                 dead_uses.extend(needed);
             }
             None => incomplete = true,
@@ -407,7 +450,7 @@ fn bfs_parse_includes_with_defines(
     }
 
     Ok(Scan {
-        includes: result,
+        includes: result.iter().map(|r| r.path.to_path_buf()).collect(),
         dotdot_dirs,
         incomplete,
         dead_uses,
@@ -416,86 +459,135 @@ fn bfs_parse_includes_with_defines(
     })
 }
 
+/// A path a walk has come to, kept once for the life of the process: a walk
+/// then compares, collects and returns paths without hashing or copying them.
+/// A unit reaches several hundred, nearly all of them reached before.
+#[derive(Debug)]
+struct Reached {
+    id: u32,
+    path: Box<Path>,
+    /// `name_id` of its last component.
+    name: u32,
+    /// Whether it is named as a source and not as a header.
+    unit: bool,
+    /// Whether it is named as CMake names preprocessed Fortran.
+    preprocessed: bool,
+    /// `canonicalize_cached` without a map, once asked.
+    disk: std::sync::OnceLock<Option<&'static Reached>>,
+}
+
+static REACHED: LazyLock<RwLock<rustc_hash::FxHashMap<&'static [u8], &'static Reached>>> =
+    LazyLock::new(Default::default);
+
+fn reached(path: &Path) -> &'static Reached {
+    if let Some(known) = REACHED.read().unwrap().get(path_bytes(path)) {
+        return known;
+    }
+    let name = name_id(path);
+    let unit = path
+        .last_ext()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["c", "cc", "cpp", "cxx", "C", "m", "mm", "S", "s"].contains(&e));
+    let mut all = REACHED.write().unwrap();
+    if let Some(known) = all.get(path_bytes(path)) {
+        return known;
+    }
+    let new: &'static Reached = Box::leak(Box::new(Reached {
+        id: u32::try_from(all.len()).expect("fewer than 2^32 paths"),
+        path: path.into(),
+        name,
+        unit,
+        preprocessed: path
+            .last_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.contains("-pp.")),
+        disk: Default::default(),
+    }));
+    all.insert(path_bytes(&new.path), new);
+    new
+}
+
+impl Reached {
+    /// What `canonicalize_cached` answers for the path under the map.
+    fn content(
+        &'static self,
+        virtual_paths: Option<&VirtualPaths>,
+    ) -> Result<Option<&'static Reached>, std::io::Error> {
+        let map = virtual_paths.and_then(|v| v.for_name(self.name));
+        if let Some(answer) = virtual_answer(&self.path, map) {
+            return Ok(answer.map(|p| reached(&p)));
+        }
+        if let Some(known) = self.disk.get() {
+            return Ok(*known);
+        }
+        let disk = canonicalize_cached(self.path.to_path_buf(), None)?.map(|p| reached(&p));
+        Ok(*self.disk.get_or_init(|| disk))
+    }
+}
+
+/// The names paths end in, each with a number from 1.
+static NAMES: LazyLock<RwLock<rustc_hash::FxHashMap<Box<[u8]>, u32>>> =
+    LazyLock::new(Default::default);
+
+/// The number of the path's last component, 0 for a path that ends in none.
+fn name_id(path: &Path) -> u32 {
+    let Some(name) = path.last_name().map(|n| n.as_encoded_bytes()) else {
+        return 0;
+    };
+    if let Some(id) = NAMES.read().unwrap().get(name) {
+        return *id;
+    }
+    let mut names = NAMES.write().unwrap();
+    let next = u32::try_from(names.len() + 1).expect("fewer than 2^32 names");
+    *names.entry(name.into()).or_insert(next)
+}
+
+/// Which paths one walk has come to: a mark for each `Reached::id`, kept by
+/// the thread from walk to walk, with a new mark for each.
+struct Seen {
+    mark: u32,
+    marks: Vec<u32>,
+}
+
+thread_local! {
+    static SEEN: std::cell::Cell<Option<(u32, Vec<u32>)>> = const { std::cell::Cell::new(None) };
+}
+
+impl Seen {
+    fn begin() -> Seen {
+        let (mark, mut marks) = SEEN.take().unwrap_or_default();
+        let mark = mark.checked_add(1).unwrap_or_else(|| {
+            marks.clear();
+            1
+        });
+        Seen { mark, marks }
+    }
+
+    /// Whether the walk had not come to the path of this id.
+    fn first(&mut self, id: u32) -> bool {
+        let at = id as usize;
+        if at >= self.marks.len() {
+            self.marks.resize((at + 1).next_power_of_two(), 0);
+        }
+        std::mem::replace(&mut self.marks[at], self.mark) != self.mark
+    }
+}
+
+impl Drop for Seen {
+    fn drop(&mut self) {
+        SEEN.set(Some((self.mark, std::mem::take(&mut self.marks))));
+    }
+}
+
 #[derive(Debug)]
 pub struct SourceWithIncludes {
     pub path: PathBuf,
-    pub includes: Arc<[PathBuf]>,
+    pub includes: Vec<PathBuf>,
     /// Directories a `..` SPELLING has to walk through, which is not the
     /// same question as which files are inputs. See `dotdot_prefix`.
     pub dotdot_dirs: Arc<[PathBuf]>,
     /// None for a generated file that is not written yet.
-    pub scan: Option<Arc<ScanResult>>,
-}
-
-/// Given a list of paths, figure out their dependencies
-pub fn all_sources_and_includes<I, E>(
-    paths: I,
-    includes: &[PathBuf],
-    known: &Dirs,
-    virtual_paths: Option<&VirtualPaths>,
-) -> Result<Vec<SourceWithIncludes>>
-where
-    I: Iterator<Item = Result<PathBuf, E>>,
-    E: Debug,
-{
-    // In the calling thread, not a thread per file. Each level of the include
-    // walk used to spawn one OS thread per file, cache hits included, so
-    // concurrent discoveries put thousands of short-lived threads on the run
-    // queue. Every one allocates, so glibc spread them over hundreds of arenas
-    // that kept freed memory, and with a capped arena count they queued on the
-    // arena locks instead. Concurrency comes from the callers.
-    let mut scanned: Vec<Result<SourceWithIncludes>> = Vec::new();
-
-    for entry in paths {
-        // The canonical path is where the CONTENT is read (a virtual or
-        // symlinked file resolves to its real bytes); the path AS QUEUED
-        // is where the compiler stands when it resolves the file's quoted
-        // includes, so resolution must run from the spelled parent. nspr,
-        // 2026-08-23: canonicalizing before the scan collapsed
-        // dist/include/nspr/prtypes.h (a symlink) to its source location,
-        // so its "obsolete/protypes.h" was declared only at the source
-        // spelling and the sandbox compile died at the dist one.
-        let (spelled, path) = match entry {
-            Ok(value) => {
-                let canon = canonicalize_cached(value.clone(), virtual_paths.map(|v| v.map))
-                    .map_err(|e| anyhow!("{:?}", e))?
-                    .ok_or(anyhow!(
-                        "Required file not found {}",
-                        value.to_string_lossy()
-                    ))?;
-                (value, canon)
-            }
-            Err(e) => return Err(anyhow!("{:?}", e)),
-        };
-        scanned.push((move || {
-            // Keeps the SPELLED location: bfs resolves a later computed
-            // include from this file's parent, and the compiler resolves from
-            // where the file was reached, not from its canonical home.
-            let mut source = extract_includes(&path, &spelled, includes, known, virtual_paths)?;
-            // A preprocessed Fortran source needs the file its line markers
-            // name, which no include directive mentions.
-            let origins = fortran_pp_origins(&path, &spelled);
-            if !origins.is_empty() {
-                let mut all = source.includes.to_vec();
-                for origin in origins {
-                    if !all.contains(&origin) {
-                        all.push(origin);
-                    }
-                }
-                source.includes = all.into();
-            }
-            Ok(source)
-        })());
-    }
-
-    // Every file is scanned before the first error is returned, as when each
-    // had its own thread: a failure to canonicalize a later file still wins.
-    let mut results = Vec::new();
-    for res in scanned {
-        results.push(res?);
-    }
-
-    Ok(results)
+    pub scan: Option<Parse>,
 }
 
 // Upstream PR 56 (obsidiansystems, open since 2026-07-23, no maintainer
@@ -570,6 +662,8 @@ pub struct Directive {
 #[derive(Debug)]
 pub struct ScanResult {
     pub directives: Vec<Directive>,
+    /// `name_id` of each directive's name, in their order.
+    names: Box<[u32]>,
     /// Whether the text holds a word that has the assembler read a file.
     pub assembler_files: bool,
     pub path_defines: Vec<(String, String)>,
@@ -595,7 +689,12 @@ pub struct ScanResult {
     pub computed_unresolvable: Vec<String>,
 }
 
-type DirectiveCache = Arc<RwLock<rustc_hash::FxHashMap<PathKey, (u64, u128, Arc<ScanResult>)>>>;
+/// A file's parse, for the life of the process. Nearly all are kept that long
+/// by the memo below in any case, and walks on every thread hand the same few
+/// hundred on: a count of its holders would be one line of memory all write.
+pub type Parse = &'static Arc<ScanResult>;
+
+type DirectiveCache = Arc<RwLock<rustc_hash::FxHashMap<PathKey, (u64, u128, Parse)>>>;
 static DIRECTIVE_CACHE: LazyLock<DirectiveCache> = LazyLock::new(Default::default);
 
 pub static SCAN_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -795,6 +894,11 @@ impl MetaCache {
             writable,
             kept: Default::default(),
         }
+    }
+
+    /// Whether the answer for `path` is kept, and so stands for good.
+    fn keeps(&self, path: &Path) -> bool {
+        self.kept.read().unwrap().contains_key(path_bytes(path))
     }
 }
 
@@ -1160,11 +1264,11 @@ fn may_be_predefined(name: &str) -> bool {
 
 /// Parse a file's include directives, memoized across translation units.
 pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
-    scan_directives_keyed(path, file_key(path))
+    scan_directives_keyed(path, file_key(path)).cloned()
 }
 
 /// `scan_directives` for a caller that has asked `file_key` already.
-fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<ScanResult>> {
+fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse> {
     use std::sync::atomic::Ordering::Relaxed;
 
     if let Some((len, mtime)) = key {
@@ -1172,7 +1276,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<Sc
             if let Some((l, m, dirs)) = cache.get(path_bytes(path)) {
                 if *l == len && *m == mtime {
                     SCAN_HITS.fetch_add(1, Relaxed);
-                    return Ok(dirs.clone());
+                    return Ok(dirs);
                 }
             }
         }
@@ -1331,7 +1435,8 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<Sc
     other_defines.dedup();
     all_defines.sort_unstable();
     all_defines.dedup();
-    let directives = Arc::new(ScanResult {
+    let directives: Parse = Box::leak(Box::new(Arc::new(ScanResult {
+        names: directives.iter().map(|d| name_id(&d.name)).collect(),
         directives,
         assembler_files: [".incbin", ".include"]
             .iter()
@@ -1346,11 +1451,11 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<Sc
         other_defines: other_defines.into(),
         all_defines: all_defines.into(),
         computed_unresolvable,
-    });
+    })));
     SCAN_MISSES.fetch_add(1, Relaxed);
     if let Some((len, mtime)) = key {
         if let Ok(mut cache) = DIRECTIVE_CACHE.write() {
-            cache.insert(PathKey(Arc::from(path)), (len, mtime, directives.clone()));
+            cache.insert(PathKey(Arc::from(path)), (len, mtime, directives));
         }
     }
     Ok(directives)
@@ -1397,14 +1502,11 @@ pub fn is_declared_virtual(path: &Path, virtual_paths: Option<&HashMap<PathBuf, 
 /// markers appear in any preprocessed output, and treating them as
 /// dependencies everywhere would declare the whole system include set of any
 /// preprocessed C this scanner is ever handed.
-fn fortran_pp_origins(path: &Path, spelled: &Path) -> Vec<PathBuf> {
-    let is_pp = spelled
-        .last_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.contains("-pp."));
-    if !is_pp {
+fn fortran_pp_origins(path: &Path, spelled: &Reached) -> Vec<PathBuf> {
+    if !spelled.preprocessed {
         return Vec::new();
     }
+    let spelled = &*spelled.path;
     let Ok(text) = std::fs::read(path) else {
         return Vec::new();
     };
@@ -1449,32 +1551,76 @@ fn fortran_pp_origins(path: &Path, spelled: &Path) -> Vec<PathBuf> {
 /// What a file's directives resolve to under one list of include dirs. An
 /// answer is the disk's, which the search keeps for the life of the process
 /// (`PairCache`), or the virtual map's, which `made` pins, so asking again
-/// gives the same.
+/// gives the same while the file is as it was read.
+#[derive(Debug)]
 struct Resolved {
+    /// Where its text was read, and the `file_key` it then had.
+    read: &'static Reached,
+    key: Option<(u64, u128)>,
     /// The `VirtualPaths::group_of` of each directive the map can answer, in
     /// order. One number at another directive would be the same name again.
     made: Vec<u32>,
-    /// The directives these answers are to. Another parse of the file, after
-    /// its bytes changed, is another allocation, and this one stays alive
-    /// here, so its address is not given to a new one.
-    scan: Arc<ScanResult>,
-    includes: Arc<[PathBuf]>,
+    /// Each with its id, which is all most walks ask of it: that they have
+    /// come to it already.
+    includes: Box<[(u32, &'static Reached)]>,
     dotdot_dirs: Arc<[PathBuf]>,
+    /// None for a declared file that is not written yet.
+    scan: Option<Parse>,
+    /// Whether the scan has nothing to say of macros in includes.
+    plain: bool,
+    /// The period (`outside_stands`) in which the key was found to hold, or
+    /// `ALWAYS` for a file of the store: it holds for the rest of it.
+    held: std::sync::atomic::AtomicU64,
+    /// The file's answers under the same list for other maps.
+    next: Option<Arc<Resolved>>,
 }
 
-type ResolvedMemo = rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<PathKey, Vec<Resolved>>>;
+const ALWAYS: u64 = u64::MAX;
 
-/// List of include dirs, then the file as it was reached, to `Resolved`.
-/// 5,545 compiles of qemu search 437 different lists, so a header was
-/// resolved again for each compile that reached it with the same list.
-static RESOLVED: LazyLock<RwLock<ResolvedMemo>> = LazyLock::new(Default::default);
+impl Resolved {
+    /// The answer and those after it.
+    fn answers(first: Option<&Arc<Resolved>>) -> impl Iterator<Item = &Resolved> {
+        std::iter::successors(first, |r| r.next.as_ref()).map(|r| &**r)
+    }
+
+    /// Whether the file still has the key it was read under.
+    fn holds(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let held = self.held.load(Relaxed);
+        if held == ALWAYS || (held != 0 && standing() == Some(held)) {
+            return true;
+        }
+        let path = &self.read.path;
+        if self.key.is_none() || meta(path).and_then(Meta::key) != self.key {
+            return false;
+        }
+        if STORE_META.keeps(path) {
+            self.held.store(ALWAYS, Relaxed);
+        } else if let Some(period) = standing_for(path) {
+            self.held.store(period, Relaxed);
+        }
+        true
+    }
+}
+
+/// The answers under one list of dirs, by the `Reached::id` of the file as it
+/// was reached.
+type Answers = rustc_hash::FxHashMap<u32, Arc<Resolved>>;
+
+type AnswersOfLists = rustc_hash::FxHashMap<u32, Arc<RwLock<Arc<Answers>>>>;
+
+/// The answers of each list of dirs by the list's number. 5,545 compiles of
+/// qemu search 437 different lists, so a header was resolved again for each
+/// compile that reached it with the same list. A walk takes the whole of its
+/// list's once and reads it without a lock, and adds what it found at its end.
+static RESOLVED: LazyLock<RwLock<AnswersOfLists>> = LazyLock::new(Default::default);
 
 /// How many answers `RESOLVED` holds before it is emptied and begun again:
 /// some hundred MB of them, where a graph of tens of thousands of compiles
 /// with their own lists would keep adding.
 const RESOLVED_CAP: usize = 100_000;
-/// How many answers one file keeps under one list, for as many different maps:
-/// discovery and narrowing each have their own.
+/// How many answers one file keeps under one list before they are begun again:
+/// discovery and narrowing each have their own maps.
 const RESOLVED_PER_FILE: usize = 8;
 static RESOLVED_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -1484,12 +1630,60 @@ thread_local! {
     static RESOLVED_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Adds what a walk found to its list's answers.
+fn keep_resolved(list: u32, found: Vec<(u32, Arc<Resolved>)>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if RESOLVED_N.fetch_add(found.len(), Relaxed) + found.len() > RESOLVED_CAP {
+        RESOLVED_N.store(found.len(), Relaxed);
+        RESOLVED.write().unwrap().clear();
+    }
+    let known = RESOLVED.read().unwrap().get(&list).cloned();
+    let of_list =
+        known.unwrap_or_else(|| RESOLVED.write().unwrap().entry(list).or_default().clone());
+    let mut of_list = of_list.write().unwrap();
+    let of_list = Arc::make_mut(&mut *of_list);
+    for (id, mut answer) in found {
+        let mut next = of_list.remove(&id);
+        let kept = || Resolved::answers(next.as_ref());
+        let same = |a: &Resolved| a.read.id == answer.read.id;
+        if kept().any(|a| same(a) && a.key == answer.key && a.made == answer.made) {
+            of_list.insert(id, next.expect("it holds that answer"));
+            continue;
+        }
+        if kept().count() >= RESOLVED_PER_FILE || kept().any(|a| same(a) && a.key != answer.key) {
+            next = None;
+        }
+        Arc::get_mut(&mut answer)
+            .expect("the walk that made it is over")
+            .next = next;
+        of_list.insert(id, answer);
+    }
+}
+
+/// An answer the walk found kept, or one just made.
+enum Source<'k> {
+    Kept(&'k Resolved),
+    New(Arc<Resolved>),
+}
+
+impl std::ops::Deref for Source<'_> {
+    type Target = Resolved;
+    fn deref(&self) -> &Resolved {
+        match self {
+            Source::Kept(r) => r,
+            Source::New(r) => r,
+        }
+    }
+}
+
 /// Probes that failed with an I/O error: the search took them for misses and
 /// kept nothing, so neither does `RESOLVED`.
 static PROBE_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// `resolve_includes` by paths, for a caller that walks no further.
+///
 /// `known` is `Dirs::of(include_dirs)`, taken once by a walk that reads many
-/// files against one list, or `Dirs::NONE`.
+/// files against one list, or `Dirs::none()`.
 pub fn extract_includes(
     path: &Path,
     spelled: &Path,
@@ -1497,6 +1691,44 @@ pub fn extract_includes(
     known: &Dirs,
     virtual_paths: Option<&VirtualPaths>,
 ) -> Result<SourceWithIncludes> {
+    let (read, file) = (reached(path), reached(spelled));
+    let source = resolve_includes(read, file, include_dirs, known, virtual_paths, true)?;
+    Ok(SourceWithIncludes {
+        path: spelled.to_path_buf(),
+        includes: source
+            .includes
+            .iter()
+            .map(|(_, r)| r.path.to_path_buf())
+            .collect(),
+        dotdot_dirs: source.dotdot_dirs.clone(),
+        scan: source.scan,
+    })
+}
+
+/// What the directives of the file reached as `file` and read at `read`
+/// resolve to. An answer is added to the list's own where `keep` is set.
+fn resolve_includes<'k>(
+    read: &'static Reached,
+    file: &'static Reached,
+    include_dirs: &[PathBuf],
+    known: &'k Dirs,
+    virtual_paths: Option<&VirtualPaths>,
+    keep: bool,
+) -> Result<Source<'k>> {
+    let kept = known.kept.get(&file.id);
+    if let Some(r) = Resolved::answers(kept).find(|r| {
+        r.read.id == read.id
+            && r.scan.is_some_and(|s| {
+                made_of(s, virtual_paths, |n, g| r.made.get(n) == Some(&g)) == Some(r.made.len())
+            })
+            && r.holds()
+    }) {
+        known.hits.set(known.hits.get() + 1);
+        #[cfg(test)]
+        RESOLVED_HITS.with(|n| n.set(n.get() + 1));
+        return Ok(Source::Kept(r));
+    }
+    let (path, spelled) = (&*read.path, &*file.path);
     // A GENERATED HEADER IS RESOLVABLE BEFORE IT EXISTS, AND SCANNING IT
     // IS WHAT KILLED THE FIRST REAL PACKAGE TO CARRY ONE. `virtual_paths`
     // deliberately resolves a declared-but-absent build-dir file so the
@@ -1548,45 +1780,25 @@ pub fn extract_includes(
     let there = meta(path);
     let key = there.and_then(Meta::key);
     if there.is_none() && is_declared_virtual(path, virtual_paths.map(|v| v.map)) {
-        return Ok(SourceWithIncludes {
-            path: spelled.to_path_buf(),
-            includes: Default::default(),
-            dotdot_dirs: Default::default(),
+        return Ok(Source::New(Arc::new(Resolved {
+            read,
+            key,
+            made: Vec::new(),
+            includes: Box::new([]),
+            dotdot_dirs: Arc::new([]),
             scan: None,
-        });
+            plain: true,
+            held: Default::default(),
+            next: None,
+        })));
     }
     let scan = scan_directives_keyed(path, key)?;
-    let kept_under = known.list.and_then(|list| {
-        let mut made = Vec::new();
-        for d in virtual_paths.iter().flat_map(|_| scan.directives.iter()) {
-            match virtual_paths?.group_of(&d.name)? {
-                0 => {}
-                group => made.push(group),
-            }
-        }
-        Some((list, made))
-    });
-    if let Some((list, made)) = &kept_under {
-        let memo = RESOLVED.read().unwrap();
-        let kept = memo.get(list).and_then(|m| m.get(path_bytes(spelled)));
-        let mut kept = kept.into_iter().flatten();
-        if let Some(r) = kept.find(|r| Arc::ptr_eq(&r.scan, &scan) && r.made == *made) {
-            #[cfg(test)]
-            RESOLVED_HITS.with(|n| n.set(n.get() + 1));
-            return Ok(SourceWithIncludes {
-                path: spelled.to_path_buf(),
-                includes: r.includes.clone(),
-                dotdot_dirs: r.dotdot_dirs.clone(),
-                scan: Some(scan),
-            });
-        }
-    }
     let errors = PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed);
     // Quoted includes resolve from where the file was REACHED (spelled),
     // which differs from the canonical parent when the file was reached
     // through a symlink; see the caller.
-    let parent_dir = PathBuf::from(spelled.parent().unwrap_or_else(|| path.parent().unwrap()));
-    let mut result = Vec::new();
+    let parent_dir = spelled.parent().unwrap_or_else(|| path.parent().unwrap());
+    let mut result: Vec<&'static Reached> = Vec::new();
 
     // A HEADER REACHED THROUGH A SYMLINKED DIRECTORY IS DECLARED TWICE: at
     // its canonical path, which is what the cache and dedup key on, and at
@@ -1631,77 +1843,90 @@ pub fn extract_includes(
                 && spelled != canonical
                 && !spelled.starts_with("/nix/store")
             {
-                result.push(spelled);
+                result.push(reached(&spelled));
             }
-            result.push(canonical);
+            result.push(reached(&canonical));
         };
-        for d in scan.directives.iter() {
+        for (d, &name) in scan.directives.iter().zip(&scan.names) {
+            let map = virtual_paths.and_then(|v| v.for_name(name));
             if d.next {
                 // The search goes on after the directory this file was found
                 // in, or starts over when it was found beside its includer.
                 // Which one happened is not known here, so every directory's
                 // copy is declared.
                 for i in include_dirs {
-                    if let Some(p) = try_resolve(i, &d.name, virtual_paths) {
+                    if let Some(p) = try_resolve(i, &d.name, map) {
                         push_both(i, &d.name, p);
                     }
                 }
                 continue;
             }
             if d.quoted {
-                if let Some(p) = try_resolve(&parent_dir, &d.name, virtual_paths) {
-                    push_both(&parent_dir, &d.name, p);
+                if let Some(p) = try_resolve(parent_dir, &d.name, map) {
+                    push_both(parent_dir, &d.name, p);
                     continue;
                 }
             }
-            if let Some((i, p)) = resolve_first(include_dirs, known, &d.name, virtual_paths) {
+            if let Some((i, p)) = resolve_first(include_dirs, known, &d.name, map) {
                 push_both(i, &d.name, p);
             }
         }
     }
 
-    let (includes, dotdot_dirs): (Arc<[PathBuf]>, Arc<[PathBuf]>) =
-        (result.into(), dotdot_dirs.into());
+    let mut made = Vec::new();
+    let kept_under = key.and(known.list).filter(|_| keep).and_then(|_| {
+        made_of(scan, virtual_paths, |_, group| {
+            made.push(group);
+            true
+        })
+    });
     // What the build has yet to write may turn out to be a directory, which
     // is no header, so an answer that names such a file is not kept.
     let written = |v: &VirtualPaths| {
-        let directives = scan.directives.iter();
-        directives
-            .flat_map(|d| v.group(&d.name))
-            .all(|(_, made)| meta(made).is_some())
+        let mut names = scan.names.iter();
+        names.all(|&n| v.group(n).all(|(_, made)| meta(made).is_some()))
     };
-    if let Some((list, made)) = kept_under.filter(|(_, made)| {
-        errors == PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
-            && (made.is_empty() || virtual_paths.is_some_and(written))
-    }) {
-        let kept = Resolved {
-            made,
-            scan: scan.clone(),
-            includes: includes.clone(),
-            dotdot_dirs: dotdot_dirs.clone(),
-        };
-        let mut memo = RESOLVED.write().unwrap();
-        if RESOLVED_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= RESOLVED_CAP {
-            RESOLVED_N.store(1, std::sync::atomic::Ordering::Relaxed);
-            memo.clear();
-        }
-        let of_file = memo
-            .entry(list)
-            .or_default()
-            .entry(PathKey(Arc::from(spelled)))
-            .or_default();
-        of_file.retain(|r| Arc::ptr_eq(&r.scan, &scan) && r.made != kept.made);
-        if of_file.len() >= RESOLVED_PER_FILE {
-            of_file.remove(0);
-        }
-        of_file.push(kept);
-    }
-    Ok(SourceWithIncludes {
-        path: spelled.to_path_buf(),
-        includes,
-        dotdot_dirs,
+    let answer = Arc::new(Resolved {
+        read,
+        key,
+        includes: result.into_iter().map(|r| (r.id, r)).collect(),
+        dotdot_dirs: dotdot_dirs.into(),
         scan: Some(scan),
-    })
+        plain: scan.computed_unresolvable.is_empty()
+            && scan.macro_aliases.is_empty()
+            && scan.macro_uses.is_empty(),
+        held: Default::default(),
+        next: None,
+        made,
+    });
+    if kept_under.is_some()
+        && errors == PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
+        && (answer.made.is_empty() || virtual_paths.is_some_and(written))
+    {
+        known.found.borrow_mut().push((file.id, answer.clone()));
+    }
+    Ok(Source::New(answer))
+}
+
+/// Gives `group` the `VirtualPaths::group_of` of each directive the map can
+/// answer, with its place among them, while it returns true. How many there
+/// are, or None where it stopped or a number does not say what the map answers.
+fn made_of(
+    scan: &ScanResult,
+    virtual_paths: Option<&VirtualPaths>,
+    mut group: impl FnMut(usize, u32) -> bool,
+) -> Option<usize> {
+    let mut n = 0;
+    if let Some(v) = virtual_paths {
+        for &name in &scan.names {
+            match v.group_of(name)? {
+                0 => {}
+                g if group(n, g) => n += 1,
+                _ => return None,
+            }
+        }
+    }
+    Some(n)
 }
 
 /// Directories a `..` include SPELLING in one of these files has to walk
@@ -1757,8 +1982,16 @@ pub fn dotdot_dirs_of_each<P: AsRef<Path>>(
         if !dirs_climb && !holds_dotdot(f) && !climbs() {
             return none();
         }
-        extract_includes(f, f, &include_dirs, &known, virtual_paths.as_ref())
-            .map_or_else(|_| none(), |source| source.dotdot_dirs)
+        let file = reached(f);
+        resolve_includes(
+            file,
+            file,
+            &include_dirs,
+            &known,
+            virtual_paths.as_ref(),
+            true,
+        )
+        .map_or_else(|_| none(), |source| source.dotdot_dirs.clone())
     };
     files.iter().map(|f| climbs_of(f.as_ref())).collect()
 }
@@ -1917,7 +2150,12 @@ mod virtual_lookup_agreement_tests {
             PathBuf::from("nn-screen-gen"),
         ];
         for tail in ["x.h", "sub/../x.h"] {
-            let got = super::resolve_first(&heads, &super::Dirs::NONE, Path::new(tail), Some(&v));
+            let got = super::resolve_first(
+                &heads,
+                &super::Dirs::none(),
+                Path::new(tail),
+                v.for_tail(Path::new(tail)),
+            );
             assert_eq!(
                 got,
                 Some((&heads[1], PathBuf::from("nn-screen-gen/x.h"))),
@@ -1929,9 +2167,9 @@ mod virtual_lookup_agreement_tests {
         assert_eq!(
             super::resolve_first(
                 &dot,
-                &super::Dirs::NONE,
+                &super::Dirs::none(),
                 Path::new("nn-screen-gen/x.h"),
-                Some(&v)
+                v.for_tail(Path::new("nn-screen-gen/x.h"))
             ),
             Some((&dot[0], PathBuf::from("nn-screen-gen/x.h")))
         );
@@ -2024,11 +2262,11 @@ pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
 /// pair as twelve bytes. Answers are the same function of the same probe;
 /// only a probe that fails with an I/O error is left uncached, as before.
 fn try_resolve(
-    head: &PathBuf,
+    head: &Path,
     tail: &Path,
-    virtual_paths: Option<&VirtualPaths>,
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Option<PathBuf> {
-    resolve_first(std::slice::from_ref(head), &Dirs::NONE, tail, virtual_paths).map(|(_, p)| p)
+    resolve_first(&[head], &Dirs::none(), tail, virtual_paths).map(|(_, p)| p)
 }
 
 /// The first of `heads` under which `tail` resolves, with what it resolves
@@ -2042,22 +2280,22 @@ fn try_resolve(
 /// the answer is unchanged: the virtual map first, then the memo, then the
 /// disk.
 ///
-/// `known` is `Dirs::of` the same `heads`, or `Dirs::NONE`. A dir's id in
+/// `known` is `Dirs::of` the same `heads`, or `Dirs::none()`. A dir's id in
 /// the memo is then read from it: finding the id hashes the dir's whole
 /// path, and it was found again for every dir of every include. A block that
 /// has answered for this spelling is asked once and not dir by dir: a
 /// compile searched through the compiler wrapper's directories has a hundred
 /// of them, and a name none holds was looked up in every one for each file
 /// that includes it. A block's answer is the disk's alone, so it is read and
-/// kept only for a spelling the virtual map cannot hold, and kept only when
-/// every probe before the answer succeeded.
-fn resolve_first<'h>(
-    heads: &'h [PathBuf],
+/// kept only for a spelling the virtual map cannot hold (`virtual_paths` is
+/// then None: `VirtualPaths::for_tail`), and kept only when every probe before
+/// the answer succeeded.
+fn resolve_first<'h, H: AsRef<Path>>(
+    heads: &'h [H],
     known: &Dirs,
     tail: &Path,
-    virtual_paths: Option<&VirtualPaths>,
-) -> Option<(&'h PathBuf, PathBuf)> {
-    let virtual_paths = virtual_paths.and_then(|v| v.for_tail(tail));
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+) -> Option<(&'h H, PathBuf)> {
     let blocks: &[u32] = if virtual_paths.is_none() {
         &known.blocks
     } else {
@@ -2072,7 +2310,7 @@ fn resolve_first<'h>(
     };
     let mut cache = Some(PAIR_CACHE.read().unwrap());
     let mut t = cache.as_ref().and_then(|c| c.id(tail));
-    let mut probed: Vec<(&'h PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut probed: Vec<(&Path, Option<PathBuf>)> = Vec::new();
     let mut learned: Vec<(u32, Option<(u32, PathBuf)>)> = Vec::new();
     let mut found = None;
     let spans = std::iter::once((None, 0..split)).chain(
@@ -2102,7 +2340,7 @@ fn resolve_first<'h>(
         }
         let mut sure = true;
         let mut hit = None;
-        for (at, head) in heads[span.clone()].iter().enumerate() {
+        for (at, head) in heads[span.clone()].iter().map(AsRef::as_ref).enumerate() {
             if virtual_paths.is_some() {
                 join(&mut joined, head);
                 if let Some(answer) = virtual_answer(&joined, virtual_paths) {
@@ -2180,16 +2418,37 @@ pub struct Dirs {
     /// The list's own number, by its dirs' ids in order: what a file's
     /// resolved includes are kept under (`RESOLVED`).
     list: Option<u32>,
+    /// The list's answers as they were when the walk began, and those it adds
+    /// when it ends.
+    kept: Arc<Answers>,
+    found: std::cell::RefCell<Vec<(u32, Arc<Resolved>)>>,
+    /// Files answered from `kept`: each is a parse not asked for again.
+    hits: std::cell::Cell<u64>,
+}
+
+impl Drop for Dirs {
+    fn drop(&mut self) {
+        SCAN_HITS.fetch_add(self.hits.get(), std::sync::atomic::Ordering::Relaxed);
+        let found = self.found.take();
+        if let Some(list) = self.list.filter(|_| !found.is_empty()) {
+            keep_resolved(list, found);
+        }
+    }
 }
 
 impl Dirs {
     /// For a caller that asks about a file or two: every id is looked up as
     /// it is needed and no block answers.
-    pub const NONE: Dirs = Dirs {
-        ids: Vec::new(),
-        blocks: Vec::new(),
-        list: None,
-    };
+    pub fn none() -> Dirs {
+        Dirs {
+            ids: Vec::new(),
+            blocks: Vec::new(),
+            list: None,
+            kept: Default::default(),
+            found: Default::default(),
+            hits: Default::default(),
+        }
+    }
 
     pub fn of(heads: &[PathBuf]) -> Dirs {
         let known: Option<Vec<u32>> = {
@@ -2206,10 +2465,14 @@ impl Dirs {
             let next = u32::try_from(w.lists.len()).expect("fewer than 2^32 lists of dirs");
             *w.lists.entry(ids.as_slice().into()).or_insert(next)
         });
+        let of_list = RESOLVED.read().unwrap().get(&list).cloned();
         Dirs {
+            blocks: dir_blocks(&ids),
             ids,
-            blocks: dir_blocks(heads),
             list: Some(list),
+            kept: of_list.map_or_else(Default::default, |l| l.read().unwrap().clone()),
+            found: Default::default(),
+            hits: Default::default(),
         }
     }
 }
@@ -2219,11 +2482,11 @@ impl Dirs {
 static BLOCK_ANSWERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The ids of the whole blocks of `BLOCK` dirs that END `heads`, in order:
-/// nothing for a shorter list. Counted from the end because that is where
+/// nothing for a shorter list. `heads` are the dirs' own ids. Counted from the end because that is where
 /// lists agree: each compile's own `-I` dirs come first and differ, and the
 /// directories every compile of a package is given follow them, so their
 /// blocks are the same blocks for all of them. A block is its dirs in order.
-fn dir_blocks(heads: &[PathBuf]) -> Vec<u32> {
+fn dir_blocks(heads: &[u32]) -> Vec<u32> {
     let n = heads.len() / BLOCK;
     if n == 0 {
         return Vec::new();
@@ -2231,12 +2494,7 @@ fn dir_blocks(heads: &[PathBuf]) -> Vec<u32> {
     let chunks = || heads[heads.len() - n * BLOCK..].chunks(BLOCK);
     {
         let c = PAIR_CACHE.read().unwrap();
-        let known: Option<Vec<u32>> = chunks()
-            .map(|b| {
-                let ids: Option<Vec<u32>> = b.iter().map(|h| c.id(h)).collect();
-                c.blocks.get(ids?.as_slice()).copied()
-            })
-            .collect();
+        let known: Option<Vec<u32>> = chunks().map(|b| c.blocks.get(b).copied()).collect();
         if let Some(known) = known {
             return known;
         }
@@ -2244,9 +2502,8 @@ fn dir_blocks(heads: &[PathBuf]) -> Vec<u32> {
     let mut w = PAIR_CACHE.write().unwrap();
     chunks()
         .map(|b| {
-            let ids: Box<[u32]> = b.iter().map(|h| w.intern(h)).collect();
             let next = u32::try_from(w.blocks.len()).expect("fewer than 2^32 blocks of dirs");
-            *w.blocks.entry(ids).or_insert(next)
+            *w.blocks.entry(b.into()).or_insert(next)
         })
         .collect()
 }
@@ -2267,7 +2524,7 @@ fn dir_blocks(heads: &[PathBuf]) -> Vec<u32> {
 /// lookup it saved.
 pub struct VirtualPaths<'a> {
     map: &'a HashMap<PathBuf, PathBuf>,
-    names: Option<rustc_hash::FxHashMap<&'a std::ffi::OsStr, Group<'a>>>,
+    names: Option<rustc_hash::FxHashMap<u32, Group<'a>>>,
 }
 
 /// The entries of the map whose keys end in one name.
@@ -2285,21 +2542,34 @@ static GROUPS: LazyLock<RwLock<rustc_hash::FxHashMap<Box<[u8]>, u32>>> =
 
 impl<'a> VirtualPaths<'a> {
     pub fn new(map: &'a HashMap<PathBuf, PathBuf>) -> Self {
-        let mut names: rustc_hash::FxHashMap<_, Group> = Default::default();
+        let mut names: rustc_hash::FxHashMap<u32, Group> = Default::default();
         names.reserve(map.len());
-        for entry in map {
+        let mut add = |name: u32, entry| {
             use std::collections::hash_map::Entry;
-            match entry.0.last_name().map(|n| names.entry(n)) {
-                Some(Entry::Occupied(mut o)) => o.get_mut().more.push(entry),
-                Some(Entry::Vacant(v)) => {
+            match names.entry(name) {
+                Entry::Occupied(mut o) => o.get_mut().more.push(entry),
+                Entry::Vacant(v) => {
                     v.insert(Group {
                         first: entry,
                         more: Vec::new(),
                         number: Default::default(),
                     });
                 }
-                None => {}
             }
+        };
+        let mut new = Vec::new();
+        {
+            let known = NAMES.read().unwrap();
+            for entry in map {
+                match entry.0.last_name().map(|n| known.get(n.as_encoded_bytes())) {
+                    Some(Some(&name)) => add(name, entry),
+                    Some(None) => new.push(entry),
+                    None => {}
+                }
+            }
+        }
+        for entry in new {
+            add(name_id(entry.0), entry);
         }
         Self {
             map,
@@ -2314,16 +2584,20 @@ impl<'a> VirtualPaths<'a> {
     /// The map, or None when no key can equal any head joined with `tail`.
     /// A spelling with no file name (`..`, `.`) always asks the map.
     fn for_tail(&self, tail: &Path) -> Option<&'a HashMap<PathBuf, PathBuf>> {
-        match (&self.names, tail.last_name()) {
-            (Some(names), Some(name)) if !names.contains_key(name) => None,
+        self.for_name(name_id(tail))
+    }
+
+    /// `for_tail` of a path whose `name_id` this is.
+    fn for_name(&self, name: u32) -> Option<&'a HashMap<PathBuf, PathBuf>> {
+        match &self.names {
+            Some(names) if name != 0 && !names.contains_key(&name) => None,
             _ => Some(self.map),
         }
     }
 
-    /// The entries that can answer for `tail` under some head.
-    fn group(&self, tail: &Path) -> impl Iterator<Item = (&'a PathBuf, &'a PathBuf)> + '_ {
-        let group = self.names.as_ref().zip(tail.last_name());
-        let group = group.and_then(|(names, name)| names.get(name));
+    /// The entries whose keys end in the name.
+    fn group(&self, name: u32) -> impl Iterator<Item = (&'a PathBuf, &'a PathBuf)> + '_ {
+        let group = self.names.as_ref().and_then(|names| names.get(&name));
         group
             .into_iter()
             .flat_map(|g| std::iter::once(g.first).chain(g.more.iter().copied()))
@@ -2331,12 +2605,13 @@ impl<'a> VirtualPaths<'a> {
 
     /// A number that is the same in two maps only where `group` is: 0 where it
     /// is empty, and None where it does not say what the map answers.
-    fn group_of(&self, tail: &Path) -> Option<u32> {
-        let Some(group) = self.names.as_ref()?.get(tail.last_name()?) else {
+    fn group_of(&self, name: u32) -> Option<u32> {
+        let names = self.names.as_ref().filter(|_| name != 0)?;
+        let Some(group) = names.get(&name) else {
             return Some(0);
         };
         if group.number.get() == 0 {
-            let mut entries: Vec<_> = self.group(tail).collect();
+            let mut entries: Vec<_> = self.group(name).collect();
             entries.sort();
             let mut bytes = Vec::new();
             for (key, made) in entries {
@@ -2646,7 +2921,7 @@ mod tests {
         let want = std::fs::canonicalize(d.join("b/x.h")).unwrap();
         for pass in ["first", "second"] {
             assert_eq!(
-                super::resolve_first(&heads, &super::Dirs::NONE, Path::new("x.h"), None),
+                super::resolve_first(&heads, &super::Dirs::none(), Path::new("x.h"), None),
                 Some((&heads[1], want.clone())),
                 "{pass} search"
             );
@@ -2668,7 +2943,7 @@ mod tests {
         std::fs::write(heads[11].join("own.h"), "").unwrap();
         let name = Path::new("own.h");
         assert_eq!(
-            super::resolve_first(&heads[..8], &super::Dirs::NONE, name, None),
+            super::resolve_first(&heads[..8], &super::Dirs::none(), name, None),
             None,
             "the first eight do not hold it, and now say so from the memo"
         );
@@ -2710,15 +2985,15 @@ mod tests {
         }
         std::fs::write(heads[38].join("walk.h"), "").unwrap();
         let canon = |at: usize, name: &str| std::fs::canonicalize(heads[at].join(name)).unwrap();
-        let blocks = super::dir_blocks(&heads);
+        let blocks = super::dir_blocks(&super::Dirs::of(&heads).ids);
         let known = super::Dirs::of(&heads);
         assert_eq!(blocks.len(), 1, "one whole block ends forty dirs");
         assert_eq!(
-            super::dir_blocks(&heads),
+            super::dir_blocks(&super::Dirs::of(&heads).ids),
             blocks,
             "the same dirs are the same block"
         );
-        assert!(super::dir_blocks(&heads[..31]).is_empty());
+        assert!(super::dir_blocks(&super::Dirs::of(&heads[..31]).ids).is_empty());
         let answers = || super::BLOCK_ANSWERS.load(Relaxed);
 
         let n = answers();
@@ -2762,7 +3037,7 @@ mod tests {
         // The same dirs with the block's order turned round.
         let mut turned = heads.clone();
         turned[8..].reverse();
-        let turned_blocks = super::dir_blocks(&turned);
+        let turned_blocks = super::dir_blocks(&super::Dirs::of(&turned).ids);
         assert_ne!(turned_blocks, blocks, "a block is its dirs in order");
         for _ in 0..2 {
             assert_eq!(
@@ -2787,7 +3062,12 @@ mod tests {
         let vp = HashMap::from_iter([(heads[20].join("late.h"), made.clone())]);
         let v = super::VirtualPaths::new(&vp);
         assert_eq!(
-            super::resolve_first(&heads, &known, Path::new("late.h"), Some(&v)),
+            super::resolve_first(
+                &heads,
+                &known,
+                Path::new("late.h"),
+                v.for_tail(Path::new("late.h"))
+            ),
             Some((&heads[20], made))
         );
 
@@ -2819,7 +3099,12 @@ mod tests {
         let heads = [d.join("a"), d.join("b")];
         let want = std::fs::canonicalize(d.join("b/x.h")).unwrap();
         assert_eq!(
-            super::resolve_first(&heads, &super::Dirs::NONE, Path::new("x.h"), Some(&v)),
+            super::resolve_first(
+                &heads,
+                &super::Dirs::none(),
+                Path::new("x.h"),
+                v.for_tail(Path::new("x.h"))
+            ),
             Some((&heads[1], want))
         );
     }
@@ -3648,7 +3933,7 @@ mod tests {
             &tu,
             &tu,
             std::slice::from_ref(&d),
-            &super::Dirs::NONE,
+            &super::Dirs::none(),
             Some(&virtual_paths),
         )
         .unwrap()
@@ -3663,7 +3948,7 @@ mod tests {
             &generated,
             &generated,
             std::slice::from_ref(&d),
-            &super::Dirs::NONE,
+            &super::Dirs::none(),
             Some(&virtual_paths),
         )
         .unwrap();
@@ -3694,7 +3979,7 @@ mod tests {
         let virtual_paths = super::VirtualPaths::new(&map);
         let dirs = [d.join("inc")];
         let includes =
-            super::extract_includes(&tu, &tu, &dirs, &super::Dirs::NONE, Some(&virtual_paths))
+            super::extract_includes(&tu, &tu, &dirs, &super::Dirs::none(), Some(&virtual_paths))
                 .unwrap()
                 .includes;
         let bytes: Vec<&[u8]> = includes.iter().map(|p| path_bytes(p)).collect();
@@ -3732,7 +4017,7 @@ mod tests {
             &made,
             &made,
             std::slice::from_ref(&d),
-            &super::Dirs::NONE,
+            &super::Dirs::none(),
             Some(&declared),
         )
         .unwrap()
@@ -3868,7 +4153,7 @@ mod tests {
                 &absent,
                 &absent,
                 std::slice::from_ref(&d),
-                &super::Dirs::NONE,
+                &super::Dirs::none(),
                 Some(&empty)
             )
             .is_err(),
@@ -3879,7 +4164,7 @@ mod tests {
                 &absent,
                 &absent,
                 std::slice::from_ref(&d),
-                &super::Dirs::NONE,
+                &super::Dirs::none(),
                 None
             )
             .is_err(),
