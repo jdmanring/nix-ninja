@@ -6,6 +6,15 @@ pub fn parse_include_dirs(cmdline: &str) -> Result<Vec<PathBuf>> {
     Ok(include_dirs_in(&words(cmdline)?))
 }
 
+/// `parse_include_dirs` with each directory as `place` has it, which is how
+/// two spellings of one are compared.
+pub fn include_dirs_placed(
+    cmdline: &str,
+    place: impl Fn(PathBuf) -> PathBuf,
+) -> Result<Vec<PathBuf>> {
+    Ok(dirs_placed(&words(cmdline)?, place))
+}
+
 /// Split the command line respecting quotes and escapes.
 pub(crate) fn words(cmdline: &str) -> Result<Vec<String>> {
     crate::words::split(cmdline).map_err(|e| anyhow!("Invalid command line syntax: {}", e))
@@ -13,6 +22,10 @@ pub(crate) fn words(cmdline: &str) -> Result<Vec<String>> {
 
 /// `parse_include_dirs` of a command line already in words.
 pub(crate) fn include_dirs_in(args: &[String]) -> Vec<PathBuf> {
+    dirs_placed(args, |dir| dir)
+}
+
+fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> Vec<PathBuf> {
     // THE ORDER IS THE CONTRACT, not just the set. This list is the
     // scanner's search order for resolving an include to ONE file, and
     // two gcc rules bit when it diverged from the compiler's own order
@@ -29,7 +42,6 @@ pub(crate) fn include_dirs_in(args: &[String]) -> Vec<PathBuf> {
     // against a header the real build never sees.
     let mut i_dirs = Vec::<PathBuf>::new(); // -iquote, -I, -isystem, in order
     let mut after_dirs = Vec::<PathBuf>::new(); // -idirafter, in order
-    let mut system_dirs = Vec::<PathBuf>::new(); // -isystem + -idirafter (demotion set)
     let mut i = 0;
 
     while i < args.len() {
@@ -37,16 +49,16 @@ pub(crate) fn include_dirs_in(args: &[String]) -> Vec<PathBuf> {
 
         // Case 1: -Idir (no space)
         if arg.starts_with("-I") && arg.len() > 2 && !arg[2..].starts_with('=') {
-            i_dirs.push(arg[2..].to_string().into());
+            i_dirs.push(place(arg[2..].into()));
         }
         // Case 2: -I dir (with space)
         else if arg == "-I" && i + 1 < args.len() {
-            i_dirs.push(args[i + 1].to_string().into());
+            i_dirs.push(place(args[i + 1].as_str().into()));
             i += 1; // Skip the next argument as we've consumed it
         }
         // Case 3: -I=dir (with equals sign)
         else if let Some(stripped) = arg.strip_prefix("-I=") {
-            i_dirs.push(stripped.to_string().into());
+            i_dirs.push(place(stripped.into()));
         }
         // -iquote, -isystem, -idirafter: gcc's other include-dir flags,
         // attached or separate. -iquote is where skarnet builds put their
@@ -62,20 +74,16 @@ pub(crate) fn include_dirs_in(args: &[String]) -> Vec<PathBuf> {
             let dir: Option<PathBuf> = if rest.is_empty() {
                 if i + 1 < args.len() {
                     i += 1;
-                    Some(args[i].to_string().into())
+                    Some(place(args[i].as_str().into()))
                 } else {
                     None
                 }
             } else {
-                Some(rest.to_string().into())
+                Some(place(rest.into()))
             };
             if let Some(d) = dir {
                 if arg.starts_with("-idirafter") {
-                    system_dirs.push(d.clone());
                     after_dirs.push(d);
-                } else if arg.starts_with("-isystem") {
-                    system_dirs.push(d.clone());
-                    i_dirs.push(d);
                 } else {
                     i_dirs.push(d);
                 }
@@ -90,7 +98,6 @@ pub(crate) fn include_dirs_in(args: &[String]) -> Vec<PathBuf> {
     // Lexical comparison, which covers the cc-wrapper shape that bit -
     // both spellings are the identical store-path string. An -isystem
     // entry is its own system position and is NOT demoted by itself.
-    let _ = &system_dirs; // -isystem entries keep their argv position
     let mut include_dirs: Vec<PathBuf> = Vec::new();
     for d in i_dirs {
         if after_dirs.contains(&d) {

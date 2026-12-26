@@ -7,6 +7,7 @@ use deps_infer::c_include_parser;
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
+use deps_infer::gcc_include_parser::include_dirs_placed;
 use deps_infer::last_name::{under, LastName};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
@@ -25157,8 +25158,13 @@ fn with_transitive_climbs(
         // dir relative to the build dir (`../src/lib`), and a raw join that
         // begins with `..` has no prefix `dotdot_prefix` will name; joined onto
         // the build dir and normalized it is `<src>/src/lib`, whose climb is.
-        let cmd_abs = absolute_include_dirs(cmdline, build_dir);
-        let found = c_include_parser::dotdot_dirs_of_each(&cmd_abs, &new, virtual_paths);
+        // From the words the key is made of, so one key has one answer.
+        let include_dirs = include_dirs_placed(cmdline, |d| match d.is_absolute() {
+            true => d,
+            false => normalize_build_path_lexical(&build_dir.join(d)),
+        })
+        .unwrap_or_default();
+        let found = c_include_parser::dotdot_dirs_of_each(&include_dirs, &new, virtual_paths);
         for (slot, dirs) in got.iter_mut().filter(|s| s.is_none()).zip(&found) {
             *slot = Some(dirs.clone());
         }
@@ -25197,47 +25203,6 @@ fn with_transitive_climbs(
         dirs.push(d);
     }
     dirs
-}
-
-/// `cmdline` with every relative `-I`/`-iquote`/`-isystem` directory joined
-/// onto `build_dir` and normalized, joined or separated spelling alike.
-fn absolute_include_dirs(cmdline: &str, build_dir: &Path) -> String {
-    let fix = |d: &str| -> String {
-        if d.is_empty() || d.starts_with('/') {
-            d.to_string()
-        } else {
-            normalize_build_path_lexical(&build_dir.join(d))
-                .to_string_lossy()
-                .into_owned()
-        }
-    };
-    let mut out: Vec<String> = Vec::new();
-    let mut next_is_dir = false;
-    for t in cmdline.split_whitespace() {
-        if next_is_dir {
-            out.push(fix(t));
-            next_is_dir = false;
-            continue;
-        }
-        let mut done = false;
-        for flag in ["-iquote", "-isystem", "-I"] {
-            if t == flag {
-                out.push(t.to_string());
-                next_is_dir = true;
-                done = true;
-                break;
-            }
-            if let Some(d) = t.strip_prefix(flag) {
-                out.push(format!("{flag}{}", fix(d)));
-                done = true;
-                break;
-            }
-        }
-        if !done {
-            out.push(t.to_string());
-        }
-    }
-    out.join(" ")
 }
 
 /// The build-path field of an encoded `store:build_path:rel` input.

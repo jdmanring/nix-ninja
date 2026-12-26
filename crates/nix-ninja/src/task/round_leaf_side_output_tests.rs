@@ -325,6 +325,15 @@ fn a_climb_is_remembered_under_the_kind_of_each_include_flag() {
         climbs(&format!("-idirafter {o} -I{t}")),
         std::slice::from_ref(&two)
     );
+    // However a relative one is spelled, first met or remembered.
+    for flag in [
+        "-I\"../one\"",
+        "-I../one",
+        "-I '../one'",
+        "-idirafter ../one",
+    ] {
+        assert_eq!(climbs(flag), std::slice::from_ref(&one), "{flag}");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

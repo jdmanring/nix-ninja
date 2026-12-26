@@ -204,7 +204,6 @@ fn no_command_reader_panics_on_a_damaged_command() {
     let dir = Scratch::new(format!("nn-robust-{}", std::process::id()));
     let (b, outs) = (&*dir, [PathBuf::from("a.stamp"), PathBuf::from("out/é.c")]);
     let mut readers = readers![
-        absolute_include_dirs(b),
         bison_run(b),
         bison_side_headers(b),
         bison_undeclared_writes(b, &outs),
