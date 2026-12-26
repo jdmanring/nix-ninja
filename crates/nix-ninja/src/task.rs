@@ -14626,7 +14626,10 @@ pub fn own_output_spellings<'a>(
     outputs: &HashSet<PathBuf>,
     build_dir: &Path,
 ) -> Vec<PathBuf> {
+    // Every spelling of a file ends in its name, but one that ends in `..`.
+    let names: HashSet<&std::ffi::OsStr> = outputs.iter().filter_map(|o| o.last_name()).collect();
     inputs
+        .filter(|p| p.last_name().is_none_or(|name| names.contains(name)))
         .filter(|p| {
             // A plain relative path has no second spelling.
             let plain = |c| matches!(c, std::path::Component::Normal(_));
@@ -15880,6 +15883,10 @@ pub fn reached_tree_inputs(
     siblings: &HashMap<PathBuf, Vec<DerivedFile>>,
     writer_outs: &std::collections::BTreeMap<DerivedFile, Vec<PathBuf>>,
 ) -> (Vec<DerivedFile>, bool) {
+    // Nothing is added or left out where no input has a sibling.
+    if siblings.is_empty() || !inputs.iter().any(|d| siblings.contains_key(&d.build_path)) {
+        return (inputs, false);
+    }
     let have: HashSet<PathBuf> = inputs.iter().map(|d| d.build_path.clone()).collect();
     let reached = |t: &DerivedFile| {
         writer_outs
@@ -15923,6 +15930,9 @@ pub fn files_left_in_trees<'a>(
     walked: impl Iterator<Item = &'a DerivedFile>,
     writer_outs: &std::collections::BTreeMap<DerivedFile, Vec<PathBuf>>,
 ) -> Vec<DerivedFile> {
+    if writer_outs.is_empty() {
+        return Vec::new();
+    }
     let trees: Vec<&Path> = inputs
         .iter()
         .filter(|df| writer_outs.contains_key(*df))

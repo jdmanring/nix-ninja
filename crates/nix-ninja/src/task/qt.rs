@@ -107,6 +107,9 @@ pub fn autogen_own_products<'a>(
         .into_iter()
         .chain(autogen_cache_dir(declared))
         .collect();
+    if trees.is_empty() {
+        return Vec::new();
+    }
     inputs
         .filter(|p| trees.iter().any(|t| p.starts_with(t) && *p != t))
         .filter(|p| plan != Some(p.as_path()))

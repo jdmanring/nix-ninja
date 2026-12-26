@@ -3,8 +3,8 @@
 
 use super::{
     assembler_file_names, assembler_referenced_paths, cmake_file_reads, compile_search_roots,
-    own_output_spellings, py_computed_paths, py_path_expressions, python_computed_carries,
-    read_text, shell_script_relative_paths, Scratch,
+    in_build_dir, own_output_spellings, py_computed_paths, py_path_expressions,
+    python_computed_carries, read_text, shell_script_relative_paths, Scratch,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
@@ -275,4 +275,35 @@ fn a_compile_carries_what_its_assembler_opens() {
         ),
         ["m.inc", "near", "wrong"]
     );
+}
+
+/// Passing over an input with no output's name leaves out none that is an
+/// output, over every path of up to six characters.
+#[test]
+fn an_own_output_is_known_under_every_spelling() {
+    let mut paths = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..6 {
+        let end = paths.len();
+        for i in from..end {
+            for c in ["/", ".", "a", "b"] {
+                paths.push(format!("{}{c}", paths[i]));
+            }
+        }
+        from = end;
+    }
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    for build_dir in ["/a", "/a/b"].map(Path::new) {
+        for outs in [&["a"][..], &["a/b", "b"], &["../a", "a/.."], &[]] {
+            let outs: rustc_hash::FxHashSet<PathBuf> = outs.iter().map(PathBuf::from).collect();
+            let is_own = |p: &&PathBuf| {
+                outs.contains(*p)
+                    || in_build_dir(&build_dir.join(p), build_dir)
+                        .is_some_and(|p| outs.contains(&p))
+            };
+            let all: Vec<PathBuf> = paths.iter().filter(is_own).cloned().collect();
+            assert_eq!(all.is_empty(), outs.is_empty());
+            assert_eq!(own_output_spellings(paths.iter(), &outs, build_dir), all);
+        }
+    }
 }
