@@ -82,12 +82,15 @@ pub fn retrieve_c_includes_checked(
                 .any(|f| w.starts_with(f))
         })
     };
-    let in_wrapper_flags = |name: &str| {
-        std::env::vars_os().any(|(k, v)| {
-            k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE")
-                && v.to_string_lossy().contains(name)
-        })
-    };
+    // Read once, where a name is asked about: each reading copies the whole
+    // environment.
+    let wrapper_flags = std::cell::LazyCell::new(|| -> Vec<String> {
+        std::env::vars_os()
+            .filter(|(k, _)| k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE"))
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+            .collect()
+    });
+    let in_wrapper_flags = |name: &str| wrapper_flags.iter().any(|v| v.contains(name));
     if scan
         .dead_uses
         .iter()

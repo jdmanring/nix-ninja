@@ -11323,7 +11323,9 @@ fn task_tree_inputs(drv: &Derivation, store_dir: &StoreDir) -> Vec<String> {
         return Vec::new();
     };
     let store = store_dir.to_string();
-    String::from_utf8_lossy(encoded)
+    // The driver wrote the list, from strings.
+    std::str::from_utf8(encoded)
+        .map_or_else(|_| String::from_utf8_lossy(encoded), Into::into)
         .split(ENCODED_LIST_SEP)
         .filter_map(|entry| entry.split(':').nth(1))
         .filter(|build| !build.is_empty() && !build.starts_with(&store))

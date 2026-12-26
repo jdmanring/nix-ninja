@@ -1683,8 +1683,10 @@ fn header(build_dir: &Path) -> Option<String> {
         p.hash(&mut hasher);
         text.hash(&mut hasher);
         files.push(stamped.unwrap_or((p.clone(), 0, 0, 0)));
-        let text = text.unwrap_or_default();
-        let text = String::from_utf8_lossy(&text);
+        // Checked whole first, which is several times as fast as the lossy
+        // reading: qemu's manifest is 78 MB.
+        let text = String::from_utf8(text.unwrap_or_default())
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         if !crate::dyndep::includes_a_file(&text) {
             continue;
         }
