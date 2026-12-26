@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# WHAT A COMPILE'S OWN TEXT AND FLAGS ARE ASKED REACHES ITS DERIVATION.
+#
+# Two answers are found once and used elsewhere, and no unit test sees the
+# use: dropping either leaves every driver test green.
+#
+#   climbs  the directories a `..` in a source's include spelling enters
+#           (openblas: `kernel/x86_64/../generic/impl.c`). A task creates them
+#           from NIX_NINJA_MAKE_DIRS. The include walk names them, and where a
+#           depfile stands in for the walk, the sources alone do.
+#   raw     whether a forwarded wrapper variable defines a macro to one of the
+#           outer derivation's own output paths (nss: `-DNIX_NSS_LIBDIR`). Such
+#           a step is given the real path; any other the stand-in.
+#
+# The directory a climb enters is INSIDE the build directory and holds no file:
+# outside it, or with an input beneath it, something else supplies it.
+#
+# SECONDS AND NO SANDBOX: `-t drv` resolves rather than builds. Configuration
+# A, blanket off. NN_COMPILE_DRIVER names a store directory holding
+# `bin/nix-ninja`, to run a driver cargo built (a mutant).
+#
+#   PASS       the climb is emitted from the walk and from the read-back, a
+#              plain source emits none; the define keeps the real path and an
+#              include directory in the same variable does not
+#   FAIL       any of these differs
+#   NO ANSWER  (exit 2) a drive failed, emitted no single derivation, or the
+#              read-back did not happen
+set -u
+
+FEAT='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
+REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
+b() { nice -n 10 nix build --cores 8 --extra-experimental-features "$FEAT" \
+        --no-link --print-out-paths "$@"; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+
+SRC=${NN_GATE_SRC:-$REPO}
+NN=${NN_COMPILE_DRIVER:-$(b "$SRC#nix-ninja")} && [ -x "$NN/bin/nix-ninja" ] || { echo "NO ANSWER: the driver did not build"; exit 2; }
+TASK=$(b "$SRC#nix-ninja-task") || { echo "NO ANSWER: the task binary did not build"; exit 2; }
+CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); CC=$(px gcc)
+# The flake's own nix input, never whichever nix the store lists first.
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+for t in "$CU" "$BASH" "$PE" "$CC" "$NIXP"; do
+  [ -n "$t" ] || { echo "NO ANSWER: a tool did not resolve"; exit 2; }
+done
+
+D=$(mktemp -d -t nn-compile-answers-XXXXXX)
+[ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D"' EXIT
+D=$(cd "$D" && pwd -P)
+mkdir -p "$D/src" "$D/build/kern/x86" "$D/build/kern/generic"
+printf 'int impl(void){return 0;}\n' > "$D/build/kern/generic/impl.c"
+printf '#include "%s/build/kern/x86/../generic/impl.c"\n' "$D" > "$D/src/climb.c"
+printf 'int plain(void){return 0;}\n' > "$D/src/plain.c"
+cat > "$D/build/build.ninja" <<NINJA
+rule cc
+  command = gcc -MD -MQ \$out -MF \$out.d -o \$out -c \$in
+  deps = gcc
+  depfile = \$out.d
+build climb.o: cc $D/src/climb.c
+build plain.o: cc $D/src/plain.c
+NINJA
+OUT=/nix/store/00000000000000000000000000000000-outer-1.0
+
+# drive <name> <target> [VAR=VALUE...]; status is the driver's
+drive() {
+  local name=$1 target=$2; shift 2
+  ( cd "$D/build" && env "$@" \
+    PATH="$NN/bin:$TASK/bin:$NIXP/bin:$CC/bin:$CU/bin:$BASH/bin:$PE/bin" \
+    NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
+    NIX_CONFIG="experimental-features = $FEAT" \
+    NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 NIX_NINJA_DEBUG_DISCOVERY=1 \
+    "$NN/bin/nix-ninja" -t drv "$target" > "$D/$name.json" 2> "$D/$name.err"
+  ) || { echo "NO ANSWER: the $name drive exited non-zero"; tail -3 "$D/$name.err"; exit 2; }
+}
+
+# env_of <name> <variable>: its value in the one derivation the drive emitted
+env_of() {
+  python3 - "$D/$1.json" "$2" <<'PY' || { echo "NO ANSWER: the $1 drive emitted no single derivation" >&2; kill $$; }
+import json, sys
+(e,) = json.load(open(sys.argv[1])).values()
+print(e["env"].get(sys.argv[2], ""))
+PY
+}
+
+fails=0
+want() { # <what> <got> <wanted>
+  echo "$1: ${2:-(none)}"
+  [ "$2" = "$3" ] || { echo "FAIL: $1 should be ${3:-(none)}"; fails=1; }
+}
+
+drive walk climb.o
+drive plain plain.o
+want "climbs, from the walk" "$(env_of walk NIX_NINJA_MAKE_DIRS)" kern/x86
+want "climbs, of a source with none" "$(env_of plain NIX_NINJA_MAKE_DIRS)" ""
+
+printf 'climb.o: %s/src/climb.c %s/build/kern/generic/impl.c\n' "$D" "$D" > "$D/build/climb.o.d"
+drive readback climb.o
+grep -q 'read back' "$D/readback.err" || { echo "NO ANSWER: the depfile was not read back"; exit 2; }
+want "climbs, from a read-back" "$(env_of readback NIX_NINJA_MAKE_DIRS)" kern/x86
+
+names() { case $(env_of "$1" NIX_CFLAGS_COMPILE) in *"$OUT"*) echo real ;; *-outer-1.0*) echo stand-in ;; *) echo neither ;; esac; }
+drive define plain.o out="$OUT" NIX_CFLAGS_COMPILE="-DLIBDIR=\"$OUT/lib\""
+drive incdir plain.o out="$OUT" NIX_CFLAGS_COMPILE="-I$OUT/include"
+want "outer path in a define" "$(names define)" real
+want "outer path in an include directory" "$(names incdir)" stand-in
+
+[ $fails = 0 ] || exit 1
+echo "PASS: a compile's climbs and its wrapper's defines reach its derivation"
