@@ -541,3 +541,40 @@ fn an_output_written_undeclared_is_listed_once() {
     let input = crate::derived::DerivedFile::new(path, p("inc/a.h"), None);
     assert!(super::outputs_not_declared(&stamp, Some(copy), bd, &[input], &[]).is_empty());
 }
+
+/// A program named by its place in the store is looked up once. One named by
+/// a link outside the store, as every name off PATH is found, is looked up
+/// each time, and so is a program that was not there.
+#[test]
+fn only_a_program_found_by_its_place_in_the_store_is_kept() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let s = Scratch::new(format!("nn-which-kept-{}", std::process::id()));
+    let store = s.join("store");
+    let store_dir = StoreDir::new(&store).unwrap();
+    let put = |name: &str| {
+        let bin = store.join(format!("00000000000000000000000000000000-{name}/bin"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let tool = bin.join("tool");
+        std::fs::write(&tool, "").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        tool
+    };
+    let ask = |p: &std::path::Path| {
+        let found = which_store_path_opt(&store_dir, p.to_str().unwrap()).ok()?;
+        found.map(|p| p.name().to_string())
+    };
+
+    let link = s.join("tool");
+    for name in ["one", "two"] {
+        let _ = std::fs::remove_file(&link);
+        symlink(put(name), &link).unwrap();
+        assert_eq!(ask(&link).as_deref(), Some(name));
+    }
+
+    let late = store.join("00000000000000000000000000000000-late/bin/tool");
+    assert_eq!(ask(&late), None);
+    put("late");
+    assert_eq!(ask(&late).as_deref(), Some("late"));
+    std::fs::remove_file(&late).unwrap();
+    assert_eq!(ask(&late).as_deref(), Some("late"));
+}

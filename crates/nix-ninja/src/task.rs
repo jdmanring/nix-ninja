@@ -11684,6 +11684,26 @@ fn gcc_toolchain_tools_named(cmdline: &str) -> Vec<&'static str> {
 /// PATH, `None` when it resolves outside the Nix store (e.g. a script in the
 /// source tree). `in_store` turns `None` into the refusal.
 fn which_store_path_opt(store_dir: &StoreDir, binary_name: &str) -> Result<Option<StorePath>> {
+    // A program named by its place in the store is the same one for every step
+    // that names it, and nearly every compile names one compiler: looking it
+    // up resolves each directory on the way. Only what was found is kept.
+    static KEPT: LazyLock<Mutex<HashMap<String, StorePath>>> = LazyLock::new(Default::default);
+    let fixed = under(Path::new(binary_name), store_dir.as_ref());
+    if fixed {
+        if let Some(known) = KEPT.lock().unwrap().get(binary_name) {
+            return Ok(Some(known.clone()));
+        }
+    }
+    let found = which_store_path_now(store_dir, binary_name)?;
+    if let Some(path) = found.as_ref().filter(|_| fixed) {
+        KEPT.lock()
+            .unwrap()
+            .insert(binary_name.to_string(), path.clone());
+    }
+    Ok(found)
+}
+
+fn which_store_path_now(store_dir: &StoreDir, binary_name: &str) -> Result<Option<StorePath>> {
     let binary_path =
         which(binary_name).map_err(|err| anyhow!("Failed to find {}: {}", binary_name, err))?;
 
