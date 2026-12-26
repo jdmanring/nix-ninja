@@ -1,12 +1,18 @@
-use super::compile_filter_drops as drops;
+use std::ffi::OsStr;
 use std::path::Path;
+
+fn drops(expanded: bool, declared: bool, p: &Path, named: &[&str]) -> bool {
+    super::compile_filter_drops(expanded, declared, p, |n: &OsStr| {
+        named.iter().any(|m| *m == n)
+    })
+}
 
 /// A generated `.cpp` reached through a phony is dropped from a compile
 /// unless the unit names it or the edge declares it: bluez-qt's units are
 /// generated (nothing to read), and each declares `| src/moc_X.cpp`.
 #[test]
 fn a_declared_generated_source_survives_the_compile_filter() {
-    let none = Default::default();
+    let none = [];
     let moc = Path::new("src/moc_dbusobjectmanager.cpp");
     assert!(
         drops(true, false, moc, &none),
@@ -14,8 +20,7 @@ fn a_declared_generated_source_survives_the_compile_filter() {
     );
     assert!(!drops(true, true, moc, &none), "a declared one is kept");
     assert!(!drops(false, false, moc, &none), "a direct visit is kept");
-    let mut named = rustc_hash::FxHashSet::default();
-    named.insert(std::ffi::OsString::from("moc_dbusobjectmanager.cpp"));
+    let named = ["moc_dbusobjectmanager.cpp"];
     assert!(
         !drops(true, false, moc, &named),
         "one the unit names is kept"
@@ -32,7 +37,7 @@ fn a_declared_generated_source_survives_the_compile_filter() {
 /// when the class was found, before that guard existed.
 #[test]
 fn phony_reached_data_no_unit_names_is_kept() {
-    let none = Default::default();
+    let none = [];
     for n in ["genre.dat", "default_hrtf.txt"] {
         assert!(!drops(true, false, Path::new(n), &none), "{n}");
     }

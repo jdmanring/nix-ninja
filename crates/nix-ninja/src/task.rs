@@ -5,7 +5,7 @@ use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use deps_infer::c_include_parser;
 use deps_infer::gcc_depfile_parser::{
-    create_deps_command, create_deps_command_of, forced_header_flag, DepsConfig,
+    compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
@@ -351,6 +351,8 @@ pub struct ProducerIndex {
     pub trees: rustc_hash::FxHashMap<String, FileId>,
     /// The last component of each of `files`.
     names: rustc_hash::FxHashSet<String>,
+    /// The last component of each of `trees`.
+    tree_names: rustc_hash::FxHashSet<String>,
 }
 
 impl ProducerIndex {
@@ -358,59 +360,48 @@ impl ProducerIndex {
         files: rustc_hash::FxHashMap<String, FileId>,
         trees: rustc_hash::FxHashMap<String, FileId>,
     ) -> Self {
-        let names = files
-            .keys()
-            .filter_map(|f| Path::new(f).file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .collect();
+        let last = |paths: std::collections::hash_map::Keys<String, FileId>| {
+            paths
+                .filter_map(|f| Path::new(f).file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .collect()
+        };
         ProducerIndex {
+            names: last(files.keys()),
+            tree_names: last(trees.keys()),
             files,
             trees,
-            names,
         }
     }
 
     /// Whether `hit_at` can answer for `name` from any directory. A compile
     /// asks it of hundreds of includes in every `-I` directory, and nearly all
-    /// name a file no step writes.
+    /// name a file no step writes. A tree counts only from a directory outside
+    /// it, so the name itself holds the tree's last component.
     fn may_hit(&self, name: &Path) -> bool {
-        !self.trees.is_empty()
-            || name
-                .file_name()
-                .is_none_or(|n| self.names.contains(&*n.to_string_lossy()))
+        name.file_name()
+            .is_none_or(|n| self.names.contains(&*n.to_string_lossy()))
+            || (!self.trees.is_empty()
+                && name
+                    .components()
+                    .any(|c| self.tree_names.contains(&*c.as_os_str().to_string_lossy())))
     }
 
-    /// The index entry a produced path reaches, by its canonical
-    /// build-dir-relative spelling: first the produced FILE entries, then
-    /// a path strictly inside an indexed TREE dir, which answers with the
-    /// tree's representative. The keys are the graph's own canonical
-    /// spellings, so an interior spelling and a tree directory that
-    /// differ only in a `..` compare equal.
-    pub fn fid_of_path(&self, p: &Path, build_dir: &Path) -> Option<FileId> {
-        // The candidate is an absolute path under the build dir (or the
-        // command's absolute include dir spelling); rebase to build-dir-
-        // relative so it compares against the graph's own names.
-        let rel = p.strip_prefix(build_dir).unwrap_or(p);
-        let normalized = normalize_build_path_lexical(rel);
-        let key = n2::canon::to_owned_canon_path(normalized.to_string_lossy().into_owned());
-        if let Some(fid) = self.files.get(&key) {
-            return Some(*fid);
-        }
+    /// The tree `key` lies strictly inside, by its representative.
+    fn tree_of(&self, key: &str) -> Option<&FileId> {
         self.trees
             .iter()
-            .find(|(tree, _)| key.starts_with(&format!("{tree}/")))
-            .map(|(_, fid)| *fid)
+            .find(|(tree, _)| {
+                key.strip_prefix(tree.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .map(|(_, fid)| fid)
     }
 
-    /// The first index hit for a directive spelling, walking the
-    /// preprocessor search order the scanner walks: the quoted includer
-    /// directory, then the command's `-I` directories in the order
-    /// `include_dirs_as_given` returns them. The search is miss-only in
-    /// effect: a hit the task already carries is filtered by
-    /// `DeferMiss::new_ids` at the caller, so a task with no miss pays a
-    /// map lookup and nothing else, which is the byte-identity guarantee
-    /// this whole feature rests on.
-    /// The producer of `base/name`, if the index knows one.
+    /// The producer of `base/name`, if the index knows one: a produced FILE,
+    /// else the tree the path lies in. The caller asks in the order the
+    /// preprocessor searches, and drops a hit the task already carries
+    /// (`DeferMiss::new_ids`).
     pub fn hit_at(&self, base: &Path, name: &Path, build_dir: &Path) -> Option<FileId> {
         // A name no compiler would look up (a macro continuation the
         // directive parser kept, a stray space) answers nothing.
@@ -418,18 +409,18 @@ impl ProducerIndex {
         if n.is_empty() || n.contains(char::is_whitespace) || n.contains('\\') {
             return None;
         }
-        let fid = self.fid_of_path(&base.join(name), build_dir)?;
+        let key = self.key(&base.join(name), build_dir);
+        if let Some(fid) = self.files.get(&key) {
+            return Some(*fid);
+        }
         // A TREE MATCH COUNTS ONLY FROM OUTSIDE THE TREE. qtbase passes
         // module trees themselves as include dirs (`-I<build>/include/
         // QtCore`), and every spelling those miss - `<memory>`, whose
         // directory is the compiler's own - landed "inside" the tree and
         // deferred hundreds of compiles that build today. The real case
         // is `-I<build>/include` with `QtWidgets/QWidget`.
-        (self
-            .files
-            .contains_key(&self.key(&base.join(name), build_dir))
-            || !self.in_tree(base, build_dir))
-        .then_some(fid)
+        let fid = self.tree_of(&key)?;
+        (!self.in_tree(base, build_dir)).then_some(*fid)
     }
 
     /// Whether `p` is a module tree directory or lies inside one.
@@ -440,6 +431,9 @@ impl ProducerIndex {
             .any(|(t, _)| k == *t || k.starts_with(&format!("{t}/")))
     }
 
+    /// `p` as the graph spells it. The candidate is an absolute path under
+    /// the build dir (or the command's absolute include dir spelling); the
+    /// graph's own names are relative to that directory.
     fn key(&self, p: &Path, build_dir: &Path) -> String {
         let rel = p.strip_prefix(build_dir).unwrap_or(p);
         n2::canon::to_owned_canon_path(
@@ -922,6 +916,11 @@ const INPUTS_PER_WEIGHT: usize = 512;
 /// Between them the budget scales linearly, so pressure produces a taper
 /// rather than a cliff.
 fn memory_bounds_gib() -> (u64, u64) {
+    static BOUNDS: LazyLock<(u64, u64)> = LazyLock::new(read_memory_bounds_gib);
+    *BOUNDS
+}
+
+fn read_memory_bounds_gib() -> (u64, u64) {
     let total = std::fs::read_to_string("/proc/meminfo")
         .ok()
         .and_then(|s| {
@@ -1326,6 +1325,7 @@ fn wait_child_watched_with(
     let first_cpu = last_cpu;
     let mut last_move = std::time::Instant::now();
     let mut since_sample = std::time::Instant::now();
+    let exits = exit_of(pid);
     loop {
         if let Some(status) = child.try_wait().context("polling sh")? {
             return Ok(ChildOutcome {
@@ -1362,8 +1362,34 @@ fn wait_child_watched_with(
                 });
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        wait_for_exit(exits.as_ref(), tick.saturating_sub(since_sample.elapsed()));
     }
+}
+
+/// A handle that turns readable when process `pid`, a child not yet reaped,
+/// exits. `None` where the kernel gives none.
+fn exit_of(pid: u32) -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let fd = i32::try_from(fd).ok().filter(|fd| *fd >= 0)?;
+    Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// Waits until the process ends or `most` is over; a caller asks which. With
+/// no handle it is a short sleep.
+fn wait_for_exit(exits: Option<&std::os::fd::OwnedFd>, most: std::time::Duration) {
+    use std::os::fd::AsRawFd;
+    let Some(exits) = exits else {
+        return std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let mut ask = libc::pollfd {
+        fd: exits.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let most = i32::try_from(most.as_millis()).unwrap_or(i32::MAX).max(1);
+    unsafe { libc::poll(&mut ask, 1, most) };
 }
 
 /// SIGKILL every descendant of `pid`, deepest first.
@@ -2195,10 +2221,10 @@ impl Runner {
         // Outer output paths -> placeholders in the forwarded env too.
         // The raw arm's `-D`/`-U` predicate must read the REAL outer path,
         // unrecognisable after, so it is asked first.
-        let outer_defining = wrapper_vars_defining_outer_path(&wrapper_vars, &outer_output_paths());
+        let outer_defining = wrapper_vars_defining_outer_path(&wrapper_vars, outer_output_paths());
         let rewrite = outer_rewrite_map();
         for value in wrapper_vars.values_mut() {
-            *value = rewrite_str(value, &rewrite);
+            *value = rewrite_str(value, rewrite);
         }
 
         // Extract store paths from wrapper variables once, per key
@@ -3217,7 +3243,9 @@ impl Runner {
 
         let config = self.config.clone();
         let rpc_client = self.rpc_client.clone();
+        let words = KEPT_WORDS.with_borrow(Clone::clone);
         std::thread::spawn(move || {
+            KEPT_WORDS.set(words);
             let _permit = permit;
             let _pool_permit = pool_permit;
             // A DISCOVERED DEFERRAL CARRIES OUT OF THE THREAD AS THE RESULT'S
@@ -3923,7 +3951,7 @@ impl Runner {
                     .and_then(|r| r.strip_prefix('/'))
                 {
                     outer_output_paths()
-                        .into_iter()
+                        .iter()
                         .find_map(|root| files.lookup(&format!("{root}/{rest}")))
                 } else if path_str.starts_with("../") {
                     let mut abs =
@@ -4319,16 +4347,8 @@ impl Runner {
         // only through `cmake_object_order_depends_*` (qtbase 6.11.2, the
         // moc edge's `.json` co-output survived the filter and the `.cpp`
         // beside it did not). Explicit inputs only, read where they exist.
-        let tu_includes: rustc_hash::FxHashSet<std::ffi::OsString> = if is_gcc_task {
-            tu_include_names(
-                build
-                    .explicit_ins()
-                    .iter()
-                    .map(|f| self.config.build_dir.join(files.by_id[*f].name.as_str())),
-            )
-        } else {
-            Default::default()
-        };
+        // Read when the filter first has such a file to decide on.
+        let mut tu_includes: Option<rustc_hash::FxHashSet<std::ffi::OsString>> = None;
 
         // A SONAME ALIAS IS CARRIED AS LINK TEXT AND THE FILE IT NAMES IS
         // NOT CARRIED WITH IT, so the symlink the task recreates dangles and
@@ -4525,7 +4545,17 @@ impl Runner {
                 via_phony && is_gcc_task,
                 declared,
                 Path::new(files.by_id[fid].name.as_str()),
-                &tu_includes,
+                |name| {
+                    tu_includes
+                        .get_or_insert_with(|| {
+                            tu_include_names(
+                                build.explicit_ins().iter().map(|f| {
+                                    self.config.build_dir.join(files.by_id[*f].name.as_str())
+                                }),
+                            )
+                        })
+                        .contains(name)
+                },
             ) {
                 continue;
             }
@@ -4739,7 +4769,7 @@ impl Runner {
         let mut reader_store_paths: Vec<StorePath> = Vec::new();
         let mut copy_inputs = false;
         if let Some(cmdline) = &cmdline {
-            let args = split_glued_perl_include(command_words(cmdline)?.to_vec(), cmdline);
+            let args = split_glued_perl_include(command_words(cmdline)?, cmdline);
             // Read before the loop consumes `args`: see the `cmake -P` pass
             // at the end of it.
             let cmake_p_script = cmake_script_arg(&args).map(str::to_string);
@@ -4763,7 +4793,6 @@ impl Runner {
             let capnp = capnp_invocation(&args);
             let sassc = sassc_invocation(&args);
             let licenses = licenses_invocation(&args);
-            let licenses_args = args.clone();
             // A SCANNER MESON PICKLED names nothing on the command line; the
             // gir readers below read the pickle's argv instead.
             let gir_pickled = meson_pickled_scanner_argv(cmdline, &self.config.build_dir, true);
@@ -4985,7 +5014,7 @@ impl Runner {
             let schema_tool = cmdline.contains("json_schema_compiler/compiler.py");
             let transform_operands = transform_depfile_dir_operands(&args);
             let argc = args.len();
-            for (arg_i, arg) in args.into_iter().enumerate() {
+            for (arg_i, arg) in args.iter().cloned().enumerate() {
                 // The schema-dir rule must sit ABOVE the node dispatch: the
                 // schema file is a DECLARED input on these edges, so
                 // files.lookup succeeds and the else-branches below never
@@ -5638,7 +5667,7 @@ impl Runner {
                     &self.config.build_dir,
                     &cd_dir,
                     script,
-                    &licenses_args,
+                    &args,
                 )? {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
@@ -7425,7 +7454,7 @@ impl Runner {
                 .map(|r| {
                     let path = rspfile_place(
                         r.path.clone(),
-                        &outer_output_paths(),
+                        outer_output_paths(),
                         !self.config.is_output_derivation,
                     );
                     (path, r.content.clone())
@@ -7786,7 +7815,6 @@ pub fn compile_search_roots(cmdline: &str) -> Vec<String> {
 /// A name built by a macro is not read, nor one inside an `#include`d header:
 /// DEFER(a compile that fails on such a file).
 pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
-    let mut dirs = compile_search_roots(cmdline);
     if !command_is_compile(Some(cmdline)) {
         return Vec::new();
     }
@@ -7799,12 +7827,15 @@ pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
     let Ok(words) = command_words(&compile.join(" ")) else {
         return Vec::new();
     };
-    let Ok(cmd) = create_deps_command_of(words.to_vec(), &DepsConfig::default()) else {
+    let Some(source) = compiled_source(&words).map(PathBuf::from) else {
         return Vec::new();
     };
-    let Some(source) = cmd.get_args().last().map(PathBuf::from) else {
+    // Most sources name no such file, and the scan for includes has read this
+    // one or is about to.
+    if c_include_parser::scan_directives(&cwd.join(&source)).is_ok_and(|s| !s.assembler_files) {
         return Vec::new();
-    };
+    }
+    let mut dirs = compile_search_roots(cmdline);
     // `-Wa,-I,a,-Ib` is the assembler's `-I a -Ib`.
     let words = command_words(cmdline).unwrap_or_default();
     let mut assembler = words
@@ -8823,21 +8854,25 @@ impl WalkMarks {
     }
 }
 
-/// `shell_words::split`, keeping the last few answers of each thread: preparing
-/// one step asks for the words of the same command up to a dozen times.
+type KeptWords = std::collections::VecDeque<(Arc<str>, Arc<Vec<String>>)>;
+
+thread_local!(static KEPT_WORDS: std::cell::RefCell<KeptWords> = Default::default());
+
+/// The words of a command, keeping the answers each thread used last:
+/// preparing one step asks for the same command up to a dozen times. The
+/// thread that derives the step is handed them (`KEPT_WORDS`).
 fn command_words(
     text: &str,
-) -> std::result::Result<std::rc::Rc<Vec<String>>, shell_words::ParseError> {
-    type Kept = std::collections::VecDeque<(String, std::rc::Rc<Vec<String>>)>;
+) -> std::result::Result<Arc<Vec<String>>, deps_infer::words::ParseError> {
     const KEEP: usize = 4;
-    thread_local!(static KEPT: std::cell::RefCell<Kept> = Default::default());
-    KEPT.with_borrow_mut(|kept| {
-        if let Some((_, words)) = kept.iter().find(|(of, _)| of == text) {
-            return Ok(words.clone());
-        }
-        let words = std::rc::Rc::new(shell_words::split(text)?);
+    KEPT_WORDS.with_borrow_mut(|kept| {
+        let at = kept.iter().position(|(of, _)| **of == *text);
+        let (of, words) = match at.and_then(|at| kept.remove(at)) {
+            Some(known) => known,
+            None => (text.into(), Arc::new(deps_infer::words::split(text)?)),
+        };
         kept.truncate(KEEP - 1);
-        kept.push_front((text.to_string(), words.clone()));
+        kept.push_front((of, words.clone()));
         Ok(words)
     })
 }
@@ -8873,7 +8908,7 @@ fn compile_split_again(
     built: &HashMap<PathBuf, PathBuf>,
     outputs: &mut [DerivedFile],
 ) -> Result<Option<SingleDerivedPath>> {
-    if !carries_split_placeholder(built.values(), &outer_restore_map())? {
+    if !carries_split_placeholder(built.values(), outer_restore_map())? {
         return Ok(None);
     }
     eprintln!(
@@ -8904,7 +8939,7 @@ fn keeps_outer_paths(task: &Task, cmdline: &str) -> bool {
     (task.deps.as_deref() == Some("gcc") && task_is_lto(cmdline, &task.wrapper_vars))
         || raw_outer_paths_forced()
         || task.raw_outer
-        || define_names_outer_path(cmdline, &outer_output_paths())
+        || define_names_outer_path(cmdline, outer_output_paths())
         || task.wrapper_defines_outer
 }
 
@@ -8961,7 +8996,7 @@ fn build_task_derivation(
     // derivation's own output. Computed BEFORE the placeholder rewrite,
     // because the rewrite is what makes the outer path unrecognisable, and
     // empty for every command that names no such directory.
-    let outer_stage = outer_include_stage_dirs(cmdline, &outer_output_paths());
+    let outer_stage = outer_include_stage_dirs(cmdline, outer_output_paths());
     let outer_mirror: Vec<String> = outer_stage
         .iter()
         .map(|(_, staged)| format!("-I{}", staged.display()))
@@ -8989,10 +9024,10 @@ fn build_task_derivation(
     // the placeholder map can take its outer-output spelling.
     cmd_rewrite.extend(outer_staged_input_pairs(
         task.inputs.iter().map(|i| i.build_path.as_path()),
-        &outer_output_paths(),
+        outer_output_paths(),
     ));
     if !lto_raw {
-        cmd_rewrite.extend(outer_rewrite_map());
+        cmd_rewrite.extend_from_slice(outer_rewrite_map());
     }
     let cmdline = &if cmd_rewrite.is_empty() {
         cmdline.to_string()
@@ -9056,12 +9091,8 @@ fn build_task_derivation(
     // Propagate wrapper environment variables to the task. They were
     // placeholdered at task creation; an LTO task gets them restored,
     // the exact inverse map, because its output cannot be restored.
-    let env_restore = if lto_raw {
-        outer_restore_map()
-    } else {
-        Vec::new()
-    };
-    for (key, value) in task_wrapper_env(&task.wrapper_vars, lto_raw, cmdline, &env_restore) {
+    let env_restore = if lto_raw { outer_restore_map() } else { &[] };
+    for (key, value) in task_wrapper_env(&task.wrapper_vars, lto_raw, cmdline, env_restore) {
         drv.env
             .insert(key.into_bytes().into(), value.into_bytes().into());
     }
@@ -10342,7 +10373,7 @@ fn build_task_derivation(
     // println!("Derivation:\n{json}");
 
     if !lto_raw && !task.alias_symlinks.is_empty() {
-        alias_names_take_the_placeholder(&mut drv, &outer_rewrite_map());
+        alias_names_take_the_placeholder(&mut drv, outer_rewrite_map());
     }
     Ok(drv)
 }
@@ -11111,7 +11142,7 @@ fn handle_derivation_result(
                     &config.store_dir,
                     built_paths,
                     &discovered_bps,
-                    &outer_output_paths(),
+                    outer_output_paths(),
                 );
             }
             drop(one_look);
@@ -11202,7 +11233,7 @@ fn name_built_inputs(
     let restore = outer_restore_map();
     if !restore.is_empty() && keeps_outer_paths(task, task.cmdline.as_deref().unwrap_or_default()) {
         for path in &mut paths {
-            *path = with_outer_paths(rpc_client, &config.store_dir, path, &restore)?;
+            *path = with_outer_paths(rpc_client, &config.store_dir, path, restore)?;
         }
     }
     replace_built_inputs(drv, &config.store_dir, built.into_iter().zip(paths));
@@ -11392,7 +11423,7 @@ fn place_outer_stage_outputs(
         if real.exists() {
             std::fs::remove_file(real).with_context(|| format!("replacing {}", real.display()))?;
         }
-        copy_restoring(src, real, &restore)
+        copy_restoring(src, real, restore)
             .with_context(|| format!("copying {} to {}", src.display(), real.display()))?;
         OUTER_STAGE_PLACED_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -11729,10 +11760,44 @@ pub static NOTHING_IS_PLACED: std::sync::atomic::AtomicBool =
 ///
 /// Empty where nothing is placed (`NOTHING_IS_PLACED`): a stand-in nobody swaps
 /// back is a wrong path, so the task is given the real one and keys on it.
-pub fn outer_rewrite_map() -> Vec<(String, String)> {
+pub fn outer_rewrite_map() -> &'static [(String, String)] {
     if NOTHING_IS_PLACED.load(std::sync::atomic::Ordering::Relaxed) {
-        return Vec::new();
+        return &[];
     }
+    &outer().rewrite
+}
+
+/// What the variables of the outer derivation say of its outputs. Nothing
+/// changes them while a driver runs, and this is asked several times a step.
+struct Outer {
+    paths: Vec<String>,
+    /// Real path to stand-in, and back.
+    rewrite: Vec<(String, String)>,
+    restore: Vec<(String, String)>,
+}
+
+fn outer() -> &'static Outer {
+    static READ: LazyLock<Outer> = LazyLock::new(read_outer);
+    // The unit tests set the variables they need.
+    if cfg!(test) {
+        return Box::leak(Box::new(read_outer()));
+    }
+    &READ
+}
+
+fn read_outer() -> Outer {
+    let rewrite = read_outer_rewrite_map();
+    Outer {
+        paths: outer_output_names()
+            .into_iter()
+            .filter_map(|o| std::env::var(o).ok())
+            .collect(),
+        restore: rewrite.iter().cloned().map(|(r, p)| (p, r)).collect(),
+        rewrite,
+    }
+}
+
+fn read_outer_rewrite_map() -> Vec<(String, String)> {
     let store_dir = std::env::var("NIX_STORE").unwrap_or_else(|_| "/nix/store".into());
     outer_output_names()
         .into_iter()
@@ -12120,11 +12185,11 @@ fn replace_section(
 }
 
 /// The reverse map: placeholder -> real.
-pub fn outer_restore_map() -> Vec<(String, String)> {
-    outer_rewrite_map()
-        .into_iter()
-        .map(|(r, p)| (p, r))
-        .collect()
+pub fn outer_restore_map() -> &'static [(String, String)] {
+    if NOTHING_IS_PLACED.load(std::sync::atomic::Ordering::Relaxed) {
+        return &[];
+    }
+    &outer().restore
 }
 
 /// Every task of the run takes the LTO arm and sees the real outer paths. Set
@@ -12361,7 +12426,7 @@ mod placeholder_residue_tests;
 /// before the build phase runs the driver.
 fn outer_build_links(build_dir: &Path) -> &'static [String] {
     static LINKS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    LINKS.get_or_init(|| outer_build_links_in(&outer_rewrite_map(), build_dir))
+    LINKS.get_or_init(|| outer_build_links_in(outer_rewrite_map(), build_dir))
 }
 
 /// `outer_build_links` over an explicit (real, stand-in) map. An output
@@ -12425,11 +12490,8 @@ fn outer_output_names() -> Vec<String> {
 
 /// The outer derivation's output paths (`$out`, `$dev`, ...). Empty
 /// outside a build.
-fn outer_output_paths() -> Vec<String> {
-    outer_output_names()
-        .into_iter()
-        .filter_map(|o| std::env::var(o).ok())
-        .collect()
+fn outer_output_paths() -> &'static [String] {
+    &outer().paths
 }
 
 /// Concurrent `new_opaque_file` over a batch, order-preserving.
@@ -12449,7 +12511,8 @@ fn outer_output_paths() -> Vec<String> {
 /// is one list so `-Xlinker -Map -Xlinker x.map` keeps the map an output.
 pub fn linker_arg_groups(cmdline: &str, rsp: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
-    for text in std::iter::once(cmdline).chain(rsp) {
+    let names_a_group = |text: &&str| text.contains("-Wl,") || text.contains("-Xlinker");
+    for text in std::iter::once(cmdline).chain(rsp).filter(names_a_group) {
         let mut run: Vec<&str> = Vec::new();
         let mut toks = text.split_whitespace();
         while let Some(tok) = toks.next() {
@@ -12814,10 +12877,10 @@ fn new_opaque_file_first(
     // so the upload's hash, and every task reading it, is stable across
     // changes to the outer derivation. Regular files only; a directory
     // is uploaded as it is.
-    let upload_src = if upload_src.is_none() && canonical_path.is_file() {
-        let map = outer_rewrite_map();
+    let map = outer_rewrite_map();
+    let upload_src = if upload_src.is_none() && !map.is_empty() && canonical_path.is_file() {
         let data = fs::read(&canonical_path)?;
-        match rewrite_bytes(&data, &map) {
+        match rewrite_bytes(&data, map) {
             Some(rewritten) => {
                 // UNIQUE PER CALL, not per pid: batched adds run this
                 // concurrently, and two uploads of one file racing a
@@ -13188,10 +13251,20 @@ fn patched_env_shebang(path: &Path) -> Result<Option<PathBuf>> {
     if !md.is_file() || md.permissions().mode() & 0o111 == 0 {
         return Ok(None);
     }
-    let body = match fs::read(path) {
-        Ok(b) => b,
-        Err(_) => return Ok(None),
-    };
+    use std::io::Read;
+    // Most executables are programs, and long ones.
+    const ENV: &[u8] = b"#!/usr/bin/env ";
+    let mut body = Vec::new();
+    let read = fs::File::open(path).and_then(|mut file| {
+        (&mut file).take(ENV.len() as u64).read_to_end(&mut body)?;
+        if body == ENV {
+            file.read_to_end(&mut body)?;
+        }
+        Ok(())
+    });
+    if read.is_err() {
+        return Ok(None);
+    }
     let Some(first_nl) = body.iter().position(|&b| b == b'\n') else {
         return Ok(None);
     };
@@ -13275,7 +13348,7 @@ fn rewrite_ancestor_paths(cmdline: &str, build_dir: &Path) -> String {
 /// quotes, so no token names a file. Unbalanced quoting falls back to the
 /// whitespace split, said once on stderr.
 pub fn rsp_tokens(content: &str, rsp_rel: &str) -> Vec<String> {
-    shell_words::split(content).unwrap_or_else(|_| {
+    deps_infer::words::split(content).unwrap_or_else(|_| {
         eprintln!("nix-ninja: rspfile {rsp_rel}: unbalanced quoting, split on whitespace");
         content.split_whitespace().map(str::to_string).collect()
     })
@@ -13468,7 +13541,18 @@ fn replace_path_token(haystack: &str, needle: &str, to: &str) -> String {
 /// command prologue), the compensation is what makes the rewritten
 /// relative paths land where the absolute originals pointed.
 fn rewrite_ancestor_paths_ups(cmdline: &str, build_dir: &Path, extra_ups: usize) -> String {
+    // Every ancestor asked below begins with the shortest of them.
+    let shortest = build_dir
+        .ancestors()
+        .take_while(|dir| dir.components().count() >= 3)
+        .last();
     let mut cmdline = cmdline.to_string();
+    if shortest
+        .and_then(Path::to_str)
+        .is_none_or(|dir| !cmdline.contains(dir))
+    {
+        return cmdline;
+    }
     let mut ups = extra_ups;
     let mut ancestor = Some(build_dir);
     while let Some(dir) = ancestor {
@@ -16097,15 +16181,14 @@ fn compile_filter_drops(
     expanded: bool,
     declared: bool,
     p: &Path,
-    tu_includes: &rustc_hash::FxHashSet<std::ffi::OsString>,
+    named_by_tu: impl FnOnce(&std::ffi::OsStr) -> bool,
 ) -> bool {
-    let named_by_tu = p.file_name().is_some_and(|n| tu_includes.contains(n));
     expanded
         && !declared
         && !header_like(p)
         && !is_tree_path(p)
-        && !named_by_tu
         && compile_artifact_shaped(p)
+        && !p.file_name().is_some_and(named_by_tu)
 }
 
 /// Programs that link or archive. A link that names none of them keeps
@@ -23091,7 +23174,7 @@ pub const OUTER_STAGE_DIR: &str = ".nn-outer";
 /// remainder would name the stage directory itself, which is a directory
 /// rather than a file and would collide with every other staged output.
 fn outer_stage_output_path(declared: &Path) -> Option<PathBuf> {
-    outer_stage_output_path_in(declared, &outer_output_paths())
+    outer_stage_output_path_in(declared, outer_output_paths())
 }
 
 /// Where a task writes the rspfile its graph names: staged like an output
@@ -26236,7 +26319,7 @@ fn in_tree_shebang_interpreter(cmdline: &str, build_dir: &Path, cd_dir: &Path) -
 /// carried the script alone and died `Can't locate readvaluesfile.pl in
 /// @INC`, while the same script under `-I /build/source/scripts/` carried
 /// the directory and ran. Every other command keeps its argv.
-fn split_glued_perl_include(args: Vec<String>, cmdline: &str) -> Vec<String> {
+fn split_glued_perl_include(args: Arc<Vec<String>>, cmdline: &str) -> Arc<Vec<String>> {
     let is_perl = command_program(cmdline)
         .and_then(|p| p.rsplit('/').next())
         .is_some_and(|b| b == "perl" || b.starts_with("perl5"));
@@ -26244,16 +26327,16 @@ fn split_glued_perl_include(args: Vec<String>, cmdline: &str) -> Vec<String> {
         return args;
     }
     let mut out = Vec::with_capacity(args.len());
-    for a in args {
+    for a in args.iter() {
         match a.strip_prefix("-I") {
             Some(dir) if !dir.is_empty() => {
                 out.push("-I".to_string());
                 out.push(dir.to_string());
             }
-            _ => out.push(a),
+            _ => out.push(a.clone()),
         }
     }
-    out
+    Arc::new(out)
 }
 
 fn command_program(cmdline: &str) -> Option<&str> {

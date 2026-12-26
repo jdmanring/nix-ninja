@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -88,19 +89,33 @@ fn before_compiler(word: &str) -> bool {
 /// Creates a command that will only generate dependencies from a compiler command
 pub fn create_deps_command(cmdline: &str, config: &DepsConfig) -> Result<Command, DepsError> {
     // Parse the command using shellwords
-    let args = match shell_words::split(cmdline) {
+    let args = match crate::words::split(cmdline) {
         Ok(args) => args,
         Err(e) => return Err(DepsError::ParseError(e.to_string())),
     };
-    create_deps_command_of(args, config)
+    create_deps_command_of(&args, config)
 }
 
-/// `create_deps_command` for a command already split into its words.
-pub fn create_deps_command_of(
-    args: Vec<String>,
-    config: &DepsConfig,
-) -> Result<Command, DepsError> {
-    let args: Vec<String> = args.into_iter().filter(|a| a != "-Xclang").collect();
+/// What a preprocessor run needs of a compile.
+struct Compile<'a> {
+    compiler: &'a str,
+    include_flags: Vec<Cow<'a, str>>,
+    std_flag: Option<&'a str>,
+    define_flags: Vec<Cow<'a, str>>,
+    source: &'a str,
+}
+
+/// The file a compile reads as its source, where the command is one.
+pub fn compiled_source(args: &[String]) -> Option<&str> {
+    read_compile(args).ok().map(|c| c.source)
+}
+
+fn read_compile(args: &[String]) -> Result<Compile<'_>, DepsError> {
+    let args: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "-Xclang")
+        .collect();
 
     // `ccache gcc ...`, `env CCACHE_DIR=/x ccache gcc ...`: the compiler is the
     // first word that is not a launcher or an assignment. "ccache" would pass
@@ -111,34 +126,32 @@ pub fn create_deps_command_of(
     let args = &args[at..];
 
     // Check if compiler is supported
-    let compiler = &args[0];
+    let compiler = args[0];
     let compiler_name = file_name(compiler);
 
     if !SUPPORTED_COMPILERS
         .iter()
         .any(|&c| compiler_name == c || compiler_name.contains(c))
     {
-        return Err(DepsError::UnsupportedCompiler(compiler.clone()));
+        return Err(DepsError::UnsupportedCompiler(compiler.to_string()));
     }
 
-    let mut cmd = Command::new(compiler);
-
-    let mut include_flags = Vec::new();
+    let mut include_flags: Vec<Cow<str>> = Vec::new();
     let mut std_flag = None;
-    let mut define_flags = Vec::new();
-    let mut input_file = None;
+    let mut define_flags: Vec<Cow<str>> = Vec::new();
+    let mut source = None;
 
     // Process arguments
     let mut i = 1;
     while i < args.len() {
-        let arg = &args[i];
+        let arg = args[i];
 
         // Handle include paths
         if arg.starts_with("-I") {
             if arg.len() > 2 {
-                include_flags.push(arg.clone());
+                include_flags.push(arg.into());
             } else if i + 1 < args.len() {
-                include_flags.push(format!("-I{}", args[i + 1]));
+                include_flags.push(format!("-I{}", args[i + 1]).into());
                 i += 1;
             }
         }
@@ -155,11 +168,11 @@ pub fn create_deps_command_of(
             // Pass the flag and directory as two arguments. nvcc does not
             // accept a directory that is directly attached to the flag.
             if arg.len() > flag.len() {
-                include_flags.push(flag.to_string());
-                include_flags.push(arg[flag.len()..].to_string());
+                include_flags.push((*flag).into());
+                include_flags.push(arg[flag.len()..].into());
             } else if i + 1 < args.len() {
-                include_flags.push(flag.to_string());
-                include_flags.push(args[i + 1].clone());
+                include_flags.push((*flag).into());
+                include_flags.push(args[i + 1].into());
                 i += 1;
             }
         }
@@ -170,58 +183,58 @@ pub fn create_deps_command_of(
             if attached.is_none() {
                 i += 1;
             }
-            if let Some(name) = attached.or(args.get(i).map(String::as_str)) {
-                include_flags.push(flag.to_string());
-                include_flags.push(name.to_string());
+            if let Some(name) = attached.or(args.get(i).copied()) {
+                include_flags.push(flag.into());
+                include_flags.push(name.into());
             }
         }
         // Handle language standard
         else if arg.starts_with("-std=") {
-            std_flag = Some(arg.clone());
+            std_flag = Some(arg);
         }
         // Handle preprocessor definitions
         // Order matters between the two: the last one wins.
         else if arg.starts_with("-D") || arg.starts_with("-U") {
             if arg.len() > 2 {
-                define_flags.push(arg.clone());
+                define_flags.push(arg.into());
             } else if i + 1 < args.len() {
-                define_flags.push(format!("{arg}{}", args[i + 1]));
+                define_flags.push(format!("{arg}{}", args[i + 1]).into());
                 i += 1;
             }
         }
         // Find input file
         else if !arg.starts_with("-") && arg.contains(".") {
-            input_file = Some(arg.clone());
+            source = Some(arg);
         }
         // Skip a file that is neither read as source nor searched for
-        else if ["-o", "-MF", "-MQ", "-MT", "-include-pch"].contains(&arg.as_str())
-            && i + 1 < args.len()
-        {
+        else if ["-o", "-MF", "-MQ", "-MT", "-include-pch"].contains(&arg) && i + 1 < args.len() {
             i += 1; // Skip the argument too
         }
 
         i += 1;
     }
 
-    // Make sure we identified an input file
-    let input_file = match input_file {
-        Some(file) => file,
-        None => {
-            return Err(DepsError::ParseError(
-                "Could not identify input file".to_string(),
-            ))
-        }
+    let Some(source) = source else {
+        return Err(DepsError::ParseError(
+            "Could not identify input file".to_string(),
+        ));
     };
+    Ok(Compile {
+        compiler,
+        include_flags,
+        std_flag,
+        define_flags,
+        source,
+    })
+}
 
-    for flag in &include_flags {
-        cmd.arg(flag);
-    }
-    if let Some(flag) = std_flag {
-        cmd.arg(flag);
-    }
-    for flag in &define_flags {
-        cmd.arg(flag);
-    }
+/// `create_deps_command` for a command already split into its words.
+pub fn create_deps_command_of(args: &[String], config: &DepsConfig) -> Result<Command, DepsError> {
+    let compile = read_compile(args)?;
+    let mut cmd = Command::new(compile.compiler);
+    cmd.args(compile.include_flags.iter().map(|f| f.as_ref()));
+    cmd.args(compile.std_flag);
+    cmd.args(compile.define_flags.iter().map(|f| f.as_ref()));
 
     // Add dependency generation flags
     if config.include_system_headers {
@@ -234,11 +247,11 @@ pub fn create_deps_command_of(
     // computed include after it is never expanded. A run with no header
     // absent lists the same files either way. The caller drops what is not
     // on disk. nvcc refuses the flag and the whole run with it.
-    if !compiler_name.contains("nvcc") {
+    if !file_name(compile.compiler).contains("nvcc") {
         cmd.arg("-MG");
     }
     cmd.arg("-MF").arg(&config.output_path);
-    cmd.arg(input_file);
+    cmd.arg(compile.source);
 
     Ok(cmd)
 }

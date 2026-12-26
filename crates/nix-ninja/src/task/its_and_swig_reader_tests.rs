@@ -111,17 +111,18 @@ fn a_perl_commands_glued_include_dir_becomes_its_own_word() {
     let cmd = "cd /build/source/build/src/libical && /s/perl-5.42.3/bin/perl \
                    -I/build/source/scripts/ /build/source/scripts//mkderivedproperties.pl \
                    -i x.c.in -c p.csv";
-    let got = super::split_glued_perl_include(shell_words::split(cmd).unwrap(), cmd);
+    let got =
+        super::split_glued_perl_include(shell_words::split(cmd).unwrap().into(), cmd).to_vec();
     let i = got.iter().position(|a| a == "-I").unwrap();
     assert_eq!(got[i + 1], "/build/source/scripts/");
     let sep = "perl -I /d/ g.pl";
     assert_eq!(
-        super::split_glued_perl_include(shell_words::split(sep).unwrap(), sep),
+        super::split_glued_perl_include(shell_words::split(sep).unwrap().into(), sep).to_vec(),
         vec!["perl", "-I", "/d/", "g.pl"]
     );
     let cc = "gcc -I/build/source/include -c a.c";
     assert_eq!(
-        super::split_glued_perl_include(shell_words::split(cc).unwrap(), cc),
+        super::split_glued_perl_include(shell_words::split(cc).unwrap().into(), cc).to_vec(),
         vec!["gcc", "-I/build/source/include", "-c", "a.c"]
     );
 }

@@ -68,7 +68,7 @@ fn outer_rewrite_map_is_same_length_stable_and_reversible() {
     );
     let m = super::outer_rewrite_map();
     assert_eq!(m.len(), 2);
-    for (real, fake) in &m {
+    for (real, fake) in m {
         assert_eq!(real.len(), fake.len());
         assert_ne!(real, fake);
         assert!(fake.starts_with("/nix/store/"));
@@ -81,11 +81,11 @@ fn outer_rewrite_map_is_same_length_stable_and_reversible() {
     );
     assert_eq!(super::outer_rewrite_map()[0].1, m[0].1);
     let data = format!("#define DIR \"{}/share\"\0bin", m[0].0);
-    let fwd = super::rewrite_bytes(data.as_bytes(), &m).expect("rewritten");
+    let fwd = super::rewrite_bytes(data.as_bytes(), m).expect("rewritten");
     assert!(!fwd.windows(m[0].0.len()).any(|w| w == m[0].0.as_bytes()));
     let back: Vec<(String, String)> = m.iter().map(|(r, p)| (p.clone(), r.clone())).collect();
     assert_eq!(super::rewrite_bytes(&fwd, &back).unwrap(), data.as_bytes());
-    assert!(super::rewrite_bytes(b"nothing here", &m).is_none());
+    assert!(super::rewrite_bytes(b"nothing here", m).is_none());
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn a_self_rpath_is_forwarded_as_a_placeholder_not_dropped() {
         "/nix/store/npbwm562dyvwjim6j7qa1cish2vxlqr0-brotli-1.2.0-lib",
     );
     let v = "-rpath /nix/store/npbwm562dyvwjim6j7qa1cish2vxlqr0-brotli-1.2.0-lib/lib -L/nix/store/klkb81wkzlz3bpfv6brnh3gwcapy5b4w-boost-1.89.0/lib";
-    let fwd = super::rewrite_str(v, &super::outer_rewrite_map());
+    let fwd = super::rewrite_str(v, super::outer_rewrite_map());
     assert!(
         fwd.starts_with("-rpath /nix/store/"),
         "the pair is kept: {fwd}"

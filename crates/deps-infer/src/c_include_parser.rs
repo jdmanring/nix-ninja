@@ -565,6 +565,8 @@ pub struct Directive {
 #[derive(Debug)]
 pub struct ScanResult {
     pub directives: Vec<Directive>,
+    /// Whether the text holds a word that has the assembler read a file.
+    pub assembler_files: bool,
     pub path_defines: Vec<(String, String)>,
     pub macro_uses: Vec<String>,
     /// The `macro_uses` this file defines as another macro, with that macro.
@@ -1248,6 +1250,9 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<Sc
     all_defines.dedup();
     let directives = Arc::new(ScanResult {
         directives,
+        assembler_files: [".incbin", ".include"]
+            .iter()
+            .any(|word| memchr::memmem::find(&data, word.as_bytes()).is_some()),
         path_defines: macro_paths
             .into_iter()
             .flat_map(|(k, vs)| vs.into_iter().map(move |v| (k.clone(), v)))

@@ -152,7 +152,7 @@ fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str>
     if cmdline.contains([';', '|', '&', '`', '>', '<', '\n']) || cmdline.contains("$(") {
         return Err("operator");
     }
-    let args = shell_words::split(cmdline).map_err(|_| "operator")?;
+    let args = deps_infer::words::split(cmdline).map_err(|_| "operator")?;
     if !args.iter().any(|a| a == "-c") {
         return Err("no -c");
     }

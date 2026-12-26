@@ -87,7 +87,7 @@ pub(crate) fn local_edge(
         return Some(Member::CargoBuild);
     }
     let raw: Vec<&str> = command_argv(cmdline)?.collect();
-    let words = shell_words::split(&raw.join(" ")).ok()?;
+    let words = deps_infer::words::split(&raw.join(" ")).ok()?;
     // CMake joins a rule's COMMANDs with `&&`, and any of them can be the one:
     // qtwebengine builds gn by `python gen.py ... && ninja -C <dir> gn`.
     words

@@ -63,7 +63,7 @@ pub(super) fn shiboken_program_at(args: &[String]) -> Option<usize> {
 }
 
 pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
-    let is_shiboken = shell_words::split(cmdline)
+    let is_shiboken = deps_infer::words::split(cmdline)
         .ok()
         .and_then(|args| shiboken_program_at(&args))
         .is_some();
@@ -175,7 +175,7 @@ pub fn moc_rsp_scan(
 /// reach the source tree, so the task died `'kaboutdata.h' file not found`
 /// (configuration B, nixpkgs defaults with Python bindings on).
 pub fn shiboken_scan(root_view: &str) -> Option<(String, Vec<PathBuf>)> {
-    let args = shell_words::split(root_view).ok()?;
+    let args = deps_infer::words::split(root_view).ok()?;
     let at = shiboken_program_at(&args)?;
     let mut scan = String::from("shiboken");
     let mut seeds: Vec<PathBuf> = Vec::new();

@@ -321,7 +321,9 @@ pub(super) fn gir_included_girs(cmdline: &str) -> Vec<PathBuf> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let mut words = shell_words::split(cmdline).unwrap_or_default().into_iter();
+    let mut words = deps_infer::words::split(cmdline)
+        .unwrap_or_default()
+        .into_iter();
     while let Some(w) = words.next() {
         if let Some(v) = w.strip_prefix("--include-uninstalled=") {
             if !v.is_empty() {
@@ -802,7 +804,7 @@ pub(super) fn gir_filter_cmd_operands(args: &[String]) -> Option<Vec<String>> {
                 None => None,
             });
         if let Some(v) = value {
-            out.extend(shell_words::split(&v).unwrap_or_default());
+            out.extend(deps_infer::words::split(&v).unwrap_or_default());
         }
     }
     if out.is_empty() {

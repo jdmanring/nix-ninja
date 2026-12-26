@@ -39,7 +39,7 @@ fn sources(build_dir: &Path) -> Sources {
         let words = |name: &str| {
             cmake_call_bodies(&text, name)
                 .into_iter()
-                .filter_map(|b| shell_words::split(&b).ok())
+                .filter_map(|b| deps_infer::words::split(&b).ok())
                 .collect::<Vec<_>>()
         };
         todo.extend(
@@ -79,7 +79,7 @@ fn sources(build_dir: &Path) -> Sources {
 /// relative value after `=` is a setting that can match by accident:
 /// curl-impersonate passes `-DCMAKE_INSTALL_LIBDIR=lib`.
 fn named_paths(cmdline: &str, build_dir: &Path) -> HashSet<PathBuf> {
-    let words = shell_words::split(cmdline).unwrap_or_default();
+    let words = deps_infer::words::split(cmdline).unwrap_or_default();
     let mut cwd = build_dir.to_path_buf();
     let mut out = HashSet::default();
     for (i, w) in words.iter().enumerate() {

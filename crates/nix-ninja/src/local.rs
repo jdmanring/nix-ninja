@@ -329,7 +329,7 @@ fn place_realised(
     // outputs of qemu 11.1.2 hold 1.26 GB and 0.5 GB of compressed sections.
     let read = items.chunks(PLACE_BATCH).flat_map(|batch| {
         crate::task::in_order_by_workers(batch, 4, |(_, target)| {
-            Ok(restored_output(target, &restore))
+            Ok(restored_output(target, restore))
         })
         .unwrap_or_else(|e| vec![Err(e)])
     });

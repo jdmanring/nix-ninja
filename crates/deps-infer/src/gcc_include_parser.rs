@@ -8,7 +8,7 @@ pub fn parse_include_dirs(cmdline: &str) -> Result<Vec<PathBuf>> {
 
 /// Split the command line respecting quotes and escapes.
 pub(crate) fn words(cmdline: &str) -> Result<Vec<String>> {
-    shell_words::split(cmdline).map_err(|e| anyhow!("Invalid command line syntax: {}", e))
+    crate::words::split(cmdline).map_err(|e| anyhow!("Invalid command line syntax: {}", e))
 }
 
 /// `parse_include_dirs` of a command line already in words.

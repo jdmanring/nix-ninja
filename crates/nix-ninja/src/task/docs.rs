@@ -154,7 +154,7 @@ pub(super) fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, P
     let mut base = build_dir.to_path_buf();
     let mut doxyfile: Option<(PathBuf, PathBuf)> = None;
     for seg in cmdline.split("&&") {
-        let Ok(toks) = shell_words::split(seg) else {
+        let Ok(toks) = deps_infer::words::split(seg) else {
             continue;
         };
         let mut toks = toks.iter().peekable();
@@ -414,7 +414,7 @@ pub(super) fn sphinx_output_tree(
     cmdline: &str,
     build_dir: &Path,
 ) -> Option<PathBuf> {
-    let args = shell_words::split(cmdline).ok()?;
+    let args = deps_infer::words::split(cmdline).ok()?;
     let out = sphinx_run(&args)?.2?;
     let run_dir = build_dir.join(rewritten_cd_dir(&args));
     let rel = in_tree_output_dir(&lexical_join(&run_dir, &out), build_dir)?;

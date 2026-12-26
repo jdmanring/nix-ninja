@@ -1,0 +1,134 @@
+//! A command line's words, as `shell_words::split` gives them.
+
+pub use shell_words::ParseError;
+
+/// `shell_words::split`, which adds to a word one character at a time: this
+/// copies each run between quotes and backslashes at once. Every step's command
+/// is split several times, and a compile's runs to thousands of characters.
+pub fn split(text: &str) -> Result<Vec<String>, ParseError> {
+    let b = text.as_bytes();
+    let blank = |c: u8| matches!(c, b' ' | b'\t' | b'\n');
+    let mut words = Vec::new();
+    let mut at = 0;
+    loop {
+        while at < b.len() && blank(b[at]) {
+            at += 1;
+        }
+        match b.get(at) {
+            None => return Ok(words),
+            Some(b'#') => {
+                at += memchr::memchr(b'\n', &b[at..]).unwrap_or(b.len() - at);
+                continue;
+            }
+            // A continued line before a word starts none.
+            Some(b'\\') if b.get(at + 1) == Some(&b'\n') => {
+                at += 2;
+                continue;
+            }
+            Some(_) => {}
+        }
+        let mut word = String::new();
+        // `run..at` is read and not yet copied. It ends only at an ASCII byte,
+        // so it never cuts a character.
+        let mut run = at;
+        loop {
+            match b.get(at) {
+                None => break,
+                Some(c) if blank(*c) => break,
+                Some(b'\'') => {
+                    word.push_str(&text[run..at]);
+                    let len = memchr::memchr(b'\'', &b[at + 1..]).ok_or(ParseError)?;
+                    word.push_str(&text[at + 1..at + 1 + len]);
+                    at += len + 2;
+                    run = at;
+                }
+                Some(b'"') => {
+                    word.push_str(&text[run..at]);
+                    at += 1;
+                    run = at;
+                    loop {
+                        at += memchr::memchr2(b'"', b'\\', &b[at..]).ok_or(ParseError)?;
+                        if b[at] == b'"' {
+                            break;
+                        }
+                        match b.get(at + 1).ok_or(ParseError)? {
+                            b'\n' => {
+                                word.push_str(&text[run..at]);
+                                run = at + 2;
+                            }
+                            b'$' | b'`' | b'"' | b'\\' => {
+                                word.push_str(&text[run..at]);
+                                run = at + 1;
+                            }
+                            // Any other backslash stands for itself.
+                            _ => {}
+                        }
+                        at += 2;
+                    }
+                    word.push_str(&text[run..at]);
+                    at += 1;
+                    run = at;
+                }
+                Some(b'\\') => {
+                    let escaped = b.get(at + 1);
+                    // The last character of the text stands for itself.
+                    if escaped.is_some() {
+                        word.push_str(&text[run..at]);
+                        run = at + 1 + usize::from(escaped == Some(&b'\n'));
+                        at += 1;
+                    }
+                    at += 1;
+                }
+                Some(_) => at += 1,
+            }
+        }
+        word.push_str(&text[run..at]);
+        words.push(word);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split;
+
+    fn same(text: &str) {
+        assert_eq!(split(text), shell_words::split(text), "{text:?}");
+    }
+
+    #[test]
+    fn words_are_the_librarys_words() {
+        for text in [
+            "",
+            "  \t\n ",
+            "gcc -O2 -Ia/b -c ../a.c -o a.o",
+            r#"gcc -DX=\"a.h\" '-DY="b c"' "-DZ=\"d e\"" -c a.c"#,
+            "a '' \"\" b",
+            "a#b #c d\ne",
+            "'unclosed",
+            "\"unclosed",
+            "\"ends in \\",
+            "ends in \\",
+            "\\\nafter \\\n word\\\nword",
+            "\"in\\\nside\" \"\\$ \\` \\a \\é\"",
+            "naïve\\é 'é' \"é\"é",
+        ] {
+            same(text);
+        }
+    }
+
+    /// Every text of up to six characters over the ones the grammar turns on,
+    /// with a letter and a two-byte character.
+    #[test]
+    fn every_short_text_gives_the_librarys_words() {
+        const OVER: [char; 9] = [' ', '\n', '\'', '"', '\\', '#', '$', 'a', 'é'];
+        let mut texts = vec![String::new()];
+        for _ in 0..6 {
+            let longer: Vec<String> = texts
+                .iter()
+                .flat_map(|t| OVER.map(|c| format!("{t}{c}")))
+                .collect();
+            longer.iter().for_each(|t| same(t));
+            texts = longer;
+        }
+    }
+}
