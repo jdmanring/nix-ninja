@@ -446,7 +446,13 @@ pub(super) fn sphinx_output_tree(
 /// loses pages without an error.
 pub(super) fn doc_generator_programs(cmdline: &str) -> Vec<String> {
     let runs_one = |p: &str| matches!(p, "doxygen" | "sphinx-build" | "gi-docgen");
-    let words: Vec<&str> = cmdline.split_whitespace().collect();
+    let spelled = ["doxygen", "sphinx", "gi-docgen"]
+        .iter()
+        .any(|n| cmdline.contains(n));
+    let words = match spelled {
+        true => cmdline.split_whitespace().collect(),
+        false => Vec::new(),
+    };
     let named = words
         .iter()
         .filter(|t| !t.starts_with('-'))

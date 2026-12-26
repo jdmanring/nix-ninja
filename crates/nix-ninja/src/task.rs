@@ -21425,7 +21425,7 @@ fn rollup_plugin_packages(build_dir: &Path, nm: &Path) -> Vec<PathBuf> {
             .flatten()
             .flatten()
             .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
-            .filter(|e| e.path().is_dir())
+            .filter(listed_dir)
             .map(|e| dir.join(e.file_name()))
             .collect()
     };
@@ -21441,7 +21441,7 @@ fn rollup_plugin_packages(build_dir: &Path, nm: &Path) -> Vec<PathBuf> {
 /// unless the command's first `.py` word is a script that names
 /// binary_proto_generator; it is read only when a value was passed.
 pub fn binary_proto_paths(cmdline: &str, build_dir: &Path) -> Vec<String> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, ".py");
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
         let v = if *t == "-p" || *t == "--path" {
@@ -25552,8 +25552,12 @@ fn names_carried_prefixed_toolchain(cmdline: &str) -> bool {
 /// `<tool>.py` followed by the bare `<tool>` names it too.
 pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
     const TOOL_FLAGS: &[&str] = &["--gperf", "--bison", "--flex"];
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let mut out = Vec::new();
+    // The flag and the wrapper script both spell the tool.
+    if !TOOL_FLAGS.iter().any(|f| cmdline.contains(&f[2..])) {
+        return out;
+    }
+    let toks: Vec<&str> = cmdline.split_whitespace().collect();
     for (i, t) in toks.iter().enumerate() {
         let operand = TOOL_FLAGS.iter().map(|f| &f[2..]).find(|tool| {
             token_program(t) == Some(format!("{tool}.py").as_str()) && toks.get(i + 1) == Some(tool)
@@ -25585,8 +25589,12 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
 pub fn capnp_plugin_programs(cmdline: &str) -> Vec<String> {
     // The shell's words, as the import walk splits them: a quoted program
     // plans both or neither.
-    let toks = command_words(cmdline).unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
+    // Quoted in parts, a name is in the words and not in the line.
+    if !cmdline.contains("capnp") && !cmdline.contains(['"', '\'', '\\']) {
+        return out;
+    }
+    let toks = command_words(cmdline).unwrap_or_default();
     if capnp_invocation(&toks).is_none() {
         return out;
     }
@@ -25676,6 +25684,9 @@ pub fn gresource_preprocess_programs(cmdline: &str) -> Vec<String> {
 /// 'gcc' failed: No such file or directory` (B, task `lqgp6awp`).
 pub fn compiler_assignment_bare_programs(cmdline: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    if !cmdline.contains("CC=") && !cmdline.contains("CXX=") {
+        return out;
+    }
     for t in cmdline.split_whitespace() {
         let Some(v) = t.strip_prefix("CC=").or_else(|| t.strip_prefix("CXX=")) else {
             continue;
@@ -25709,17 +25720,35 @@ pub fn compiler_assignment_bare_programs(cmdline: &str) -> Vec<String> {
 // ponytail: a lexical scan, not a shell or Python parser; a junk word
 // resolves to no store binary and the caller drops it
 pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
+    static SHELL: FileMemo<Vec<String>> = FileMemo::new();
+    static PYTHON: FileMemo<Vec<String>> = FileMemo::new();
     let mut out: Vec<String> = Vec::new();
-    if let Some((text, _)) = command_script_text(cmdline, ".sh", |n| matches!(n, "sh" | "bash")) {
-        shell_programs(&text, &mut out);
+    if let Some((sh, _)) = command_script_path(cmdline, ".sh", |n| matches!(n, "sh" | "bash")) {
+        let found = SHELL.get(sh, |text| {
+            let mut found = Vec::new();
+            shell_programs(&text, &mut found);
+            found
+        });
+        out.extend(found.iter().flat_map(|f| f.iter().cloned()));
     }
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
-    for text in shell_c_strings(&toks) {
-        shell_programs(&text, &mut out);
+    if runs_shell_c(cmdline) {
+        let toks: Vec<&str> = cmdline.split_whitespace().collect();
+        for text in shell_c_strings(&toks) {
+            shell_programs(&text, &mut out);
+        }
     }
-    if let Some((text, _)) = command_script_text(cmdline, ".py", |n| n.starts_with("python")) {
-        python_subprocess_programs(&text, &mut out);
-        pycparser_cpp_program(&text, &mut out);
+    if let Some((py, _)) = command_script_path(cmdline, ".py", |n| n.starts_with("python")) {
+        let found = PYTHON.get(py, |text| {
+            let mut found = Vec::new();
+            python_subprocess_programs(&text, &mut found);
+            pycparser_cpp_program(&text, &mut found);
+            found
+        });
+        for name in found.iter().flat_map(|f| f.iter()) {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
     }
     out
 }
@@ -25742,9 +25771,18 @@ fn command_script_text(
     ext: &str,
     runner: fn(&str) -> bool,
 ) -> Option<(Arc<String>, Option<PathBuf>)> {
+    let (script, cd) = command_script_path(cmdline, ext, runner)?;
+    Some((file_text(script).ok()?, cd))
+}
+
+/// Where that script is.
+fn command_script_path(
+    cmdline: &str,
+    ext: &str,
+    runner: fn(&str) -> bool,
+) -> Option<(PathBuf, Option<PathBuf>)> {
     let (script, cd) = command_script(cmdline, ext, runner)?;
-    let p = cd.as_deref().unwrap_or(Path::new("")).join(script);
-    Some((file_text(p).ok()?, cd))
+    Some((cd.as_deref().unwrap_or(Path::new("")).join(script), cd))
 }
 
 /// The script `command_script_text` reads, as the command spells it, and the
@@ -25995,6 +26033,9 @@ pub fn shell_script_dot_paths(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 /// `14gzdbzd`): the command names only python, so no compiler rode. A
 /// `cpp_path` that is not a string literal names nothing.
 fn pycparser_cpp_program(text: &str, out: &mut Vec<String>) {
+    if !text.contains("pycparser") {
+        return;
+    }
     let code: String = text
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
@@ -26024,6 +26065,21 @@ fn bare_program_word(w: &str) -> bool {
     !w.is_empty()
         && w.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+}
+
+/// Whether `shell_c_strings` can find anything in `cmdline`. Every compile
+/// holds a `-c`, so the word before it is asked, and no other.
+fn runs_shell_c(cmdline: &str) -> bool {
+    cmdline.match_indices("-c").any(|(at, _)| {
+        let (before, after) = (&cmdline[..at], &cmdline[at + 2..]);
+        before.ends_with(char::is_whitespace)
+            && after.starts_with(char::is_whitespace)
+            && before
+                .split_whitespace()
+                .next_back()
+                .and_then(token_program)
+                .is_some_and(|n| matches!(n, "sh" | "bash"))
+    })
 }
 
 /// The argument of each `-c` that follows a token whose file name is `sh` or
@@ -26064,6 +26120,9 @@ fn shell_c_strings(toks: &[&str]) -> Vec<String> {
 /// the task died `FileNotFoundError: ... 'glib-compile-schemas'` (B, task
 /// `yjjk6glx`). Any other argument names nothing.
 fn python_subprocess_programs(text: &str, out: &mut Vec<String>) {
+    if !text.contains("subprocess.") {
+        return;
+    }
     let code: String = text
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))

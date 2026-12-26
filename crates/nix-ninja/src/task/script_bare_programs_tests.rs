@@ -262,3 +262,81 @@ fn a_pycparser_script_names_the_preprocessor_it_runs() {
     );
     assert!(read(&call.replace("use_cpp=True", "use_cpp=True, cpp_path=CPP")).is_empty());
 }
+
+/// The guards that keep these readers off a line that names nothing for them
+/// decide as the readers do, over every short line of these words.
+#[test]
+fn a_line_passed_over_early_named_nothing() {
+    use super::{command_words, runs_shell_c, shell_c_strings};
+    const WORDS: [&str; 14] = [
+        "sh",
+        "'/b/bash'",
+        "-c",
+        "-cx",
+        "x-c",
+        "\"a",
+        "b\"",
+        "gcc",
+        "CC=gcc",
+        "CXX=g++",
+        "--gperf=g",
+        "--bison",
+        "gperf.py",
+        "gperf",
+    ];
+    let mut shells = 0;
+    for mut n in 0..WORDS.len().pow(4) {
+        let mut words = Vec::new();
+        while n > 0 {
+            words.push(WORDS[n % WORDS.len()]);
+            n /= WORDS.len();
+        }
+        for line in [words.join(" "), format!(" {}\n", words.join("\t"))] {
+            let toks: Vec<&str> = line.split_whitespace().collect();
+            let found = !shell_c_strings(&toks).is_empty();
+            assert!(runs_shell_c(&line) || !found, "{line:?}");
+            shells += usize::from(found);
+            let assigned = toks
+                .iter()
+                .any(|t| t.starts_with("CC=") || t.starts_with("CXX="));
+            let got = super::compiler_assignment_bare_programs(&line);
+            assert_eq!(!got.is_empty(), assigned, "{line:?}");
+            let flagged = toks.contains(&"--gperf=g")
+                || toks.windows(2).any(|w| {
+                    w[0] == "--bison" && !w[1].contains('/')
+                        || w[0] == "gperf.py" && w[1] == "gperf"
+                });
+            let got = super::tool_flag_bare_programs(&line);
+            assert_eq!(!got.is_empty(), flagged, "{line:?}");
+        }
+    }
+    assert!(shells > 0);
+    // The shell joins what a line quotes in parts.
+    assert_eq!(command_words("cap'np' -oc++").unwrap()[0], "capnp");
+    for line in ["cap'np' -oc++ x.capnp", "cap\\np -oc++ x.capn'p'"] {
+        assert_eq!(super::capnp_plugin_programs(line), ["capnpc-c++"]);
+    }
+}
+
+/// A script is read once while it stands, and again after an edit; what two
+/// readers of one line both name is named once, in the line's order.
+#[test]
+fn an_edited_script_is_read_again() {
+    let dir = super::Scratch::new(format!("nn-script-edit-{}", std::process::id()));
+    let (sh, py) = (dir.join("a.sh"), dir.join("b.py"));
+    std::fs::write(&sh, "xsltproc a | sassc b\n").unwrap();
+    std::fs::write(&py, "subprocess.run(['sassc'])\nsubprocess.run(['dot'])\n").unwrap();
+    let cmd = format!(
+        "sh {} && sh -c 'tar x' && python3 {}",
+        sh.display(),
+        py.display()
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            script_bare_programs(&cmd),
+            ["xsltproc", "sassc", "tar", "dot"]
+        );
+    }
+    std::fs::write(&sh, "gperf\n").unwrap();
+    assert_eq!(script_bare_programs(&cmd), ["gperf", "tar", "sassc", "dot"]);
+}
