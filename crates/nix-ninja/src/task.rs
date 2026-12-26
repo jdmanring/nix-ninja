@@ -2814,6 +2814,8 @@ impl Runner {
                 })
             })
             .transpose()?;
+        // The command can write anywhere, the source tree included.
+        c_include_parser::outside_stands(None);
         let tx = self.tx.clone();
         let rpc_client = self.rpc_client.clone();
         let config = self.config.clone();
@@ -12837,6 +12839,9 @@ struct Asked {
     resolved_as: String,
     canonical: PathBuf,
     file: (u64, u64),
+    /// What was read of the file, where both names lie outside the build
+    /// directory, and the period it stands for (`outside_stands`).
+    kept: Option<(u64, fs::Metadata)>,
 }
 
 type AskedPaths = std::sync::RwLock<rustc_hash::FxHashMap<PathBuf, Arc<Asked>>>;
@@ -12851,7 +12856,7 @@ static ASKED: LazyLock<AskedPaths> = LazyLock::new(Default::default);
 /// were named by the compile before it.
 fn asked_again(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
     let t0 = std::time::Instant::now();
-    let (asked, md) = asked_file(relative_path)?;
+    let (asked, md) = asked_file(relative_path, c_include_parser::standing())?;
     let store_path = rpc_client.nar_uploaded_as(&asked.canonical, &md, t0)?;
     Some(DerivedFile::new(
         SingleDerivedPath::Opaque(store_path),
@@ -12865,9 +12870,17 @@ fn asked_again(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<De
 /// names it. A placed link made into a copy, or a link pointed elsewhere, is
 /// another file and has no answer here; so is a path whose file was moved
 /// aside and replaced.
-fn asked_file(relative_path: &Path) -> Option<(Arc<Asked>, fs::Metadata)> {
+///
+/// What was read in the period `now` is not read again.
+fn asked_file(relative_path: &Path, now: Option<u64>) -> Option<(Arc<Asked>, fs::Metadata)> {
     use std::os::unix::fs::MetadataExt;
     let asked = ASKED.read().unwrap().get(relative_path)?.clone();
+    if let Some((period, md)) = &asked.kept {
+        if now == Some(*period) {
+            let md = md.clone();
+            return Some((asked, md));
+        }
+    }
     let same = |md: &fs::Metadata| (md.dev(), md.ino()) == asked.file;
     let md = fs::metadata(&asked.resolved_as).ok()?;
     let named = fs::symlink_metadata(&asked.canonical).ok()?;
@@ -12876,7 +12889,7 @@ fn asked_file(relative_path: &Path) -> Option<(Arc<Asked>, fs::Metadata)> {
 
 /// Records where `relative_path` led, once its file has been through
 /// `new_opaque_file_first` in this process.
-fn remember_asked(relative_path: &Path, resolved_as: &str, canonical: &Path) {
+fn remember_asked(relative_path: &Path, resolved_as: &str, canonical: &Path, now: Option<u64>) {
     use std::os::unix::fs::MetadataExt;
     let Ok(md) = fs::metadata(canonical) else {
         return;
@@ -12885,6 +12898,7 @@ fn remember_asked(relative_path: &Path, resolved_as: &str, canonical: &Path) {
         resolved_as: resolved_as.to_string(),
         canonical: canonical.to_path_buf(),
         file: (md.dev(), md.ino()),
+        kept: now.map(|period| (period, md)),
     };
     ASKED
         .write()
@@ -12913,7 +12927,9 @@ fn new_opaque_file_first(
     // filled in this one.
     if checked_uploads().lock().unwrap().contains(&canonical_path) {
         if let Some(store_path) = rpc_client.nar_uploaded(&canonical_path) {
-            remember_asked(&relative_path, &path, &canonical_path);
+            let now = c_include_parser::standing_for(Path::new(&path))
+                .and(c_include_parser::standing_for(&canonical_path));
+            remember_asked(&relative_path, &path, &canonical_path, now);
             return Ok(DerivedFile::new(
                 SingleDerivedPath::Opaque(store_path),
                 relative_path,
@@ -13043,7 +13059,9 @@ fn new_opaque_file_first(
     );
     upload_temp_done(upload_src);
     let store_path = store_path?;
-    remember_asked(&relative_path, &path, &canonical_path);
+    let now = c_include_parser::standing_for(Path::new(&path))
+        .and(c_include_parser::standing_for(&canonical_path));
+    remember_asked(&relative_path, &path, &canonical_path, now);
     checked_uploads().lock().unwrap().insert(canonical_path);
 
     Ok(DerivedFile::new(

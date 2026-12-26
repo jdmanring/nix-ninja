@@ -598,7 +598,9 @@ pub fn run() -> Result<()> {
     )?);
     // Before any input is read: ninja's records are stamped with it.
     let start = crate::ninja_state::mark_start(&build_dir);
+    deps_infer::c_include_parser::outside_stands(Some(&build_dir));
     let built = build(&cli, &build_dir, &rpc_client);
+    deps_infer::c_include_parser::outside_stands(None);
     if built.is_err() && !cli.is_output_derivation {
         // Ninja has printed what the steps before the failed one wrote.
         print_transcripts(&rpc_client, &cli.store_dir, &build_dir);

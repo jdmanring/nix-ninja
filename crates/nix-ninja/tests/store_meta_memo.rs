@@ -9,7 +9,9 @@
 //! `nix-ninja-task`'s `src` allowlist, so a test file there re-keys every
 //! banked compile when it changes.
 
-use deps_infer::c_include_parser::{meta_under, MetaCache};
+use deps_infer::c_include_parser::{
+    file_key, meta_under, outside_stands, standing, standing_for, MetaCache,
+};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
@@ -206,4 +208,58 @@ fn a_discovery_asks_about_a_path_outside_the_store_once() {
     );
     assert_eq!(file_key(&grows).map(|k| k.0), Some(3));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// While what lies outside the build directory stands, a file there is read
+/// once, one in the build directory every time, and one not there yet is
+/// found when it comes. Ending it drops what was kept, and a new period keeps
+/// nothing of the one before.
+#[test]
+fn a_file_outside_the_build_directory_is_read_once_while_it_stands() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = std::env::temp_dir().join(format!("nn-outside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let build = d.join("src/build");
+    std::fs::create_dir_all(&build).unwrap();
+    let [source, dotted, made, late] =
+        ["src/a.h", "src/build/../a.h", "src/build/b.h", "src/c.h"].map(|p| d.join(p));
+    let len = |p: &Path| file_key(p).map(|(len, _)| len);
+    let write = |n: usize| {
+        for p in [&source, &made] {
+            std::fs::write(p, "x".repeat(n)).unwrap();
+        }
+    };
+    write(1);
+    assert_eq!((standing(), len(&source)), (None, Some(1)));
+    write(2);
+    assert_eq!(len(&source), Some(2), "nothing is kept before it begins");
+
+    outside_stands(Some(&build));
+    let first = standing().expect("a period runs");
+    assert_eq!(standing_for(&source), Some(first));
+    assert_eq!(standing_for(&dotted), Some(first));
+    assert_eq!(standing_for(&made), None);
+    assert_eq!(standing_for(Path::new("b.h")), None);
+    assert_eq!(standing_for(Path::new("../a.h")), Some(first));
+    assert_eq!(standing_for(Path::new("../build/b.h")), None);
+    assert_eq!(
+        [len(&source), len(&made), len(&late)],
+        [Some(2), Some(2), None]
+    );
+    write(3);
+    std::fs::write(&late, "x").unwrap();
+    assert_eq!(
+        [len(&source), len(&made), len(&late)],
+        [Some(2), Some(3), Some(1)]
+    );
+
+    outside_stands(None);
+    assert_eq!((standing(), standing_for(&source)), (None, None));
+    assert_eq!(len(&source), Some(3), "what was kept is dropped");
+    outside_stands(Some(&build));
+    assert_ne!(standing(), Some(first));
+    write(4);
+    assert_eq!(len(&source), Some(4), "a new period begins empty");
+    outside_stands(None);
+    let _ = std::fs::remove_dir_all(&d);
 }

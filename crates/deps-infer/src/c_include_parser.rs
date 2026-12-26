@@ -688,15 +688,84 @@ fn looked(path: &Path) -> Option<Meta> {
     LOOKED.with(|l| {
         let mut l = l.borrow_mut();
         let Some(seen) = l.as_mut() else {
-            return read_meta(path);
+            return kept_outside(path);
         };
         if let Some(m) = seen.get(path_bytes(path)) {
             return *m;
         }
-        let m = read_meta(path);
+        let m = kept_outside(path);
         seen.insert(path_bytes(path).into(), m);
         m
     })
+}
+
+/// What the filesystem said of files outside the build directory, kept while
+/// nothing this process runs can change one.
+#[derive(Default)]
+struct Outside {
+    build_dir: PathBuf,
+    kept: rustc_hash::FxHashMap<PathKey, Meta>,
+}
+
+static OUTSIDE: LazyLock<RwLock<Outside>> = LazyLock::new(Default::default);
+
+/// Which period of `outside_stands` runs, or 0 while none does.
+static STANDING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// From here on a file outside `build_dir`, the working directory, is asked
+/// about once; with `None`, every time again, whatever was kept.
+///
+/// A step runs in a sandbox, and this driver writes only where it places
+/// outputs: at the end of a run, and before a command it runs itself, which
+/// can write anywhere. The caller ends the period before the first such
+/// command. A source file edited while the build runs may be read as it was;
+/// the run is recorded as begun before the edit, so the next builds it again.
+pub fn outside_stands(build_dir: Option<&Path>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static PERIODS: AtomicU64 = AtomicU64::new(0);
+    let mut outside = OUTSIDE.write().unwrap();
+    outside.kept.clear();
+    let period = match build_dir {
+        Some(b) => {
+            outside.build_dir = b.to_path_buf();
+            PERIODS.fetch_add(1, Ordering::Relaxed) + 1
+        }
+        None => 0,
+    };
+    STANDING.store(period, Ordering::SeqCst);
+}
+
+/// The period that runs now, where what is read of `path` stands for the rest
+/// of it: see `outside_stands`.
+pub fn standing_for(path: &Path) -> Option<u64> {
+    let period = standing()?;
+    let outside = OUTSIDE.read().unwrap();
+    let at = lexical_normalize(&outside.build_dir.join(path));
+    (!at.starts_with(&outside.build_dir)).then_some(period)
+}
+
+/// The period that runs now, if one does.
+pub fn standing() -> Option<u64> {
+    Some(STANDING.load(std::sync::atomic::Ordering::SeqCst)).filter(|p| *p != 0)
+}
+
+fn kept_outside(path: &Path) -> Option<Meta> {
+    if standing().is_none() {
+        return read_meta(path);
+    }
+    if let Some(m) = OUTSIDE.read().unwrap().kept.get(path_bytes(path)) {
+        return Some(*m);
+    }
+    let period = standing_for(path);
+    let m = read_meta(path)?;
+    if period.is_some() {
+        let mut outside = OUTSIDE.write().unwrap();
+        // One that ended while the file was read keeps nothing.
+        if standing() == period {
+            outside.kept.insert(PathKey(Arc::from(path)), m);
+        }
+    }
+    Some(m)
 }
 
 const STORE_PREFIX: &str = "/nix/store/";
