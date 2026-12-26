@@ -564,7 +564,7 @@ pub struct ScanResult {
     pub computed_unresolvable: Vec<String>,
 }
 
-type DirectiveCache = Arc<RwLock<rustc_hash::FxHashMap<PathBuf, (u64, u128, Arc<ScanResult>)>>>;
+type DirectiveCache = Arc<RwLock<rustc_hash::FxHashMap<PathKey, (u64, u128, Arc<ScanResult>)>>>;
 static DIRECTIVE_CACHE: LazyLock<DirectiveCache> = LazyLock::new(Default::default);
 
 pub static SCAN_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -610,7 +610,7 @@ const STORE_PREFIX: &str = "/nix/store/";
 #[derive(Default)]
 pub struct MetaCache {
     writable: Vec<PathBuf>,
-    kept: RwLock<rustc_hash::FxHashMap<PathBuf, Meta>>,
+    kept: RwLock<rustc_hash::FxHashMap<PathKey, Meta>>,
 }
 
 impl MetaCache {
@@ -646,7 +646,7 @@ pub fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> 
     // The kept answer is asked for first. A path under a writable directory
     // is never kept, so a hit says it is under none, and comparing each path
     // with every output by component was 4.9% of a driver's time on qemu-img.
-    if let Some(m) = cache.kept.read().unwrap().get(path) {
+    if let Some(m) = cache.kept.read().unwrap().get(path_bytes(path)) {
         return Some(*m);
     }
     let m = read_meta(path)?;
@@ -657,7 +657,11 @@ pub fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> 
     // a store path carrying a real time is not a registered object, whatever
     // `writable` missed, and is asked again every time.
     if m.mtime == STORE_MTIME_NS {
-        cache.kept.write().unwrap().insert(path.to_path_buf(), m);
+        cache
+            .kept
+            .write()
+            .unwrap()
+            .insert(PathKey(Arc::from(path)), m);
     }
     Some(m)
 }
@@ -977,7 +981,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<Sc
 
     if let Some((len, mtime)) = key {
         if let Ok(cache) = DIRECTIVE_CACHE.read() {
-            if let Some((l, m, dirs)) = cache.get(path) {
+            if let Some((l, m, dirs)) = cache.get(path_bytes(path)) {
                 if *l == len && *m == mtime {
                     SCAN_HITS.fetch_add(1, Relaxed);
                     return Ok(dirs.clone());
@@ -1155,7 +1159,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Arc<Sc
     SCAN_MISSES.fetch_add(1, Relaxed);
     if let Some((len, mtime)) = key {
         if let Ok(mut cache) = DIRECTIVE_CACHE.write() {
-            cache.insert(path.to_path_buf(), (len, mtime, directives.clone()));
+            cache.insert(PathKey(Arc::from(path)), (len, mtime, directives.clone()));
         }
     }
     Ok(directives)
@@ -1353,8 +1357,19 @@ pub fn extract_includes(
                     dotdot_dirs.push(prefix);
                 }
             }
-            let spelled = lexical_normalize(&raw);
-            if spelled != canonical && !spelled.starts_with("/nix/store") {
+            // Nearly every include joins to a path with nothing to remove
+            // and resolves to that same path: the bytes say so without a
+            // walk of either. A difference in bytes is still asked of the
+            // paths, which read `a//b` and `a/b` as one.
+            let spelled = if is_lexically_normal(&raw) {
+                raw
+            } else {
+                lexical_normalize(&raw)
+            };
+            if path_bytes(&spelled) != path_bytes(&canonical)
+                && spelled != canonical
+                && !spelled.starts_with("/nix/store")
+            {
                 result.push(spelled);
             }
             result.push(canonical);
@@ -1640,6 +1655,15 @@ mod dotdot_prefix_tests {
     fn a_leading_parent_component_yields_nothing() {
         assert_eq!(dotdot_prefix(Path::new("../include/x.h")), None);
     }
+}
+
+/// Whether `lexical_normalize` would hand `p` back byte for byte: no
+/// component is `.` or `..`, no separator is doubled and none ends it. A
+/// name that only begins with a dot is taken for one that might, and goes
+/// the long way.
+fn is_lexically_normal(p: &Path) -> bool {
+    let b = path_bytes(p);
+    !(b.starts_with(b".") || b.ends_with(b"/") || b.windows(2).any(|w| w == b"/." || w == b"//"))
 }
 
 /// Remove `.` and collapse `a/..` components without touching the
@@ -2909,6 +2933,37 @@ mod tests {
         );
     }
 
+    /// The short cut is taken only for a path the long way hands back byte
+    /// for byte, and is refused for each shape the long way changes.
+    #[test]
+    fn a_path_called_normal_is_one_normalizing_leaves_alone() {
+        use super::{is_lexically_normal, lexical_normalize, path_bytes};
+        use std::path::Path;
+        for p in [
+            "/a/b/c.h",
+            "a/b.h",
+            "x.h",
+            "/nix/store/h-n/include/a.h",
+            "a.b/c..d/e.h",
+            "",
+        ] {
+            assert!(is_lexically_normal(Path::new(p)), "{p}");
+            assert_eq!(
+                path_bytes(&lexical_normalize(Path::new(p))),
+                p.as_bytes(),
+                "{p}"
+            );
+        }
+        for p in [
+            "a/./b.h", "a/../b.h", "./a.h", "../a.h", "a//b.h", "a/b/", "a/.", "a/..", "/",
+        ] {
+            assert!(!is_lexically_normal(Path::new(p)), "{p}");
+        }
+        // Taken for one that might change, at the cost of the long way only.
+        assert!(!is_lexically_normal(Path::new("a/.hidden/b.h")));
+        assert!(!is_lexically_normal(Path::new(".hidden/b.h")));
+    }
+
     #[test]
     fn lexical_normalize_keeps_symlinks_and_leading_parents() {
         use super::lexical_normalize;
@@ -3135,6 +3190,36 @@ mod tests {
             "a file with no bytes has no directives"
         );
 
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// An include is declared a second time as spelled only where the
+    /// spelling is another path than the one it resolved to. One that differs
+    /// in bytes alone, a doubled separator here, is the same path and is
+    /// declared once; one reached through `..` is declared in both forms.
+    #[test]
+    fn a_spelling_that_differs_only_in_bytes_is_declared_once() {
+        let d = std::env::temp_dir().join(format!("nn-spelled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("inc/sub")).unwrap();
+        let tu = d.join("a.c");
+        std::fs::write(&tu, "#include \"made.h\"\n#include \"sub/../up.h\"\n").unwrap();
+        let doubled = PathBuf::from(format!("{}/inc//made.h", d.display()));
+        let up = d.join("inc/up.h");
+        let mut map = std::collections::HashMap::new();
+        map.insert(d.join("inc/made.h"), doubled.clone());
+        map.insert(d.join("inc/sub/../up.h"), up.clone());
+        let virtual_paths = super::VirtualPaths::new(&map);
+        let dirs = [d.join("inc")];
+        let includes = super::extract_includes(&tu, &tu, &dirs, &[], Some(&virtual_paths))
+            .unwrap()
+            .includes;
+        let bytes: Vec<&[u8]> = includes.iter().map(|p| path_bytes(p)).collect();
+        assert_eq!(
+            bytes,
+            [path_bytes(&doubled), path_bytes(&up)],
+            "made.h once as resolved; up.h spelled the way it resolved"
+        );
         std::fs::remove_dir_all(&d).ok();
     }
 
