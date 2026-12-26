@@ -1740,6 +1740,35 @@ fn read_lines(path: &Path, build_dir: &Path) -> std::io::Result<Option<Vec<Strin
     Ok(None)
 }
 
+/// Syncs a file of the driver's records to disk before it takes its name,
+/// unless the name lies under `NIX_BUILD_TOP`. The sync is what keeps a
+/// machine that stops from leaving an empty file under the name. A directory
+/// Nix made for one build is gone with the build then, synced or not, and
+/// each sync was 2 to 4 ms of a loaded btrfs build disk, some eleven times a
+/// run: one driver runs for each translation unit on the compiler route.
+pub(crate) fn sync_record(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
+    let top = std::env::var_os("NIX_BUILD_TOP").map(PathBuf::from);
+    if outlives_its_build(top.as_deref(), path) {
+        file.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Whether a file at `path` can be read after the build that wrote it: its
+/// directory, with every link in it followed, is not under the directory Nix
+/// made for that build. A directory that cannot be resolved is taken to
+/// outlive the build, so the doubt costs a sync and never a record.
+fn outlives_its_build(top: Option<&Path>, path: &Path) -> bool {
+    let Some(top) = top else { return true };
+    match (
+        std::fs::canonicalize(top),
+        path.parent().map(std::fs::canonicalize),
+    ) {
+        (Ok(top), Some(Ok(dir))) => !dir.starts_with(top),
+        _ => true,
+    }
+}
+
 /// Writes `lines` under this configure's header, through a file of this
 /// process's own, so two drivers saving at once cannot interleave.
 fn write_lines(
@@ -1772,7 +1801,7 @@ fn write_lines(
         for l in &all {
             writeln!(f, "{l}")?;
         }
-        f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        sync_record(&f.into_inner().map_err(|e| e.into_error())?, path)?;
         std::fs::rename(&tmp, path)
     })();
     if res.is_err() {
@@ -3459,6 +3488,59 @@ mod tests {
         reset();
         super::STRICT.store(false, std::sync::atomic::Ordering::Relaxed);
         *super::PASS.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A record under the directory Nix made for the build is not synced,
+    /// one anywhere else is, and with no such directory every record is.
+    /// Where the record lies is asked of the filesystem: a link or a climb
+    /// that leads out of the build's directory leads to a synced record, and
+    /// so does a directory that cannot be resolved.
+    #[test]
+    fn only_a_record_that_outlives_its_build_is_synced() {
+        let d = std::env::temp_dir().join(format!("nn-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (top, kept) = (d.join("build"), d.join("kept"));
+        for dir in [
+            top.join("state"),
+            top.join("source"),
+            kept.clone(),
+            d.join("build-kept"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(&kept, top.join("attempt")).unwrap();
+        std::os::unix::fs::symlink(&top, d.join("top-link")).unwrap();
+        let outlives = |top: &Path, rec: PathBuf| super::outlives_its_build(Some(top), &rec);
+
+        assert!(!outlives(&top, top.join("state/emitted.v1")));
+        assert!(!outlives(&top, top.join("source/.ninja_log")));
+        assert!(outlives(&top, kept.join("emitted.v1")));
+        assert!(outlives(&top, top.join("attempt/emitted.v1")), "a link out");
+        assert!(
+            outlives(&top, top.join("state/../../kept/emitted.v1")),
+            "a climb out"
+        );
+        assert!(
+            outlives(&top, d.join("build-kept/.ninja_log")),
+            "a name that only begins alike"
+        );
+        assert!(
+            outlives(&top, top.join("absent/emitted.v1")),
+            "an unresolved directory"
+        );
+        assert!(
+            !outlives(&d.join("top-link"), top.join("state/emitted.v1")),
+            "a linked top"
+        );
+        assert!(
+            !outlives(&top, d.join("top-link/state/emitted.v1")),
+            "a link in"
+        );
+        assert!(super::outlives_its_build(
+            None,
+            &top.join("state/emitted.v1")
+        ));
         let _ = std::fs::remove_dir_all(&d);
     }
 

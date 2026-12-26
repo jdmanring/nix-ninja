@@ -153,7 +153,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = crate::local::unique_sibling(path);
     let mut f = std::fs::File::create(&tmp)?;
     f.write_all(bytes)?;
-    f.sync_all()?;
+    crate::configure_state::sync_record(&f, path)?;
     std::fs::rename(&tmp, path)
 }
 
