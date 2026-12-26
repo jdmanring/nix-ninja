@@ -1,3 +1,7 @@
+// `DerivedFile` keeps the hash of its path, which neither its equality nor its
+// order reads.
+#![allow(clippy::mutable_key_type)]
+
 mod build;
 pub mod cli;
 mod collect;

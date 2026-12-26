@@ -9,15 +9,73 @@
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::DerivedFile as Record;
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHasher;
 use std::borrow::Borrow;
-use std::hash::{Hash, Hasher};
+use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct DerivedFile(Arc<Record>);
+#[derive(Clone)]
+pub struct DerivedFile(Arc<Kept>);
+
+/// The record, and the hash of its build path once a set has asked for it:
+/// every step that reads the file asks again.
+struct Kept {
+    record: Record,
+    path_hash: OnceLock<u64>,
+}
+
+impl Clone for Kept {
+    /// For a holder about to change it, so without the hash.
+    fn clone(&self) -> Self {
+        self.record.clone().into()
+    }
+}
+
+impl From<Record> for Kept {
+    fn from(record: Record) -> Self {
+        Kept {
+            record,
+            path_hash: OnceLock::new(),
+        }
+    }
+}
+
+impl DerivedFile {
+    fn path_hash(&self) -> u64 {
+        *self.0.path_hash.get_or_init(|| {
+            let mut fx = FxHasher::default();
+            self.build_path.hash(&mut fx);
+            fx.finish()
+        })
+    }
+}
+
+impl PartialEq for DerivedFile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || **self == **other
+    }
+}
+
+impl Eq for DerivedFile {}
+
+impl PartialOrd for DerivedFile {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DerivedFile {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return Ordering::Equal;
+        }
+        (**self).cmp(&**other)
+    }
+}
 
 impl DerivedFile {
     pub fn new(
@@ -40,27 +98,63 @@ impl DerivedFile {
 
 impl From<Record> for DerivedFile {
     fn from(record: Record) -> Self {
-        DerivedFile(Arc::new(record))
+        DerivedFile(Arc::new(record.into()))
     }
 }
 
 impl Deref for DerivedFile {
     type Target = Record;
     fn deref(&self) -> &Record {
-        &self.0
+        &self.0.record
     }
 }
 
 impl DerefMut for DerivedFile {
     fn deref_mut(&mut self) -> &mut Record {
-        Arc::make_mut(&mut self.0)
+        let kept = Arc::make_mut(&mut self.0);
+        kept.path_hash = OnceLock::new();
+        &mut kept.record
     }
 }
 
 /// A step's inputs, one for each build path. The path is the record's own, so
 /// the set holds no second copy of it.
 #[derive(Default)]
-pub struct InputSet(FxHashSet<ByPath>);
+pub struct InputSet(HashSet<ByPath, BuildHasherDefault<PathHasher>>);
+
+/// Fx, which can be handed what it answered before.
+#[derive(Default)]
+struct PathHasher {
+    fx: FxHasher,
+    known: Option<u64>,
+}
+
+impl Hasher for PathHasher {
+    fn finish(&self) -> u64 {
+        self.known.unwrap_or_else(|| self.fx.finish())
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.fx.write(bytes);
+    }
+
+    fn write_u8(&mut self, n: u8) {
+        self.fx.write_u8(n);
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.fx.write_u32(n);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.fx.write_usize(n);
+    }
+
+    /// A finished hash. No path's hash writes one of these.
+    fn write_u128(&mut self, n: u128) {
+        self.known = Some(n as u64);
+    }
+}
 
 struct ByPath(DerivedFile);
 
@@ -72,13 +166,14 @@ impl Borrow<Path> for ByPath {
 
 impl Hash for ByPath {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.build_path.as_path().hash(state);
+        state.write_u128(self.0.path_hash().into());
     }
 }
 
 impl PartialEq for ByPath {
     fn eq(&self, other: &Self) -> bool {
-        self.0.build_path == other.0.build_path
+        let (a, b) = (&self.0.build_path, &other.0.build_path);
+        a.as_os_str() == b.as_os_str() || a == b
     }
 }
 
