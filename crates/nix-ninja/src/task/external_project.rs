@@ -139,7 +139,11 @@ pub(super) fn external_project_extract_dirs_all(
     build_dir: &Path,
 ) -> (Vec<PathBuf>, Option<anyhow::Error>) {
     let mut first_err: Option<anyhow::Error> = None;
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    // What names the step: its stamp, or the script itself.
+    let toks = match words_naming(cmdline, "-stamp") {
+        words if words.is_empty() => words_naming(cmdline, "extract-"),
+        words => words,
+    };
     // THE SCRIPT PATH IS RELATIVE TO THE LEADING `cd`, NOT THE BUILD DIR.
     // CMake emits `cd deps/src && cmake -P ../../<name>-prefix/.../extract-
     // <name>.cmake`; joined to the build dir that climbs two levels above
@@ -425,6 +429,13 @@ pub(super) fn external_project_custom_step_trees(
     build_dir: &Path,
 ) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let in_stamp_dir = |d: &PathBuf| {
+        d.parent()
+            .is_some_and(|p| p.as_os_str().as_encoded_bytes().ends_with(b"-stamp"))
+    };
+    if !declared.iter().any(in_stamp_dir) {
+        return out;
+    }
     let toks: Vec<&str> = cmdline.split_whitespace().collect();
     let cwd = match toks.as_slice() {
         ["cd", dir, "&&", ..] => lexical_join(build_dir, Path::new(dir)),
@@ -515,7 +526,7 @@ pub fn cfgcmd_install_prefix(text: &str) -> Option<&str> {
 }
 
 pub(super) fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "cmake");
     // THE COMMAND MUST NAME CMAKE, and this is the whole guard rather than a
     // spelling detail. `-S` is ALSO gcc's compile-to-assembly flag and `-B` is
     // ALSO a gcc/linker search prefix, so a real compile such as
@@ -583,7 +594,7 @@ pub(super) fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Ve
 /// relative operand resolves against a leading `cd`. Gated by the caller on an
 /// ExternalProject step, like the `-B` reader.
 pub(super) fn external_project_build_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "--build");
     let cwd = match toks.as_slice() {
         ["cd", d, "&&", ..] => cd_into(build_dir, Path::new(d.trim_matches('"'))),
         _ => build_dir.to_path_buf(),

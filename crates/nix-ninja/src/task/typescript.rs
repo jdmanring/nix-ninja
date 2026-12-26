@@ -9,7 +9,7 @@ use deps_infer::last_name::LastName;
 /// No edge declares it, and a ts_library edge reads it through `--deps`
 /// (TS6053, qtwebengine 6.11.2, task khfkv2p6).
 pub fn css_js_tsconfig_writes_checked(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "generate_css_js_files.js");
     let Some(at) = toks.iter().position(|t| {
         t.trim_matches(['"', '\''])
             .ends_with("generate_css_js_files.js")

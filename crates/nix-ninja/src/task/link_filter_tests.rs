@@ -1,4 +1,4 @@
-use super::{is_pure_link, link_filter_drops};
+use super::{is_pure_link, link_filter_drops, SearchedText};
 use std::path::Path;
 
 const GN_LINK: &str = "python3 \"../../build/toolchain/gcc_link_wrapper.py\" \
@@ -106,9 +106,36 @@ fn an_edge_that_compiles_or_names_no_linker_is_not_a_pure_link() {
     assert!(!is_pure_link(None, ["x"].into_iter(), std::iter::empty()));
 }
 
+/// Whether `line` holds a name, asked as the driver asks it.
+fn on(line: &str) -> impl FnOnce(&str) -> bool + '_ {
+    |name| SearchedText::new(line).holds(name)
+}
+
+/// The runs only spare a search: what a line holds is what `contains` says,
+/// for every piece of it, short ones included, and for names it lacks.
+#[test]
+fn a_searched_text_holds_what_it_contains() {
+    let line = "g++ -o app obj/a.o ../gen/a.hpp @app.rsp -Wl,--map=é.h";
+    let text = SearchedText::new(line);
+    let ends: Vec<usize> = (0..=line.len())
+        .filter(|&i| line.is_char_boundary(i))
+        .collect();
+    for (n, &from) in ends.iter().enumerate() {
+        for &to in &ends[n..] {
+            assert!(text.holds(&line[from..to]), "{:?}", &line[from..to]);
+        }
+    }
+    // The second is made of runs the line has.
+    for name in ["b.hpp", "obj/a.obj/a.o", "a.h ", "zz", "é.hpp"] {
+        assert_eq!(text.holds(name), line.contains(name), "{name}");
+        assert!(!text.holds(name), "{name}");
+    }
+    assert!(!SearchedText::new("").holds("a.h"));
+}
+
 #[test]
 fn a_link_drops_phony_headers_and_sources_and_keeps_what_a_linker_opens() {
-    let d = |p: &str| link_filter_drops(true, false, Path::new(p), GN_LINK);
+    let d = |p: &str| link_filter_drops(true, false, Path::new(p), on(GN_LINK));
     assert!(d("gen/v8/builtins.h"));
     assert!(d("gen/v8/torque-generated/x.cc"));
     assert!(d("gen/x.hpp"));
@@ -133,9 +160,9 @@ fn a_link_drops_phony_headers_and_sources_and_keeps_what_a_linker_opens() {
 #[test]
 fn a_declared_named_or_unexpanded_header_stays() {
     let h = Path::new("gen/x.h");
-    assert!(!link_filter_drops(true, true, h, GN_LINK), "declared");
+    assert!(!link_filter_drops(true, true, h, on(GN_LINK)), "declared");
     assert!(
-        !link_filter_drops(false, false, h, GN_LINK),
+        !link_filter_drops(false, false, h, on(GN_LINK)),
         "not via a phony"
     );
     assert!(
@@ -143,7 +170,7 @@ fn a_declared_named_or_unexpanded_header_stays() {
             true,
             false,
             h,
-            "gcc -o app a.o -Wl,--version-script=gen/x.h"
+            on("gcc -o app a.o -Wl,--version-script=gen/x.h")
         ),
         "named on the line"
     );

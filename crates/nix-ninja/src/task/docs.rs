@@ -152,6 +152,9 @@ pub(super) fn doxygen_man_output(
 /// in (the last `cd` before it, else the build dir); None when no `doxygen`
 /// names a readable file.
 pub(super) fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    if !cmdline.contains("doxygen") {
+        return None;
+    }
     let mut base = build_dir.to_path_buf();
     let mut doxyfile: Option<(PathBuf, PathBuf)> = None;
     for seg in cmdline.split("&&") {
@@ -415,6 +418,9 @@ pub(super) fn sphinx_output_tree(
     cmdline: &str,
     build_dir: &Path,
 ) -> Option<PathBuf> {
+    if !cmdline.contains("sphinx") {
+        return None;
+    }
     let args = deps_infer::words::split(cmdline).ok()?;
     let out = sphinx_run(&args)?.2?;
     let run_dir = build_dir.join(rewritten_cd_dir(&args));

@@ -13,7 +13,7 @@ use deps_infer::last_name::LastName;
 /// Real ninja checks neither. The task refused the unwritten name, and had
 /// it not, the `.vapi` would have stayed in the sandbox.
 pub fn vapigen_vapi(cmdline: &str, build_dir: &Path) -> Option<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "vapigen");
     let at = toks
         .iter()
         .position(|t| token_program(t) == Some("vapigen"))?;
@@ -81,7 +81,7 @@ pub fn vapigen_unwritten_outputs(
 pub(super) fn gdbus_docbook_args(
     cmdline: &str,
 ) -> Option<(String, String, &'static str, Vec<String>)> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "gdbus-codegen");
     let is_gdbus = toks
         .iter()
         .any(|t| token_program(t).is_some_and(|n| n.starts_with("gdbus-codegen")));
@@ -271,7 +271,7 @@ pub(super) fn gdbus_docbook_written(
 /// form writes one named file and yields nothing here. A file the edge
 /// itself declares is its output, not an overwritten input, and is kept.
 pub fn gdbus_c_code_writes(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "gdbus-codegen");
     let is_gdbus = toks
         .iter()
         .any(|t| token_program(t).is_some_and(|n| n.starts_with("gdbus-codegen")));

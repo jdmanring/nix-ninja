@@ -12,7 +12,7 @@ use deps_infer::last_name::LastName;
 /// they ride the qrc's co-outputs into the rcc passes. Source dirs (outside
 /// the build dir) are not outputs and are skipped.
 pub fn qrcalias_trees(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "qrcAlias");
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
         if token_program(t) != Some("qrcAlias") {
@@ -64,8 +64,10 @@ pub(super) fn shiboken_program_at(args: &[String]) -> Option<usize> {
 }
 
 pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
-    let is_shiboken = deps_infer::words::split(cmdline)
-        .ok()
+    let is_shiboken = cmdline
+        .contains("shiboken")
+        .then(|| deps_infer::words::split(cmdline).ok())
+        .flatten()
         .and_then(|args| shiboken_program_at(&args))
         .is_some();
     if !is_shiboken {
@@ -176,6 +178,9 @@ pub fn moc_rsp_scan(
 /// reach the source tree, so the task died `'kaboutdata.h' file not found`
 /// (configuration B, nixpkgs defaults with Python bindings on).
 pub fn shiboken_scan(root_view: &str) -> Option<(String, Vec<PathBuf>)> {
+    if !root_view.contains("shiboken") {
+        return None;
+    }
     let args = deps_infer::words::split(root_view).ok()?;
     let at = shiboken_program_at(&args)?;
     let mut scan = String::from("shiboken");

@@ -576,10 +576,14 @@ pub fn producer_index_of(graph: &graph::Graph) -> ProducerIndex {
 fn carried_module_trees(inputs: &[DerivedFile]) -> Vec<PathBuf> {
     inputs
         .iter()
+        .filter(|i| {
+            let bytes = i.build_path.as_os_str().as_encoded_bytes();
+            bytes.starts_with(b"include/")
+        })
         .filter_map(|i| {
             let bp = i.build_path.to_string_lossy();
             let bp = bp.strip_suffix("/.nn-tree").unwrap_or(&bp);
-            (is_tree_path(Path::new(bp)) && bp.starts_with("include/")).then(|| PathBuf::from(bp))
+            is_tree_path(Path::new(bp)).then(|| PathBuf::from(bp))
         })
         .collect()
 }
@@ -4425,6 +4429,7 @@ impl Runner {
         // beside it did not). Explicit inputs only, read where they exist.
         // Read when the filter first has such a file to decide on.
         let mut tu_includes: Option<rustc_hash::FxHashSet<std::ffi::OsString>> = None;
+        let mut link_line: Option<SearchedText> = None;
 
         // A SONAME ALIAS IS CARRIED AS LINK TEXT AND THE FILE IT NAMES IS
         // NOT CARRIED WITH IT, so the symlink the task recreates dangles and
@@ -4642,7 +4647,13 @@ impl Runner {
                 via_phony && pure_link,
                 declared,
                 Path::new(files.by_id[fid].name.as_str()),
-                build.cmdline.as_deref().unwrap_or(""),
+                |name| {
+                    link_line
+                        .get_or_insert_with(|| {
+                            SearchedText::new(build.cmdline.as_deref().unwrap_or(""))
+                        })
+                        .holds(name)
+                },
             ) {
                 continue;
             }
@@ -6569,9 +6580,9 @@ impl Runner {
         // install pass, "Unable to write header file alias:
         // .../QtWaylandGlobalVersion", 2026-10-17.
         let build_dir = &self.config.build_dir;
-        let configured = std::fs::metadata(build_dir.join("build.ninja"))
-            .and_then(|m| m.modified())
-            .ok();
+        let configured = declares_syncqt_timestamp(&declared)
+            .then(|| std::fs::metadata(build_dir.join("build.ninja")))
+            .and_then(|m| m.ok()?.modified().ok());
         let earlier = syncqt_earlier_products(
             &declared,
             configured,
@@ -7457,17 +7468,12 @@ impl Runner {
                 .iter()
                 .map(|fid| files.by_id[*fid].name.as_str())
         };
-        let links = !object_shaped_outputs(out_names())
-            && task_needs_cc(
-                build.deps.as_deref(),
-                cmdline.as_deref().unwrap_or(""),
-                out_names(),
-            );
         let carries_cc = task_needs_cc(
             build.deps.as_deref(),
             cmdline.as_deref().unwrap_or(""),
             out_names(),
         );
+        let links = carries_cc && !object_shaped_outputs(out_names());
         let compiles_only = cmdline.as_deref().is_some_and(is_lone_cc_compile);
         let forwarded = |key: &str| {
             !(compiles_only && unread_by_a_compile(key))
@@ -13843,7 +13849,7 @@ fn input_shipping(store_dir: &StoreDir, inputs: &[StorePath], rel: &str) -> Opti
 /// `opencl_kernels_core.hpp: No such file or directory` (task `7i8rilmf`).
 /// Build-dir relative, from the script's own `-DOUTPUT=`.
 fn cl2cpp_header_checked(cmdline: &str, build_dir: &Path) -> Result<Option<PathBuf>> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "cl2cpp.cmake");
     let script = toks.windows(2).find(|w| w[0] == "-P").map(|w| w[1]);
     if script.and_then(token_program) != Some("cl2cpp.cmake") {
         return Ok(None);
@@ -13899,7 +13905,7 @@ pub fn katehighlightingindexer_trees_checked(
     cmdline: &str,
     build_dir: &Path,
 ) -> Result<Vec<PathBuf>> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "katehighlightingindexer");
     let Some(at) = (0..toks.len()).find(|&i| {
         (i == 0 || ends_command(toks[i - 1]))
             && token_program(toks[i]) == Some("katehighlightingindexer")
@@ -14041,7 +14047,7 @@ mod ends_command_tests;
 /// 2026-10-19, task ssjpy476) and, written, the file would have stayed in
 /// the sandbox.
 pub fn docbookl10nhelper_writes_checked(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "docbookl10nhelper");
     // In COMMAND position: the link before it names the same file as `-o`.
     let Some(at) = (0..toks.len()).find(|&i| {
         (i == 0 || ends_command(toks[i - 1])) && token_program(toks[i]) == Some("docbookl10nhelper")
@@ -14091,7 +14097,7 @@ pub fn docbookl10nhelper_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf>
 /// x86_64.a.syms"` (compiler-rt 21.1.8, B). The script requires its output
 /// (`-o`/`--output`), so a run naming none is a shape this cannot read.
 pub fn gen_dynamic_list_writes_checked(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "gen_dynamic_list.py");
     let Some(at) = toks
         .iter()
         .position(|t| token_program(t) == Some("gen_dynamic_list.py"))
@@ -14148,7 +14154,7 @@ fn build_dir_write(before: &[&str], written: &str, build_dir: &Path) -> Vec<Path
 /// sandbox and glslc's `main.cc` died `build-version.inc: No such file or
 /// directory` (B, task `0xhmh2ha`).
 pub fn update_build_version_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "update_build_version.py");
     let Some(at) = toks
         .iter()
         .position(|t| token_program(t) == Some("update_build_version.py"))
@@ -14166,7 +14172,7 @@ pub fn update_build_version_writes(cmdline: &str, build_dir: &Path) -> Vec<PathB
 }
 
 pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "libsize.py");
     let Some(at) = toks
         .iter()
         .position(|t| token_program(t) == Some("libsize.py"))
@@ -14190,7 +14196,7 @@ pub fn libsize_report_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 /// `libical-glib.h: No such file or directory` (libical 3.0.20,
 /// configuration B).
 pub fn ical_glib_generator_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "ical-glib-src-generator");
     let runs = (0..toks.len()).any(|i| {
         (i == 0 || ends_command(toks[i - 1]))
             && token_program(toks[i]).is_some_and(|n| {
@@ -14221,7 +14227,7 @@ pub fn ical_glib_generator_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBu
 /// the producer's store output held the qrc alone. Declared here it rides
 /// the qrc's co-outputs into the consumer.
 pub fn particleshadergen_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "particleshadergen");
     let Some(at) = toks
         .iter()
         .position(|t| token_program(t) == Some("particleshadergen"))
@@ -14345,6 +14351,16 @@ pub fn codegen_undeclared_writes(
         .collect()
 }
 
+/// The words of `cmdline`, and none where it does not hold `name`. A reader of
+/// one tool's command is asked about every command, several times over, and
+/// nearly none of them names its tool.
+fn words_naming<'a>(cmdline: &'a str, name: &str) -> Vec<&'a str> {
+    if !cmdline.contains(name) {
+        return Vec::new();
+    }
+    cmdline.split_whitespace().collect()
+}
+
 /// The program a whitespace-split command token names, its quotes
 /// stripped: `"/nix/store/...-bison/bin/bison"` is `bison`, as the shell
 /// would run it.
@@ -14419,7 +14435,7 @@ fn leading_cd(toks: &[&str], build_dir: &Path) -> PathBuf {
 }
 
 fn bison_run(cmdline: &str, build_dir: &Path) -> Option<BisonRun> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "bison");
     let at = toks
         .iter()
         .position(|t| token_program(t) == Some("bison"))?;
@@ -14585,7 +14601,7 @@ pub fn flex_undeclared_header(
     build_dir: &Path,
     declared: &[PathBuf],
 ) -> Option<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "flex");
     let at = toks.iter().position(|t| token_program(t) == Some("flex"))?;
     let args = toks[at + 1..].iter().map(|t| t.trim_matches('"'));
     let args: Vec<&str> = args.take_while(|t| !ends_command(t)).collect();
@@ -14997,7 +15013,8 @@ fn riding_files(
 /// Any `cd` after a leading one names nothing, since a misplaced output
 /// fails the task.
 fn tar_source_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    // Only a tree the same command makes is one.
+    let toks = words_naming(cmdline, "mkdir");
     let (cwd, rest) = match toks.as_slice() {
         ["cd", d, "&&", rest @ ..] if d.starts_with('/') => (PathBuf::from(d), rest),
         ["cd", d, "&&", rest @ ..] => (build_dir.join(d), rest),
@@ -15095,9 +15112,7 @@ mod doxygen_output_tests;
 pub fn qt_final_prl_paths(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
     // The script is the edge's only when cmake RUNS it (`-P <script>`); a
     // command that merely names it writes no .prl.
-    let runs = cmdline
-        .split_whitespace()
-        .collect::<Vec<_>>()
+    let runs = words_naming(cmdline, "QtFinishPrlFile.cmake")
         .windows(2)
         .any(|w| {
             w[0].trim_matches('"') == "-P" && token_program(w[1]) == Some("QtFinishPrlFile.cmake")
@@ -15383,7 +15398,7 @@ fn undeclared_outputs(
         // that real ninja leaves in the build tree and a sandboxed task
         // discards. The link is relative to the working directory in effect
         // where the `create_symlink` runs, which the `cd` walk below tracks.
-        let toks: Vec<&str> = c.split_whitespace().collect();
+        let toks = words_naming(c, "create_symlink");
         // THE `cd` NEED NOT BE THE COMMAND'S FIRST WORD. cmake attaches an
         // `add_custom_command(TARGET ... POST_BUILD)` to the END of the
         // target's own rule, so the link edge reads
@@ -16470,17 +16485,54 @@ fn is_pure_link<'a>(
 /// on the command line is kept, and so is a directory tree. `.inc` is kept
 /// too: a GNU ld script's `INCLUDE` opens a file no command line names, and
 /// that suffix is a plausible spelling for one.
-fn link_filter_drops(expanded: bool, declared: bool, p: &Path, cmdline: &str) -> bool {
+fn link_filter_drops(
+    expanded: bool,
+    declared: bool,
+    p: &Path,
+    names: impl FnOnce(&str) -> bool,
+) -> bool {
     let inc = p.last_ext().is_some_and(|e| e == "inc");
     expanded
         && !declared
         && !inc
         && (header_like(p) || source_shaped(p))
         && !is_tree_path(p)
-        && !p
-            .last_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| cmdline.contains(n))
+        && !p.last_name().and_then(|n| n.to_str()).is_some_and(names)
+}
+
+/// A text asked for many names, few of which it holds. A link line of tens of
+/// kilobytes is asked about every header a phony expansion reached, thousands
+/// of them, so which four-byte runs it has is read off it once, and it is
+/// searched only for a name all of whose runs are among them.
+struct SearchedText<'a> {
+    text: &'a str,
+    runs: Vec<u64>,
+}
+
+impl<'a> SearchedText<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut runs = vec![0u64; 1 << 10];
+        for run in text.as_bytes().windows(4) {
+            let (word, bit) = Self::place(run);
+            runs[word] |= bit;
+        }
+        SearchedText { text, runs }
+    }
+
+    /// The word and the bit that stand for a run, which others may share.
+    fn place(run: &[u8]) -> (usize, u64) {
+        let run = u32::from_le_bytes([run[0], run[1], run[2], run[3]]);
+        let at = run.wrapping_mul(0x9E37_79B1) >> 16;
+        ((at >> 6) as usize, 1 << (at & 63))
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        let known = |run: &[u8]| {
+            let (word, bit) = Self::place(run);
+            self.runs[word] & bit != 0
+        };
+        name.as_bytes().windows(4).all(known) && self.text.contains(name)
+    }
 }
 
 #[cfg(test)]
@@ -16520,14 +16572,16 @@ fn tu_include_names<I: IntoIterator<Item = PathBuf>>(
 /// them again for each.
 fn string_macros(header: &Path) -> Arc<Vec<(String, String, bool)>> {
     type Parsed = (u64, u128, Arc<Vec<(String, String, bool)>>);
-    static CACHE: LazyLock<std::sync::RwLock<rustc_hash::FxHashMap<PathBuf, Parsed>>> =
+    static CACHE: LazyLock<std::sync::RwLock<rustc_hash::FxHashMap<std::ffi::OsString, Parsed>>> =
         LazyLock::new(Default::default);
     let key = deps_infer::c_include_parser::file_key(header);
-    if let (Some((len, mtime)), Some((l, m, found))) = (key, CACHE.read().unwrap().get(header)) {
+    let known = CACHE.read().unwrap();
+    if let (Some((len, mtime)), Some((l, m, found))) = (key, known.get(header.as_os_str())) {
         if (*l, *m) == (len, mtime) {
             return found.clone();
         }
     }
+    drop(known);
     let Ok(bytes) = std::fs::read(header) else {
         return Default::default();
     };
@@ -16586,7 +16640,7 @@ fn string_macros(header: &Path) -> Arc<Vec<(String, String, bool)>> {
         CACHE
             .write()
             .unwrap()
-            .insert(header.to_path_buf(), (len, mtime, found.clone()));
+            .insert(header.into(), (len, mtime, found.clone()));
     }
     found
 }
@@ -20644,7 +20698,7 @@ static NT_GRD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 fn generate_grd_input_files(cmdline: &str) -> Vec<PathBuf> {
     const TOOL_SUFFIX: &str = "ui/webui/resources/tools/generate_grd.py";
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, TOOL_SUFFIX);
     let Some(tool) = toks.iter().find(|t| t.ends_with(TOOL_SUFFIX)) else {
         return Vec::new();
     };
@@ -21186,7 +21240,7 @@ fn python_self_spliced_names(dir: &Path, wanted: &[String]) -> Vec<String> {
 
 /// The `--root_src_dir` value on a command line, either spelling.
 fn root_src_dir_arg(cmdline: &str) -> Option<String> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "--root_src_dir");
     toks.iter().enumerate().find_map(|(i, t)| {
         t.strip_prefix("--root_src_dir=")
             .map(str::to_string)
@@ -21215,7 +21269,7 @@ pub fn node_bin_package(p: &Path) -> Option<PathBuf> {
 /// The `-I` roots of a Chromium `run_with_pythonpath.py` command, which it
 /// puts on PYTHONPATH; nothing for any other command.
 pub fn run_with_pythonpath_roots(cmdline: &str) -> Vec<String> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "run_with_pythonpath.py");
     if !toks.iter().any(|t| t.ends_with("/run_with_pythonpath.py")) {
         return Vec::new();
     }
@@ -21289,7 +21343,7 @@ pub fn binary_proto_paths(cmdline: &str, build_dir: &Path) -> Vec<String> {
 
 /// The `--input` spec of a `grit.py update_resource_ids` command.
 pub fn grit_resource_ids_spec(cmdline: &str) -> Option<String> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "update_resource_ids");
     let tool = toks.iter().position(|t| t.ends_with("grit.py"))?;
     if toks.get(tool + 1) != Some(&"update_resource_ids") {
         return None;
@@ -25436,7 +25490,7 @@ pub fn capnp_plugin_programs(cmdline: &str) -> Vec<String> {
 /// manifest is read where the command spells it (absolute, or against its
 /// leading `cd`).
 pub fn gresource_preprocess_programs(cmdline: &str) -> Vec<String> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, "glib-compile-resources");
     if !toks
         .iter()
         .any(|t| token_program(t) == Some("glib-compile-resources"))
@@ -25566,7 +25620,7 @@ fn command_script(
     ext: &str,
     runner: fn(&str) -> bool,
 ) -> Option<(PathBuf, Option<PathBuf>)> {
-    let toks: Vec<&str> = cmdline.split_whitespace().collect();
+    let toks = words_naming(cmdline, ext);
     let script = toks.iter().enumerate().find_map(|(i, t)| {
         let runner_before = i > 0 && token_program(toks[i - 1]).is_some_and(runner);
         (t.ends_with(ext) && (i == 0 || runner_before || toks[i - 1] == "&&")).then_some(*t)
