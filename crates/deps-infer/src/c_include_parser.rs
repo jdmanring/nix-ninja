@@ -704,6 +704,9 @@ fn looked(path: &Path) -> Option<Meta> {
 #[derive(Default)]
 struct Outside {
     build_dir: PathBuf,
+    /// Where the driver writes while steps run: the build directory and the
+    /// package's own outputs.
+    written: Vec<PathBuf>,
     kept: rustc_hash::FxHashMap<PathKey, Meta>,
 }
 
@@ -712,15 +715,18 @@ static OUTSIDE: LazyLock<RwLock<Outside>> = LazyLock::new(Default::default);
 /// Which period of `outside_stands` runs, or 0 while none does.
 static STANDING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// From here on a file outside `build_dir`, the working directory, is asked
-/// about once; with `None`, every time again, whatever was kept.
+/// From here on a file outside `build_dir`, the working directory, and
+/// `outputs`, the package's own, is asked about once; with `None`, every time
+/// again, whatever was kept.
 ///
-/// A step runs in a sandbox, and this driver writes only where it places
-/// outputs: at the end of a run, and before a command it runs itself, which
-/// can write anywhere. The caller ends the period before the first such
-/// command. A source file edited while the build runs may be read as it was;
-/// the run is recorded as begun before the edit, so the next builds it again.
-pub fn outside_stands(build_dir: Option<&Path>) {
+/// A step runs in a sandbox, and this driver writes in three places: the build
+/// directory, the package's outputs, where a step's file that belongs there is
+/// copied as soon as it is built, and wherever a command it runs itself
+/// writes. The caller ends the period before the first such command. A source
+/// file edited while the build runs may be read as it was; the run is recorded
+/// as begun before the edit, and no memo kept for a later run holds a file
+/// that changed since (`resolve_cache::settled`), so the next builds it again.
+pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static PERIODS: AtomicU64 = AtomicU64::new(0);
     let mut outside = OUTSIDE.write().unwrap();
@@ -728,6 +734,8 @@ pub fn outside_stands(build_dir: Option<&Path>) {
     let period = match build_dir {
         Some(b) => {
             outside.build_dir = b.to_path_buf();
+            let outputs = outputs.iter().map(PathBuf::from);
+            outside.written = std::iter::once(b.to_path_buf()).chain(outputs).collect();
             PERIODS.fetch_add(1, Ordering::Relaxed) + 1
         }
         None => 0,
@@ -741,7 +749,8 @@ pub fn standing_for(path: &Path) -> Option<u64> {
     let period = standing()?;
     let outside = OUTSIDE.read().unwrap();
     let at = lexical_normalize(&outside.build_dir.join(path));
-    (!at.starts_with(&outside.build_dir)).then_some(period)
+    let written = |dir: &PathBuf| at.starts_with(dir);
+    (!outside.written.iter().any(written)).then_some(period)
 }
 
 /// The period that runs now, if one does.

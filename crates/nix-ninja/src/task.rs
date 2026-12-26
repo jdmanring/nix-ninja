@@ -2827,7 +2827,7 @@ impl Runner {
             })
             .transpose()?;
         // The command can write anywhere, the source tree included.
-        c_include_parser::outside_stands(None);
+        c_include_parser::outside_stands(None, &[]);
         let tx = self.tx.clone();
         let rpc_client = self.rpc_client.clone();
         let config = self.config.clone();
@@ -8485,6 +8485,14 @@ fn link_scoped(key: &str) -> bool {
         || key.starts_with("NIX_CFLAGS_LINK")
 }
 
+/// Whether the last component of `path`, a normalized one, is `name`.
+fn is_named(path: &Path, name: &str) -> bool {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .strip_suffix(name.as_bytes())
+        .is_some_and(|dir| dir.last().is_none_or(|b| *b == b'/'))
+}
+
 /// A forwarded variable only ONE tool reads, with the program names whose
 /// presence on a command line admits it. Forwarding it to every task would
 /// add its store paths to every task in every build that sets it (gettext
@@ -8495,14 +8503,6 @@ fn link_scoped(key: &str) -> bool {
 /// Whether a forwarded KEY reaches a task: always unless the key is
 /// command-scoped, and then only when the command names a consumer or an
 /// input carries one by file name.
-/// Whether the last component of `path`, a normalized one, is `name`.
-fn is_named(path: &Path, name: &str) -> bool {
-    path.as_os_str()
-        .as_encoded_bytes()
-        .strip_suffix(name.as_bytes())
-        .is_some_and(|dir| dir.last().is_none_or(|b| *b == b'/'))
-}
-
 fn scoped_key_reaches<'a>(
     key: &str,
     cmdline: Option<&str>,
@@ -12620,7 +12620,7 @@ fn outer_output_names() -> Vec<String> {
 
 /// The outer derivation's output paths (`$out`, `$dev`, ...). Empty
 /// outside a build.
-fn outer_output_paths() -> &'static [String] {
+pub(crate) fn outer_output_paths() -> &'static [String] {
     &outer().paths
 }
 
@@ -19667,7 +19667,7 @@ fn python_closure_cached(
     dedup_by_build_path(&mut fresh);
     // The memo keeps this Vec for the whole run; retain leaves its capacity.
     fresh.shrink_to_fit();
-    crate::resolve_cache::record("py", start_dir, &fresh);
+    keep_resolved(rpc_client, "py", start_dir, &fresh);
     let arc = Arc::new(fresh);
     memo.lock()
         .unwrap()
@@ -21986,11 +21986,20 @@ fn upload_referenced_dir(
         return Ok(files);
     }
     let fresh = upload_referenced_dir_uncached(rpc_client, build_dir, dir)?;
-    crate::resolve_cache::record("dir", dir, &fresh);
+    keep_resolved(rpc_client, "dir", dir, &fresh);
     memo.lock()
         .unwrap()
         .insert(dir.to_path_buf(), fresh.clone());
     Ok(fresh)
+}
+
+/// Keeps what `key` resolved to for a later run, which names the files without
+/// uploading them: one held back is sent first. Where that fails nothing is
+/// kept, and the step that names the file reports it.
+fn keep_resolved(rpc_client: &BuilderRpcClient, kind: &str, key: &Path, files: &[DerivedFile]) {
+    if crate::resolve_cache::records() && rpc_client.send_held_back(uploads(files)).is_ok() {
+        crate::resolve_cache::record(kind, key, files, crate::ninja_state::started());
+    }
 }
 
 /// The immediate subdirectories of `dir` that are importable python
@@ -24951,7 +24960,11 @@ pub fn discover_c_includes(
     // Only no-defer answers enter the persistent cache. A deferred edge's
     // answer depends on which producers have run, which changes as the run
     // proceeds; the map is the one the lookup keyed on.
-    if defer_miss.is_none() {
+    // A later run names what an entry holds without uploading it.
+    if defer_miss.is_none()
+        && crate::discovery_cache::records(&files, crate::ninja_state::started())
+        && rpc_client.send_held_back(uploads(&discovered.deps)).is_ok()
+    {
         crate::discovery_cache::record(
             cmdline,
             &files,
@@ -27129,6 +27142,9 @@ type CoOutputs = HashMap<FileId, Arc<Vec<FileId>>>;
 /// it meets, and with one for each output it pushes the square of their
 /// number (`siblings_to_follow`).
 fn add_co_outputs(co_outputs: &mut CoOutputs, outs: &[FileId], beside: &[FileId]) {
+    if beside.is_empty() {
+        return;
+    }
     // By address. The list that was there is kept beside the longer one, so
     // no other can take its address.
     let mut longer: HashMap<*const Vec<FileId>, [Arc<Vec<FileId>>; 2]> = HashMap::default();

@@ -30,3 +30,40 @@ fn a_file_named_twice_is_held_once() {
     unsent.remove(&named);
     assert_eq!((unsent.files.len(), unsent.bytes), (0, 0));
 }
+
+/// A text names a held file by its store path or, as a derivation's JSON
+/// does, by the last component alone.
+#[test]
+fn a_text_names_the_held_files_whose_paths_stand_in_it() {
+    let path = |c: char, name: &str| format!("{}-{name}", c.to_string().repeat(32));
+    let mut unsent = Unsent::default();
+    let [a, b, gone] = ["a.h", "b.h", "gone.h"].map(|n| path(n.chars().next().unwrap(), n));
+    for p in [&a, &b, &gone] {
+        unsent.insert(p.parse().unwrap(), vec![0; 10]);
+    }
+    unsent.remove(&gone.parse().unwrap());
+    let named = |text: String| -> Vec<String> {
+        let found = unsent.named_in(text.as_bytes());
+        found.iter().map(|p| p.to_string()).collect()
+    };
+    assert_eq!(named(a.clone()), std::slice::from_ref(&a));
+    assert_eq!(
+        named(format!(
+            r#"{{"srcs":["{b}","{gone}"],"x":"/nix/store/{a}/y"}}"#
+        )),
+        [b.clone(), a.clone()]
+    );
+    assert_eq!(
+        named(format!("{}{a}", "0".repeat(9))),
+        std::slice::from_ref(&a)
+    );
+    for none in [
+        String::new(),
+        "-".repeat(80),
+        a.replace('-', "_"),
+        a[1..].into(),
+        path('c', "a.h"),
+    ] {
+        assert!(named(none.clone()).is_empty(), "{none}");
+    }
+}

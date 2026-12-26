@@ -28,7 +28,7 @@ use harmonia_store_derivation::derivation::{Derivation, DerivationInputs, Deriva
 use harmonia_store_derivation::derived_path::{
     DerivedPath, OutputName, OutputSpec, SingleDerivedPath,
 };
-use harmonia_store_path::{StorePath, StorePathSet};
+use harmonia_store_path::{StorePath, StorePathHash, StorePathSet};
 use harmonia_store_remote::{ConnectionPool, PoolConfig, PooledConnectionGuard};
 use tokio::io::BufReader;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
@@ -2751,7 +2751,10 @@ impl BuilderRpcClient {
         refs: &StorePathSet,
         kind: &str,
     ) -> Result<StorePath> {
-        self.send_held_back(refs.iter())?;
+        // A text can name a file its caller has no list of, as a plain
+        // derivation's JSON does inside the one that resubmits it.
+        let named = self.unsent.read().unwrap().named_in(bytes);
+        self.send_held_back(refs.iter().chain(&named))?;
         let info = self
             .runtime
             .block_on(async {
@@ -2952,6 +2955,8 @@ impl BuilderRpcClient {
         nar: Vec<u8>,
     ) -> Result<std::result::Result<StorePath, Vec<u8>>> {
         if may_hold_reference(&nar) {
+            let named = self.unsent.read().unwrap().named_in(&nar);
+            self.send_held_back(named.iter())?;
             return Ok(Err(nar));
         }
         let Ok(name) = name.parse() else {
@@ -4032,12 +4037,16 @@ fn is_executable(md: &std::fs::Metadata) -> bool {
 #[derive(Default)]
 struct Unsent {
     files: HashMap<StorePath, std::sync::Arc<Vec<u8>>>,
+    /// The same files by the hash in their name, which is how a text's
+    /// references are found.
+    by_hash: HashMap<StorePathHash, StorePath>,
     bytes: usize,
 }
 
 impl Unsent {
     fn insert(&mut self, named: StorePath, nar: Vec<u8>) {
         self.bytes += nar.len();
+        self.by_hash.insert(*named.hash(), named.clone());
         if let Some(same) = self.files.insert(named, std::sync::Arc::new(nar)) {
             self.bytes -= same.len();
         }
@@ -4045,8 +4054,23 @@ impl Unsent {
 
     fn remove(&mut self, named: &StorePath) {
         if let Some(nar) = self.files.remove(named) {
+            self.by_hash.remove(named.hash());
             self.bytes -= nar.len();
         }
+    }
+
+    /// The files here whose store path stands in `text`, spelled with the
+    /// store directory or, as a derivation's JSON has it, without.
+    fn named_in(&self, text: &[u8]) -> Vec<StorePath> {
+        const LEN: usize = StorePathHash::encoded_len();
+        if self.files.is_empty() {
+            return Vec::new();
+        }
+        let dashes = (LEN..text.len()).filter(|at| text[*at] == b'-');
+        let hashes = dashes.filter_map(|at| StorePathHash::decode_digest(&text[at - LEN..at]).ok());
+        hashes
+            .filter_map(|hash| self.by_hash.get(&hash).cloned())
+            .collect()
     }
 }
 

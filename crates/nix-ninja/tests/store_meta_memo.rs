@@ -221,8 +221,15 @@ fn a_file_outside_the_build_directory_is_read_once_while_it_stands() {
     let _ = std::fs::remove_dir_all(&d);
     let build = d.join("src/build");
     std::fs::create_dir_all(&build).unwrap();
-    let [source, dotted, made, late] =
-        ["src/a.h", "src/build/../a.h", "src/build/b.h", "src/c.h"].map(|p| d.join(p));
+    let [source, dotted, made, late, installed] = [
+        "src/a.h",
+        "src/build/../a.h",
+        "src/build/b.h",
+        "src/c.h",
+        "out/include/d.h",
+    ]
+    .map(|p| d.join(p));
+    let outputs = [d.join("out").to_str().unwrap().to_string()];
     let len = |p: &Path| file_key(p).map(|(len, _)| len);
     let write = |n: usize| {
         for p in [&source, &made] {
@@ -234,11 +241,12 @@ fn a_file_outside_the_build_directory_is_read_once_while_it_stands() {
     write(2);
     assert_eq!(len(&source), Some(2), "nothing is kept before it begins");
 
-    outside_stands(Some(&build));
+    outside_stands(Some(&build), &outputs);
     let first = standing().expect("a period runs");
     assert_eq!(standing_for(&source), Some(first));
     assert_eq!(standing_for(&dotted), Some(first));
     assert_eq!(standing_for(&made), None);
+    assert_eq!(standing_for(&installed), None, "copied there during a run");
     assert_eq!(standing_for(Path::new("b.h")), None);
     assert_eq!(standing_for(Path::new("../a.h")), Some(first));
     assert_eq!(standing_for(Path::new("../build/b.h")), None);
@@ -253,13 +261,13 @@ fn a_file_outside_the_build_directory_is_read_once_while_it_stands() {
         [Some(2), Some(3), Some(1)]
     );
 
-    outside_stands(None);
+    outside_stands(None, &[]);
     assert_eq!((standing(), standing_for(&source)), (None, None));
     assert_eq!(len(&source), Some(3), "what was kept is dropped");
-    outside_stands(Some(&build));
+    outside_stands(Some(&build), &outputs);
     assert_ne!(standing(), Some(first));
     write(4);
     assert_eq!(len(&source), Some(4), "a new period begins empty");
-    outside_stands(None);
+    outside_stands(None, &[]);
     let _ = std::fs::remove_dir_all(&d);
 }

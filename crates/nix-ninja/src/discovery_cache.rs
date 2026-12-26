@@ -39,7 +39,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const FILE_NAME: &str = ".nix-ninja-discovery-cache.v1";
 /// Bumped with any change to what an entry MEANS: key components, value
@@ -384,6 +384,12 @@ impl DiscoveryCache {
         self.pending.lock().unwrap().push(line);
     }
 
+    fn settled(&self, seeds: &[PathBuf], start: Option<SystemTime>) -> bool {
+        let at = seeds.iter().map(|rel| self.build_dir.join(rel));
+        at.filter_map(|p| fs::metadata(p).ok())
+            .all(|md| crate::resolve_cache::settled(&md, start))
+    }
+
     fn flush(&self) -> anyhow::Result<()> {
         let mut pending = self.pending.lock().unwrap();
         if pending.is_empty() {
@@ -443,6 +449,13 @@ pub fn record(
         carried_trees,
         discovered,
     );
+}
+
+/// Whether an answer for `seeds` is kept for a later run. Not where one of
+/// them changed since the run's `start`: it may have been read before that.
+pub fn records(seeds: &[PathBuf], start: Option<SystemTime>) -> bool {
+    let cache = CACHE.get().and_then(|c| c.as_ref());
+    cache.is_some_and(|c| c.settled(seeds, start))
 }
 
 /// Append entries computed since the last tick; a killed driver loses at
@@ -558,6 +571,12 @@ mod tests {
         let hit = cache.lookup("cc a.c", &seeds, None, None, &[]).unwrap();
         assert_eq!(hit.dotdot_dirs, vec![PathBuf::from("..")]);
         assert!(hit.deps.is_empty() && hit.store_paths.is_empty());
+        // Kept only where every seed stood when the run began.
+        let (now, hour) = (SystemTime::now(), std::time::Duration::from_secs(3600));
+        let absent = PathBuf::from("made-later.h");
+        let seeds = [seeds[0].clone(), absent];
+        assert!(cache.settled(&seeds, Some(now + hour)));
+        assert!(!cache.settled(&seeds, Some(now - hour)));
         let _ = fs::remove_dir_all(&dir);
     }
 

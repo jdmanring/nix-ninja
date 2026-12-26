@@ -30,7 +30,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const FILE_NAME: &str = ".nix-ninja-resolve-cache.v1";
 /// Bumped with task.rs's DIR_UPLOAD_CAP so cap changes invalidate, and
@@ -111,6 +111,7 @@ struct Cache {
 
 static CACHE: OnceLock<Option<Cache>> = OnceLock::new();
 
+#[cfg(test)]
 fn mtime_ns(p: &Path) -> Option<u128> {
     fs::metadata(p)
         .ok()?
@@ -124,12 +125,19 @@ fn mtime_ns(p: &Path) -> Option<u128> {
 /// Aggregate over the files an entry lists, resolved against the build
 /// dir (build_path is build-relative for opaque uploads). None if any
 /// file is unreadable, which reads as "invalid" at the caller.
-fn files_fingerprint(build_dir: &Path, key_dir: &Path, paths: &[PathBuf]) -> Option<Fingerprint> {
+///
+/// None too where one changed since `start`, see `settled`.
+fn files_fingerprint(
+    build_dir: &Path,
+    key_dir: &Path,
+    paths: &[PathBuf],
+    start: Option<SystemTime>,
+) -> Option<Fingerprint> {
     let mut sum_size = 0u64;
     let mut max_mtime_ns = 0u128;
     for rel in paths {
         let p = build_dir.join(rel);
-        let md = fs::metadata(&p).ok()?;
+        let md = fs::metadata(&p).ok().filter(|md| settled(md, start))?;
         sum_size += md.len();
         let m = md
             .modified()
@@ -139,8 +147,10 @@ fn files_fingerprint(build_dir: &Path, key_dir: &Path, paths: &[PathBuf]) -> Opt
             .as_nanos();
         max_mtime_ns = max_mtime_ns.max(m);
     }
+    let dir = fs::metadata(build_dir.join(key_dir)).ok();
+    let dir = dir.filter(|md| settled(md, start))?.modified().ok()?;
     Some(Fingerprint {
-        dir_mtime_ns: mtime_ns(&build_dir.join(key_dir))?,
+        dir_mtime_ns: dir.duration_since(UNIX_EPOCH).ok()?.as_nanos(),
         count: paths.len(),
         sum_size,
         max_mtime_ns,
@@ -414,7 +424,7 @@ pub fn lookup(kind: &str, key: &Path) -> Option<Vec<DerivedFile>> {
         return None;
     }
     let rels: Vec<PathBuf> = files.iter().map(|f| f.build_path.clone()).collect();
-    let fp = files_fingerprint(&cache.build_dir, key, &rels)?;
+    let fp = files_fingerprint(&cache.build_dir, key, &rels, None)?;
     if fp.dir_mtime_ns == entry.fp.dir_mtime_ns
         && fp.count == entry.fp.count
         && fp.sum_size == entry.fp.sum_size
@@ -426,8 +436,31 @@ pub fn lookup(kind: &str, key: &Path) -> Option<Vec<DerivedFile>> {
     }
 }
 
-/// Record a freshly computed memo entry for the next run.
-pub fn record(kind: &str, key: &Path, files: &[DerivedFile]) {
+/// Whether an entry `record` is given is kept for a later run. Such an entry
+/// is believed without asking the daemon, so what it names has to be sent.
+pub fn records() -> bool {
+    CACHE
+        .get()
+        .and_then(|c| c.as_ref())
+        .is_some_and(|c| c.resolve_memo)
+}
+
+/// Whether nothing about the file has changed since `start`, when the run
+/// began. One that has may have been read before the change, and an entry
+/// that holds the old answer beside the new file's size and time would be
+/// believed by every later run. By the change time, which a file moved into
+/// place with an old modification time has too.
+pub(crate) fn settled(md: &fs::Metadata, start: Option<SystemTime>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(start) = start.and_then(|s| s.duration_since(UNIX_EPOCH).ok()) else {
+        return true;
+    };
+    (md.ctime(), md.ctime_nsec()) < (start.as_secs() as i64, i64::from(start.subsec_nanos()))
+}
+
+/// Record a freshly computed memo entry for the next run, where `records`
+/// says it is kept and no file of it changed since the run's `start`.
+pub fn record(kind: &str, key: &Path, files: &[DerivedFile], start: Option<SystemTime>) {
     let Some(cache) = CACHE.get().and_then(|c| c.as_ref()) else {
         return;
     };
@@ -435,7 +468,7 @@ pub fn record(kind: &str, key: &Path, files: &[DerivedFile]) {
         return;
     }
     let rels: Vec<PathBuf> = files.iter().map(|f| f.build_path.clone()).collect();
-    let Some(fp) = files_fingerprint(&cache.build_dir, key, &rels) else {
+    let Some(fp) = files_fingerprint(&cache.build_dir, key, &rels, start) else {
         return;
     };
     let enc: Vec<String> = files
@@ -608,6 +641,28 @@ mod tests {
         assert_eq!(nar, bd.join(NAR_FILE));
     }
 
+    /// By the change time: a file moved into place with an old modification
+    /// time is new here, and so is one changed in the very tick of the start.
+    #[test]
+    fn a_file_is_settled_only_where_nothing_about_it_changed_since_the_start() {
+        use std::os::unix::fs::MetadataExt;
+        let p = std::env::temp_dir().join(format!("nn-settled-{}", std::process::id()));
+        fs::write(&p, "x").unwrap();
+        fs::File::open(&p)
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        let md = fs::metadata(&p).unwrap();
+        fs::remove_file(&p).unwrap();
+        let changed =
+            UNIX_EPOCH + std::time::Duration::new(md.ctime() as u64, md.ctime_nsec() as u32);
+        let tick = std::time::Duration::from_nanos(1);
+        assert!(settled(&md, None));
+        assert!(settled(&md, Some(changed + tick)));
+        assert!(!settled(&md, Some(changed)));
+        assert!(!settled(&md, Some(changed - tick)));
+    }
+
     // One process-wide CACHE means one test may init it; this test owns
     // it. Covers: parse, validated hit, and the negative control - an
     // entry whose recorded fingerprint no longer matches must return
@@ -662,10 +717,16 @@ mod tests {
             "mismatched fingerprint must drop the entry"
         );
         // record + flush appends a replayable line.
-        record("py", Path::new("srcs"), &hit);
-        flush().unwrap();
-        let body = fs::read_to_string(bd.join(FILE_NAME)).unwrap();
-        assert_eq!(body.matches("py\tsrcs").count(), 2);
+        // Only for files that stood when the run began: one saved since may
+        // have been read before, and this line would say it was read after.
+        let now = SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        for (start, lines) in [(None, 2), (Some(now - hour), 2), (Some(now + hour), 3)] {
+            record("py", Path::new("srcs"), &hit, start);
+            flush().unwrap();
+            let body = fs::read_to_string(bd.join(FILE_NAME)).unwrap();
+            assert_eq!(body.matches("py\tsrcs").count(), lines, "{start:?}");
+        }
 
         // NAR stamps come back as they were saved, and a wrong header discards
         // the file. Which of them still hold is the client's to ask.

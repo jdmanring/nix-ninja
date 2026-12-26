@@ -54,7 +54,15 @@ pub fn mark_start(build_dir: &Path) -> Option<std::time::SystemTime> {
         .and_then(|m| m.modified())
         .ok();
     let _ = std::fs::remove_file(&probe);
+    *STARTED.lock().unwrap() = t;
     t
+}
+
+static STARTED: Mutex<Option<std::time::SystemTime>> = Mutex::new(None);
+
+/// What `mark_start` last answered in this process.
+pub fn started() -> Option<std::time::SystemTime> {
+    *STARTED.lock().unwrap()
 }
 
 pub fn collect(edges: Vec<Edge>) {

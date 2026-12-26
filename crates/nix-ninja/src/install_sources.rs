@@ -119,12 +119,12 @@ pub fn undeclared_writers<'a, K: Copy + Eq + Hash>(
         .iter()
         .filter_map(|p| Some(regex::escape(p.last_name()?.to_str()?)))
         .collect();
-    let names = Vec::from_iter(names).join("|");
-    let names = regex::Regex::new(&names).expect("escaped names are a pattern");
+    // A pattern can be too large to compile, and then every command is split.
+    let names = regex::Regex::new(&Vec::from_iter(names).join("|")).ok();
     let mut by_path: BTreeMap<PathBuf, Vec<K>> = BTreeMap::new();
     for (key, cmdline) in commands {
         // Splitting is the cost, and few commands name an installed file.
-        if !names.is_match(cmdline) {
+        if names.as_ref().is_some_and(|n| !n.is_match(cmdline)) {
             continue;
         }
         for p in named_paths(cmdline, build_dir) {

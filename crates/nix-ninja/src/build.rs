@@ -931,10 +931,12 @@ impl BuildStates {
 
     fn want_file(&mut self, graph: &Graph, stack: &mut Vec<FileId>, fid: FileId) -> Result<bool> {
         let file = &graph.files.by_id[fid];
-        // A file on the stack has a producer whose own turn is not over.
         let Some(bid) = file.input else {
             return Ok(true);
         };
+        // The producer of a file on the stack has no state until its inputs
+        // are walked. Its validations are walked after that and may use what
+        // it makes, as in ninja, so that is no cycle.
         let state = self.get(bid);
         if state != BuildState::Unneeded {
             return Ok(state == BuildState::Done);
@@ -1468,10 +1470,28 @@ mod deferred_input_tests {
         assert!(!states.unfinished());
     }
 
-    /// The `set` bookkeeping the transition above rests on: only
-    /// Unneeded->* grows the pending count, only *->Done shrinks it. A
-    /// Running->Want move keeps both counters, which is what makes the
-    /// requeue free.
+    /// An input that leads back is a cycle, and a validation that uses what
+    /// its own build makes is not.
+    #[test]
+    fn a_validation_may_use_what_it_validates_and_an_input_may_not() {
+        let want = |edges: &str| {
+            let mut loader = n2::load::Loader::new();
+            let text = format!("rule r\n  command = r\n{edges}\n\0");
+            loader.parse("build.ninja".into(), &text).unwrap();
+            let graph = &loader.graph;
+            let a = graph.files.lookup("a").unwrap();
+            let mut states = BuildStates::new(graph.builds.next_id());
+            let wanted = states.want_file(graph, &mut Vec::new(), a);
+            wanted
+                .map(|_| states.total_wanted())
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(want("build a: r |@ v\nbuild v: r a"), Ok(2));
+        let cycle = "dependency cycle: a -> v -> a".to_string();
+        assert_eq!(want("build a: r v\nbuild v: r a"), Err(cycle.clone()));
+        assert_eq!(want("build a: r || v\nbuild v: r a"), Err(cycle));
+    }
+
     /// The answer after each finished input, and after an input is added in
     /// front of ones already found done.
     #[test]
@@ -1502,6 +1522,10 @@ mod deferred_input_tests {
         assert!(states.done_ahead.is_empty());
     }
 
+    /// The `set` bookkeeping the transition above rests on: only
+    /// Unneeded->* grows the pending count, only *->Done shrinks it. A
+    /// Running->Want move keeps both counters, which is what makes the
+    /// requeue free.
     #[test]
     fn only_unneeded_grows_and_only_done_shrinks_the_pending_count() {
         let mut states = BuildStates::new(BuildId::from(1));
