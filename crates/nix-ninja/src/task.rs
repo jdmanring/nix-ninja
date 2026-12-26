@@ -1,3 +1,4 @@
+use crate::derived::{DerivedFile, InputSet};
 use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
@@ -17,7 +18,7 @@ use n2::{
     graph::{self, Build, BuildDependencies, BuildId, FileId, Graph},
 };
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
-use nix_ninja_task::derived_file::{DerivedFile, ENCODED_LIST_SEP};
+use nix_ninja_task::derived_file::ENCODED_LIST_SEP;
 use regex::Regex;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use sha2::{Digest, Sha256};
@@ -1961,13 +1962,6 @@ pub struct Runner {
     /// by the record step that follows it to work out `covers`.
     stamp_records_merged: Vec<FileId>,
     walk_marks: WalkMarks,
-    /// One shared copy of every file any stamp record holds. Records
-    /// compound down a stamp chain, so each held its own deep copy of the
-    /// same files: a 60-edge chain over 6,000 files kept 41 MB of copies in
-    /// a fixture, where the pointers into this set are 8 bytes an entry.
-    /// `Ord` rather than a hash: `DerivedFile` derives no `Hash`, and its
-    /// crate is in the task binary's fileset.
-    stamp_files: std::collections::BTreeSet<std::sync::Arc<DerivedFile>>,
     /// Every output of a multi-output task, keyed by each of its outputs:
     /// a consumer depending on ONE of them gets the co-outputs too, since
     /// tools follow a declared output to files written beside it.
@@ -2230,7 +2224,6 @@ impl Runner {
             stamp_input_files: HashMap::default(),
             stamp_records_merged: Vec::new(),
             walk_marks: WalkMarks::default(),
-            stamp_files: Default::default(),
             co_outputs: HashMap::default(),
             pch_sources: HashMap::default(),
             adopted_outputs: HashMap::default(),
@@ -4108,17 +4101,13 @@ impl Runner {
                     record.push(up);
                 }
             }
-            let record: std::sync::Arc<[std::sync::Arc<DerivedFile>]> = record
-                .into_iter()
-                .map(|df| intern_derived_file(&mut self.stamp_files, df))
-                .collect();
             let covers = stamp_record_covers(
                 &record,
                 std::mem::take(&mut self.stamp_records_merged),
                 &self.stamp_input_files,
             );
             let rec = StampRecord {
-                files: record,
+                files: record.into(),
                 covers: std::sync::Arc::new(covers),
             };
             for fid in build.outs() {
@@ -4259,8 +4248,7 @@ impl Runner {
         // time. It is why no Fortran project got past configure even once
         // the version gate was open.
         let mut store_srcs: Vec<PathBuf> = Vec::new();
-        let mut input_set: rustc_hash::FxHashMap<PathBuf, DerivedFile> =
-            rustc_hash::FxHashMap::default();
+        let mut input_set = InputSet::default();
         resolve_section("worklist");
         // Expand phony aliases (transitively) into the real inputs behind
         // them. `via_phony` marks fids reached through an expansion: a
@@ -4563,7 +4551,7 @@ impl Runner {
                     })?;
                     for df in uploaded {
                         self.add_derived_file(files, df.clone());
-                        input_set.insert(df.build_path.clone(), df);
+                        input_set.put(df);
                     }
                     source_aliases.extend(links);
                     continue;
@@ -4611,14 +4599,14 @@ impl Runner {
                     })?;
                     for extra in &uploaded[1..] {
                         self.add_derived_file(files, extra.clone());
-                        input_set.insert(extra.build_path.clone(), extra.clone());
+                        input_set.put(extra.clone());
                     }
                     let input = uploaded.into_iter().next().unwrap();
                     self.add_derived_file(files, input.clone());
                     input
                 }
             };
-            input_set.insert(input.build_path.clone(), input);
+            input_set.put(input);
         }
         self.stamp_records_merged = stamp_merged;
 
@@ -4838,14 +4826,14 @@ impl Runner {
             let qml_files = qml_module_files(&self.config.build_dir, &cd_dir, &args);
             copy_inputs |= !qml_files.is_empty();
             for d in input_climb_dirs(&self.config.build_dir, &cd_dir, args.iter(), |p| {
-                input_set.contains_key(p)
+                input_set.contains(p)
             })
             .into_iter()
             .chain(input_climb_dirs(
                 &self.config.build_dir,
                 Path::new(""),
                 pickled_argv.iter().flatten(),
-                |p| input_set.contains_key(p),
+                |p| input_set.contains(p),
             )) {
                 if !qrc_make_dirs.contains(&d) {
                     qrc_make_dirs.push(d);
@@ -4950,7 +4938,7 @@ impl Runner {
                         "xkb rules data",
                     )? {
                         self.add_derived_file(files, df.clone());
-                        input_set.insert(df.build_path.clone(), df);
+                        input_set.put(df);
                     }
                 }
             }
@@ -5005,7 +4993,7 @@ impl Runner {
                             upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &dir)?
                         {
                             self.add_derived_file(files, input.clone());
-                            input_set.insert(input.build_path.clone(), input);
+                            input_set.put(input);
                         }
                     }
                 }
@@ -5102,7 +5090,7 @@ impl Runner {
                                             p,
                                         )? {
                                             self.add_derived_file(files, input.clone());
-                                            input_set.insert(input.build_path.clone(), input);
+                                            input_set.put(input);
                                         }
                                     } else if p.is_file() {
                                         _rsp_files += 1;
@@ -5115,7 +5103,7 @@ impl Runner {
                                             if is_syncqt {
                                                 syncqt_headers.push(hfid);
                                             }
-                                            input_set.insert(input.build_path.clone(), input);
+                                            input_set.put(input);
                                         }
                                     }
                                 }
@@ -5214,7 +5202,7 @@ impl Runner {
                                         PathBuf::from(rsp_rel),
                                     )? {
                                         self.add_derived_file(files, input.clone());
-                                        input_set.insert(input.build_path.clone(), input);
+                                        input_set.put(input);
                                     }
                                 }
                             }
@@ -5243,7 +5231,7 @@ impl Runner {
                                     rel,
                                 )? {
                                     self.add_derived_file(files, input.clone());
-                                    input_set.insert(input.build_path.clone(), input);
+                                    input_set.put(input);
                                 }
                             }
                         }
@@ -5278,7 +5266,7 @@ impl Runner {
                                 rel,
                             )? {
                                 self.add_derived_file(files, input.clone());
-                                input_set.insert(input.build_path.clone(), input);
+                                input_set.put(input);
                             }
                         }
                     }
@@ -5297,7 +5285,7 @@ impl Runner {
                             rebase_post_cd(&cd_dir, &arg),
                         )? {
                             self.add_derived_file(files, input.clone());
-                            input_set.insert(input.build_path.clone(), input);
+                            input_set.put(input);
                         }
                     } else if let Some(dir) =
                         source_dir_arg(&self.config.build_dir, &cd_dir, &arg, &search_roots)
@@ -5325,7 +5313,7 @@ impl Runner {
                         };
                         for input in carried {
                             self.add_derived_file(files, input.clone());
-                            input_set.insert(input.build_path.clone(), input);
+                            input_set.put(input);
                         }
                     } else if !arg.starts_with('-')
                         && !arg.starts_with('/')
@@ -5354,7 +5342,7 @@ impl Runner {
                                 &dir,
                             )? {
                                 self.add_derived_file(files, input.clone());
-                                input_set.insert(input.build_path.clone(), input);
+                                input_set.put(input);
                             }
                         }
                     } else if !arg.starts_with('-') && !arg.starts_with('/') && arg.contains('/') {
@@ -5385,7 +5373,7 @@ impl Runner {
                                     rebased,
                                 )? {
                                     self.add_derived_file(files, input.clone());
-                                    input_set.insert(input.build_path.clone(), input);
+                                    input_set.put(input);
                                 }
                             }
                         }
@@ -5425,14 +5413,14 @@ impl Runner {
                                     PathBuf::from(&arg),
                                 )? {
                                     self.add_derived_file(files, input.clone());
-                                    input_set.insert(input.build_path.clone(), input);
+                                    input_set.put(input);
                                 }
                             }
                             continue;
                         }
                     },
                 };
-                input_set.insert(input.build_path.clone(), input);
+                input_set.put(input);
             }
 
             // A `cmake -P` SCRIPT COMPOSES INPUT PATHS THE ARGUMENTS DO NOT
@@ -5521,7 +5509,7 @@ impl Runner {
                             upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &p)?
                         {
                             self.add_derived_file(files, input.clone());
-                            input_set.insert(input.build_path.clone(), input);
+                            input_set.put(input);
                         }
                     } else {
                         referenced.push(p.to_string_lossy().into_owned());
@@ -5550,7 +5538,7 @@ impl Runner {
                         upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &tree)?
                     {
                         self.add_derived_file(files, input.clone());
-                        input_set.insert(input.build_path.clone(), input);
+                        input_set.put(input);
                     }
                     // Configure writes STORE PATHS into that tree:
                     // `dtd/kdedbx45.dtd` loads docbook-xml's `docbookx.dtd`
@@ -5569,7 +5557,7 @@ impl Runner {
                 let po = relative_from(&run.po_dir, &self.config.build_dir).unwrap_or(run.po_dir);
                 for input in upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &po)? {
                     self.add_derived_file(files, input.clone());
-                    input_set.insert(input.build_path.clone(), input);
+                    input_set.put(input);
                 }
             }
             if let Some(dirs) = &kdwsdl_imports {
@@ -5583,7 +5571,7 @@ impl Runner {
                         upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &p)?
                     {
                         self.add_derived_file(files, input.clone());
-                        input_set.insert(input.build_path.clone(), input);
+                        input_set.put(input);
                     }
                 }
             }
@@ -5691,7 +5679,7 @@ impl Runner {
                     &self.config.build_dir.join(pkg),
                 )? {
                     self.add_derived_file(files, input.clone());
-                    input_set.insert(input.build_path.clone(), input);
+                    input_set.put(input);
                 }
             }
             if let Some((incs, protos)) = &protoc {
@@ -5853,7 +5841,7 @@ impl Runner {
                     for p in closure {
                         match produced.get(Path::new(&p)) {
                             Some(df) => {
-                                input_set.insert(df.build_path.clone(), df.clone());
+                                input_set.put(df.clone());
                             }
                             None => referenced.push(p),
                         }
@@ -5921,7 +5909,7 @@ impl Runner {
                         continue;
                     }
                     if let Some(df) = produced(&f) {
-                        input_set.insert(df.build_path.clone(), df);
+                        input_set.put(df);
                         continue;
                     }
                     if let Some(rel) = relative_from(&f, &base) {
@@ -5938,7 +5926,7 @@ impl Runner {
                     .lookup(&gdump.to_string_lossy())
                     .and_then(|fid| self.derived_files.get(&fid))
                 {
-                    input_set.insert(df.build_path.clone(), df.clone());
+                    input_set.put(df.clone());
                 }
             }
             // A VALAC RUN RESOLVES EACH `--pkg` TO A `.vapi`, and the file it
@@ -6038,7 +6026,7 @@ impl Runner {
                         upload_referenced_dir(&self.rpc_client, &self.config.build_dir, src)?
                     {
                         self.add_derived_file(files, input.clone());
-                        input_set.insert(input.build_path.clone(), input);
+                        input_set.put(input);
                     }
                 }
             }
@@ -6064,7 +6052,7 @@ impl Runner {
                 for input in upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &abs)?
                 {
                     self.add_derived_file(files, input.clone());
-                    input_set.insert(input.build_path.clone(), input);
+                    input_set.put(input);
                 }
                 // AND WHAT ITS CMakeLists.txt READS OUTSIDE IT. qtwebengine's
                 // gn tree is that one file, which includes
@@ -6098,7 +6086,7 @@ impl Runner {
                                 upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &d)?
                             {
                                 self.add_derived_file(files, input.clone());
-                                input_set.insert(input.build_path.clone(), input);
+                                input_set.put(input);
                             }
                         }
                     }
@@ -6175,14 +6163,14 @@ impl Runner {
                         upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &p)?
                     {
                         self.add_derived_file(files, input.clone());
-                        input_set.insert(input.build_path.clone(), input);
+                        input_set.put(input);
                     }
                 }
             }
             for p in &gtkdoc_dirs {
                 for input in upload_referenced_dir(&self.rpc_client, &self.config.build_dir, p)? {
                     self.add_derived_file(files, input.clone());
-                    input_set.insert(input.build_path.clone(), input);
+                    input_set.put(input);
                 }
             }
             if let Some(info) = &autogen_info {
@@ -6235,7 +6223,7 @@ impl Runner {
                         })?;
                         for input in carried {
                             self.add_derived_file(files, input.clone());
-                            input_set.insert(input.build_path.clone(), input);
+                            input_set.put(input);
                         }
                     }
                     for p in plan_dirs.iter().filter(|p| !closure.contains(p)) {
@@ -6243,7 +6231,7 @@ impl Runner {
                             upload_referenced_dir(&self.rpc_client, &self.config.build_dir, p)?
                         {
                             self.add_derived_file(files, input.clone());
-                            input_set.insert(input.build_path.clone(), input);
+                            input_set.put(input);
                         }
                     }
                 }
@@ -6263,7 +6251,7 @@ impl Runner {
                             upload_referenced_file(&self.rpc_client, &self.config.build_dir, rel)?
                         {
                             self.add_derived_file(files, input.clone());
-                            input_set.insert(input.build_path.clone(), input);
+                            input_set.put(input);
                         }
                     }
                 }
@@ -6285,7 +6273,7 @@ impl Runner {
                 let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
                 expand.extend(sibs.iter().filter(|s| **s != nfid));
                 if let Some(df) = self.derived_files.get(&nfid) {
-                    input_set.insert(df.build_path.clone(), df.clone());
+                    input_set.put(df.clone());
                 }
             }
         }
@@ -6380,7 +6368,7 @@ impl Runner {
             is_gcc_task,
             implicit_limit,
         ) {
-            input_set.insert(input.build_path.clone(), input.clone());
+            input_set.put(input.clone());
         }
         // A CONFIGURE HEADER BEHIND A PRODUCED ONE, configuration C only. The
         // scan above stops at a header an edge has not built yet, and the
@@ -6394,7 +6382,7 @@ impl Runner {
         // needs none of this.
         if is_gcc_task && self.config.is_output_derivation {
             if let Some(cmd) = cmdline.as_deref() {
-                let waits_on_produced_header = input_set.values().any(|i| {
+                let waits_on_produced_header = input_set.iter().any(|i| {
                     matches!(i.derived_path, SingleDerivedPath::Built { .. })
                         && nix_ninja_task::derived_file::header_like(&i.build_path)
                 });
@@ -6405,9 +6393,7 @@ impl Runner {
                         cmd,
                         &self.config.build_dir,
                     ) {
-                        input_set
-                            .entry(input.build_path.clone())
-                            .or_insert_with(|| input.clone());
+                        input_set.put_if_absent(input);
                     }
                 }
             }
@@ -6420,14 +6406,14 @@ impl Runner {
         // One another edge built stays: this edge rewrites it in place, as
         // raptor2's fix-bison.pl does to the parser an earlier edge's bison
         // wrote without declaring it.
-        for own in &own_output_spellings(input_set.keys(), &self_outputs, &self.config.build_dir) {
+        for own in &own_output_spellings(input_set.paths(), &self_outputs, &self.config.build_dir) {
             if input_set
                 .get(own)
                 .is_some_and(|i| matches!(i.derived_path, SingleDerivedPath::Built { .. }))
             {
                 continue;
             }
-            if input_set.remove(own).is_some() {
+            if input_set.remove(own) {
                 eprintln!(
                     "nix-ninja: {} is an output of this edge and was also \
                      resolved as an input; dropped (a stale copy on disk \
@@ -6446,7 +6432,7 @@ impl Runner {
         // task on it, and materialized it read-only where moc writes:
         // qtbase's Core_autogen, 144 "Permission denied", 2026-10-17.
         let declared: Vec<PathBuf> = self_outputs.iter().cloned().collect();
-        let beneath = autogen_own_products(&declared, autogen_plan.as_deref(), input_set.keys());
+        let beneath = autogen_own_products(&declared, autogen_plan.as_deref(), input_set.paths());
         for p in &beneath {
             input_set.remove(p);
         }
@@ -6472,7 +6458,7 @@ impl Runner {
         let earlier = syncqt_earlier_products(
             &declared,
             configured,
-            input_set.keys(),
+            input_set.paths(),
             |p| {
                 files
                     .lookup(&p.to_string_lossy())
@@ -6518,7 +6504,7 @@ impl Runner {
             )? {
                 let mut seeded = df.clone();
                 seeded.build_path = Path::new(SEEDED_DIR).join(&df.build_path);
-                input_set.insert(seeded.build_path.clone(), seeded);
+                input_set.put(seeded);
             }
         }
         // A NO-OP EDGE'S OUTPUTS ARE ITS INPUT PRODUCER'S WRITES
@@ -6532,7 +6518,7 @@ impl Runner {
             if let Some(df) = self.derived_files.get(fid) {
                 let mut seeded = df.clone();
                 seeded.build_path = Path::new(SEEDED_DIR).join(&df.build_path);
-                input_set.insert(seeded.build_path.clone(), seeded);
+                input_set.put(seeded);
             }
         }
 
@@ -6572,7 +6558,7 @@ impl Runner {
                 Path::new(prog),
             ))
         });
-        for i in input_set.values() {
+        for i in input_set.iter() {
             let py_file = i.build_path.extension().is_some_and(|e| e == "py")
                 && Path::new(&i.build_path).is_file();
             if py_file
@@ -6614,10 +6600,10 @@ impl Runner {
             let mut followed = Default::default();
             while let Some(fid) = carry.pop() {
                 if let Some(df) = self.derived_files.get(&fid) {
-                    if input_set.contains_key(&df.build_path) {
+                    if input_set.contains(&df.build_path) {
                         continue;
                     }
-                    input_set.insert(df.build_path.clone(), df.clone());
+                    input_set.put(df.clone());
                     let sibs = siblings_to_follow(&self.co_outputs, &mut followed, fid);
                     carry.extend(sibs.iter().filter(|s| **s != fid));
                 }
@@ -6655,9 +6641,7 @@ impl Runner {
                 }
                 // entry() hashes the path once; contains_key then insert hashed
                 // it twice for every new path, and Path::hash walks components.
-                input_set
-                    .entry(sib.build_path.clone())
-                    .or_insert_with(|| sib.clone());
+                input_set.put_if_absent(sib);
             }
         }
 
@@ -6669,7 +6653,7 @@ impl Runner {
         if let Some(root) = cmdline.as_deref().and_then(root_src_dir_arg) {
             let root = self.config.build_dir.join(&root);
             let pys: Vec<PathBuf> = input_set
-                .keys()
+                .paths()
                 .filter(|p| p.extension().is_some_and(|e| e == "py"))
                 .cloned()
                 .collect();
@@ -6679,12 +6663,12 @@ impl Runner {
                     let Some(r) = relative_from(&f, &self.config.build_dir) else {
                         continue;
                     };
-                    if input_set.contains_key(&r) || !self.config.build_dir.join(&r).is_file() {
+                    if input_set.contains(&r) || !self.config.build_dir.join(&r).is_file() {
                         continue;
                     }
                     let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, r)?;
                     self.add_derived_file(files, up.clone());
-                    input_set.insert(up.build_path.clone(), up);
+                    input_set.put(up);
                 }
             }
         }
@@ -6718,10 +6702,10 @@ impl Runner {
                 let mut followed = Default::default();
                 while let Some(nfid) = expand.pop() {
                     if let Some(df) = self.derived_files.get(&nfid) {
-                        if input_set.contains_key(&df.build_path) {
+                        if input_set.contains(&df.build_path) {
                             continue;
                         }
-                        input_set.insert(df.build_path.clone(), df.clone());
+                        input_set.put(df.clone());
                         let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
                         expand.extend(sibs.iter().filter(|s| **s != nfid));
                     }
@@ -6762,12 +6746,12 @@ impl Runner {
                     let Some(r) = relative_from(&f, &self.config.build_dir) else {
                         continue;
                     };
-                    if input_set.contains_key(&r) || !self.config.build_dir.join(&r).is_file() {
+                    if input_set.contains(&r) || !self.config.build_dir.join(&r).is_file() {
                         continue;
                     }
                     let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, r)?;
                     self.add_derived_file(files, up.clone());
-                    input_set.insert(up.build_path.clone(), up);
+                    input_set.put(up);
                 }
             }
         }
@@ -6780,7 +6764,7 @@ impl Runner {
         // carries the package for the program it names; this carries it for
         // every bin an input set holds.
         let mut bin_pkgs: Vec<PathBuf> = input_set
-            .keys()
+            .paths()
             .filter_map(|p| node_bin_package(p))
             .filter(|pkg| self.config.build_dir.join(pkg).is_dir())
             .collect();
@@ -6807,11 +6791,11 @@ impl Runner {
                 &self.config.build_dir,
                 &self.config.build_dir.join(pkg),
             )? {
-                if input_set.contains_key(&input.build_path) {
+                if input_set.contains(&input.build_path) {
                     continue;
                 }
                 self.add_derived_file(files, input.clone());
-                input_set.insert(input.build_path.clone(), input);
+                input_set.put(input);
             }
         }
 
@@ -6855,8 +6839,8 @@ impl Runner {
                     // That is the state compiler-rt's six sanitizers link
                     // in: the version script's own edge has not run.
                     if let Some(df) = self.wl_produced_output(files, cand) {
-                        if !input_set.contains_key(&df.build_path) {
-                            input_set.insert(df.build_path.clone(), df);
+                        if !input_set.contains(&df.build_path) {
+                            input_set.put(df);
                         }
                         continue;
                     }
@@ -6866,8 +6850,8 @@ impl Runner {
                     let up =
                         new_opaque_file(&self.rpc_client, &self.config.build_dir, p.to_path_buf())?;
                     self.add_derived_file(files, up.clone());
-                    if !input_set.contains_key(&up.build_path) {
-                        input_set.insert(up.build_path.clone(), up);
+                    if !input_set.contains(&up.build_path) {
+                        input_set.put(up);
                     }
                 }
             }
@@ -6883,7 +6867,7 @@ impl Runner {
         // rule: a declared file argument implies the directory the
         // tool actually resolves from.
         let tmpl_dirs: rustc_hash::FxHashSet<PathBuf> = input_set
-            .values()
+            .iter()
             .filter(|i| {
                 i.build_path.extension().is_some_and(|e| e == "template")
                     && Path::new(&i.build_path).is_file()
@@ -6894,14 +6878,14 @@ impl Runner {
             for entry in std::fs::read_dir(&dir)?.flatten() {
                 let p = dir.join(entry.file_name());
                 if p.extension().is_none_or(|e| e != "template")
-                    || input_set.contains_key(&p)
+                    || input_set.contains(&p)
                     || !p.is_file()
                 {
                     continue;
                 }
                 let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, p)?;
                 self.add_derived_file(files, up.clone());
-                input_set.insert(up.build_path.clone(), up);
+                input_set.put(up);
             }
         }
 
@@ -6923,7 +6907,7 @@ impl Runner {
         // resolution finds the DerivedFile.
         let mut qrc_defer_out: Option<DeferMiss> = None;
         let mut grd_list: Vec<PathBuf> = input_set
-            .keys()
+            .paths()
             .filter(|p| p.extension().is_some_and(|e| e == "grd" || e == "grdp"))
             .cloned()
             .collect();
@@ -7041,12 +7025,12 @@ impl Runner {
                 .collect();
             refs.extend(html_inline_closure(&pages));
             for r in refs {
-                if input_set.contains_key(&r) {
+                if input_set.contains(&r) {
                     continue;
                 }
                 let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, r.clone())?;
                 self.add_derived_file(files, up.clone());
-                input_set.insert(up.build_path.clone(), up);
+                input_set.put(up);
                 if r.extension().is_some_and(|e| e == "grdp") {
                     grd_list.push(r);
                 }
@@ -7057,7 +7041,7 @@ impl Runner {
             // A candidate that names a graph node routes as a Built
             // input with its co-outputs, same as cmdline node args.
             for cand in grd_reference_candidates_at(&on_disk, &grd)? {
-                if input_set.contains_key(&cand) {
+                if input_set.contains(&cand) {
                     continue;
                 }
                 if own.contains(&cand) {
@@ -7072,10 +7056,10 @@ impl Runner {
                 while let Some(nfid) = expand.pop() {
                     if let Some(df) = self.derived_files.get(&nfid) {
                         found = true;
-                        if input_set.contains_key(&df.build_path) {
+                        if input_set.contains(&df.build_path) {
                             continue;
                         }
-                        input_set.insert(df.build_path.clone(), df.clone());
+                        input_set.put(df.clone());
                         let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
                         expand.extend(sibs.iter().filter(|s| **s != nfid));
                     }
@@ -7107,7 +7091,7 @@ impl Runner {
         if let Some(spec) = cmdline.as_deref().and_then(grit_resource_ids_spec) {
             let mut todo = resource_ids_spec_grds(Path::new(&spec));
             while let Some(m) = todo.pop() {
-                if input_set.contains_key(&m) || !self.config.build_dir.join(&m).is_file() {
+                if input_set.contains(&m) || !self.config.build_dir.join(&m).is_file() {
                     continue;
                 }
                 todo.extend(
@@ -7117,7 +7101,7 @@ impl Runner {
                 );
                 let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, m)?;
                 self.add_derived_file(files, up.clone());
-                input_set.insert(up.build_path.clone(), up);
+                input_set.put(up);
             }
         }
 
@@ -7135,7 +7119,7 @@ impl Runner {
         // Every one missing goes into one deferral, so the edge is resolved
         // once more and not once per file.
         for cand in &qrc_candidates {
-            if input_set.contains_key(cand) {
+            if input_set.contains(cand) {
                 continue;
             }
             // Same self-output guard as the qrc-file push above: a member
@@ -7152,10 +7136,10 @@ impl Runner {
             while let Some(nfid) = expand.pop() {
                 if let Some(df) = self.derived_files.get(&nfid) {
                     found = true;
-                    if input_set.contains_key(&df.build_path) {
+                    if input_set.contains(&df.build_path) {
                         continue;
                     }
-                    input_set.insert(df.build_path.clone(), df.clone());
+                    input_set.put(df.clone());
                     let sibs = siblings_to_follow(&self.co_outputs, &mut followed, nfid);
                     expand.extend(sibs.iter().filter(|s| **s != nfid));
                 }
@@ -7206,7 +7190,7 @@ impl Runner {
                 first.display()
             );
         }
-        let mut inputs: Vec<DerivedFile> = input_set.into_values().collect();
+        let mut inputs = input_set.into_files();
         // Normalize away `.` components and dedup exact repeats: the same
         // file can enter input_set under two spellings of one destination
         // (`../../x` from a resolver walk, `./../../x` from an edge
@@ -12715,11 +12699,11 @@ fn asked_again(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<De
     let t0 = std::time::Instant::now();
     let (asked, md) = asked_file(relative_path)?;
     let store_path = rpc_client.nar_uploaded_as(&asked.canonical, &md, t0)?;
-    Some(DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(store_path),
-        build_path: relative_path.to_path_buf(),
-        rel_path: None,
-    })
+    Some(DerivedFile::new(
+        SingleDerivedPath::Opaque(store_path),
+        relative_path.to_path_buf(),
+        None,
+    ))
 }
 
 /// What was recorded for this path, and the metadata of the file it leads to
@@ -12776,11 +12760,11 @@ fn new_opaque_file_first(
     if checked_uploads().lock().unwrap().contains(&canonical_path) {
         if let Some(store_path) = rpc_client.nar_uploaded(&canonical_path) {
             remember_asked(&relative_path, &path, &canonical_path);
-            return Ok(DerivedFile {
-                derived_path: SingleDerivedPath::Opaque(store_path),
-                build_path: relative_path,
-                rel_path: None,
-            });
+            return Ok(DerivedFile::new(
+                SingleDerivedPath::Opaque(store_path),
+                relative_path,
+                None,
+            ));
         }
     }
 
@@ -12908,11 +12892,11 @@ fn new_opaque_file_first(
     remember_asked(&relative_path, &path, &canonical_path);
     checked_uploads().lock().unwrap().insert(canonical_path);
 
-    Ok(DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(store_path),
-        build_path: relative_path,
-        rel_path: None, // None for opaque files - store path points directly to file
-    })
+    Ok(DerivedFile::new(
+        SingleDerivedPath::Opaque(store_path),
+        relative_path,
+        None,
+    ))
 }
 
 /// Where a task's build directory lives inside the sandbox.
@@ -13034,11 +13018,11 @@ fn new_opaque_file_raw(
     );
     upload_temp_done(upload_src);
     let store_path = store_path?;
-    Ok(DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(store_path),
-        build_path: relative_path,
-        rel_path: None,
-    })
+    Ok(DerivedFile::new(
+        SingleDerivedPath::Opaque(store_path),
+        relative_path,
+        None,
+    ))
 }
 
 /// The raw upload of an input that `new_opaque_file` uploaded with a
@@ -15738,18 +15722,24 @@ pub fn produced_output(
 /// token found configure's 0-byte file, its upload replaced the moc edge's
 /// output, and the task failed "Failed to parse JSON: 5 illegal value".
 pub fn rebind_produced_inputs(
-    inputs: &mut rustc_hash::FxHashMap<PathBuf, DerivedFile>,
+    inputs: &mut InputSet,
     producer_output: impl Fn(&Path) -> Option<DerivedFile>,
 ) -> Vec<PathBuf> {
+    let found: Vec<(PathBuf, DerivedFile)> = inputs
+        .iter()
+        .filter(|input| matches!(input.derived_path, SingleDerivedPath::Opaque(_)))
+        .filter_map(|input| {
+            Some((
+                input.build_path.clone(),
+                producer_output(&input.build_path)?,
+            ))
+        })
+        .collect();
     let mut rebound: Vec<PathBuf> = Vec::new();
-    for (path, input) in inputs.iter_mut() {
-        if !matches!(input.derived_path, SingleDerivedPath::Opaque(_)) {
-            continue;
-        }
-        if let Some(out) = producer_output(path) {
-            *input = out;
-            rebound.push(path.clone());
-        }
+    for (path, out) in found {
+        inputs.remove(&path);
+        inputs.put(out);
+        rebound.push(path);
     }
     rebound.sort();
     rebound
@@ -21532,35 +21522,20 @@ fn computed_path_carry(p: &Path) -> Option<PathBuf> {
 /// after a consumer recorded it covered would need its record re-checked.
 #[derive(Clone)]
 pub struct StampRecord {
-    pub files: std::sync::Arc<[std::sync::Arc<DerivedFile>]>,
+    pub files: std::sync::Arc<[DerivedFile]>,
     pub covers: std::sync::Arc<rustc_hash::FxHashSet<FileId>>,
-}
-
-/// The shared copy of `df` in `set`, added if absent.
-pub fn intern_derived_file(
-    set: &mut std::collections::BTreeSet<std::sync::Arc<DerivedFile>>,
-    df: DerivedFile,
-) -> std::sync::Arc<DerivedFile> {
-    if let Some(held) = set.get(&df) {
-        return held.clone();
-    }
-    let arc = std::sync::Arc::new(df);
-    set.insert(arc.clone());
-    arc
 }
 
 /// The `covers` of a new stamp `record`, given the upstream stamp outputs
 /// whose records the task merged. One already covered by a checked one is
 /// contained transitively and is not checked again.
-pub fn stamp_record_covers<R: std::borrow::Borrow<DerivedFile>>(
-    record: &[R],
+pub fn stamp_record_covers(
+    record: &[DerivedFile],
     merged: Vec<FileId>,
     records: &HashMap<FileId, StampRecord>,
 ) -> rustc_hash::FxHashSet<FileId> {
-    let paths: rustc_hash::FxHashSet<&Path> = record
-        .iter()
-        .map(|df| df.borrow().build_path.as_path())
-        .collect();
+    let paths: rustc_hash::FxHashSet<&Path> =
+        record.iter().map(|df| df.build_path.as_path()).collect();
     let mut covers = rustc_hash::FxHashSet::default();
     for u in merged {
         if covers.contains(&u) {
@@ -21585,7 +21560,7 @@ pub fn stamp_record_covers<R: std::borrow::Borrow<DerivedFile>>(
 /// paths only (a compile takes its header-shaped entries alone), unless a
 /// record merged earlier in this task covers it. Returns whether it merged.
 pub fn merge_stamp_record(
-    input_set: &mut rustc_hash::FxHashMap<PathBuf, DerivedFile>,
+    input_set: &mut InputSet,
     covered: &mut rustc_hash::FxHashSet<FileId>,
     fid: FileId,
     rec: &StampRecord,
@@ -21602,9 +21577,7 @@ pub fn merge_stamp_record(
                 continue;
             }
         }
-        input_set
-            .entry(df.build_path.clone())
-            .or_insert_with(|| (**df).clone());
+        input_set.put_if_absent(df);
     }
     true
 }
@@ -22277,14 +22250,14 @@ fn normalized_task_outputs(
 fn new_built_file(derived_path: SingleDerivedPath, build_path: PathBuf) -> DerivedFile {
     let output_name = normalize_output(&build_path.to_string_lossy());
     let rel_path = store_rel_path(&build_path);
-    DerivedFile {
-        derived_path: SingleDerivedPath::Built {
+    DerivedFile::new(
+        SingleDerivedPath::Built {
             drv_path: Arc::new(derived_path),
             output: output_name.parse().expect("invalid output name"),
         },
         build_path,
-        rel_path: Some(rel_path),
-    }
+        Some(rel_path),
+    )
 }
 
 // Derivation outputs cannot have `/` in them as its suffixed to the derivation

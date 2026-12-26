@@ -38,8 +38,8 @@
 //! as its expected state, so a load never fails: bad lines are skipped, and
 //! a torn compacted file falls back to the journal underneath it.
 
+use crate::derived::DerivedFile;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
-use nix_ninja_task::derived_file::DerivedFile;
 use rustc_hash::FxHashSet as HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::Write as _;
@@ -2606,9 +2606,9 @@ mod tests {
         journal_in, keep_originals_in, load_in, managed_ancestors, placed_paths, placement_managed,
         save_in, state_dir_in, ConfigureState, Rewind,
     };
+    use crate::derived::DerivedFile;
     use harmonia_store_derivation::derived_path::SingleDerivedPath;
     use harmonia_store_path::StoreDir;
-    use nix_ninja_task::derived_file::DerivedFile;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -2786,19 +2786,18 @@ mod tests {
                 .parse(&format!("/nix/store/caia63n1jh7d05nkq8mr30392vv3q170-{n}"))
                 .unwrap()
         };
-        let built = |p: &str| DerivedFile {
-            derived_path: SingleDerivedPath::Built {
-                drv_path: Arc::new(SingleDerivedPath::Opaque(sp("ninja-build.drv"))),
-                output: "out".parse().unwrap(),
-            },
-            build_path: PathBuf::from(p),
-            rel_path: None,
+        let built = |p: &str| {
+            DerivedFile::new(
+                SingleDerivedPath::Built {
+                    drv_path: Arc::new(SingleDerivedPath::Opaque(sp("ninja-build.drv"))),
+                    output: "out".parse().unwrap(),
+                },
+                PathBuf::from(p),
+                None,
+            )
         };
-        let upload = |p: &str| DerivedFile {
-            derived_path: SingleDerivedPath::Opaque(sp("x")),
-            build_path: PathBuf::from(p),
-            rel_path: None,
-        };
+        let upload =
+            |p: &str| DerivedFile::new(SingleDerivedPath::Opaque(sp("x")), PathBuf::from(p), None);
         let outputs = [
             built("foo.o"),
             upload("Testing/Temporary/LastTest.log"),

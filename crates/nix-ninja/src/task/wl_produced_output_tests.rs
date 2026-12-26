@@ -23,14 +23,14 @@ const VERS: &str = "lib/nsan/clang_rt.nsan-dynamic-x86_64.vers";
 const SRC: &str = "src/checked-in.vers";
 
 fn out(name: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(
+    DerivedFile::new(
+        SingleDerivedPath::Opaque(
             StorePath::from_bytes(b"00000000000000000000000000000000-vers")
                 .expect("fixture store path"),
         ),
-        build_path: PathBuf::from(name),
-        rel_path: None,
-    }
+        PathBuf::from(name),
+        None,
+    )
 }
 
 /// The version script as a PRODUCED node and a checked-in script as a
@@ -46,7 +46,7 @@ fn fixture() -> (GraphFiles, HashMap<FileId, DerivedFile>) {
 
 fn ask(cand: &str) -> Option<PathBuf> {
     let (files, derived) = fixture();
-    wl_produced_output(Path::new(BUILD_DIR), &files, &derived, cand).map(|d| d.build_path)
+    wl_produced_output(Path::new(BUILD_DIR), &files, &derived, cand).map(|d| d.build_path.clone())
 }
 
 #[test]

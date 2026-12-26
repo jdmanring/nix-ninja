@@ -7,11 +7,11 @@
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
+use nix_ninja::derived::DerivedFile;
 use nix_ninja::narrow::{
     compile_unit, include_dirs_in, include_spellings, narrow_compile, unmodelled_directive, Held,
     DROPPED_INPUTS, KEPT_WHOLE, NARROWED_TASKS, SAME_NAME_KEPT, WRAPPER_COPIES,
 };
-use nix_ninja_task::derived_file::DerivedFile;
 use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -85,22 +85,22 @@ fn write(p: &Path, body: &str) {
 }
 
 fn opaque(store_dir: &StoreDir, path: &str, bp: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
-        build_path: PathBuf::from(bp),
-        rel_path: None,
-    }
+    DerivedFile::new(
+        SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
+        PathBuf::from(bp),
+        None,
+    )
 }
 
 fn built(store_dir: &StoreDir, drv: &str, bp: &str, rel: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Built {
+    DerivedFile::new(
+        SingleDerivedPath::Built {
             drv_path: Arc::new(SingleDerivedPath::Opaque(store_dir.parse(drv).unwrap())),
             output: "out".parse().unwrap(),
         },
-        build_path: PathBuf::from(bp),
-        rel_path: Some(PathBuf::from(rel)),
-    }
+        PathBuf::from(bp),
+        Some(PathBuf::from(rel)),
+    )
 }
 
 /// The outer derivation's own output, in the fixture's store.

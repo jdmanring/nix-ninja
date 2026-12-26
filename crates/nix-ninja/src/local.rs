@@ -1,8 +1,9 @@
+use crate::derived::DerivedFile;
 use anyhow::Result;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
-use nix_ninja_task::derived_file::{create_symlinks, DerivedFile};
+use nix_ninja_task::derived_file::create_symlinks;
 use rustc_hash::FxHashMap as HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -114,11 +115,11 @@ pub fn realise_in_waves(
 }
 
 fn opaque_twin(df: &DerivedFile, store_path: &harmonia_store_path::StorePath) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(store_path.clone()),
-        build_path: df.build_path.clone(),
-        rel_path: df.rel_path.clone(),
-    }
+    DerivedFile::new(
+        SingleDerivedPath::Opaque(store_path.clone()),
+        df.build_path.clone(),
+        df.rel_path.clone(),
+    )
 }
 
 /// The outputs a set of placed links point at and nobody asked for. A
@@ -368,7 +369,12 @@ fn place_realised(
     }
     // Residue outranks a placement error: it names the file the restore
     // could not reach, and returning the other error would lose the finding.
-    let placed = create_symlinks(prefix, store_dir, symlink_files.clone(), true);
+    let placed = create_symlinks(
+        prefix,
+        store_dir,
+        symlink_files.iter().map(|df| (**df).clone()).collect(),
+        true,
+    );
     if !residue.is_empty() {
         return Err(PlaceholderResidue(residue).into());
     }
@@ -889,8 +895,8 @@ pub(crate) fn scrub_runpath(runpath: &str, dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod scrub_runpath_tests {
     use super::{place_realised, scrub_runpath, SingleDerivedPath};
+    use crate::derived::DerivedFile;
     use harmonia_store_path::StoreDir;
-    use nix_ninja_task::derived_file::DerivedFile;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -1226,8 +1232,8 @@ mod scrub_runpath_tests {
 #[cfg(test)]
 mod refresh_tree_mtimes_tests {
     use super::refresh_placed_mtimes;
+    use crate::derived::DerivedFile;
     use harmonia_store_path::StoreDir;
-    use nix_ninja_task::derived_file::DerivedFile;
 
     fn dir(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("nn-rtm-{tag}-{}", std::process::id()));
@@ -1832,9 +1838,9 @@ mod placed_mtime_tests {
 #[cfg(test)]
 mod placement_wave_tests {
     use super::placement_waves;
+    use crate::derived::DerivedFile;
     use harmonia_store_derivation::derived_path::SingleDerivedPath;
     use harmonia_store_path::StorePath;
-    use nix_ninja_task::derived_file::DerivedFile;
     use rustc_hash::FxHashMap as HashMap;
     use std::path::PathBuf;
 
@@ -1845,14 +1851,14 @@ mod placement_wave_tests {
     }
 
     fn built(name: &str) -> DerivedFile {
-        DerivedFile {
-            derived_path: SingleDerivedPath::Built {
+        DerivedFile::new(
+            SingleDerivedPath::Built {
                 drv_path: std::sync::Arc::new(opaque(&format!("{name}.drv"))),
                 output: "out".parse().unwrap(),
             },
-            build_path: PathBuf::from(name),
-            rel_path: None,
-        }
+            PathBuf::from(name),
+            None,
+        )
     }
 
     /// Shallowest first; equal depths share a wave; an output the map does
@@ -1865,11 +1871,7 @@ mod placement_wave_tests {
             built("unknown"),
             built("gen.h"),
             built("b.o"),
-            DerivedFile {
-                derived_path: opaque("src.c"),
-                build_path: PathBuf::from("src.c"),
-                rel_path: None,
-            },
+            DerivedFile::new(opaque("src.c"), PathBuf::from("src.c"), None),
         ];
         let depths: HashMap<PathBuf, u32> = [
             ("gen.h", 1),

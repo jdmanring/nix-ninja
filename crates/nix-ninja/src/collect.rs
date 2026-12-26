@@ -7,6 +7,7 @@
 //!
 //! Adapted from tobim/nix-ninja 55f57a0.
 
+use crate::derived::DerivedFile;
 use crate::task::{extract_store_paths, store_path_regex, task_binary_derivation, Tools};
 use anyhow::{anyhow, bail, Context as _, Result};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
@@ -15,7 +16,7 @@ use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
 use harmonia_store_derivation::placeholder::Placeholder;
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_builder_rpc_client::BuilderRpcClient;
-use nix_ninja_task::derived_file::{DerivedFile, ENCODED_LIST_SEP};
+use nix_ninja_task::derived_file::ENCODED_LIST_SEP;
 use std::path::{Component, Path};
 use std::str::FromStr;
 use std::sync::Arc;

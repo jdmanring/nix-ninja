@@ -1,9 +1,10 @@
+use crate::derived::DerivedFile;
 use anyhow::{anyhow, Context, Result};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_builder_rpc_client::BuilderRpcClient;
-use nix_ninja_task::derived_file::{split_encoded_list, DerivedFile, ENCODED_LIST_SEP};
+use nix_ninja_task::derived_file::{split_encoded_list, ENCODED_LIST_SEP};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Arc;
 use std::{
@@ -669,10 +670,12 @@ mod tests {
             format!("{raw}:config.h:").into_bytes().into(),
         );
 
-        let offer = |path: &str, bp: &str| DerivedFile {
-            derived_path: SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
-            build_path: PathBuf::from(bp),
-            rel_path: None,
+        let offer = |path: &str, bp: &str| {
+            DerivedFile::new(
+                SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
+                PathBuf::from(bp),
+                None,
+            )
         };
         let rewritten = offer(
             "/nix/store/f6m77zjnky9zy1vsiwfz3d9886x4pn3b-config.h",
@@ -745,15 +748,15 @@ mod tests {
             .into_bytes()
             .into(),
         );
-        let mid = DerivedFile {
-            derived_path: SingleDerivedPath::Opaque(
+        let mid = DerivedFile::new(
+            SingleDerivedPath::Opaque(
                 store_dir
                     .parse("/nix/store/fixs6b76qaj5m5h3xbyjzkgwlqcd5480-mid.h")
                     .unwrap(),
             ),
-            build_path: PathBuf::from("gen/m/mid.h"),
-            rel_path: None,
-        };
+            PathBuf::from("gen/m/mid.h"),
+            None,
+        );
 
         let new_deps =
             update_derivation_with_discoveries(&mut drv, vec![mid], Vec::new(), &store_dir)
@@ -792,10 +795,12 @@ mod tests {
             b"/nn-task/bin/nix-ninja-task"[..].into(),
         );
 
-        let offer = |path: &str| DerivedFile {
-            derived_path: SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
-            build_path: PathBuf::from("config.h"),
-            rel_path: None,
+        let offer = |path: &str| {
+            DerivedFile::new(
+                SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
+                PathBuf::from("config.h"),
+                None,
+            )
         };
         let first = offer("/nix/store/f6m77zjnky9zy1vsiwfz3d9886x4pn3b-config.h");
         let second = offer("/nix/store/hz96sb8291vrix4ln92a6jbacypqh8qb-config.h");

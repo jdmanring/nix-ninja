@@ -1,3 +1,4 @@
+use crate::derived::DerivedFile;
 use crate::dyndep;
 use crate::local;
 use crate::ninja_state;
@@ -10,7 +11,7 @@ use n2::densemap::DenseMap;
 use n2::graph::{Build, BuildId, FileId, Graph};
 use n2::{canon, load, scanner};
 use nix_builder_rpc_client::BuilderRpcClient;
-use nix_ninja_task::derived_file::{header_like, DerivedFile};
+use nix_ninja_task::derived_file::header_like;
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
 use std::collections::VecDeque;

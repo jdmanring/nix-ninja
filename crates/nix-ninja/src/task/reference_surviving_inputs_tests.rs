@@ -1,8 +1,8 @@
 use super::reference_surviving_inputs;
+use crate::derived::DerivedFile;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
-use nix_ninja_task::derived_file::DerivedFile;
 use rustc_hash::FxHashSet as HashSet;
 use std::path::{Path, PathBuf};
 
@@ -10,13 +10,11 @@ fn store() -> StoreDir {
     StoreDir::new(Path::new("/nix/store")).unwrap()
 }
 fn upload(hash: &str, name: &str, build: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(
-            store().parse(&format!("/nix/store/{hash}-{name}")).unwrap(),
-        ),
-        build_path: PathBuf::from(build),
-        rel_path: None,
-    }
+    DerivedFile::new(
+        SingleDerivedPath::Opaque(store().parse(&format!("/nix/store/{hash}-{name}")).unwrap()),
+        PathBuf::from(build),
+        None,
+    )
 }
 
 /// qtbase 6.11.2's Xml_autogen task: the upload of `include/QtCore/QtCore`

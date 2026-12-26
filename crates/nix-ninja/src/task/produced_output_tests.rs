@@ -3,10 +3,10 @@
 //! upload route in `new_task`, and only `-t drv` over the real edge (or a
 //! package build) witnesses that.
 use super::produced_output;
+use crate::derived::DerivedFile;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StorePath;
 use n2::graph::{BuildId, FileId, GraphFiles};
-use nix_ninja_task::derived_file::DerivedFile;
 use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,21 +19,21 @@ fn sp(name: &str) -> StorePath {
         .expect("fixture store path")
 }
 fn built(name: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Built {
+    DerivedFile::new(
+        SingleDerivedPath::Built {
             drv_path: Arc::new(SingleDerivedPath::Opaque(sp("ninja-build.drv"))),
             output: "out".parse().unwrap(),
         },
-        build_path: PathBuf::from(name),
-        rel_path: None,
-    }
+        PathBuf::from(name),
+        None,
+    )
 }
 fn opaque(name: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(sp("x")),
-        build_path: PathBuf::from(name),
-        rel_path: None,
-    }
+    DerivedFile::new(
+        SingleDerivedPath::Opaque(sp("x")),
+        PathBuf::from(name),
+        None,
+    )
 }
 
 /// The moc edge's json (produced, registered Built), an output declared
@@ -67,7 +67,7 @@ fn fixture() -> (GraphFiles, HashMap<FileId, DerivedFile>) {
 
 fn ask(p: &str) -> Option<PathBuf> {
     let (files, derived) = fixture();
-    produced_output(Path::new(BD), &files, &derived, Path::new(p)).map(|d| d.build_path)
+    produced_output(Path::new(BD), &files, &derived, Path::new(p)).map(|d| d.build_path.clone())
 }
 
 #[test]

@@ -21,9 +21,9 @@
 //! a mismatch discards the whole file, because entries computed under a
 //! different cap encode different truncation decisions.
 
+use crate::derived::DerivedFile;
 use anyhow::Result;
 use harmonia_store_path::{StoreDir, StorePath};
-use nix_ninja_task::derived_file::DerivedFile;
 use rustc_hash::FxHashMap as HashMap;
 use std::fs;
 use std::io::Write;

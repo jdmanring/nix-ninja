@@ -1,9 +1,9 @@
 //! The bytes an input is encoded as are part of every task's key.
 
+use crate::derived::DerivedFile;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_derivation::placeholder::StorePathOrPlaceholder;
 use harmonia_store_path::{StoreDir, StorePath};
-use nix_ninja_task::derived_file::DerivedFile;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -25,24 +25,24 @@ fn an_input_encodes_to_the_same_bytes_as_its_three_parts_joined() {
     let drv: StorePath = st
         .parse("/nix/store/2kv2vqgrga5y6m5fxz98878rg29yygkv-ninja-build.drv")
         .unwrap();
-    let plain = DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(file.clone()),
-        build_path: PathBuf::from("include/QtCore/QtCore"),
-        rel_path: None,
-    };
-    let inner = DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(file),
-        build_path: PathBuf::from("../src/a b/x.h"),
-        rel_path: Some(PathBuf::from("include/x.h")),
-    };
-    let built = DerivedFile {
-        derived_path: SingleDerivedPath::Built {
+    let plain = DerivedFile::new(
+        SingleDerivedPath::Opaque(file.clone()),
+        PathBuf::from("include/QtCore/QtCore"),
+        None,
+    );
+    let inner = DerivedFile::new(
+        SingleDerivedPath::Opaque(file),
+        PathBuf::from("../src/a b/x.h"),
+        Some(PathBuf::from("include/x.h")),
+    );
+    let built = DerivedFile::new(
+        SingleDerivedPath::Built {
             drv_path: Arc::new(SingleDerivedPath::Opaque(drv)),
             output: "out".parse().unwrap(),
         },
-        build_path: PathBuf::from("gen/made.h"),
-        rel_path: None,
-    };
+        PathBuf::from("gen/made.h"),
+        None,
+    );
     assert_eq!(
         plain.to_encoded(&st),
         "/nix/store/qfy4xvpy89qp6pd8aj8ywzr7k4hdghqs-QtCore:include/QtCore/QtCore:"

@@ -30,10 +30,10 @@
 //! deterministic for a fixed outer derivation, so the bytes the replay
 //! carries are the bytes a recompute would upload.
 
+use crate::derived::DerivedFile;
 use crate::resolve_cache::driver_stamp;
 use crate::task::Discovered;
 use harmonia_store_path::{StoreDir, StorePath};
-use nix_ninja_task::derived_file::DerivedFile;
 use rustc_hash::FxHashMap as HashMap;
 use sha2::{Digest, Sha256};
 use std::fs;

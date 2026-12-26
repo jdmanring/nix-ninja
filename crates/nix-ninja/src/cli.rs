@@ -1,4 +1,5 @@
 use crate::build::{self, BuildConfig};
+use crate::derived::DerivedFile;
 use crate::local;
 use crate::subtool::compdb;
 use crate::subtool::dynamic_task;
@@ -9,7 +10,6 @@ use harmonia_store_derivation::derivation::OutputPathName;
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
 use harmonia_store_path::StoreDir;
 use nix_builder_rpc_client::{aterm, BuilderRpcClient};
-use nix_ninja_task::derived_file::DerivedFile;
 use std::sync::Arc;
 use std::{
     env,

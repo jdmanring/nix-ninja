@@ -37,8 +37,8 @@ fn absolute_programs_and_cd_less_commands_keep_the_old_reading() {
 
 fn input(at: &str, built: bool) -> DerivedFile {
     let store = "ffffffffffffffffffffffffffffffff-x";
-    DerivedFile {
-        derived_path: if built {
+    DerivedFile::new(
+        if built {
             SingleDerivedPath::Built {
                 drv_path: std::sync::Arc::new(SingleDerivedPath::Opaque(
                     format!("{store}.drv").parse().unwrap(),
@@ -48,9 +48,9 @@ fn input(at: &str, built: bool) -> DerivedFile {
         } else {
             SingleDerivedPath::Opaque(store.parse().unwrap())
         },
-        build_path: PathBuf::from(at),
-        rel_path: None,
-    }
+        PathBuf::from(at),
+        None,
+    )
 }
 
 /// Corrosion's install test runs `<binary dir>/rust_bin/bin/my_rust_bin`,

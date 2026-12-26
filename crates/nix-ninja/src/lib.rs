@@ -2,6 +2,7 @@ mod build;
 pub mod cli;
 mod collect;
 mod configure_state;
+pub mod derived;
 mod discovery_cache;
 mod dyndep;
 mod install_sources;

@@ -1006,12 +1006,12 @@ fn a_failed_preprocessor_run_keeps_its_candidates() {
 /// first include dir, does not.
 #[test]
 fn only_module_trees_are_carried() {
-    let df = |p: &str| super::DerivedFile {
-        derived_path: super::SingleDerivedPath::Opaque(
-            "00000000000000000000000000000000-x".parse().unwrap(),
-        ),
-        build_path: PathBuf::from(p),
-        rel_path: None,
+    let df = |p: &str| {
+        super::DerivedFile::new(
+            super::SingleDerivedPath::Opaque("00000000000000000000000000000000-x".parse().unwrap()),
+            PathBuf::from(p),
+            None,
+        )
     };
     let got = super::carried_module_trees(&[
         df("include/QtGui"),
@@ -1114,10 +1114,12 @@ fn a_climb_out_of_a_tree_in_the_view_lands_in_the_view() {
     let build = d.join("build");
     std::fs::create_dir_all(&build).unwrap();
     let sd = super::StoreDir::new(&store).unwrap();
-    let input = |name: &str, bp: &str| super::DerivedFile {
-        derived_path: super::SingleDerivedPath::Opaque(name.parse().unwrap()),
-        build_path: PathBuf::from(bp),
-        rel_path: None,
+    let input = |name: &str, bp: &str| {
+        super::DerivedFile::new(
+            super::SingleDerivedPath::Opaque(name.parse().unwrap()),
+            PathBuf::from(bp),
+            None,
+        )
     };
     let view = super::build_view(
         &sd,

@@ -170,21 +170,21 @@ fn lib_shape_table() {
     assert!(!lib_shaped("../orc/orc.c"));
     assert!(!lib_shaped("tools/orcc"));
 }
+use crate::derived::DerivedFile;
 use harmonia_store_path::StorePath;
-use nix_ninja_task::derived_file::DerivedFile;
 
 fn df(name: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(
+    DerivedFile::new(
+        SingleDerivedPath::Opaque(
             // from_bytes takes the BASENAME, not an absolute path. The
             // hash is 32 characters of nix-base32, whose alphabet omits
             // e/o/u/t but includes 0, so all-zeroes is a valid fixture.
             StorePath::from_bytes(format!("00000000000000000000000000000000-{name}").as_bytes())
                 .expect("fixture store path"),
         ),
-        build_path: PathBuf::from(name),
-        rel_path: None,
-    }
+        PathBuf::from(name),
+        None,
+    )
 }
 
 #[test]
@@ -277,9 +277,10 @@ fn a_target_pulls_the_other_outputs_of_its_own_edge() {
     // The store NAME is normalized (`normalize_output`); the build_path
     // keeps the climb, which is what the placement joins onto the build
     // directory.
-    let named = |store: &str, build: &str| DerivedFile {
-        build_path: PathBuf::from(build),
-        ..df(store)
+    let named = |store: &str, build: &str| {
+        let mut named = df(store);
+        named.build_path = PathBuf::from(build);
+        named
     };
     let mut outs = HashMap::default();
     outs.insert(

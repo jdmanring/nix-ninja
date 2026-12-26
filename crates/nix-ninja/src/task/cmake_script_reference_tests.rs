@@ -1277,12 +1277,12 @@ fn a_stamp_only_copy_target_declares_what_it_copies() {
     // Through the helper both production sites call: openblas declares
     // its copy; freerdp's destination is an input of its own edge (a file
     // configure wrote), so nothing is declared and the edge emits as it did.
-    let input = |p: &str| super::DerivedFile {
-        derived_path: super::SingleDerivedPath::Opaque(
-            "00000000000000000000000000000000-x".parse().unwrap(),
-        ),
-        build_path: PathBuf::from(p),
-        rel_path: None,
+    let input = |p: &str| {
+        super::DerivedFile::new(
+            super::SingleDerivedPath::Opaque("00000000000000000000000000000000-x".parse().unwrap()),
+            PathBuf::from(p),
+            None,
+        )
     };
     assert_eq!(
         super::copy_writes_not_inputs(&stamp("CMakeFiles/genlapacke"), Some(openblas), build, &[]),

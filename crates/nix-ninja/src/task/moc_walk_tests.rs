@@ -1,8 +1,8 @@
 use super::{apply_moc_walk, moc_virtual_paths, Discovered};
+use crate::derived::DerivedFile;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
-use nix_ninja_task::derived_file::DerivedFile;
 use rustc_hash::FxHashSet as HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,24 +16,20 @@ fn opaque(name: &str, build: &str) -> DerivedFile {
             "/nix/store/7d34cd6g6q3jmldxb6z4q8pysy4sq1c8-{name}"
         ))
         .unwrap();
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(sp),
-        build_path: PathBuf::from(build),
-        rel_path: None,
-    }
+    DerivedFile::new(SingleDerivedPath::Opaque(sp), PathBuf::from(build), None)
 }
 fn built(build: &str) -> DerivedFile {
     let drv = store()
         .parse("/nix/store/2kv2vqgrga5y6m5fxz98878rg29yygkv-ninja-build.drv")
         .unwrap();
-    DerivedFile {
-        derived_path: SingleDerivedPath::Built {
+    DerivedFile::new(
+        SingleDerivedPath::Built {
             drv_path: Arc::new(SingleDerivedPath::Opaque(drv)),
             output: "out".parse().unwrap(),
         },
-        build_path: PathBuf::from(build),
-        rel_path: None,
-    }
+        PathBuf::from(build),
+        None,
+    )
 }
 
 /// The generated header is read from its realised copy, so a Built seed

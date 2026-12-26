@@ -3,39 +3,32 @@ use harmonia_store_path::StorePath;
 
 // `hash` tells two values for one build path apart.
 fn df(hash: char, name: &str) -> DerivedFile {
-    DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(
+    DerivedFile::new(
+        SingleDerivedPath::Opaque(
             StorePath::from_bytes(format!("{}-{name}", hash.to_string().repeat(32)).as_bytes())
                 .expect("fixture store path"),
         ),
-        build_path: PathBuf::from(name),
-        rel_path: None,
-    }
+        PathBuf::from(name),
+        None,
+    )
 }
 
 fn rec(files: Vec<DerivedFile>, covers: &[usize]) -> StampRecord {
     StampRecord {
-        files: files.into_iter().map(std::sync::Arc::new).collect(),
+        files: files.into(),
         covers: std::sync::Arc::new(covers.iter().map(|u| FileId::from(*u)).collect()),
     }
 }
 
-// Records down a chain hold the same files; each must point at one copy.
+// Records down a chain hold the same files: a merged record's files are the
+// record's own, not copies of them.
 #[test]
-fn interning_an_equal_file_returns_the_held_copy() {
-    let mut set = std::collections::BTreeSet::new();
-    let first = intern_derived_file(&mut set, df('0', "a"));
-    let again = intern_derived_file(&mut set, df('0', "a"));
-    let other = intern_derived_file(&mut set, df('1', "a"));
-    assert!(
-        std::sync::Arc::ptr_eq(&first, &again),
-        "an equal file got a second copy"
-    );
-    assert!(
-        !std::sync::Arc::ptr_eq(&first, &other),
-        "a different value shared a copy"
-    );
-    assert_eq!(set.len(), 2);
+fn a_merged_file_is_the_records_own() {
+    let r = rec(vec![df('0', "a.h")], &[]);
+    let (mut set, mut covered) = (InputSet::default(), Default::default());
+    merge_stamp_record(&mut set, &mut covered, FileId::from(1), &r, false);
+    let held = set.get(Path::new("a.h")).unwrap();
+    assert!(std::ptr::eq(&**held, &*r.files[0]));
 }
 
 fn ids(v: &[usize]) -> rustc_hash::FxHashSet<FileId> {
@@ -84,24 +77,30 @@ fn skipping_a_covered_record_leaves_the_input_set_unchanged() {
     let d = rec(vec![df('1', "a.h"), df('0', "b.ts"), df('0', "c.h")], &[1]);
     let s = rec(vec![df('0', "d.js"), df('2', "a.h")], &[]);
     for gcc in [false, true] {
-        let mut naive = rustc_hash::FxHashMap::default();
+        let mut naive = InputSet::default();
         for r in [&d, &u, &s] {
             for f in r.files.iter() {
                 if gcc && !header_like(&f.build_path) {
                     continue;
                 }
-                naive
-                    .entry(f.build_path.clone())
-                    .or_insert_with(|| (**f).clone());
+                naive.put_if_absent(f);
             }
         }
-        let (mut set, mut covered) = (Default::default(), Default::default());
+        let (mut set, mut covered) = (InputSet::default(), Default::default());
         let merged: Vec<bool> = [(2, &d), (1, &u), (3, &s)]
             .into_iter()
             .map(|(id, r)| merge_stamp_record(&mut set, &mut covered, FileId::from(id), r, gcc))
             .collect();
         assert_eq!(merged, [true, false, true], "gcc={gcc}");
-        assert!(set == naive, "gcc={gcc}: the skip changed the input set");
+        let sorted = |s: InputSet| {
+            let mut files = s.into_files();
+            files.sort();
+            files
+        };
+        assert!(
+            sorted(set) == sorted(naive),
+            "gcc={gcc}: the skip changed the input set"
+        );
     }
 }
 
@@ -112,11 +111,11 @@ fn the_skip_fires_only_after_the_covering_record() {
     let u = rec(vec![df('0', "x.ts")], &[]);
     let d = rec(vec![df('0', "y.ts")], &[1]);
     let run = |order: [(usize, &StampRecord); 2]| {
-        let (mut set, mut covered) = (Default::default(), Default::default());
+        let (mut set, mut covered) = (InputSet::default(), Default::default());
         for (id, r) in order {
             merge_stamp_record(&mut set, &mut covered, FileId::from(id), r, false);
         }
-        set.contains_key(Path::new("x.ts"))
+        set.contains(Path::new("x.ts"))
     };
     assert!(!run([(2, &d), (1, &u)]));
     assert!(run([(1, &u), (2, &d)]));

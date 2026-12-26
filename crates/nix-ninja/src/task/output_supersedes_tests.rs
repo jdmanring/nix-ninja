@@ -20,37 +20,39 @@ fn the_producing_edge_owns_its_node() {
 #[test]
 fn independent_writers_of_one_tree_all_survive() {
     use super::tree_heads_after;
+    use crate::derived::DerivedFile;
     use harmonia_store_derivation::derived_path::SingleDerivedPath;
     use harmonia_store_path::StoreDir;
-    use nix_ninja_task::derived_file::DerivedFile;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     let store = StoreDir::new(Path::new("/nix/store")).unwrap();
     let tree = PathBuf::from("deps/install");
-    let built = |hash: &str| DerivedFile {
-        derived_path: SingleDerivedPath::Built {
-            drv_path: Arc::new(SingleDerivedPath::Opaque(
-                store
-                    .parse(&format!("/nix/store/{hash}-ninja-build.drv"))
-                    .unwrap(),
-            )),
-            output: "deps-install".parse().unwrap(),
-        },
-        build_path: tree.clone(),
-        rel_path: None,
+    let built = |hash: &str| {
+        DerivedFile::new(
+            SingleDerivedPath::Built {
+                drv_path: Arc::new(SingleDerivedPath::Opaque(
+                    store
+                        .parse(&format!("/nix/store/{hash}-ninja-build.drv"))
+                        .unwrap(),
+                )),
+                output: "deps-install".parse().unwrap(),
+            },
+            tree.clone(),
+            None,
+        )
     };
     let ssl = built("95s00phgrda36g09s74vcc9qs3fppm7c");
     let zstd = built("caia63n1jh7d05nkq8mr30392vv3q170");
     let ngtcp2 = built("8islvvjzfmqjk1i02bmzxvm2x49wfq6j");
-    let upload = DerivedFile {
-        derived_path: SingleDerivedPath::Opaque(
+    let upload = DerivedFile::new(
+        SingleDerivedPath::Opaque(
             store
                 .parse("/nix/store/jzri5yi7305fyf0fminf8lijnflnznjz-install")
                 .unwrap(),
         ),
-        build_path: tree.clone(),
-        rel_path: None,
-    };
+        tree.clone(),
+        None,
+    );
 
     // zstd finishes after boringssl and read nothing of it: both stay.
     let kept = tree_heads_after(Some(ssl.clone()), vec![], &zstd, &[]);
@@ -80,10 +82,7 @@ fn independent_writers_of_one_tree_all_survive() {
     outs.insert(ssl.clone(), vec![stamp("boringssl")]);
     outs.insert(zstd.clone(), vec![stamp("zstd")]);
     outs.insert(ngtcp2.clone(), vec![stamp("ngtcp2")]);
-    let input = |p: PathBuf| DerivedFile {
-        build_path: p,
-        ..upload.clone()
-    };
+    let input = |p: PathBuf| DerivedFile::new(upload.derived_path.clone(), p, None);
     let has = |v: &[DerivedFile], d: &DerivedFile| v.iter().any(|x| x == d);
     // Depends on boringssl and ngtcp2: both trees, not zstd's.
     let (got, multi) = super::reached_tree_inputs(
