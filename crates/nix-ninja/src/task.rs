@@ -19196,6 +19196,15 @@ fn parent_dir_or_here(path: &Path) -> PathBuf {
     }
 }
 
+/// Whether a listed entry is a directory, or a link to one. The listing says
+/// what an entry is, so only a link is asked about.
+fn listed_dir(e: &fs::DirEntry) -> bool {
+    match e.file_type() {
+        Ok(t) if !t.is_symlink() => t.is_dir(),
+        _ => e.path().is_dir(),
+    }
+}
+
 /// The directories BESIDE `dir`, sorted, with `dir` itself excluded.
 ///
 /// THE FIFTH SITE OF THE EMPTY-PARENT CLASS, and the comment above listed
@@ -19245,7 +19254,7 @@ fn sibling_dirs_of(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut sibs: Vec<PathBuf> = fs::read_dir(&root)
         .map_err(|e| anyhow!("read_dir({}) for uncle modules: {e}", root.display()))?
         .flatten()
-        .filter(|e| e.path().is_dir())
+        .filter(listed_dir)
         .map(|e| spell.join(e.file_name()))
         .filter(|p| p.last_name() != Some(name))
         .collect();
@@ -19759,13 +19768,15 @@ fn upload_python_closure_uncached(
             .map_err(|e| anyhow!("read_dir({}) for python closure: {e}", dir.display()))?
             .flatten()
             .collect();
-        entries.sort_by_key(|e| e.path());
+        entries.sort_by_cached_key(|e| e.file_name());
         let imported = python_import_names(&dir)?;
         for entry in entries {
             let p = entry.path();
-            if p.last_ext().is_some_and(|e| e == "py") && p.is_file() {
-                out.push(new_opaque_file(rpc_client, build_dir, p)?);
-            } else if p.is_dir() && p.last_name().is_some_and(|n| n == "node_modules") {
+            if !listed_dir(&entry) {
+                if p.last_ext().is_some_and(|e| e == "py") && p.is_file() {
+                    out.push(new_opaque_file(rpc_client, build_dir, p)?);
+                }
+            } else if p.last_name().is_some_and(|n| n == "node_modules") {
                 upload_dir(&p, out)?;
             } else if sibling_python_package(&p, &imported) && upload_dir(&p, out)? {
                 // A namespace level has no `__init__.py` to make its children
@@ -20872,8 +20883,8 @@ fn find_module_below(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
             };
             let mut subs: Vec<PathBuf> = entries
                 .flatten()
+                .filter(listed_dir)
                 .map(|e| e.path())
-                .filter(|p| p.is_dir())
                 .collect();
             subs.sort();
             for sub in subs {
@@ -21208,6 +21219,11 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
 /// evaluator cannot place. The script decides where those resolve.
 fn python_self_spliced_names(dir: &Path, wanted: &[String]) -> Vec<String> {
     let mut out = Vec::new();
+    if wanted.is_empty() {
+        return out;
+    }
+    let splices =
+        |text: &str| text.contains("sys.path.append(") || text.contains("sys.path.insert(");
     let Ok(entries) = fs::read_dir(dir) else {
         return out;
     };
@@ -21219,9 +21235,12 @@ fn python_self_spliced_names(dir: &Path, wanted: &[String]) -> Vec<String> {
         let Ok(body) = read_text(&p) else {
             continue;
         };
+        if !splices(&body) {
+            continue;
+        }
         let placed = py_computed_paths(&p, &body).1;
         for line in py_logical_lines(&body) {
-            if !line.contains("sys.path.append(") && !line.contains("sys.path.insert(") {
+            if !splices(&line) {
                 continue;
             }
             for n in wanted {
@@ -21438,19 +21457,30 @@ fn root_src_dir_joins(py: &Path) -> Vec<PathBuf> {
 
 /// A python file's logical lines: a line whose brackets do not balance is
 /// joined with the lines after it.
-fn py_logical_lines(body: &str) -> Vec<String> {
+fn py_logical_lines(body: &str) -> Vec<std::borrow::Cow<'_, str>> {
     let mut out = Vec::new();
-    let mut cur = String::new();
+    // Nearly every line stands alone, and is given as it lies in the file.
+    let mut cur = std::borrow::Cow::Borrowed("");
     let mut depth = 0i32;
     for line in body.lines() {
-        let code = line.split(" #").next().unwrap_or(line);
+        let code = match line.as_bytes().contains(&b'#') {
+            true => line.split(" #").next().unwrap_or(line),
+            false => line,
+        };
         if cur.is_empty() {
-            cur = code.to_string();
+            cur = code.into();
         } else {
-            cur.push(' ');
-            cur.push_str(code.trim());
+            let joined = cur.to_mut();
+            joined.push(' ');
+            joined.push_str(code.trim());
         }
-        depth += code.matches(['(', '[']).count() as i32 - code.matches([')', ']']).count() as i32;
+        for b in code.bytes() {
+            depth += match b {
+                b'(' | b'[' => 1,
+                b')' | b']' => -1,
+                _ => 0,
+            };
+        }
         if depth <= 0 {
             out.push(std::mem::take(&mut cur));
             depth = 0;
@@ -21584,6 +21614,10 @@ fn py_computed_paths_uncached(
 fn py_path_expressions<'a>(line: &'a str, names: &HashMap<String, PathBuf>) -> Vec<&'a str> {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
     let mut out = Vec::new();
+    // What begins one is a name already bound to a path, or such a call.
+    if names.is_empty() && !line.contains("join(") && !line.contains("Path(") {
+        return out;
+    }
     let (mut at, mut quote) = (0, None::<char>);
     while let Some(c) = line[at..].chars().next() {
         if quote.is_some() || matches!(c, '\'' | '"') {
