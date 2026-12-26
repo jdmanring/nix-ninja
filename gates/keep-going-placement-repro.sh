@@ -25,6 +25,12 @@
 # A step the driver runs in the build directory (here a stand-in `cargo build`)
 # has its inputs placed by the same function. With a good input it must run;
 # with the failed one it must not start, or it reads a file that is not there.
+# Which of two such steps the driver starts first is not fixed, and one whose
+# input failed must not stop the other in either order. The last drive fixes
+# the order: its good step waits for another step run in the build directory,
+# so the step whose input failed is started before it, and it waits until the
+# driver's log names that failure or the end of the run, so it is still
+# running when the failure is handled whatever the machine's speed.
 # Configuration A. Needs a builder-rpc-v0 daemon. Run from a
 # checkout.
 set -euo pipefail
@@ -40,7 +46,18 @@ NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inp
 
 D=$(mktemp -d -t nn-keepgoing-XXXXXX)
 mkdir "$D/bin"
-printf '#!%s/bin/bash\necho "$2" > "$2"\n' "$BASH" > "$D/bin/cargo"; chmod +x "$D/bin/cargo"
+cat > "$D/bin/cargo" <<EOF
+#!$BASH/bin/bash
+case \$2 in here-late*)
+  for _ in {1..300}; do
+    log=\$(< "$D/late.log")
+    [[ \$log == *"FAILED here-bad"* || \$log == *ABORTED* ]] && break
+    sleep 0.1
+  done ;;
+esac
+echo "\$2" > "\$2"
+EOF
+chmod +x "$D/bin/cargo"
 N=${D##*/}  # a word, not a path: the driver respells paths near the build dir
 drive() { # drive <dir> [VAR=value ...]
   local dir=$D/$1; shift
@@ -62,6 +79,8 @@ rule here
   command = cargo build \$out
 build here-good.txt: here z.txt
 build here-bad.txt: here bad.txt
+build here-first.txt: here z.txt
+build here-late.txt: here here-first.txt
 build every: phony a.txt bad.txt after.txt link.txt z.txt
 EOF
   local rc=0
@@ -117,5 +136,12 @@ for mode in 1 0; do
   grep -q '^nix-ninja: ran local edge here-good.txt ' "$log" && [ -e "$D/here$mode/here-good.txt" ] || fail "here$mode: the step with a good input did not run in the build directory" "$log"
   [ ! -e "$D/here$mode/here-bad.txt" ] || fail "here$mode: a step ran although its input could not be built" "$log"
 done
+rc=$(TARGETS="here-late.txt here-bad.txt" drive late NIX_NINJA_REALISE_AT_TASK=0 NIX_NINJA_KEEP_GOING=1)
+log=$D/late.log
+[ "$rc" != 0 ] || fail "late: a step whose input failed exited 0" "$log"
+[ "$(grep -o 'running local edge here-[a-z]*' "$log" | grep -v first | head -1)" = 'running local edge here-bad' ] \
+  || { echo "NO ANSWER: the step whose input fails was not started before the late one, so the order under test was not driven"; tail -n 8 "$log"; echo "  kept: $D"; exit 2; }
+grep -q '^nix-ninja: ran local edge here-late.txt ' "$log" && [ -e "$D/late/here-late.txt" ] || fail "late: a step whose input failed stopped a step started after it" "$log"
+[ ! -e "$D/late/here-bad.txt" ] || fail "late: a step ran although its input could not be built" "$log"
 echo "PASS: one failed output is named and the others are placed under their own names"
 rm -rf -- "$D"

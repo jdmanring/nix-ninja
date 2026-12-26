@@ -3726,9 +3726,13 @@ impl Runner {
         let oom_start = self.in_flight_oom.remove(&result.bid).flatten();
         self.in_flight.retain(|(bid, _, _)| *bid != result.bid);
         if let Some(err) = result.err {
-            // The edge ran a whole build here; under keep-going there is no
-            // independent subtree left that it did not feed.
-            if self.local_edges.contains_key(&result.bid) {
+            // An edge run here stops the run with its own error, which names
+            // the command. Under keep-going it is one more failed edge: the
+            // edges that do not order after it still run, another edge run
+            // here among them, whichever of the two was started first.
+            if self.local_edges.contains_key(&result.bid)
+                && std::env::var("NIX_NINJA_KEEP_GOING").as_deref() != Ok("1")
+            {
                 return Err(err);
             }
             // PREFIXED, because the failure path was the one part of the
