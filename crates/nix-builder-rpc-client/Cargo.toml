@@ -15,6 +15,7 @@ harmonia-store-path = { workspace = true }
 harmonia-store-remote = { workspace = true }
 harmonia-utils-hash = { workspace = true }
 nix-nar = "0.3"
+rustc-hash = "1.1.0"
 thiserror = "1"
 tokio = { version = "1", features = ["rt", "io-util", "net", "sync", "macros"] }
 # SyncIoBridge only: the NAR encoder is a sync Read and the daemon wants an

@@ -8,7 +8,8 @@
 
 pub mod aterm;
 
-use std::collections::HashMap;
+// The keys are paths the driver made, looked up for every input of every step.
+use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -2008,7 +2009,7 @@ fn realised_drv_bytes(store_dir: &StoreDir, paths: &[SingleDerivedPath]) -> u64 
 
 fn split_by_derivation(store_dir: &StoreDir, paths: &[SingleDerivedPath]) -> Vec<Vec<usize>> {
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut index: HashMap<String, usize> = HashMap::default();
     for (i, p) in paths.iter().enumerate() {
         let key = match p {
             SingleDerivedPath::Opaque(path) => format!("opaque:{i}:{path}"),
@@ -3150,7 +3151,7 @@ impl BuilderRpcClient {
         // request keys, and every lookup then reports "no build result".
         // Key results by the drv/opaque path alone instead.
         let mut merged: Vec<DerivedPath> = Vec::new();
-        let mut drv_index: HashMap<String, usize> = HashMap::new();
+        let mut drv_index: HashMap<String, usize> = HashMap::default();
         for p in paths {
             match p {
                 SingleDerivedPath::Opaque(path) => {
@@ -3556,8 +3557,8 @@ impl BuilderRpcClient {
         // realisation by OUTPUT NAME - names derive from file paths and
         // are unique within one request - and keep the path-keyed map
         // as a first-chance failure reporter where paths do agree.
-        let mut by_key: HashMap<String, _> = HashMap::new();
-        let mut out_pool: HashMap<OutputName, StorePath> = HashMap::new();
+        let mut by_key: HashMap<String, _> = HashMap::default();
+        let mut out_pool: HashMap<OutputName, StorePath> = HashMap::default();
         // ALL failures, not the last one: with two failed derivations a
         // single slot names one of them nondeterministically, and the
         // missing-result classification below needs to know whether ANY
@@ -3999,7 +4000,7 @@ mod failure_memo_tests {
         let sd = StoreDir::default();
         let a = built(&sd, "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-a.drv");
         let b = built(&sd, "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-b.drv");
-        let mut failed = HashMap::new();
+        let mut failed = HashMap::default();
         note_build_failure(&mut failed, &sd, std::slice::from_ref(&a), &failure(true));
         note_build_failure(&mut failed, &sd, std::slice::from_ref(&a), &Error::NoDaemon);
         assert!(failed_earlier(&failed, &sd, std::slice::from_ref(&a)).is_none());
@@ -4400,14 +4401,15 @@ mod nar_upload_memo_tests {
     fn an_unstattable_key_is_not_cacheable() {
         use super::remember_nar_stamp;
         use harmonia_store_path::StoreDir;
-        use std::collections::HashMap;
+        use rustc_hash::FxHashMap as HashMap;
         use std::sync::Mutex;
 
         let sd = StoreDir::new("/nix/store").unwrap();
         let sp = sd
             .parse("/nix/store/00000000000000000000000000000000-probe")
             .unwrap();
-        let map: Mutex<HashMap<std::path::PathBuf, (u64, u128, _)>> = Mutex::new(HashMap::new());
+        let map: Mutex<HashMap<std::path::PathBuf, (u64, u128, _)>> =
+            Mutex::new(HashMap::default());
         let key = std::path::Path::new("/nonexistent/nn-memo-probe");
 
         // The precondition, kept because it is what makes the case real:
@@ -4984,7 +4986,7 @@ mod nar_stamp_hit_tests {
         size: u64,
         mtime: u128,
     ) -> Mutex<HashMap<PathBuf, (u64, u128, StorePath)>> {
-        let mut m = HashMap::new();
+        let mut m = HashMap::default();
         m.insert(key.to_path_buf(), (size, mtime, sp()));
         Mutex::new(m)
     }
@@ -5053,7 +5055,7 @@ mod nar_single_flight_tests {
     /// and uploads the same file again: the duplicate this exists to stop.
     #[test]
     fn a_second_caller_joins_the_upload_in_flight() {
-        let map = &Mutex::new(HashMap::new());
+        let map = &Mutex::new(HashMap::default());
         let in_flight = &InFlight::<PathBuf>::default();
         let key = Path::new("/build/include/shared.h");
         let stamp = Some((12, 34));
@@ -5096,7 +5098,7 @@ mod nar_single_flight_tests {
     /// A failed upload is not adopted: the waiter uploads in its turn.
     #[test]
     fn a_waiter_uploads_itself_after_a_failed_upload() {
-        let map = &Mutex::new(HashMap::new());
+        let map = &Mutex::new(HashMap::default());
         let in_flight = &InFlight::<PathBuf>::default();
         let key = Path::new("/build/gen.h");
         let stamp = Some((1, 2));
@@ -5123,7 +5125,7 @@ mod nar_single_flight_tests {
     /// uploads even while the same path is claimed.
     #[test]
     fn an_unstattable_key_does_not_wait() {
-        let map = &Mutex::new(HashMap::new());
+        let map = &Mutex::new(HashMap::default());
         let in_flight = &InFlight::<PathBuf>::default();
         let key = Path::new("/build/vanished.c");
         let Claim::Held(held) = in_flight.claim(vec![key.to_path_buf()]) else {
@@ -5146,7 +5148,7 @@ mod nar_single_flight_tests {
     #[test]
     fn a_cached_path_is_a_hit_without_an_upload() {
         let key = Path::new("/build/main.c");
-        let map = &Mutex::new(HashMap::from([(key.to_path_buf(), (5, 6, sp()))]));
+        let map = &Mutex::new(HashMap::from_iter([(key.to_path_buf(), (5, 6, sp()))]));
         let r = nar_single_flight(map, &InFlight::default(), key, Some((5, 6)), || {
             panic!("a cached path is not uploaded")
         });
