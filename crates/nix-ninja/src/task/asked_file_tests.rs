@@ -21,7 +21,13 @@ fn an_asked_path_answers_only_for_the_file_it_led_to() {
     let key = Path::new("nn-asked-test/asked.h");
     assert!(asked_file(key, None).is_none(), "nothing was asked yet");
 
-    remember_asked(key, link.to_str().unwrap(), &first, None);
+    remember_asked(
+        key,
+        link.to_str().unwrap(),
+        &first,
+        fs::metadata(&first).unwrap(),
+        None,
+    );
     let (asked, _) = asked_file(key, None).expect("the link still leads to the first file");
     assert_eq!(asked.canonical, first);
 
@@ -58,13 +64,17 @@ fn an_asked_path_is_not_read_twice_in_a_period() {
     let file = dir.join("a.h");
     fs::write(&file, "1").unwrap();
     let key = Path::new("nn-asked-period/a.h");
-    remember_asked(key, file.to_str().unwrap(), &file, Some(7));
+    let remember = |now| {
+        let md = fs::metadata(&file).unwrap();
+        remember_asked(key, file.to_str().unwrap(), &file, md, now);
+    };
+    remember(Some(7));
     fs::write(&file, "12").unwrap();
     let len = |now| asked_file(key, now).unwrap().1.len();
     assert_eq!(len(Some(7)), 1);
     assert_eq!([len(None), len(Some(8))], [2, 2]);
     // One recorded in no period is always read.
-    remember_asked(key, file.to_str().unwrap(), &file, None);
+    remember(None);
     fs::write(&file, "123").unwrap();
     assert_eq!([len(None), len(Some(7))], [3, 3]);
     let _ = fs::remove_dir_all(&dir);

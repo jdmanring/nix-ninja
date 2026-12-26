@@ -8,6 +8,7 @@
 
 pub mod aterm;
 mod earlier_stamps;
+mod file_nar;
 
 // The keys are paths the driver made, looked up for every input of every step.
 use rustc_hash::FxHashMap as HashMap;
@@ -1724,7 +1725,7 @@ pub struct BuilderRpcClient {
     /// The lock is never held across an upload, which would serialize every
     /// upload in the round; `nar_in_flight` makes a second caller for the
     /// same path wait for the first instead.
-    nar_uploads: Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
+    nar_uploads: Stamps,
 
     /// Canonical paths being uploaded right now. Without it two threads
     /// that missed `nar_uploads` for one fresh path both NAR-encoded and
@@ -1737,7 +1738,7 @@ pub struct BuilderRpcClient {
 
     /// The same two for files sent as they are on disk where `nar_uploads`
     /// holds a rewritten copy of them. Never persisted.
-    raw_uploads: Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
+    raw_uploads: Stamps,
     raw_in_flight: InFlight<PathBuf>,
     /// What an earlier run knew of the same files, until it is asked for.
     earlier: Mutex<earlier_stamps::Earlier>,
@@ -2810,20 +2811,30 @@ impl BuilderRpcClient {
     /// while `path` may be a rewritten copy (a shebang patch), which is a
     /// pure function of that file's content and so is covered by the same
     /// size-and-mtime check.
+    ///
+    /// `md` is what the caller read of `key` before it read the file, and
+    /// `held` what is to be uploaded where the caller has it: `path` is then
+    /// not read, and names the file in an error.
     pub fn add_to_store_nar_cached(
         &self,
         name: &str,
         path: &Path,
         key: &Path,
+        md: &std::fs::Metadata,
+        held: Option<&[u8]>,
     ) -> Result<StorePath> {
         timed_add(|| {
-            self.adopt_earlier(key, || file_stamp(key));
+            self.adopt_earlier(key, || stamp_of(md));
             self.add_to_store_nar_cached_inner(
-                &self.nar_uploads,
-                &self.nar_in_flight,
+                (&self.nar_uploads, &self.nar_in_flight),
                 name,
                 path,
                 key,
+                stamp_of(md),
+                || match held {
+                    Some(data) => Some(file_nar::whole(data, is_executable(md))),
+                    None => small_nar(path),
+                },
             )
         })
     }
@@ -2839,11 +2850,12 @@ impl BuilderRpcClient {
     ) -> Result<StorePath> {
         timed_add(|| {
             self.add_to_store_nar_cached_inner(
-                &self.raw_uploads,
-                &self.raw_in_flight,
+                (&self.raw_uploads, &self.raw_in_flight),
                 name,
                 path,
                 key,
+                file_stamp(key),
+                || small_nar(path),
             )
         })
     }
@@ -2871,15 +2883,16 @@ impl BuilderRpcClient {
 
     fn add_to_store_nar_cached_inner(
         &self,
-        uploads: &Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
-        in_flight: &InFlight<PathBuf>,
+        (uploads, in_flight): (&Stamps, &InFlight<PathBuf>),
         name: &str,
         path: &Path,
         key: &Path,
+        stamp: Option<(u64, u128)>,
+        nar: impl FnOnce() -> Option<Vec<u8>>,
     ) -> Result<StorePath> {
         let t0 = std::time::Instant::now();
-        let (sp, served) = nar_single_flight(uploads, in_flight, key, file_stamp(key), || {
-            if let Some(nar) = small_nar(path) {
+        let (sp, served) = nar_single_flight(uploads, in_flight, key, stamp, || {
+            if let Some(nar) = nar() {
                 return match self.hold_back(name, nar)? {
                     Ok(named) => Ok(named),
                     Err(nar) => self.send_nar(name, path, Some(&nar)),
@@ -3963,6 +3976,9 @@ fn count_nar_hit(t0: std::time::Instant) {
     );
 }
 
+/// The uploads made: a file's size, modification time and store path.
+type Stamps = Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>;
+
 /// The size and modification time an upload is remembered under.
 fn file_stamp(key: &Path) -> Option<(u64, u128)> {
     stamp_of(&std::fs::metadata(key).ok()?)
@@ -3985,12 +4001,25 @@ fn stamp_of(md: &std::fs::Metadata) -> Option<(u64, u128)> {
 fn small_nar(path: &Path) -> Option<Vec<u8>> {
     let md = std::fs::symlink_metadata(path).ok()?;
     let len = usize::try_from(md.len()).ok()?;
-    if !md.is_file() || len > NAR_STREAM_BUF / 2 {
+    if !md.is_file() || len > WHOLE_FILE {
         return None;
     }
-    let mut nar = Vec::with_capacity(len + 256);
-    std::io::copy(&mut nix_nar::Encoder::new(path).ok()?, &mut nar).ok()?;
+    let mut nar = file_nar::before(len, is_executable(&md));
+    let start = nar.len();
+    let file = std::fs::File::open(path).ok()?;
+    // As many bytes as the NAR says it holds, whatever is written meanwhile.
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, len as u64), &mut nar).ok()?;
+    if nar.len() - start != len {
+        return None;
+    }
+    file_nar::after(&mut nar);
     Some(nar)
+}
+
+/// Whether a NAR marks the regular file of `md` executable, as
+/// `nix_nar::Encoder` decides it.
+fn is_executable(md: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::PermissionsExt::mode(&md.permissions()) & 0o111 != 0
 }
 
 /// Files whose store path the caller was given and the daemon was not.
@@ -4052,6 +4081,10 @@ mod unsent_tests;
 /// in one go, small enough that a directory upload cannot be a memory event.
 /// Peak per upload is this, not the tree.
 const NAR_STREAM_BUF: usize = 256 * 1024;
+
+/// The longest file whose NAR is made in one piece rather than streamed.
+pub const WHOLE_FILE: usize = NAR_STREAM_BUF / 2;
+
 // The buffer is a pipe size, not a tuning knob, but a zero or absurd value
 // silently changes it into one - duplex(0) blocks forever. Compile-time for
 // the same reason as SLOW_REALISE_MS above: this is a fact about the
@@ -4479,14 +4512,27 @@ mod nar_streaming_tests {
         };
         let tool = file("tool", 13);
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let with_mode = |mode: u32| {
+            let p = file(&format!("mode-{mode:o}"), 8);
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+            p
+        };
         for p in [
             file("empty", 0),
             file("h", 4097),
+            file("whole-words", 16),
+            with_mode(0o444),
+            with_mode(0o641),
+            with_mode(0o654),
+            with_mode(0o744),
             tool,
             file("most", NAR_STREAM_BUF / 2),
         ] {
             let mut streamed = Vec::new();
             std::io::copy(&mut nix_nar::Encoder::new(&p).unwrap(), &mut streamed).unwrap();
+            let data = std::fs::read(&p).unwrap();
+            let executable = super::is_executable(&std::fs::metadata(&p).unwrap());
+            assert_eq!(super::file_nar::whole(&data, executable), streamed);
             assert_eq!(super::small_nar(&p), Some(streamed), "{}", p.display());
         }
         std::os::unix::fs::symlink("h", d.join("link")).unwrap();
@@ -4653,11 +4699,7 @@ mod nar_upload_memo_tests {
 /// edit to a version string or a generated header takes; mtime alone would
 /// adopt a restored copy. The `None` stamp is the unstattable key, which can
 /// never hit, and is the case a test of the happy path does not reach.
-fn nar_stamp_hit(
-    map: &Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
-    key: &Path,
-    stamp: Option<(u64, u128)>,
-) -> Option<StorePath> {
+fn nar_stamp_hit(map: &Stamps, key: &Path, stamp: Option<(u64, u128)>) -> Option<StorePath> {
     let (size, mtime) = stamp?;
     let guard = map.lock().unwrap();
     let (s, m, sp) = guard.get(key)?;
@@ -4688,7 +4730,7 @@ enum NarServed {
 /// Extracted, like `nar_stamp_hit`, so the decision is testable without a
 /// daemon: `upload` is the only part that needs one.
 fn nar_single_flight(
-    map: &Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
+    map: &Stamps,
     in_flight: &InFlight<PathBuf>,
     key: &Path,
     stamp: Option<(u64, u128)>,
@@ -4721,12 +4763,7 @@ fn nar_single_flight(
     Ok((sp, NarServed::Uploaded))
 }
 
-fn remember_nar_stamp(
-    map: &Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
-    key: &Path,
-    stamp: Option<(u64, u128)>,
-    sp: &StorePath,
-) {
+fn remember_nar_stamp(map: &Stamps, key: &Path, stamp: Option<(u64, u128)>, sp: &StorePath) {
     if let Some((size, mtime)) = stamp {
         map.lock()
             .unwrap()

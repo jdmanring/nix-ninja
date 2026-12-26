@@ -157,7 +157,7 @@ mod tests {
         // One held back is not in the store, so its stamp stays here.
         let held = client(String::new());
         let named = held
-            .add_to_store_nar_cached("a", &a, &a)
+            .add_to_store_nar_cached("a", &a, &a, &std::fs::metadata(&a).unwrap(), None)
             .expect("named without a daemon");
         assert_eq!(held.nar_uploaded(&a), Some(named));
         assert_eq!(held.nar_stamps_to_save(&store_dir), None);

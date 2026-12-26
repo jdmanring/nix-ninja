@@ -12906,11 +12906,15 @@ fn asked_file(relative_path: &Path, now: Option<u64>) -> Option<(Arc<Asked>, fs:
 
 /// Records where `relative_path` led, once its file has been through
 /// `new_opaque_file_first` in this process.
-fn remember_asked(relative_path: &Path, resolved_as: &str, canonical: &Path, now: Option<u64>) {
+/// `md` was read of it before its bytes were, in the period `now`.
+fn remember_asked(
+    relative_path: &Path,
+    resolved_as: &str,
+    canonical: &Path,
+    md: fs::Metadata,
+    now: Option<u64>,
+) {
     use std::os::unix::fs::MetadataExt;
-    let Ok(md) = fs::metadata(canonical) else {
-        return;
-    };
     let asked = Asked {
         resolved_as: resolved_as.to_string(),
         canonical: canonical.to_path_buf(),
@@ -12938,15 +12942,20 @@ fn new_opaque_file_first(
 
     let canonical_path = fs::canonicalize(&path).with_context(|| format!("canonicalize {path}"))?;
 
+    // Read before anything reads the file, so that a file written meanwhile is
+    // remembered as it was and asked about again.
+    let now = c_include_parser::standing_for(Path::new(&path))
+        .and(c_include_parser::standing_for(&canonical_path));
+    let t0 = std::time::Instant::now();
+    let md = fs::metadata(&canonical_path)?;
+
     // Everything below reads the file to decide what to upload. Once this
     // process has done that, the answer stands while size and mtime do. A
     // stamp left by an earlier run is not enough: `rewritten_uploads` has to be
     // filled in this one.
     if checked_uploads().lock().unwrap().contains(&canonical_path) {
-        if let Some(store_path) = rpc_client.nar_uploaded(&canonical_path) {
-            let now = c_include_parser::standing_for(Path::new(&path))
-                .and(c_include_parser::standing_for(&canonical_path));
-            remember_asked(&relative_path, &path, &canonical_path, now);
+        if let Some(store_path) = rpc_client.nar_uploaded_as(&canonical_path, &md, t0) {
+            remember_asked(&relative_path, &path, &canonical_path, md, now);
             return Ok(DerivedFile::new(
                 SingleDerivedPath::Opaque(store_path),
                 relative_path,
@@ -12976,16 +12985,34 @@ fn new_opaque_file_first(
     // is part of every banked derivation's identity - and only the
     // affected store objects re-key. Scripts INVOKED as `python3 x.py`
     // never read their shebang, so the rewrite is inert for them.
-    let upload_src = patched_env_shebang(&canonical_path)?;
+    let upload_src = patched_env_shebang(&canonical_path, &md)?;
     // A file that names an outer output path is uploaded with the path
     // rewritten to its placeholder (config.h carrying $out/share/alsa),
     // so the upload's hash, and every task reading it, is stable across
     // changes to the outer derivation. Regular files only; a directory
     // is uploaded as it is.
     let map = outer_rewrite_map();
-    let upload_src = if upload_src.is_none() && !map.is_empty() && canonical_path.is_file() {
+    // What is uploaded, where it was read here and is small enough to be sent
+    // in one piece: the file is not read again.
+    let mut held = None;
+    let mut names_outer = false;
+    let upload_src = if upload_src.is_none() && !map.is_empty() && md.is_file() {
         let data = fs::read(&canonical_path)?;
-        match rewrite_bytes(&data, map) {
+        let whole = data.len() <= nix_builder_rpc_client::WHOLE_FILE;
+        let rewritten = rewrite_bytes(&data, map);
+        if rewritten.is_some() {
+            names_outer = true;
+            // Remembered, so an LTO task can ask for the raw form.
+            rewritten_uploads()
+                .lock()
+                .unwrap()
+                .insert(canonical_path.clone());
+        }
+        match rewritten {
+            rewritten if whole => {
+                held = Some(rewritten.unwrap_or(data));
+                None
+            }
             Some(rewritten) => {
                 // UNIQUE PER CALL, not per pid: batched adds run this
                 // concurrently, and two uploads of one file racing a
@@ -13003,14 +13030,7 @@ fn new_opaque_file_first(
                         .unwrap_or_default()
                 ));
                 fs::write(&tmp, rewritten)?;
-                if let Ok(md) = fs::metadata(&canonical_path) {
-                    let _ = fs::set_permissions(&tmp, md.permissions());
-                }
-                // Remembered, so an LTO task can ask for the raw form.
-                rewritten_uploads()
-                    .lock()
-                    .unwrap()
-                    .insert(canonical_path.clone());
+                let _ = fs::set_permissions(&tmp, md.permissions());
                 Some(tmp)
             }
             None => None,
@@ -13050,7 +13070,7 @@ fn new_opaque_file_first(
     // what has been run.
     let upload_src = match upload_src {
         Some(p) => Some(p),
-        None if is_cmake_depend_info(&canonical_path) => {
+        None if !names_outer && is_cmake_depend_info(&canonical_path) => {
             let text = fs::read_to_string(&canonical_path)?;
             let rewritten = rewrite_to_sandbox_build_dir(&text, build_dir);
             if rewritten == text {
@@ -13063,6 +13083,7 @@ fn new_opaque_file_first(
                     name
                 ));
                 fs::write(&tmp, rewritten)?;
+                held = None;
                 Some(tmp)
             }
         }
@@ -13073,12 +13094,12 @@ fn new_opaque_file_first(
         &name,
         upload_src.as_deref().unwrap_or(&canonical_path),
         &canonical_path,
+        &md,
+        held.as_deref(),
     );
     upload_temp_done(upload_src);
     let store_path = store_path?;
-    let now = c_include_parser::standing_for(Path::new(&path))
-        .and(c_include_parser::standing_for(&canonical_path));
-    remember_asked(&relative_path, &path, &canonical_path, now);
+    remember_asked(&relative_path, &path, &canonical_path, md, now);
     checked_uploads().lock().unwrap().insert(canonical_path);
 
     Ok(DerivedFile::new(
@@ -13199,7 +13220,7 @@ fn new_opaque_file_raw(
     // to prevent. Found by sweeping for siblings of a defect rather than by a
     // failure, which is the only way a second site of one class is ever found.
     let name = opaque_upload_name(&path, &canonical_path);
-    let upload_src = patched_env_shebang(&canonical_path)?;
+    let upload_src = patched_env_shebang(&canonical_path, &fs::metadata(&canonical_path)?)?;
     let store_path = rpc_client.add_to_store_nar_raw_cached(
         &name,
         upload_src.as_deref().unwrap_or(&canonical_path),
@@ -13355,9 +13376,8 @@ fn command_is_lto(
 /// whose failure names itself in the task log; a wrong rewrite would
 /// fail strangely. The copy keeps the executable bit, which is the
 /// property the whole exercise exists to make usable.
-fn patched_env_shebang(path: &Path) -> Result<Option<PathBuf>> {
+fn patched_env_shebang(path: &Path, md: &fs::Metadata) -> Result<Option<PathBuf>> {
     use std::os::unix::fs::PermissionsExt;
-    let md = fs::metadata(path)?;
     if !md.is_file() || md.permissions().mode() & 0o111 == 0 {
         return Ok(None);
     }

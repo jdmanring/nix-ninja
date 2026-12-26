@@ -29,7 +29,9 @@ fn env_shebang_patched_only_when_exec_and_simple() {
     let exec = d.join("plugin.py");
     std::fs::write(&exec, "#!/usr/bin/env sh\nbody\n").unwrap();
     std::fs::set_permissions(&exec, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let patched = super::patched_env_shebang(&exec).unwrap().expect("patched");
+    let patched = super::patched_env_shebang(&exec, &std::fs::metadata(&exec).unwrap())
+        .unwrap()
+        .expect("patched");
     let out = std::fs::read_to_string(&patched).unwrap();
     assert!(out.starts_with("#!/") && !out.contains("/usr/bin/env"));
     assert!(out.ends_with("body\n"));
@@ -40,11 +42,19 @@ fn env_shebang_patched_only_when_exec_and_simple() {
     let plain = d.join("data.py");
     std::fs::write(&plain, "#!/usr/bin/env sh\nbody\n").unwrap();
     std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(super::patched_env_shebang(&plain).unwrap().is_none());
+    assert!(
+        super::patched_env_shebang(&plain, &std::fs::metadata(&plain).unwrap())
+            .unwrap()
+            .is_none()
+    );
     let exotic = d.join("exotic.py");
     std::fs::write(&exotic, "#!/usr/bin/env -S sh -e\nbody\n").unwrap();
     std::fs::set_permissions(&exotic, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(super::patched_env_shebang(&exotic).unwrap().is_none());
+    assert!(
+        super::patched_env_shebang(&exotic, &std::fs::metadata(&exotic).unwrap())
+            .unwrap()
+            .is_none()
+    );
     // The copy lives only until its upload; the caller removes it.
     super::upload_temp_done(Some(patched.clone()));
     assert!(!patched.exists(), "shebang copy left in the temp dir");
