@@ -26,6 +26,7 @@ pub fn retrieve_c_includes(
 /// sandbox materializing only declared files does not otherwise have.
 pub struct Scan {
     pub includes: Vec<PathBuf>,
+    /// The answer of `seed_dotdot_dirs` for the files the walk began at.
     pub dotdot_dirs: Vec<PathBuf>,
     /// The scan knows it could not expand something, so its answer is a
     /// lower bound rather than the set.
@@ -241,6 +242,9 @@ fn bfs_parse_includes_with_defines(
         }
     }
 
+    // The first batch is the files the walk was given.
+    let mut seeds = true;
+
     // Process queue in batches until empty
     while !queue.is_empty() {
         // Get all files currently in the queue
@@ -256,9 +260,18 @@ fn bfs_parse_includes_with_defines(
 
         // Process each source's includes
         for source in sources_with_includes {
-            for dir in source.dotdot_dirs {
-                if !dotdot_dirs.contains(&dir) {
-                    dotdot_dirs.push(dir);
+            // A generated seed is read here from its built copy, which
+            // `seed_dotdot_dirs` does not open: the driver asks for that
+            // one's climbs apart, and adds only what no input supplies.
+            if seeds
+                && !source.dotdot_dirs.is_empty()
+                && !(is_declared_virtual(&source.path, virtual_paths.as_ref().map(|v| v.map))
+                    && meta(&source.path).is_none())
+            {
+                for dir in source.dotdot_dirs {
+                    if !dotdot_dirs.contains(&dir) {
+                        dotdot_dirs.push(dir);
+                    }
                 }
             }
             for include in source.includes {
@@ -286,6 +299,8 @@ fn bfs_parse_includes_with_defines(
             }
             scans.push((source.path, scan));
         }
+
+        seeds = false;
 
         // One level a batch: a longer chain left at the end is incomplete.
         for (name, of) in &macro_aliases {
@@ -1500,14 +1515,8 @@ pub fn extract_includes(
 /// cannot be derived leaves the caller exactly where it was, while refusing
 /// here would fail a build over a diagnostic aid.
 ///
-/// DEFER(a seed parse shows up in a profile): this runs on every discovering
-/// task even when the depfile read-back made the walk unnecessary, so a
-/// rebuild parses one file per task instead of none. Measured by
-/// `local/second-run.sh`: four parses on the first run against one on the
-/// second, so the walk is still skipped and only the seed is not. The upgrade
-/// is to persist the derived directories beside the collected depfile and
-/// read them back with it, which is the same shape upstream #17 already uses
-/// for the dependency list.
+/// A walk over the same files answers this as it goes (`Scan::dotdot_dirs`);
+/// this is for a caller whose dependency list came from a depfile instead.
 pub fn seed_dotdot_dirs(
     cmdline: &str,
     files: &[PathBuf],
@@ -1517,8 +1526,16 @@ pub fn seed_dotdot_dirs(
         return Vec::new();
     };
     let virtual_paths = virtual_paths.map(VirtualPaths::unscreened);
+    let dirs_climb = include_dirs.iter().any(|d| holds_dotdot(d));
     let mut out: Vec<PathBuf> = Vec::new();
     for f in files {
+        // A climb is spelled in a directory or in the directive joined to it:
+        // where neither has one there is nothing to resolve.
+        let climbs =
+            || scan_directives(f).is_ok_and(|s| s.directives.iter().any(|d| holds_dotdot(&d.name)));
+        if !dirs_climb && !holds_dotdot(f) && !climbs() {
+            continue;
+        }
         let Ok(source) = extract_includes(f, f, &include_dirs, &Dirs::NONE, virtual_paths.as_ref())
         else {
             continue;
@@ -1530,6 +1547,12 @@ pub fn seed_dotdot_dirs(
         }
     }
     out
+}
+
+/// Whether two dots stand together in `p`: true of every path with a `..`
+/// component, and of a few without.
+fn holds_dotdot(p: &Path) -> bool {
+    path_bytes(p).windows(2).any(|w| w == b"..")
 }
 
 /// The directory a `..` spelling has to ENTER, or `None` if it has no `..`.
@@ -1552,7 +1575,7 @@ pub fn seed_dotdot_dirs(
 /// create.
 pub fn dotdot_prefix(raw: &Path) -> Option<PathBuf> {
     // Asked of every include of every compile, and nearly none holds a `..`.
-    if !path_bytes(raw).windows(2).any(|w| w == b"..") {
+    if !holds_dotdot(raw) {
         return None;
     }
     let mut prefix = PathBuf::new();

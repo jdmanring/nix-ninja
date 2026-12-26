@@ -112,3 +112,68 @@ fn a_preprocessed_fortran_source_declares_the_original_it_was_made_from() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The walk gives the climbs of the files it began at, and `seed_dotdot_dirs`
+/// the same ones without a walk: a depfile read-back takes the second, every
+/// other compile the first. A header further in is in neither, and a seed
+/// that is still to be generated has none.
+#[test]
+fn a_walk_and_its_seeds_name_the_same_climbs() {
+    use deps_infer::c_include_parser::{retrieve_c_includes_checked, seed_dotdot_dirs};
+
+    let dir = std::env::temp_dir().join(format!("nn-seed-climbs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for d in ["src/inner", "inc/deep", "lib", "built"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let write = |name: &str, text: &str| {
+        std::fs::write(dir.join(name), text).unwrap();
+        dir.join(name)
+    };
+    let climbs = write(
+        "src/a.c",
+        "#include \"inner/../b.h\"\n#include <deep/../top.h>\n#include \"plain.h\"\n",
+    );
+    let plain = write("src/c.c", "#include \"plain.h\"\n");
+    write("src/b.h", "");
+    write("src/plain.h", "#include \"../lib/nested.h\"\n");
+    write("inc/top.h", "");
+    write("lib/nested.h", "");
+    let made = dir.join("src/made.c");
+    let store_copy = write("built/made.c", "#include <deep/../top.h>\n");
+    let ungenerated = dir.join("src/later.c");
+    let virt: HashMap<PathBuf, PathBuf> = [
+        (made.clone(), store_copy),
+        (ungenerated.clone(), ungenerated.clone()),
+    ]
+    .into_iter()
+    .collect();
+
+    let d = dir.display();
+    for (flags, seeds, want) in [
+        (
+            format!("-I{d}/inc"),
+            vec![&plain, &climbs],
+            vec!["src/inner", "inc/deep"],
+        ),
+        (format!("-I{d}/inc"), vec![&plain], vec![]),
+        (
+            format!("-I{d}/lib/../inc"),
+            vec![&climbs],
+            vec!["src/inner", "lib"],
+        ),
+        (format!("-I{d}/inc"), vec![&made, &ungenerated], vec![]),
+    ] {
+        let cmd = format!("gcc {flags} -c x.c");
+        let seeds: Vec<PathBuf> = seeds.into_iter().cloned().collect();
+        let want: Vec<PathBuf> = want.iter().map(|w| dir.join(w)).collect();
+        let walk = retrieve_c_includes_checked(&cmd, seeds.clone(), Some(&virt)).unwrap();
+        assert_eq!(walk.dotdot_dirs, want, "the walk, {cmd} {seeds:?}");
+        assert_eq!(
+            seed_dotdot_dirs(&cmd, &seeds, Some(&virt)),
+            want,
+            "the seeds, {cmd} {seeds:?}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

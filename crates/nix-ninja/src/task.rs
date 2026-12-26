@@ -23968,14 +23968,6 @@ pub fn discover_c_includes(
     // and its own includes are declared. Falling back to it is the behavior
     // every such edge had before the read-back existed.
     let depfile = depfile.filter(|_| !uses_precompiled_header(cmdline));
-    // COMPUTED FROM THE SEEDS WHETHER OR NOT THE SCAN RUNS, and that is the
-    // point rather than an optimization. A depfile records the path the
-    // compiler RESOLVED, so the `..` spelling that made the directory
-    // necessary is absent from it - and a read-back is exactly the second
-    // run, where the sandbox is fresh again. Deriving this only inside the
-    // scan branch would fix run one and break run two, which is a shape this
-    // project has shipped before.
-    let dotdot_dirs = c_include_parser::seed_dotdot_dirs(cmdline, &files, virtual_paths);
     // THE PERSISTENT DISCOVERY CACHE answers from the previous attempt's map
     // before the scan runs. A hit replays the recorded `Discovered` with no
     // deferral: the task's Built inputs still order it behind its producers,
@@ -23995,6 +23987,13 @@ pub fn discover_c_includes(
     }
     // What the walk read of each file, for the search for a miss below.
     let mut walk_scans = Vec::new();
+    // The directories the seeds' `..` spellings enter, from the walk or, where
+    // a depfile stands in for it, from the seeds alone. A depfile records the
+    // path the compiler RESOLVED, so the spelling that made the directory
+    // necessary is absent from it, and a read-back is the second run, where
+    // the sandbox is fresh again: taking them from the walk only would fix
+    // run one and break run two.
+    let mut dotdot_dirs;
     let c_includes = match depfile_read_back(
         build_dir,
         AsRef::<Path>::as_ref(store_dir),
@@ -24003,6 +24002,7 @@ pub fn discover_c_includes(
         virtual_paths,
     ) {
         Some(deps) => {
+            dotdot_dirs = c_include_parser::seed_dotdot_dirs(cmdline, &files, virtual_paths);
             // NAMING THE FILE, because "a read-back happened" leaves the
             // next question unanswerable: nothing in this driver writes a
             // depfile into the build directory before the end of a run,
@@ -24027,6 +24027,7 @@ pub fn discover_c_includes(
                 includes: scanned,
                 incomplete,
                 scans,
+                dotdot_dirs: climbs,
                 ..
             } = scan_c_includes(
                 cmdline,
@@ -24037,6 +24038,7 @@ pub fn discover_c_includes(
             )?;
             t_scan.report();
             walk_scans = scans;
+            dotdot_dirs = climbs;
             // THE SCAN NOW SAYS WHEN IT CANNOT ANSWER, AND THIS IS WHAT
             // ACTS ON IT. A computed include through a function-like macro
             // needs real expansion against the command line's -D set, which
@@ -24197,7 +24199,7 @@ pub fn discover_c_includes(
     // Gated on the arms being REACHABLE, which is the whole cost control: a
     // translation unit whose macros have one arm each pays a walk over its
     // already-declared headers and nothing else.
-    let dotdot_dirs = with_transitive_climbs(
+    dotdot_dirs = with_transitive_climbs(
         cmdline,
         build_dir,
         store_dir.to_path(),
