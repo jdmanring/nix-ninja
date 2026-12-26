@@ -28,6 +28,7 @@ use harmonia_store_path::{StorePath, StorePathSet};
 use harmonia_store_remote::{ConnectionPool, PoolConfig, PooledConnectionGuard};
 use tokio::io::BufReader;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
+use tokio_util::either::Either;
 
 /// Env var the daemon sets inside a `builder-rpc-v0` sandbox.
 pub const SOCKET_ENV: &str = "NIX_REMOTE";
@@ -2803,30 +2804,38 @@ impl BuilderRpcClient {
     }
 
     fn add_to_store_nar_inner(&self, name: &str, path: &Path) -> Result<StorePath> {
+        // Before the runtime is entered: this reads the file.
+        let small = small_nar(path);
         let info = self
             .runtime
             .block_on(async {
-                // Bounded pipe: the producer blocks when it is full rather than
-                // growing, which is the whole point.
-                let (writer, reader) = tokio::io::duplex(NAR_STREAM_BUF);
-                let owned = path.to_path_buf();
-                let producer = tokio::task::spawn_blocking(move || -> Result<()> {
-                    let mut encoder =
-                        nix_nar::Encoder::new(&owned).map_err(|e| Error::Nar(e.to_string()))?;
-                    let mut bridge = tokio_util::io::SyncIoBridge::new(writer);
-                    std::io::copy(&mut encoder, &mut bridge)?;
-                    // Without the shutdown the reader never sees EOF and the
-                    // daemon waits forever on a NAR that has already been sent.
-                    std::io::Write::flush(&mut bridge)?;
-                    bridge.shutdown()?;
-                    Ok(())
-                });
+                let (source, producer) = match &small {
+                    Some(nar) => (Either::Right(nar.as_slice()), None),
+                    None => {
+                        // Bounded pipe: the producer blocks when it is full
+                        // rather than growing, which is the whole point.
+                        let (writer, reader) = tokio::io::duplex(NAR_STREAM_BUF);
+                        let owned = path.to_path_buf();
+                        let producer = tokio::task::spawn_blocking(move || -> Result<()> {
+                            let mut encoder = nix_nar::Encoder::new(&owned)
+                                .map_err(|e| Error::Nar(e.to_string()))?;
+                            let mut bridge = tokio_util::io::SyncIoBridge::new(writer);
+                            std::io::copy(&mut encoder, &mut bridge)?;
+                            // Without the shutdown the reader never sees EOF
+                            // and the daemon waits forever on a NAR that has
+                            // already been sent.
+                            std::io::Write::flush(&mut bridge)?;
+                            bridge.shutdown()?;
+                            Ok(())
+                        });
+                        (Either::Left(BufReader::new(reader)), Some(producer))
+                    }
+                };
                 let what = format!("add_to_store_nar {name}");
                 let mut guard = self
                     .pool
                     .acquire_retrying(&what, upload_allowance())
                     .await?;
-                let source = BufReader::new(reader);
                 let out = if self.in_drv {
                     bounded(
                         &what,
@@ -2866,10 +2875,14 @@ impl BuilderRpcClient {
                 // first deadlocks on any NAR larger than the buffer. A producer
                 // error must not be swallowed - an encoder that failed mid-tree
                 // otherwise looks like a short but valid NAR.
-                match producer.await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => return Err(e),
-                    Err(join) => return Err(Error::Nar(format!("nar encoder panicked: {join}"))),
+                if let Some(producer) = producer {
+                    match producer.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => return Err(e),
+                        Err(join) => {
+                            return Err(Error::Nar(format!("nar encoder panicked: {join}")))
+                        }
+                    }
                 }
                 out
             })
@@ -3816,6 +3829,21 @@ fn stamp_of(md: &std::fs::Metadata) -> Option<(u64, u128)> {
     Some((md.len(), mtime))
 }
 
+/// The whole NAR of a regular file that would fit in the pipe, so that holding
+/// it costs no more than the pipe would: most uploads are headers of a few
+/// KiB, and each was handed to a second thread to be read. None for anything
+/// else, and where the file cannot be read: the stream then says why.
+fn small_nar(path: &Path) -> Option<Vec<u8>> {
+    let md = std::fs::symlink_metadata(path).ok()?;
+    let len = usize::try_from(md.len()).ok()?;
+    if !md.is_file() || len > NAR_STREAM_BUF / 2 {
+        return None;
+    }
+    let mut nar = Vec::with_capacity(len + 256);
+    std::io::copy(&mut nix_nar::Encoder::new(path).ok()?, &mut nar).ok()?;
+    Some(nar)
+}
+
 /// Bytes in flight per NAR upload.
 ///
 /// Replaced an unbounded `Vec<u8>` holding the whole encoded tree. This is a
@@ -4227,6 +4255,42 @@ mod uploaded_drv_retention_tests {
 #[cfg(test)]
 mod nar_streaming_tests {
     use super::NAR_STREAM_BUF;
+
+    /// A small regular file is encoded whole, and what the daemon is sent is
+    /// what the stream would have sent; anything else is streamed.
+    #[test]
+    fn a_small_file_is_encoded_whole_and_the_same() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("nn-small-nar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let file = |name: &str, len: usize| {
+            std::fs::write(d.join(name), vec![b'x'; len]).unwrap();
+            d.join(name)
+        };
+        let tool = file("tool", 13);
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for p in [
+            file("empty", 0),
+            file("h", 4097),
+            tool,
+            file("most", NAR_STREAM_BUF / 2),
+        ] {
+            let mut streamed = Vec::new();
+            std::io::copy(&mut nix_nar::Encoder::new(&p).unwrap(), &mut streamed).unwrap();
+            assert_eq!(super::small_nar(&p), Some(streamed), "{}", p.display());
+        }
+        std::os::unix::fs::symlink("h", d.join("link")).unwrap();
+        for p in [
+            file("big", NAR_STREAM_BUF / 2 + 1),
+            d.join("link"),
+            d.clone(),
+            d.join("gone"),
+        ] {
+            assert_eq!(super::small_nar(&p), None, "{}", p.display());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     use tokio::io::AsyncReadExt;
 
     /// A NAR larger than the pipe must stream through.
