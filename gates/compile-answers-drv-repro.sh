@@ -6,7 +6,7 @@
 #
 #   climbs  the directories a `..` in a source's include spelling enters
 #           (openblas: `kernel/x86_64/../generic/impl.c`). A task creates them
-#           from NIX_NINJA_MAKE_DIRS. The include walk names them, and where a
+#           from NIX_NINJA_MKDIRS. The include walk names them, and where a
 #           depfile stands in for the walk, the sources alone do.
 #   raw     whether a forwarded wrapper variable defines a macro to one of the
 #           outer derivation's own output paths (nss: `-DNIX_NSS_LIBDIR`). Such
@@ -89,13 +89,13 @@ want() { # <what> <got> <wanted>
 
 drive walk climb.o
 drive plain plain.o
-want "climbs, from the walk" "$(env_of walk NIX_NINJA_MAKE_DIRS)" kern/x86
-want "climbs, of a source with none" "$(env_of plain NIX_NINJA_MAKE_DIRS)" ""
+want "climbs, from the walk" "$(env_of walk NIX_NINJA_MKDIRS)" kern/x86
+want "climbs, of a source with none" "$(env_of plain NIX_NINJA_MKDIRS)" ""
 
 printf 'climb.o: %s/src/climb.c %s/build/kern/generic/impl.c\n' "$D" "$D" > "$D/build/climb.o.d"
 drive readback climb.o
 grep -q 'read back' "$D/readback.err" || { echo "NO ANSWER: the depfile was not read back"; exit 2; }
-want "climbs, from a read-back" "$(env_of readback NIX_NINJA_MAKE_DIRS)" kern/x86
+want "climbs, from a read-back" "$(env_of readback NIX_NINJA_MKDIRS)" kern/x86
 
 names() { case $(env_of "$1" NIX_CFLAGS_COMPILE) in *"$OUT"*) echo real ;; *-outer-1.0*) echo stand-in ;; *) echo neither ;; esac; }
 drive define plain.o out="$OUT" NIX_CFLAGS_COMPILE="-DLIBDIR=\"$OUT/lib\""
