@@ -2865,7 +2865,7 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// Both counter-touching tests take this: the scan counters are global,
     /// so two scanning tests in parallel see each other's increments.
     static SCAN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2901,7 +2901,7 @@ mod tests {
     /// holding this lock and FAILS poisons it, and every later taker died
     /// on the poison rather than on itself: nine cascades from one root,
     /// reproduced at load 36. Recover the guard, so a red arm is the arm.
-    fn scan_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn scan_lock() -> std::sync::MutexGuard<'static, ()> {
         SCAN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 

@@ -240,6 +240,7 @@ mod tests {
     /// the `nix-ninja-clang` flake check provides one.
     #[test]
     fn a_name_that_is_not_utf8_is_scanned_and_an_unreadable_file_is_an_error() {
+        let _g = crate::c_include_parser::tests::scan_lock();
         use std::ffi::OsStr;
         let d = std::env::temp_dir().join(format!("nn-clang-bytes-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();

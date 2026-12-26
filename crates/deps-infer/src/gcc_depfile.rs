@@ -103,6 +103,7 @@ mod tests {
 
     #[test]
     fn a_forced_header_names_a_computed_include() {
+        let _g = crate::c_include_parser::tests::scan_lock();
         let d = std::env::temp_dir().join(format!("nn-forced-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("cfg.h"), "#define HDR \"late.h\"\n").unwrap();
@@ -119,6 +120,7 @@ mod tests {
 
     #[test]
     fn a_launcher_before_the_compiler_is_stepped_over() {
+        let _g = crate::c_include_parser::tests::scan_lock();
         let d = std::env::temp_dir().join(format!("nn-launcher-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("late.h"), "").unwrap();
