@@ -947,7 +947,7 @@ before it is designed:
   are the same bytes; before that version all 705 were kept whole, for one
   include of a macro in a header every compile reaches. The step program
   then takes 28 ms around a compile's command where it took 84. The whole
-  package with every target, on configuration B (0.3.177): 5,030 compiles
+  package with every target, on configuration B (0.3.178): 5,030 compiles
   narrow and five are kept whole. nss narrows 844 of its 852 compiles, where
   0.3.176 narrowed 66; kwin narrows 1,048 and keeps none whole. For those
   three and for mbedtls, libcamera and z3, every file of every output is the
