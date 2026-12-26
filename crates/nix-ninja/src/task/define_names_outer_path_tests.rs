@@ -78,3 +78,39 @@ fn a_rewritten_define_keeps_the_placeholder() {
     .collect();
     assert!(!super::wrapper_defines_outer_path(&vars, &outer()));
 }
+
+fn cflags(value: String) -> std::collections::HashMap<String, String> {
+    [("NIX_CFLAGS_COMPILE".to_string(), value)]
+        .into_iter()
+        .collect()
+}
+
+// The text is searched before it is split into words. A value with no quote
+// is found by that search; one whose path a quote cuts in two is found only
+// by the words, so a quote anywhere still splits.
+#[test]
+fn a_define_with_no_quote_takes_the_raw_arm() {
+    assert!(super::wrapper_defines_outer_path(
+        &cflags(format!(
+            "-isystem /nix/store/b-dep/include -DLIBDIR={OUT}/lib"
+        )),
+        &outer()
+    ));
+    assert!(!super::wrapper_defines_outer_path(
+        &cflags("-isystem /nix/store/b-dep/include -DLIBDIR=/usr/lib".to_string()),
+        &outer()
+    ));
+}
+
+#[test]
+fn a_path_a_quote_cuts_in_two_is_still_found() {
+    let (head, tail) = OUT.split_at(20);
+    assert!(super::wrapper_defines_outer_path(
+        &cflags(format!("-DLIBDIR={head}\"{tail}/lib\"")),
+        &outer()
+    ));
+    assert!(super::wrapper_defines_outer_path(
+        &cflags(format!("-DLIBDIR={head}\\{tail}/lib")),
+        &outer()
+    ));
+}

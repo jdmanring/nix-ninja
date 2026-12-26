@@ -43,46 +43,42 @@ fn store_metadata_is_read_once_and_only_on_success() {
     std::fs::create_dir_all(&store).unwrap();
     std::fs::create_dir_all(&tree).unwrap();
     let prefix = format!("{}/", store.display());
-    let cache = MetaCache::default();
+    // The derivation's own output is under the store and can be rewritten
+    // while the process lives, even at mtime 1 (`cp -p`, `tar --mtime=@1`).
+    let out = store.join("own-output");
+    let cache = MetaCache::new(vec![out.clone()]);
 
     let kept = store.join("kept.h");
     std::fs::write(&kept, "x").unwrap();
     as_store_object(&kept);
-    let first = meta_under(&kept, &prefix, &[], &cache).expect("present");
+    let first = meta_under(&kept, &prefix, &cache).expect("present");
     assert!(!first.is_dir);
     std::fs::remove_file(&kept).unwrap();
     assert_eq!(
-        meta_under(&kept, &prefix, &[], &cache),
+        meta_under(&kept, &prefix, &cache),
         Some(first),
         "a store path is asked once"
     );
 
     let writing = store.join("writing.h");
     std::fs::write(&writing, "x").unwrap();
-    assert!(meta_under(&writing, &prefix, &[], &cache).is_some());
+    assert!(meta_under(&writing, &prefix, &cache).is_some());
     std::fs::remove_file(&writing).unwrap();
     assert_eq!(
-        meta_under(&writing, &prefix, &[], &cache),
+        meta_under(&writing, &prefix, &cache),
         None,
         "a store path still being written is asked every time"
     );
 
-    // The derivation's own output is under the store and can be rewritten
-    // while the process lives, even at mtime 1 (`cp -p`, `tar --mtime=@1`).
-    let out = store.join("own-output");
     std::fs::create_dir_all(&out).unwrap();
     let own = out.join("gen.h");
     std::fs::write(&own, "x").unwrap();
     as_store_object(&own);
-    let writable = [out.clone()];
-    assert_eq!(
-        meta_under(&own, &prefix, &writable, &cache).map(|m| m.len),
-        Some(1)
-    );
+    assert_eq!(meta_under(&own, &prefix, &cache).map(|m| m.len), Some(1));
     std::fs::write(&own, "xyz").unwrap();
     as_store_object(&own);
     assert_eq!(
-        meta_under(&own, &prefix, &writable, &cache).map(|m| m.len),
+        meta_under(&own, &prefix, &cache).map(|m| m.len),
         Some(3),
         "the derivation's own output is asked every time, even at mtime 1"
     );
@@ -91,20 +87,20 @@ fn store_metadata_is_read_once_and_only_on_success() {
     std::fs::write(&live, "x").unwrap();
     // Stamped like a store object, so only the prefix test keeps it out.
     as_store_object(&live);
-    assert!(meta_under(&live, &prefix, &[], &cache).is_some());
+    assert!(meta_under(&live, &prefix, &cache).is_some());
     std::fs::remove_file(&live).unwrap();
     assert_eq!(
-        meta_under(&live, &prefix, &[], &cache),
+        meta_under(&live, &prefix, &cache),
         None,
         "a path outside the prefix is asked every time"
     );
 
     let later = store.join("later.h");
-    assert_eq!(meta_under(&later, &prefix, &[], &cache), None);
+    assert_eq!(meta_under(&later, &prefix, &cache), None);
     std::fs::create_dir(&later).unwrap();
     as_store_object(&later);
     assert!(
-        meta_under(&later, &prefix, &[], &cache).is_some_and(|m| m.is_dir),
+        meta_under(&later, &prefix, &cache).is_some_and(|m| m.is_dir),
         "a miss is not kept, and a directory reads as one"
     );
 

@@ -10941,7 +10941,11 @@ fn handle_derivation_result(
             // and is no compile to walk or to count as kept whole.
             let narrow_view = (crate::narrow::enabled()
                 && command_is_compile(task.cmdline.as_deref()))
-            .then(|| dynamic_task::scan_inputs(built_paths.clone()).1);
+            .then(|| {
+                let mut view = built_paths.clone();
+                dynamic_task::expand_directory_outputs(&mut view);
+                view
+            });
 
             let t_discover = std::time::Instant::now();
             let (
@@ -23589,7 +23593,7 @@ pub(crate) fn tree_reached_headers(
         .iter()
         .map(|(b, c)| (b, c))
         .chain(built.iter())
-        .filter(|(_, c)| c.is_dir())
+        .filter(|(_, c)| deps_infer::c_include_parser::is_dir_once(c) == Some(true))
         .map(|(b, c)| (lexical_join(build_dir, b), c))
         .collect();
     if trees.is_empty() {
@@ -24101,7 +24105,7 @@ pub fn discover_c_includes(
         let mut declaring: Vec<PathBuf> = v
             .iter()
             .chain(files.iter())
-            .filter(|p| p.exists() && !p.is_dir())
+            .filter(|p| deps_infer::c_include_parser::is_dir_once(p) == Some(false))
             .cloned()
             .collect();
         // A PROPER DEDUP, not `Vec::dedup`, which removes only ADJACENT
@@ -26191,6 +26195,14 @@ fn wrapper_defines_outer_path(wrapper_vars: &HashMap<String, String>, outer: &[S
         .iter()
         .filter(|(k, _)| k.starts_with("NIX_CFLAGS_COMPILE") || k.starts_with("NIX_LDFLAGS"))
         .any(|(_, v)| {
+            // Without a quote or an escape the words are the text cut at
+            // spaces, so a path in none of the text is in none of the words:
+            // the wrapper's flags are some 10 KB for qemu, split for every step.
+            if !v.bytes().any(|b| matches!(b, b'\'' | b'"' | b'\\'))
+                && !outer.iter().any(|o| v.contains(o.as_str()))
+            {
+                return false;
+            }
             let Ok(args) = command_words(v) else {
                 return false;
             };

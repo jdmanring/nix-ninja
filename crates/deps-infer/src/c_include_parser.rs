@@ -600,9 +600,26 @@ fn read_meta(path: &Path) -> Option<Meta> {
 
 const STORE_PREFIX: &str = "/nix/store/";
 
+/// The metadata kept for one store, with the directories under it that can
+/// still change. The list belongs to the memo, so no answer kept under one
+/// list can be read back under another.
 #[doc(hidden)]
-pub type MetaCache = RwLock<rustc_hash::FxHashMap<PathBuf, Meta>>;
-static STORE_META: LazyLock<MetaCache> = LazyLock::new(Default::default);
+#[derive(Default)]
+pub struct MetaCache {
+    writable: Vec<PathBuf>,
+    kept: RwLock<rustc_hash::FxHashMap<PathBuf, Meta>>,
+}
+
+impl MetaCache {
+    pub fn new(writable: Vec<PathBuf>) -> Self {
+        Self {
+            writable,
+            kept: Default::default(),
+        }
+    }
+}
+
+static STORE_META: LazyLock<MetaCache> = LazyLock::new(|| MetaCache::new(own_output_paths()));
 
 /// Metadata for `path`, read once per process when it lies under `prefix`.
 ///
@@ -614,30 +631,30 @@ static STORE_META: LazyLock<MetaCache> = LazyLock::new(Default::default);
 /// Only a successful read is kept: a store path that does not exist yet can
 /// become valid later in the run, and must be asked again. Anything outside
 /// the prefix is asked every time, since the build dir changes under the run,
-/// and so is anything under `writable`: the derivation's own outputs, the one
-/// part of the store this process can see change (an inner recursive-nix
-/// build writes its outputs in its own sandbox and they appear complete).
+/// and so is anything under the memo's writable directories: the derivation's
+/// own outputs, the one part of the store this process can see change (an
+/// inner recursive-nix build writes its outputs in its own sandbox and they
+/// appear complete).
 #[doc(hidden)]
-pub fn meta_under(
-    path: &Path,
-    prefix: &str,
-    writable: &[PathBuf],
-    cache: &MetaCache,
-) -> Option<Meta> {
-    if !path_bytes(path).starts_with(prefix.as_bytes())
-        || writable.iter().any(|w| path.starts_with(w))
-    {
+pub fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> {
+    if !path_bytes(path).starts_with(prefix.as_bytes()) {
         return read_meta(path);
     }
-    if let Some(m) = cache.read().unwrap().get(path) {
+    // The kept answer is asked for first. A path under a writable directory
+    // is never kept, so a hit says it is under none, and comparing each path
+    // with every output by component was 4.9% of a driver's time on qemu-img.
+    if let Some(m) = cache.kept.read().unwrap().get(path) {
         return Some(*m);
     }
     let m = read_meta(path)?;
+    if cache.writable.iter().any(|w| path.starts_with(w)) {
+        return Some(m);
+    }
     // A SECOND GUARD: Nix stamps every valid store object with mtime 1 s, so
     // a store path carrying a real time is not a registered object, whatever
     // `writable` missed, and is asked again every time.
     if m.mtime == STORE_MTIME_NS {
-        cache.write().unwrap().insert(path.to_path_buf(), m);
+        cache.kept.write().unwrap().insert(path.to_path_buf(), m);
     }
     Some(m)
 }
@@ -697,10 +714,14 @@ pub fn own_output_paths() -> Vec<PathBuf> {
         .collect()
 }
 
-static OWN_OUTPUTS: LazyLock<Vec<PathBuf>> = LazyLock::new(own_output_paths);
-
 fn meta(path: &Path) -> Option<Meta> {
-    meta_under(path, STORE_PREFIX, &OWN_OUTPUTS, &STORE_META)
+    meta_under(path, STORE_PREFIX, &STORE_META)
+}
+
+/// Whether `path` is a directory, following links: `None` when nothing is
+/// there. A store path is asked once.
+pub fn is_dir_once(path: &Path) -> Option<bool> {
+    meta(path).map(|m| m.is_dir)
 }
 
 /// A file's size and modification time, the key a cached parse of it is kept

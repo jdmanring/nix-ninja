@@ -217,7 +217,7 @@ pub fn scan_seeds(built_paths: &HashMap<PathBuf, PathBuf>) -> Vec<PathBuf> {
 /// sibling (task.rs's static seed filter) does not apply HERE: every entry
 /// of this map is a REALISED store object, so nothing is pending.
 fn seed_readable(store_path: &Path) -> bool {
-    !store_path.is_dir() && store_path.try_exists().unwrap_or(false)
+    deps_infer::c_include_parser::is_dir_once(store_path) == Some(false)
 }
 
 /// A FILE INSIDE A REALISED DIRECTORY OUTPUT IS REACHABLE ONLY THROUGH ITS
@@ -237,7 +237,7 @@ fn seed_readable(store_path: &Path) -> bool {
 pub fn expand_directory_outputs(built_paths: &mut HashMap<PathBuf, PathBuf>) {
     let mut extra = Vec::new();
     for (build, store) in built_paths.iter() {
-        if store.is_dir() {
+        if deps_infer::c_include_parser::is_dir_once(store) == Some(true) {
             let files = crate::task::files_in_tree(store);
             extra.extend(files.paths.iter().map(|f| (build.join(f), store.join(f))));
         }
