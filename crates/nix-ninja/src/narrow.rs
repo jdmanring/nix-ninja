@@ -357,6 +357,7 @@ pub fn narrow_compile(
     store_dir: &StoreDir,
     view: HashMap<PathBuf, PathBuf>,
     also_keep: &[PathBuf],
+    outer: &[String],
 ) {
     let (unit, forced) = match compile_roots(cmdline) {
         Ok(r) => r,
@@ -378,13 +379,15 @@ pub fn narrow_compile(
         return keep_whole("forced include", cmdline, "");
     }
     // A CARRIED HEADER OF A SPELLED NAME THE WALK DID NOT REACH IS WALKED
-    // TOO, and kept. A package that installs its headers into its own
-    // output has each of them twice under one name (nss: 580 of 852
-    // compiles), and the compiler may read either copy. Both stay, with
-    // what each includes, and the walk is run again from them until no
-    // carried header of a spelled name is left out. What is kept is then
-    // closed under the names its files spell, so a header the compiler
-    // reaches from them is kept in whatever order it searches. Every round
+    // TOO, and kept. Where a header exists twice under one name the
+    // compiler may read either copy, and where a file only asks about a
+    // name (`__has_include`) the walk reads nothing. Each such header
+    // stays, with what it includes, and the walk is run again from them
+    // until no carried header of a spelled name is left out. The headers
+    // the walk has read are then closed under the names they spell, so a
+    // header the compiler reaches from one of them is kept in whatever
+    // order it searches. What discovery added in this call (`also_keep`)
+    // is kept without being read here: discovery walked it. Every round
     // adds a header; a walk still adding them at the bound keeps the
     // compile whole.
     let mut same_name: Vec<PathBuf> = Vec::new();
@@ -393,7 +396,11 @@ pub fn narrow_compile(
             cmdline,
             std::iter::once(unit.clone())
                 .chain(roots.iter().cloned())
-                .chain(same_name.iter().cloned())
+                .chain(
+                    same_name
+                        .iter()
+                        .map(|p| unstaged(p, build_dir, &view, outer)),
+                )
                 .collect(),
             Some(view.clone()),
             // As discovery does: the BOM pass reads a generated file through
@@ -412,16 +419,24 @@ pub fn narrow_compile(
             .map(|(name, _)| name.as_str())
             .chain(s.dead_uses.iter().map(String::as_str))
             .collect();
-        let mut spelled = match inspect_reached(&s.includes, &view, store_dir, &settled) {
+        let mut spelled = match inspect_reached(&s.includes, &view, store_dir, outer, &settled) {
             Ok(sp) => sp,
             Err((why, file)) => return keep_whole(why, cmdline, &format!(", {}", file.display())),
         };
         // A macro's value is a spelling too: a carried header of that
         // name the walk did not reach is the same divergence.
         spelled.extend(s.path_uses.iter().map(|(_, v)| plain_tail(v)));
+        // A header the walk read in the outer derivation's own output is
+        // carried under its staged name.
+        let staged: Vec<PathBuf> = s
+            .includes
+            .iter()
+            .filter_map(|p| crate::task::outer_stage_output_path_in(p, outer))
+            .collect();
         let reached: Vec<PathBuf> = s
             .includes
             .into_iter()
+            .chain(staged)
             .chain(also_keep.iter().cloned())
             .collect();
         match narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled) {
@@ -442,8 +457,31 @@ pub fn narrow_compile(
 /// name before the compile is kept whole.
 const SAME_NAME_ROUNDS: usize = 8;
 
+/// Where the walk reads a carried header. One staged under
+/// `OUTER_STAGE_DIR` exists only in a task's sandbox; the driver reads the
+/// file it was uploaded from, in the outer derivation's own output. Any
+/// other path, and a staged one a producer makes (the view has it), is
+/// read where it is carried.
+fn unstaged(
+    carried: &Path,
+    build_dir: &Path,
+    view: &HashMap<PathBuf, PathBuf>,
+    outer: &[String],
+) -> PathBuf {
+    let rest = match carried.strip_prefix(crate::task::OUTER_STAGE_DIR) {
+        Ok(rest) if !view.contains_key(carried) && !build_dir.join(carried).exists() => rest,
+        _ => return carried.to_path_buf(),
+    };
+    outer
+        .iter()
+        .map(|root| Path::new(root).join(rest))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| carried.to_path_buf())
+}
+
 /// Reads every reached file (a generated one through the view, as the walk
-/// read it). An error naming the reason when a file outside the store uses
+/// read it). An error naming the reason when a file outside the store, or
+/// inside the outer derivation's own output, uses
 /// a directive the walk does not model, or any file cannot be read
 /// (unreachable in practice: the walk already read every file it reports,
 /// and a failed read fails the walk first).
@@ -454,6 +492,7 @@ fn inspect_reached(
     reached: &[PathBuf],
     view: &HashMap<PathBuf, PathBuf>,
     store_dir: &StoreDir,
+    outer: &[String],
     settled: &[&str],
 ) -> Result<Vec<PathBuf>, (&'static str, PathBuf)> {
     let mut spelled: HashSet<PathBuf> = HashSet::new();
@@ -463,8 +502,11 @@ fn inspect_reached(
         // A STORE HEADER GIVES SPELLINGS ONLY. Vetoing on its directives
         // would keep nearly every compile whole (a dependency's headers use
         // `__has_include` freely), while its spellings, `#include_next`
-        // operands included, keep any tree header it could reach.
-        if !p.starts_with(store_dir.to_path()) {
+        // operands included, keep any tree header it could reach. The outer
+        // derivation's own output is the exception: its headers are the
+        // package's, carried one by one and dropped like tree headers, so
+        // what one of them reaches has to be known.
+        if !p.starts_with(store_dir.to_path()) || outer.iter().any(|root| p.starts_with(root)) {
             if let Some(why) = unmodelled_kind(&text, settled) {
                 return Err((why, p.clone()));
             }

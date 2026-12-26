@@ -11057,6 +11057,7 @@ fn handle_derivation_result(
                     &config.store_dir,
                     view,
                     &discovered_bps,
+                    &outer_output_paths(),
                 );
             }
 
@@ -23045,7 +23046,7 @@ fn outer_staged_input_pairs<'a>(
         .collect()
 }
 
-fn outer_stage_output_path_in(declared: &Path, outer: &[String]) -> Option<PathBuf> {
+pub(crate) fn outer_stage_output_path_in(declared: &Path, outer: &[String]) -> Option<PathBuf> {
     outer.iter().find_map(|root| {
         let rest = declared.strip_prefix(root).ok()?;
         (rest != Path::new("")).then(|| Path::new(OUTER_STAGE_DIR).join(rest))

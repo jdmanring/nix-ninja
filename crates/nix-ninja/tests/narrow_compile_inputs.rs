@@ -103,6 +103,9 @@ fn built(store_dir: &StoreDir, drv: &str, bp: &str, rel: &str) -> DerivedFile {
     }
 }
 
+/// The outer derivation's own output, in the fixture's store.
+const OUTER: &str = "0000000000000000000000000000000a-outer";
+
 /// `unit.cc` includes `a.h` (on disk) and `gen/g.h` (a Built input, read
 /// through the realised view). Carried but unread: `unread.h` on disk,
 /// `gen/unread_gen.h` from the SAME producer output as `gen/g.h`, and
@@ -162,6 +165,17 @@ fn setup(
         built(&sd, p, &format!("{n}/gen/g.h"), "g.h"),
         built(&sd, p, &format!("{n}/gen/unread_gen.h"), "unread_gen.h"),
         built(&sd, q, &format!("{n}/gen/q.h"), "q.h"),
+        // Uploaded from the outer derivation's own output and staged.
+        opaque(
+            &sd,
+            &format!("{st}/00000000000000000000000000000007-s.h"),
+            ".nn-outer/inc/s.h",
+        ),
+        opaque(
+            &sd,
+            &format!("{st}/00000000000000000000000000000008-t.h"),
+            ".nn-outer/inc/t.h",
+        ),
     ];
     let mut drv = Derivation::new(
         "ninja-build".parse().unwrap(),
@@ -233,6 +247,7 @@ fn run_with(
         &sd,
         view,
         &also,
+        &[format!("{}/{OUTER}", sd.to_path().display())],
     );
     std::env::set_current_dir(back).unwrap();
     (before, after, inputs)
@@ -617,11 +632,10 @@ fn a_tree_header_a_store_header_names_is_kept() {
     assert!(SAME_NAME_KEPT.load(Ordering::Relaxed) > same);
 }
 
-/// A HEADER THAT EXISTS TWICE UNDER ONE NAME, as where a package installs
-/// its headers into its own output (nss: 580 of 852 compiles). The walk
-/// takes the copy beside the includer; the compiler may take the other.
-/// Both stay, and so does what the other copy alone includes; a header
-/// neither reaches still goes.
+/// A HEADER THAT EXISTS TWICE UNDER ONE NAME. The walk takes the copy
+/// beside the includer; the compiler may take the other. Both stay, and so
+/// does what the other copy alone includes or asks about; a header neither
+/// reaches still goes.
 #[test]
 fn both_copies_of_a_header_are_kept_with_what_each_includes() {
     let (_, drv, _) = run_with(
@@ -669,6 +683,74 @@ fn a_header_has_include_asks_about_is_kept() {
     assert_eq!(
         carried(&drv),
         vec!["a.h", "data.pak", "unit.cc", "unread.h"]
+    );
+}
+
+/// Writes the two headers the outer output holds: `s.h`, which includes its
+/// sibling `t.h` after `first`, and `t.h`.
+fn outer_headers(root: &Path, first: &str) {
+    let inc = store_dir(root).to_path().join(OUTER).join("inc");
+    write(
+        &inc.join("s.h"),
+        &format!("{first}#include \"t.h\"\nint s;\n"),
+    );
+    write(&inc.join("t.h"), "int t;\n");
+}
+
+/// A HEADER THE WALK READS IN THE OUTER OUTPUT is carried under its staged
+/// name, and stays with the sibling it includes. nss installs its headers
+/// into `$out` during the build and names them by `-I$out/...`: 580 of its
+/// 852 compiles were kept whole because no reached path equalled a staged
+/// one.
+#[test]
+fn a_header_read_in_the_outer_output_is_kept_under_its_staged_name() {
+    let (_, drv, _) = run_with(
+        "outer",
+        "#include \"a.h\"\n#include <s.h>\nint main(){return a+s;}\n",
+        &format!("g++ -I{{n}} -I{{st}}/{OUTER}/inc -c {{n}}/unit.cc -o {{n}}/unit.o"),
+        |root| outer_headers(root, ""),
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "inc/s.h", "inc/t.h", "unit.cc"]
+    );
+}
+
+/// A DIRECTIVE THE WALK DOES NOT MODEL, IN THE OUTER OUTPUT, keeps the
+/// compile whole though the file is in the store: these headers are dropped
+/// one by one like tree headers, so what one reaches has to be known. The
+/// test above is the control, the same header without the directive.
+#[test]
+fn an_unmodelled_directive_in_the_outer_output_keeps_the_compile_whole() {
+    let (before, after, _) = run_with(
+        "outernext",
+        "#include \"a.h\"\n#include <s.h>\nint main(){return a+s;}\n",
+        &format!("g++ -I{{n}} -I{{st}}/{OUTER}/inc -c {{n}}/unit.cc -o {{n}}/unit.o"),
+        |root| outer_headers(root, "#include_next <limits.h>\n"),
+        &[],
+    );
+    assert_eq!(before, after);
+}
+
+/// A STAGED HEADER OF A SPELLED NAME IS WALKED WHERE IT WAS UPLOADED FROM.
+/// The walk takes the tree's `s.h` beside the unit; the carried one is the
+/// outer output's, which exists under its staged name only in a sandbox.
+#[test]
+fn a_staged_header_of_a_spelled_name_is_read_in_the_outer_output() {
+    let (_, drv, _) = run_with(
+        "outersame",
+        "#include \"s.h\"\nint main(){return 0;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        |root| {
+            outer_headers(root, "");
+            write(&root.join("build/outersame/s.h"), "int s0;\n");
+        },
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["data.pak", "inc/s.h", "inc/t.h", "unit.cc"]
     );
 }
 
