@@ -7,6 +7,7 @@
 //! standard daemon socket.
 
 pub mod aterm;
+mod earlier_stamps;
 
 // The keys are paths the driver made, looked up for every input of every step.
 use rustc_hash::FxHashMap as HashMap;
@@ -275,7 +276,7 @@ fn now_s() -> u64 {
 /// the guard dirty, so the pool discards the connection and the daemon
 /// child behind it is killed, which is what frees its locks.
 async fn bounded<T>(
-    what: &str,
+    what: impl std::fmt::Display,
     allowance: std::time::Duration,
     fut: impl std::future::Future<Output = std::result::Result<T, DaemonError>>,
 ) -> Result<T> {
@@ -810,7 +811,11 @@ impl BoundedPool {
         self.0.acquire().await
     }
 
-    async fn acquire(&self, what: &str, allowance: std::time::Duration) -> Result<Lease> {
+    async fn acquire(
+        &self,
+        what: impl std::fmt::Display,
+        allowance: std::time::Duration,
+    ) -> Result<Lease> {
         match tokio::time::timeout(allowance, self.0.acquire()).await {
             Ok(out) => out
                 .map(|g| {
@@ -853,13 +858,17 @@ impl BoundedPool {
     /// retry gate: the build loop holds its gate through a whole build, so a
     /// shared gate would park an upload's retry behind it with nothing
     /// printed. An unreaped pool (inside a build) keeps the single attempt.
-    async fn acquire_retrying(&self, what: &str, allowance: std::time::Duration) -> Result<Lease> {
+    async fn acquire_retrying(
+        &self,
+        what: impl std::fmt::Display,
+        allowance: std::time::Duration,
+    ) -> Result<Lease> {
         if !self.4 {
             return self.acquire(what, allowance).await;
         }
         let mut failures = 0u32;
         loop {
-            match self.acquire(what, allowance).await {
+            match self.acquire(&what, allowance).await {
                 Err(e) if !matches!(e, Error::DaemonStalled { .. }) => {
                     failures += 1;
                     if failures > CONNECT_RETRIES {
@@ -1220,7 +1229,7 @@ mod bounded_exchange_tests {
     fn the_realise_charges_its_lease() {
         let src = include_str!("lib.rs");
         let site = ["guard.charge(", "drv_bytes);"].concat();
-        let computed = ["let drv_bytes = ", "realised_drv_bytes(store_dir, paths);"].concat();
+        let computed = ["false => ", "realised_drv_bytes(store_dir, paths),"].concat();
         assert_eq!(src.matches(&site).count(), 1, "charge sites");
         assert_eq!(src.matches(&computed).count(), 1, "byte reads");
     }
@@ -1679,7 +1688,7 @@ pub struct BuilderRpcClient {
     /// The bool is EXISTENCE ALREADY CONFIRMED. See `build_paths`: the
     /// check that guards against a collected path used to run on every
     /// hit, which made it O(paths asked) rather than O(paths).
-    realised: Mutex<HashMap<String, (StorePath, bool)>>,
+    realised: Mutex<HashMap<SingleDerivedPath, (StorePath, bool)>>,
 
     /// Derivation -> the build failure the daemon reported for it in this
     /// process. The daemon keeps no record of a failure, so without this
@@ -1730,6 +1739,8 @@ pub struct BuilderRpcClient {
     /// holds a rewritten copy of them. Never persisted.
     raw_uploads: Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>,
     raw_in_flight: InFlight<PathBuf>,
+    /// What an earlier run knew of the same files, until it is asked for.
+    earlier: Mutex<earlier_stamps::Earlier>,
 }
 
 // Wall-clock attribution for the realise RPC.
@@ -2140,55 +2151,73 @@ const REALISE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(60
 struct RealiseTimer {
     started: std::time::Instant,
     paths: usize,
-    /// Set on drop to stop the heartbeat, and the condvar that wakes it.
-    /// Without a wake the thread would sleep its full interval after a fast
-    /// call; a pass makes thousands of fast calls, so that is thousands of
-    /// parked threads. The pair also makes the whole mechanism one stdlib
-    /// primitive rather than a polling loop.
-    done: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    id: u64,
 }
+
+/// The realises that have not ended: when each next says so, when it began
+/// and for how many paths.
+static IN_REALISE: Mutex<
+    std::collections::BTreeMap<u64, (std::time::Instant, std::time::Instant, usize)>,
+> = Mutex::new(std::collections::BTreeMap::new());
 
 impl RealiseTimer {
     fn start(paths: usize) -> Self {
-        let done = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static HEARTBEAT: std::sync::Once = std::sync::Once::new();
         let started = std::time::Instant::now();
-        let signal = done.clone();
-        // Detached on purpose: it holds the flag, the condvar and the start
-        // time, so it dies with the process and never delays exit. The line
-        // it prints is the only evidence a realise is still RUNNING: the
-        // SLOW REALISE line below prints from `drop`, so it can only describe
-        // a call that ENDED, and a nested driver parked in one realise for 30
-        // minutes read identically to a driver that had exited (qtwebengine,
-        // 2026-11-07).
-        std::thread::spawn(move || loop {
-            let (lock, cvar) = &*signal;
-            let mut finished = lock.lock().unwrap();
-            let (guard, timeout) = cvar.wait_timeout(finished, REALISE_HEARTBEAT).unwrap();
-            finished = guard;
-            if *finished {
-                return;
-            }
-            drop(finished);
-            if timeout.timed_out() {
-                eprintln!(
-                    "nix-ninja: realize in flight: {paths} path(s), {} s",
-                    started.elapsed().as_secs()
-                );
-            }
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let due = started + REALISE_HEARTBEAT;
+        in_realise().insert(id, (due, started, paths));
+        // One thread for the process, detached on purpose: it dies with the
+        // process and never delays exit. The line it prints is the only
+        // evidence a realise is still RUNNING: the SLOW REALISE line below
+        // prints from `drop`, so it can only describe a call that ENDED, and
+        // a nested driver parked in one realise for 30 minutes read
+        // identically to a driver that had exited (qtwebengine, 2026-11-07).
+        HEARTBEAT.call_once(|| {
+            std::thread::spawn(|| loop {
+                let (lines, sleep) = heartbeats(&mut in_realise(), std::time::Instant::now());
+                for line in lines {
+                    eprintln!("{line}");
+                }
+                std::thread::sleep(sleep);
+            });
         });
-        Self {
-            started,
-            paths,
-            done,
-        }
+        Self { started, paths, id }
     }
+}
+
+fn in_realise() -> std::sync::MutexGuard<
+    'static,
+    std::collections::BTreeMap<u64, (std::time::Instant, std::time::Instant, usize)>,
+> {
+    IN_REALISE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The lines due at `now`, and how long until the next can be. One that starts
+/// meanwhile is due a whole interval later, so nothing has to wake the sleeper.
+fn heartbeats(
+    running: &mut std::collections::BTreeMap<u64, (std::time::Instant, std::time::Instant, usize)>,
+    now: std::time::Instant,
+) -> (Vec<String>, std::time::Duration) {
+    let mut lines = Vec::new();
+    let mut sleep = REALISE_HEARTBEAT;
+    for (due, started, paths) in running.values_mut() {
+        if *due <= now {
+            lines.push(format!(
+                "nix-ninja: realize in flight: {paths} path(s), {} s",
+                (now - *started).as_secs()
+            ));
+            *due = now + REALISE_HEARTBEAT;
+        }
+        sleep = sleep.min(*due - now);
+    }
+    (lines, sleep)
 }
 
 impl Drop for RealiseTimer {
     fn drop(&mut self) {
-        let (lock, cvar) = &*self.done;
-        *lock.lock().unwrap() = true;
-        cvar.notify_all();
+        in_realise().remove(&self.id);
         let ms = self.started.elapsed().as_millis() as u64;
         let total = BUILD_PATHS_MS.fetch_add(ms, std::sync::atomic::Ordering::Relaxed) + ms;
         let calls = BUILD_PATHS_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -2205,23 +2234,72 @@ impl Drop for RealiseTimer {
     }
 }
 
-/// Worker threads for the RPC runtime, sized to the work it can actually have.
+/// The text of a derivation and the store paths it refers to.
 ///
-/// Tokio's default is one worker per hardware thread, which is 24 here. Every
-/// task this runtime runs is an RPC on the connection pool, so at most
-/// `pool_max` of them can be in flight and the rest of the workers can never
-/// hold work. Measured on a live round: a driver spawned for a SINGLE compile
-/// carried 30 to 32 threads at a cumulative 0.30 to 0.43 CPU-seconds, never
-/// one core's worth across all of them.
+/// Harmonia's printer takes the inputs split into sources and derivations. A
+/// step in local mode has sources alone, hundreds of them and already in
+/// order, and then the split set is the reference set as well: it is built
+/// once, from the paths themselves.
+fn printed(store_dir: &StoreDir, drv: Derivation) -> (Vec<u8>, StorePathSet) {
+    let only_sources = drv
+        .inputs
+        .iter()
+        .all(|p| matches!(p, SingleDerivedPath::Opaque(_)));
+    let mut roots = StorePathSet::new();
+    let inputs = if only_sources {
+        DerivationInputs {
+            srcs: drv
+                .inputs
+                .into_iter()
+                .filter_map(|p| match p {
+                    SingleDerivedPath::Opaque(p) => Some(p),
+                    SingleDerivedPath::Built { .. } => None,
+                })
+                .collect(),
+            ..Default::default()
+        }
+    } else {
+        roots = drv.inputs.iter().map(|p| p.root_path().clone()).collect();
+        DerivationInputs::from(&drv.inputs)
+    };
+    let full = DerivationT {
+        name: drv.name,
+        outputs: drv.outputs,
+        inputs,
+        platform: drv.platform,
+        builder: drv.builder,
+        args: drv.args,
+        env: drv.env,
+        structured_attrs: drv.structured_attrs,
+    };
+    let bytes = aterm::print_derivation_aterm(store_dir, &full);
+    let refs = if only_sources {
+        full.inputs.srcs
+    } else {
+        roots
+    };
+    (bytes, refs)
+}
+
+/// The runtime the requests run on.
 ///
-/// The cost is not idle threads burning CPU - it is pool CONSTRUCTION, paid
-/// once per driver and never amortized, because a compiler-route driver lives
-/// 0.4 to 4 seconds and there is one per translation unit.
+/// Each request runs on the thread that makes it (`block_on`), so a worker
+/// thread has nothing to do but watch the sockets and wake that thread. Inside
+/// a build there is none: a waiting caller watches them itself, for the others
+/// too. A driver on the compiler route lives for one translation unit and paid
+/// for a thread per connection, up to one per core, that never ran a request.
 ///
-/// `max(1)` because tokio panics on zero workers, and a caller asking for no
-/// connections still needs a runtime that can run the request that says so.
-fn rpc_worker_threads(pool_max: usize) -> usize {
-    pool_max.max(1)
+/// On the host route the pool's reaper runs between requests, when no caller
+/// is waiting, so it has one worker.
+fn rpc_runtime(in_drv: bool) -> std::io::Result<Runtime> {
+    let mut builder = if in_drv {
+        RuntimeBuilder::new_current_thread()
+    } else {
+        let mut builder = RuntimeBuilder::new_multi_thread();
+        builder.worker_threads(1);
+        builder
+    };
+    builder.enable_all().build()
 }
 
 #[cfg(test)]
@@ -2306,33 +2384,48 @@ mod split_by_derivation_tests {
 }
 
 #[cfg(test)]
-mod rpc_worker_threads_tests {
-    use super::rpc_worker_threads;
+mod rpc_runtime_tests {
+    use super::rpc_runtime;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// The runtime must not be wider than the pool it serves, and must never
-    /// be zero - tokio panics on a zero-worker runtime, so the floor is the
-    /// half of this that cannot be left to a comment.
+    /// Callers on many threads at once each get their own answer, whichever of
+    /// them is watching the sockets and whichever ends first.
     #[test]
-    fn tracks_the_pool_and_never_reaches_zero() {
-        assert_eq!(rpc_worker_threads(0), 1);
-        assert_eq!(rpc_worker_threads(1), 1);
-        assert_eq!(rpc_worker_threads(6), 6);
-        assert_eq!(rpc_worker_threads(24), 24);
-    }
-
-    /// A one-edge driver is the case this exists for: it must not open a
-    /// worker per hardware thread. Asserted as a RELATIONSHIP rather than a
-    /// literal, so it still means something on a machine of any width.
-    #[test]
-    fn a_single_connection_does_not_size_to_the_machine() {
-        let machine = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(8);
-        if machine > 1 {
-            assert!(
-                rpc_worker_threads(1) < machine,
-                "a one-connection driver must not build a machine-wide runtime"
-            );
+    fn requests_from_many_threads_are_answered_on_either_runtime() {
+        for in_drv in [true, false] {
+            let rt = &rpc_runtime(in_drv).unwrap();
+            std::thread::scope(|s| {
+                for n in 0..16u8 {
+                    s.spawn(move || {
+                        for round in 0..50u8 {
+                            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+                            let answers = std::thread::spawn(move || {
+                                use std::io::{Read, Write};
+                                let (mut server, mut b) = (server, [0u8; 1]);
+                                server.read_exact(&mut b).unwrap();
+                                if (n + round) % 7 == 0 {
+                                    std::thread::sleep(std::time::Duration::from_millis(3));
+                                }
+                                server.write_all(&[b[0] ^ 0xff]).unwrap();
+                            });
+                            let got = rt.block_on(async {
+                                client.set_nonblocking(true).unwrap();
+                                let mut c = tokio::net::UnixStream::from_std(client).unwrap();
+                                c.write_all(&[n ^ round]).await.unwrap();
+                                let wait = std::time::Duration::from_secs(20);
+                                let mut b = [0u8; 1];
+                                tokio::time::timeout(wait, c.read_exact(&mut b))
+                                    .await
+                                    .expect("an answer")
+                                    .unwrap();
+                                b[0]
+                            });
+                            assert_eq!(got, n ^ round ^ 0xff);
+                            answers.join().unwrap();
+                        }
+                    });
+                }
+            });
         }
     }
 }
@@ -2422,10 +2515,7 @@ impl BuilderRpcClient {
         pool_max: usize,
         retain_drvs: bool,
     ) -> Result<Self> {
-        let runtime = RuntimeBuilder::new_multi_thread()
-            .worker_threads(rpc_worker_threads(pool_max))
-            .enable_all()
-            .build()?;
+        let runtime = rpc_runtime(in_drv)?;
         // Reaping and recycling are measured on the host route only (see
         // REAP_QUIET); inside a build the pool keeps its default behavior.
         let pool = if in_drv {
@@ -2471,6 +2561,7 @@ impl BuilderRpcClient {
             nar_in_flight: Default::default(),
             raw_uploads: Default::default(),
             raw_in_flight: Default::default(),
+            earlier: Default::default(),
             unsent: Default::default(),
             unsent_in_flight: Default::default(),
         })
@@ -2539,36 +2630,16 @@ impl BuilderRpcClient {
 
     // Serialise a derivation and add it to the store.
     // Should be preferred to `add_to_store_text` for derivations,
-    pub fn add_drv_to_store(&self, store_dir: &StoreDir, drv: &Derivation) -> Result<StorePath> {
-        // harmonia 4ec1435 split a derivation's inputs into the "full"
-        // representation, DerivationInputs { srcs, drvs }, and the ATerm
-        // printer now takes that rather than the flat BTreeSet we hold.
-        // The From impl does the splitting, so this is a shape change at the
-        // boundary and not a semantic one. Field by field, because cloning
-        // the derivation to convert it copied an input set of hundreds of
-        // paths and dropped it; the rest is shared bytes.
-        let full = DerivationT {
-            name: drv.name.clone(),
-            outputs: drv.outputs.clone(),
-            inputs: DerivationInputs::from(&drv.inputs),
-            platform: drv.platform.clone(),
-            builder: drv.builder.clone(),
-            args: drv.args.clone(),
-            env: drv.env.clone(),
-            structured_attrs: drv.structured_attrs.clone(),
-        };
-        let bytes = aterm::print_derivation_aterm(store_dir, &full);
-        let refs: StorePathSet = drv.inputs.iter().map(|p| p.root_path().clone()).collect();
-        self.send_held_back(refs.iter())?;
+    pub fn add_drv_to_store(&self, store_dir: &StoreDir, drv: Derivation) -> Result<StorePath> {
         let name = format!("{}.drv", drv.name);
+        let (bytes, refs) = printed(store_dir, drv);
+        self.send_held_back(refs.iter())?;
+        let what = format_args!("add_drv_to_store {name}");
         let info = self.runtime.block_on(async {
-            let mut guard = self
-                .pool
-                .acquire_retrying(&format!("add_drv_to_store {name}"), upload_allowance())
-                .await?;
+            let mut guard = self.pool.acquire_retrying(what, upload_allowance()).await?;
             let source = bytes.as_slice();
             bounded(
-                &format!("add_drv_to_store {name}"),
+                what,
                 upload_allowance(),
                 guard.execute(|client| {
                     client.add_ca_to_store(
@@ -2662,7 +2733,7 @@ impl BuilderRpcClient {
     pub fn is_valid_path(&self, path: &StorePath) -> Result<bool> {
         self.send_held_back(std::iter::once(path))?;
         self.runtime.block_on(async {
-            let what = format!("is_valid_path {path}");
+            let what = format_args!("is_valid_path {path}");
             let mut guard = self
                 .pool
                 .acquire_retrying(&what, upload_allowance())
@@ -2688,7 +2759,7 @@ impl BuilderRpcClient {
         let info = self
             .runtime
             .block_on(async {
-                let what = format!("add_to_store_{kind} {name}");
+                let what = format_args!("add_to_store_{kind} {name}");
                 let mut guard = self
                     .pool
                     .acquire_retrying(&what, upload_allowance())
@@ -2751,6 +2822,7 @@ impl BuilderRpcClient {
         key: &Path,
     ) -> Result<StorePath> {
         timed_add(|| {
+            self.adopt_earlier(key, || file_stamp(key));
             self.add_to_store_nar_cached_inner(
                 &self.nar_uploads,
                 &self.nar_in_flight,
@@ -2795,6 +2867,7 @@ impl BuilderRpcClient {
         md: &std::fs::Metadata,
         t0: std::time::Instant,
     ) -> Option<StorePath> {
+        self.adopt_earlier(key, || stamp_of(md));
         let sp = nar_stamp_hit(&self.nar_uploads, key, stamp_of(md))?;
         count_nar_hit(t0);
         count_add(t0);
@@ -2832,27 +2905,6 @@ impl BuilderRpcClient {
             count_nar_hit(t0);
         }
         Ok(sp)
-    }
-
-    /// Snapshot of the NAR stamp cache, for cross-run persistence
-    /// (upstream #18's restart half): (key path, size, mtime_ns, store path).
-    pub fn nar_stamps_snapshot(&self) -> Vec<(PathBuf, u64, u128, StorePath)> {
-        self.nar_uploads
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(k, (s, m, sp))| (k.clone(), *s, *m, sp.clone()))
-            .collect()
-    }
-
-    /// Seed the NAR stamp cache from a previous run's snapshot. Entries
-    /// are still validated per hit by size+mtime against the live file;
-    /// the caller filters for store paths that still exist on disk.
-    pub fn seed_nar_stamps(&self, entries: Vec<(PathBuf, u64, u128, StorePath)>) {
-        let mut map = self.nar_uploads.lock().unwrap();
-        for (k, s, m, sp) in entries {
-            map.entry(k).or_insert((s, m, sp));
-        }
     }
 
     /// NAR `path` and upload it, STREAMING rather than buffering.
@@ -3002,17 +3054,12 @@ impl BuilderRpcClient {
 
     /// Where `path` is in the store, if this client has realised it; asks the
     /// daemon nothing.
-    pub fn realised_path(
-        &self,
-        store_dir: &StoreDir,
-        path: &SingleDerivedPath,
-    ) -> Option<StorePath> {
+    pub fn realised_path(&self, path: &SingleDerivedPath) -> Option<StorePath> {
         if let SingleDerivedPath::Opaque(p) = path {
             return Some(p.clone());
         }
-        let key = store_dir.display(path).to_string();
         let realised = self.realised.lock().unwrap();
-        realised.get(&key).map(|(p, _)| p.clone())
+        realised.get(path).map(|(p, _)| p.clone())
     }
 
     /// Build the given derived paths and return the store path each one
@@ -3047,12 +3094,9 @@ impl BuilderRpcClient {
         // the machine sat 88% idle with all 26 driver threads in state S:
         // blocked on this mutex, not computing.
         //
-        // Two changes, and the existence check is KEPT rather than dropped -
-        // its reason is still true, a collected path symlinked here fails
-        // later and further from the cause.
-        //
-        //   Keys are built BEFORE the lock. An allocation is cheap; six
-        //   million of them inside a contended mutex are not.
+        // The path itself is the key, so an ask allocates none, and the
+        // existence check is KEPT rather than dropped: a collected path
+        // symlinked here fails later and further from the cause.
         //
         //   Existence is confirmed ONCE PER PATH instead of once per ask,
         //   and the stat runs with the lock RELEASED. What the check defends
@@ -3061,24 +3105,19 @@ impl BuilderRpcClient {
         //   is what made the cost scale with the input set rather than with
         //   the store. First confirmation still happens before any caller
         //   receives the path.
-        let keys: Vec<String> = paths
-            .iter()
-            .map(|p| store_dir.display(p).to_string())
-            .collect();
-
         let mut out: Vec<Option<StorePath>> = Vec::with_capacity(paths.len());
         let mut misses: Vec<SingleDerivedPath> = Vec::new();
         let mut miss_slots: Vec<usize> = Vec::new();
-        // (slot, key, path) for hits whose existence has not been confirmed yet.
-        let mut to_confirm: Vec<(usize, String, StorePath)> = Vec::new();
+        // (slot, path) for hits whose existence has not been confirmed yet.
+        let mut to_confirm: Vec<(usize, StorePath)> = Vec::new();
         {
             let cache = self.realised.lock().unwrap();
             for (i, p) in paths.iter().enumerate() {
-                match cache.get(&keys[i]) {
+                match cache.get(p) {
                     Some((sp, true)) => out.push(Some(sp.clone())),
                     Some((sp, false)) => {
                         out.push(Some(sp.clone()));
-                        to_confirm.push((i, keys[i].clone(), sp.clone()));
+                        to_confirm.push((i, sp.clone()));
                     }
                     None => {
                         out.push(None);
@@ -3091,16 +3130,16 @@ impl BuilderRpcClient {
 
         // Lock released: the syscalls happen here.
         if !to_confirm.is_empty() {
-            let mut confirmed: Vec<(String, StorePath)> = Vec::new();
-            for (slot, key, sp) in to_confirm {
+            let mut confirmed: Vec<(usize, StorePath)> = Vec::new();
+            for (slot, sp) in to_confirm {
                 if sp.to_absolute_path(store_dir).exists() {
-                    confirmed.push((key, sp));
+                    confirmed.push((slot, sp));
                 } else {
                     // Collected under us. Demote to a miss exactly as before.
                     out[slot] = None;
                     miss_slots.push(slot);
                     misses.push(paths[slot].clone());
-                    self.realised.lock().unwrap().remove(&key);
+                    self.realised.lock().unwrap().remove(&paths[slot]);
                 }
             }
             if !confirmed.is_empty() {
@@ -3114,8 +3153,8 @@ impl BuilderRpcClient {
                 // that interleaving it would not. Comparing the value keeps
                 // the promise true. Reported by the specification session.
                 let mut cache = self.realised.lock().unwrap();
-                for (key, stated) in confirmed {
-                    if let Some(e) = cache.get_mut(&key) {
+                for (slot, stated) in confirmed {
+                    if let Some(e) = cache.get_mut(&paths[slot]) {
                         if e.0 == stated {
                             e.1 = true;
                         }
@@ -3223,7 +3262,7 @@ impl BuilderRpcClient {
             for (&slot, sp) in miss_slots.iter().zip(built.iter()) {
                 // true: freshly realised by the daemon, so it exists now and
                 // needs no confirming stat on its first hit.
-                cache.insert(keys[slot].clone(), (sp.clone(), true));
+                cache.insert(paths[slot].clone(), (sp.clone(), true));
             }
         }
         Ok(merge_hits_and_misses(out, miss_slots, built))
@@ -3389,7 +3428,11 @@ impl BuilderRpcClient {
                 first
             }
         };
-        let drv_bytes = realised_drv_bytes(store_dir, paths);
+        // Only the host route's pool retires a connection by it.
+        let drv_bytes = match self.in_drv {
+            true => 0,
+            false => realised_drv_bytes(store_dir, paths),
+        };
         let results = self.runtime.block_on(async {
             // Two counters, deliberately not one: with a shared budget,
             // COUNTS THIS CALL, NOT THIS RUN, and the message now says so.
@@ -4097,25 +4140,33 @@ mod realise_timer_tests {
         assert_eq!(SLOW_REALISE_MS, 30_000);
     }
 
-    /// A realise that ENDS must not leave its heartbeat running. The guard
-    /// is dropped on every fast call, and a pass makes thousands of them, so
-    /// a thread that outlives its guard is a leak that grows with the round.
-    /// Reverting `drop` to a bare flag store fails this: the thread then
-    /// sleeps out its full interval before it notices.
+    /// A realise that ENDS is not reported again, and one that runs says so
+    /// once an interval, however many started beside it.
     #[test]
     fn a_finished_realise_stops_its_heartbeat() {
         let _serial = TIMER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let t = RealiseTimer::start(3);
-        let signal = t.done.clone();
+        let id = t.id;
+        assert!(in_realise().contains_key(&id));
         drop(t);
-        // The drop signalled; the thread must observe it without waiting out
-        // REALISE_HEARTBEAT. A condvar wait that was notified returns at
-        // once, so this completes in milliseconds when the signal is real.
-        let (lock, cvar) = &*signal;
-        let finished = lock.lock().unwrap();
-        assert!(*finished, "drop did not set the stop flag");
-        cvar.notify_all();
-        drop(finished);
+        assert!(!in_realise().contains_key(&id));
+
+        let start = std::time::Instant::now();
+        let at = |s: u64| start + std::time::Duration::from_secs(s);
+        let mut running =
+            std::collections::BTreeMap::from([(1, (at(60), at(0), 7)), (2, (at(75), at(15), 9))]);
+        let (lines, sleep) = heartbeats(&mut running, at(30));
+        assert!(lines.is_empty() && sleep.as_secs() == 30, "{lines:?}");
+        let (lines, sleep) = heartbeats(&mut running, at(60));
+        assert_eq!(lines, ["nix-ninja: realize in flight: 7 path(s), 60 s"]);
+        assert_eq!(sleep.as_secs(), 15);
+        let (lines, sleep) = heartbeats(&mut running, at(75));
+        assert_eq!(lines, ["nix-ninja: realize in flight: 9 path(s), 60 s"]);
+        assert_eq!(sleep.as_secs(), 45);
+        assert_eq!(
+            heartbeats(&mut Default::default(), at(0)).1,
+            REALISE_HEARTBEAT
+        );
     }
 
     /// The heartbeat interval is the number the next round's triage reads.
@@ -4572,7 +4623,7 @@ mod nar_upload_memo_tests {
         remember_nar_stamp(&map, key, None, &sp);
         assert!(
             map.lock().unwrap().is_empty(),
-            "an unstattable key was remembered; nar_stamps_snapshot would \
+            "an unstattable key was remembered; nar_stamps_to_save would \
              persist it and every later run would seed an entry no lookup \
              can hit"
         );
@@ -4588,7 +4639,7 @@ mod nar_upload_memo_tests {
 /// An unstattable key must stay a miss forever rather than be remembered
 /// under a stamp of zero. A zero-stamped entry can never be HIT - the hit
 /// path needs a stamp too - so the damage is not a wrong answer: it is that
-/// `nar_stamps_snapshot` persists the entry, the next run seeds it, and the
+/// `nar_stamps_to_save` persists the entry, the next run seeds it, and the
 /// cache carries a growing set of entries no lookup can ever use.
 ///
 /// A free function taking the map rather than a method, because the

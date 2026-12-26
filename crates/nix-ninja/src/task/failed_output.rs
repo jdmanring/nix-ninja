@@ -86,7 +86,7 @@ pub(super) fn print_if_cut_short(
     let at = store_dir.display(&script).to_string();
     drv.env.insert(PRELUDE.into(), at.into_bytes().into());
     drv.inputs.insert(SingleDerivedPath::Opaque(script));
-    let drv = rpc_client.add_drv_to_store(store_dir, &output_only(drv, &log)?)?;
+    let drv = rpc_client.add_drv_to_store(store_dir, output_only(drv, &log)?)?;
     let log = new_built_file(SingleDerivedPath::Opaque(drv), log);
     for at in local::build_derived_files(rpc_client, store_dir, &[log])?.values() {
         std::io::Write::write_all(&mut std::io::stdout().lock(), &fs::read(at)?)?;

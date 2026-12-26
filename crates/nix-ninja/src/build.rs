@@ -162,7 +162,7 @@ pub fn build(
         task::RunnerConfig {
             system: selected_system(config.system.as_deref()),
             build_dir: config.build_dir,
-            store_dir: config.store_dir,
+            store_dir: config.store_dir.clone(),
             is_output_derivation: config.is_output_derivation,
             allow_host_commands: config.allow_host_commands,
             emit_only: config.emit_only,
@@ -284,7 +284,7 @@ pub fn build(
     // 500-task tick: a drop-in driver runs ONE task per invocation and
     // so never reached the tick, which left the resolve cache and the
     // NAR stamp cache inert for exactly the mode with the most restarts.
-    if let Err(e) = task::persist_resolve_caches(rpc_client) {
+    if let Err(e) = task::persist_resolve_caches(rpc_client, &config.store_dir) {
         eprintln!("nix-ninja: end-of-run cache flush failed: {e}");
     }
 

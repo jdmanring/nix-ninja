@@ -2143,7 +2143,9 @@ impl Runner {
         // a restart's source-file adds become stat calls (upstream #18's
         // restart half; entries validate per hit by size+mtime).
         crate::resolve_cache::init(config.store_dir.clone(), config.build_dir.clone());
-        rpc_client.seed_nar_stamps(crate::resolve_cache::load_nar_stamps());
+        if let Some(lines) = crate::resolve_cache::load_nar_stamps() {
+            rpc_client.seed_nar_stamps(&config.store_dir, lines);
+        }
         // The persistent discovery cache lives only where
         // NIX_NINJA_DISCOVERY_CACHE_DIR names; unset, this is a no-op and
         // every edge discovers cold.
@@ -3135,7 +3137,7 @@ impl Runner {
             report_progress(n_tasks);
             // Persist periodically so a run killed mid-way leaves usable
             // caches; reporting and persistence share a tick, nothing more.
-            if let Err(e) = persist_resolve_caches(&self.rpc_client) {
+            if let Err(e) = persist_resolve_caches(&self.rpc_client, &self.config.store_dir) {
                 eprintln!("nix-ninja: cache persist failed: {e}");
             }
         }
@@ -3184,7 +3186,7 @@ impl Runner {
                         let inputs = task.inputs.iter().map(|i| {
                             let mut path = self
                                 .rpc_client
-                                .realised_path(store_dir, &i.derived_path)?
+                                .realised_path(&i.derived_path)?
                                 .to_absolute_path(store_dir);
                             path.extend(&i.rel_path);
                             Some(path)
@@ -8209,9 +8211,14 @@ pub fn wl_produced_output(
 #[cfg(test)]
 mod wl_produced_output_tests;
 
-pub fn persist_resolve_caches(rpc_client: &Arc<BuilderRpcClient>) -> Result<()> {
+pub fn persist_resolve_caches(
+    rpc_client: &Arc<BuilderRpcClient>,
+    store_dir: &StoreDir,
+) -> Result<()> {
     crate::resolve_cache::flush()?;
-    crate::resolve_cache::save_nar_stamps(&rpc_client.nar_stamps_snapshot())?;
+    if let Some(lines) = rpc_client.nar_stamps_to_save(store_dir) {
+        crate::resolve_cache::save_nar_stamps(&lines)?;
+    }
     crate::discovery_cache::flush()
 }
 
@@ -10948,7 +10955,7 @@ fn handle_derivation_result(
             // runs only for edges with generated inputs and pooling it with
             // the other two would report none of the three.
             let t_dyn_add = std::time::Instant::now();
-            let dynamic_drv_path = rpc_client.add_drv_to_store(&config.store_dir, &dynamic_drv)?;
+            let dynamic_drv_path = rpc_client.add_drv_to_store(&config.store_dir, dynamic_drv)?;
             DYN_SANDBOX_ADDDRV_US.fetch_add(
                 t_dyn_add.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
@@ -11110,12 +11117,13 @@ fn handle_derivation_result(
             drop(one_look);
 
             name_built_inputs(rpc_client, config, task, &mut drv)?;
+            let trees = task_tree_inputs(&drv, &config.store_dir);
             let t_addrv = std::time::Instant::now();
-            let drv_path = rpc_client.add_drv_to_store(&config.store_dir, &drv)?;
+            let drv_path = rpc_client.add_drv_to_store(&config.store_dir, drv)?;
             crate::configure_state::note_task(
                 &task.outputs,
                 &config.store_dir.display(&drv_path).to_string(),
-                task_tree_inputs(&drv, &config.store_dir),
+                trees,
             );
             DYN_ADDDRV_US.fetch_add(
                 t_addrv.elapsed().as_micros() as u64,
@@ -11141,12 +11149,13 @@ fn handle_derivation_result(
         // reported separately from DYN_ADDDRV_* on purpose - same call, two
         // populations, and pooling them would hide which one costs.
         name_built_inputs(rpc_client, config, task, &mut drv)?;
+        let trees = task_tree_inputs(&drv, &config.store_dir);
         let t_add = std::time::Instant::now();
-        let drv_path = rpc_client.add_drv_to_store(&config.store_dir, &drv)?;
+        let drv_path = rpc_client.add_drv_to_store(&config.store_dir, drv)?;
         crate::configure_state::note_task(
             &task.outputs,
             &config.store_dir.display(&drv_path).to_string(),
-            task_tree_inputs(&drv, &config.store_dir),
+            trees,
         );
         DYN_PLAIN_ADDDRV_US.fetch_add(
             t_add.elapsed().as_micros() as u64,

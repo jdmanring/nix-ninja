@@ -153,7 +153,7 @@ fn main() {
     }
 
     let drv_path = client
-        .add_drv_to_store(&store_dir, &drv)
+        .add_drv_to_store(&store_dir, drv)
         .expect("add_drv_to_store");
     eprintln!("submitted {}", store_dir.display(&drv_path));
     if std::env::var_os("NN_MINT_ONLY").is_some() {
@@ -265,7 +265,7 @@ fn mint_ca_task(
 ) -> harmonia_store_path::StorePath {
     let drv = ca_task(store_dir, bash, name, script, inputs, pad);
     minter
-        .add_drv_to_store(store_dir, &drv)
+        .add_drv_to_store(store_dir, drv)
         .expect("add_drv_to_store")
 }
 
@@ -554,7 +554,7 @@ fn fanin_conc(mut args: impl Iterator<Item = String>) {
         .env
         .insert(b"NN_EX"[..].into(), ex.into_bytes().into());
     let outer = minter
-        .add_drv_to_store(&store_dir, &outer)
+        .add_drv_to_store(&store_dir, outer)
         .expect("add_drv_to_store");
     drop(minter);
     if let Ok(path) = std::env::var("NN_DRVS_OUT") {

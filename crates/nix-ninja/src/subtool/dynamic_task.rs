@@ -74,7 +74,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
         println!("nix-ninja-dynamic-task: No new dependencies discovered");
     }
 
-    let drv_path = rpc_client.add_drv_to_store(store_dir, &drv)?;
+    let drv_path = rpc_client.add_drv_to_store(store_dir, drv)?;
 
     rpc_client.submit_output(
         &SingleDerivedPath::Opaque(drv_path.clone()),

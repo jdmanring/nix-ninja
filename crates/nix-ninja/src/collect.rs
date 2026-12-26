@@ -145,5 +145,5 @@ pub(crate) fn collect_derivation(
             harmonia_utils_hash::Algorithm::SHA256,
         )),
     );
-    Ok(rpc_client.add_drv_to_store(store_dir, &drv)?)
+    Ok(rpc_client.add_drv_to_store(store_dir, drv)?)
 }
