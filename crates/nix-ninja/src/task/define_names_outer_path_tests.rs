@@ -37,6 +37,10 @@ fn no_outer_output_means_no_raw_arm() {
     assert!(!define_names_outer_path("gcc -DFOO=1 -c a.c -o a.o", &[]));
 }
 
+fn defines_outer(vars: &rustc_hash::FxHashMap<String, String>, outer: &[String]) -> bool {
+    !super::wrapper_vars_defining_outer_path(vars, outer).is_empty()
+}
+
 #[test]
 fn a_define_in_nix_cflags_compile_takes_the_raw_arm() {
     use rustc_hash::FxHashMap as HashMap;
@@ -46,7 +50,7 @@ fn a_define_in_nix_cflags_compile_takes_the_raw_arm() {
     )]
     .into_iter()
     .collect();
-    assert!(super::wrapper_defines_outer_path(&vars, &outer()));
+    assert!(defines_outer(&vars, &outer()));
 }
 
 #[test]
@@ -58,13 +62,13 @@ fn an_include_in_nix_cflags_compile_keeps_the_placeholder() {
     )]
     .into_iter()
     .collect();
-    assert!(!super::wrapper_defines_outer_path(&vars, &outer()));
+    assert!(!defines_outer(&vars, &outer()));
 }
 
 // The rewritten value must NOT take the raw arm: after the placeholder
 // rewrite the real path is gone and nothing compiled-time remains.
-// The production call site reads the PRE-rewrite copy for exactly
-// this reason (nss secload, 2026-11-04: the predicate fired on raw
+// The runner asks before it rewrites the values for exactly this
+// reason (nss secload, 2026-11-04: the predicate fired on raw
 // values and never in production until then).
 #[test]
 fn a_rewritten_define_keeps_the_placeholder() {
@@ -76,7 +80,7 @@ fn a_rewritten_define_keeps_the_placeholder() {
     )]
     .into_iter()
     .collect();
-    assert!(!super::wrapper_defines_outer_path(&vars, &outer()));
+    assert!(!defines_outer(&vars, &outer()));
 }
 
 fn cflags(value: String) -> rustc_hash::FxHashMap<String, String> {
@@ -85,18 +89,16 @@ fn cflags(value: String) -> rustc_hash::FxHashMap<String, String> {
         .collect()
 }
 
-// The text is searched before it is split into words. A value with no quote
-// is found by that search; one whose path a quote cuts in two is found only
-// by the words, so a quote anywhere still splits.
+// The words are asked, not the text: a path a quote cuts in two is found too.
 #[test]
 fn a_define_with_no_quote_takes_the_raw_arm() {
-    assert!(super::wrapper_defines_outer_path(
+    assert!(defines_outer(
         &cflags(format!(
             "-isystem /nix/store/b-dep/include -DLIBDIR={OUT}/lib"
         )),
         &outer()
     ));
-    assert!(!super::wrapper_defines_outer_path(
+    assert!(!defines_outer(
         &cflags("-isystem /nix/store/b-dep/include -DLIBDIR=/usr/lib".to_string()),
         &outer()
     ));
@@ -105,11 +107,11 @@ fn a_define_with_no_quote_takes_the_raw_arm() {
 #[test]
 fn a_path_a_quote_cuts_in_two_is_still_found() {
     let (head, tail) = OUT.split_at(20);
-    assert!(super::wrapper_defines_outer_path(
+    assert!(defines_outer(
         &cflags(format!("-DLIBDIR={head}\"{tail}/lib\"")),
         &outer()
     ));
-    assert!(super::wrapper_defines_outer_path(
+    assert!(defines_outer(
         &cflags(format!("-DLIBDIR={head}\\{tail}/lib")),
         &outer()
     ));

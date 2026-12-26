@@ -3,12 +3,16 @@ use std::path::PathBuf;
 
 /// Parse include directories from a gcc cmdline.
 pub fn parse_include_dirs(cmdline: &str) -> Result<Vec<PathBuf>> {
-    // Split the command line respecting quotes and escapes
-    let args = match shell_words::split(cmdline) {
-        Ok(args) => args,
-        Err(e) => return Err(anyhow!("Invalid command line syntax: {}", e)),
-    };
+    Ok(include_dirs_in(&words(cmdline)?))
+}
 
+/// Split the command line respecting quotes and escapes.
+pub(crate) fn words(cmdline: &str) -> Result<Vec<String>> {
+    shell_words::split(cmdline).map_err(|e| anyhow!("Invalid command line syntax: {}", e))
+}
+
+/// `parse_include_dirs` of a command line already in words.
+pub(crate) fn include_dirs_in(args: &[String]) -> Vec<PathBuf> {
     // THE ORDER IS THE CONTRACT, not just the set. This list is the
     // scanner's search order for resolving an include to ONE file, and
     // two gcc rules bit when it diverged from the compiler's own order
@@ -95,8 +99,7 @@ pub fn parse_include_dirs(cmdline: &str) -> Result<Vec<PathBuf>> {
         include_dirs.push(d);
     }
     include_dirs.extend(after_dirs);
-
-    Ok(include_dirs)
+    include_dirs
 }
 
 #[cfg(test)]

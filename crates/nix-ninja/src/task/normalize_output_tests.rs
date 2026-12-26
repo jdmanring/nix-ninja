@@ -1,4 +1,5 @@
 use super::{normalize_output, task_derivation_name, MAX_OUTPUT_NAME_LEN};
+use std::path::{Path, PathBuf};
 
 #[test]
 fn slash_still_maps_to_dash() {
@@ -144,6 +145,40 @@ fn resolved_lexical_stops_a_climb_at_the_root() {
         resolved_lexical(Path::new("a/../../x")),
         PathBuf::from("../x")
     );
+}
+
+/// A path passed over as plain is one that taking apart would give back byte
+/// for byte, with nothing in it to resolve: every string of a letter, a dot
+/// and a slash up to eight long, and both kinds occur.
+#[test]
+fn a_plain_path_is_its_own_normal_form() {
+    use std::path::Component::{Normal, RootDir};
+    let (mut plain, mut not) = (0, 0);
+    let mut level = vec![String::new()];
+    for _ in 0..8 {
+        level = level
+            .iter()
+            .flat_map(|s| ["a", ".", "/"].map(|c| format!("{s}{c}")))
+            .collect();
+        for s in &level {
+            let p = Path::new(s);
+            if !super::is_plain(p) {
+                not += 1;
+                continue;
+            }
+            plain += 1;
+            assert!(
+                p.components().all(|c| matches!(c, Normal(_) | RootDir)),
+                "{s}"
+            );
+            let again: PathBuf = p.components().collect();
+            assert_eq!(again.as_os_str(), p.as_os_str());
+        }
+    }
+    assert!(plain > 100 && not > 100, "{plain} plain, {not} not");
+    for s in ["/nix/store/x-y/include/a.h", "src/a.c", "a.b/c..d"] {
+        assert!(super::is_plain(Path::new(s)), "{s}");
+    }
 }
 
 #[test]

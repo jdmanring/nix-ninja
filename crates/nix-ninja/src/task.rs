@@ -198,8 +198,9 @@ struct Task {
     /// `--allow-host-commands`: see `host_commands`.
     allow_host_commands: bool,
     wrapper_vars: HashMap<String, String>,
-    /// Pre-rewrite `wrapper_vars`, for the raw arm's `-D`/`-U` check.
-    wrapper_vars_raw: HashMap<String, String>,
+    /// A forwarded variable defines a macro to a real outer path
+    /// (`Runner::outer_defining`).
+    wrapper_defines_outer: bool,
     /// Every store path the sandbox must hold for the command: the forwarded
     /// variables' paths, the command line's and the readers'. Lookups that
     /// ask an input what it ships read this list.
@@ -2092,14 +2093,13 @@ pub struct Runner {
     rpc_client: Arc<BuilderRpcClient>,
     config: RunnerConfig,
     wrapper_vars: HashMap<String, String>,
-    /// As `wrapper_vars` arrived from the environment, before the outer-output
-    /// placeholder rewrite below. A `-D`/`-U` literal naming an outer output
-    /// is compiled into code gcc splits into overlapping vector stores the
-    /// byte swap cannot reach (nss `NIX_NSS_LIBDIR`, 2026-11-03); the
-    /// predicate that detects it must see the REAL path, which the rewrite
-    /// has already made unrecognisable in `wrapper_vars`. Read-only after
-    /// construction: `wrapper_vars` is what every task is emitted with.
-    wrapper_vars_raw: HashMap<String, String>,
+    /// The keys of `wrapper_vars` whose value, as it arrived, has a `-D`/`-U`
+    /// literal naming an outer output (`wrapper_vars_defining_outer_path`).
+    /// Such a literal is compiled into code gcc splits into overlapping
+    /// vector stores the byte swap cannot reach (nss `NIX_NSS_LIBDIR`,
+    /// 2026-11-03). Asked once, before the placeholder rewrite makes the
+    /// path unrecognisable: the flags are some 10 KB and never change.
+    outer_defining: HashSet<String>,
     /// The store paths each forwarded variable's value names, per KEY, so a
     /// command-scoped variable's inputs travel only with the tasks that
     /// receive it (`command_scoped`).
@@ -2187,9 +2187,9 @@ impl Runner {
         }
 
         // Outer output paths -> placeholders in the forwarded env too.
-        // The pre-rewrite copy stays beside it: the raw arm's `-D`/`-U`
-        // predicate must read the REAL outer path, unrecognisable after.
-        let wrapper_vars_raw = wrapper_vars.clone();
+        // The raw arm's `-D`/`-U` predicate must read the REAL outer path,
+        // unrecognisable after, so it is asked first.
+        let outer_defining = wrapper_vars_defining_outer_path(&wrapper_vars, &outer_output_paths());
         let rewrite = outer_rewrite_map();
         for value in wrapper_vars.values_mut() {
             *value = rewrite_str(value, &rewrite);
@@ -2263,7 +2263,7 @@ impl Runner {
             rpc_client,
             config,
             wrapper_vars,
-            wrapper_vars_raw,
+            outer_defining,
             wrapper_store_paths,
             environments: HashMap::default(),
             store_regex,
@@ -4145,7 +4145,7 @@ impl Runner {
             system: self.config.system.clone(),
             allow_host_commands: self.config.allow_host_commands,
             wrapper_vars: HashMap::default(),
-            wrapper_vars_raw: HashMap::default(),
+            wrapper_defines_outer: false,
             input_srcs: Vec::new(),
             environment: None,
             build_dir: self.config.build_dir.clone(),
@@ -7384,19 +7384,15 @@ impl Runner {
             .filter(|(k, _)| forwarded(k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        // The pre-rewrite values for the caller's own check below: what
-        // `wrapper_vars` held before the placeholder rewrite, so a real
-        // outer path is still readable there.
-        let wrapper_vars_raw: HashMap<String, String> = self
-            .wrapper_vars_raw
+        let wrapper_defines_outer = self
+            .outer_defining
             .iter()
-            .filter(|(k, _)| forwarded(k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+            .any(|k| wrapper_vars.contains_key(k));
+        // `wrapper_store_paths` has the keys of `Runner::wrapper_vars`.
         let environment_set: BTreeSet<StorePath> = self
             .wrapper_store_paths
             .iter()
-            .filter(|(k, _)| forwarded(k))
+            .filter(|(k, _)| wrapper_vars.contains_key(*k))
             .flat_map(|(_, v)| v.iter().cloned())
             .collect();
         let environment = self.environment_path(environment_set.clone())?;
@@ -7416,7 +7412,7 @@ impl Runner {
             system: self.config.system.clone(),
             allow_host_commands: self.config.allow_host_commands,
             wrapper_vars,
-            wrapper_vars_raw,
+            wrapper_defines_outer,
             input_srcs,
             environment,
             build_dir: self.config.build_dir.clone(),
@@ -8908,7 +8904,7 @@ fn keeps_outer_paths(task: &Task, cmdline: &str) -> bool {
         || raw_outer_paths_forced()
         || task.raw_outer
         || define_names_outer_path(cmdline, &outer_output_paths())
-        || wrapper_defines_outer_path(&task.wrapper_vars_raw, &outer_output_paths())
+        || task.wrapper_defines_outer
 }
 
 /// The one place an edge becomes a task derivation, so the place the
@@ -11911,7 +11907,8 @@ fn alias_names_take_the_placeholder(drv: &mut Derivation, map: &[(String, String
     for (real, fake) in map {
         // Inside the build tree the path can open a name, without its slash.
         let (real, fake) = (real.trim_start_matches('/'), fake.trim_start_matches('/'));
-        let holds = |b: &[u8]| String::from_utf8_lossy(b).contains(real);
+        let real_bytes = literal_pattern(real);
+        let holds = |b: &[u8]| real_bytes.is_match(b);
         if text.contains(real)
             && !drv.args.iter().any(|a| holds(a))
             && !drv.env.iter().any(|(k, v)| &k[..] != KEY && holds(v))
@@ -17019,6 +17016,9 @@ fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
 /// the existing five-up sandbox mirror, where the raw twenty-component
 /// climb is not. Pops past the base accumulate as leading `..`.
 pub(crate) fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
+    if base.as_os_str().is_empty() && is_plain(rel) {
+        return rel.to_path_buf();
+    }
     let mut stack: Vec<std::path::Component> = base.components().collect();
     for c in rel.components() {
         match c {
@@ -17034,6 +17034,24 @@ pub(crate) fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
         }
     }
     stack.iter().map(|c| c.as_os_str()).collect()
+}
+
+/// Whether taking `p` apart and putting it together again gives the same
+/// bytes: no component begins with a dot, none is empty and no slash ends
+/// it. Nearly every path asked about is such a one, and a compile asks about
+/// each of its inputs. A name such as `.config` is not plain here, which
+/// costs it the long way and nothing else.
+fn is_plain(p: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let b = p.as_os_str().as_bytes();
+    let mut after_slash = true;
+    for (at, &c) in b.iter().enumerate() {
+        if after_slash && (c == b'.' || (c == b'/' && at > 0)) {
+            return false;
+        }
+        after_slash = c == b'/';
+    }
+    !after_slash
 }
 
 /// A build path with its `..` and `.` components resolved LEXICALLY, so two
@@ -24351,6 +24369,7 @@ pub fn discover_c_includes(
     let mut to_upload: Vec<PathBuf> = Vec::new();
     // (absolute path under an outer output, where the task will stage it)
     let mut outer_files: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let outer_paths = outer_output_paths();
 
     // Convert input files to a set for filtering. A forced-include seed is
     // NOT a declared input and must not be filtered as one; see above.
@@ -24405,11 +24424,8 @@ pub fn discover_c_includes(
                 // needs the include path rewritten to wherever the task
                 // stages it, which is a larger change than this guard.
                 // Recorded in local/pending/next-rekey-batch.md.
-                if let Some(root) = outer_output_paths()
-                    .into_iter()
-                    .find(|o| full_path == Path::new(o))
-                {
-                    if let Ok(rest) = include.strip_prefix(&root) {
+                if let Some(root) = outer_paths.iter().find(|o| full_path == Path::new(o)) {
+                    if let Ok(rest) = include.strip_prefix(root) {
                         outer_files.push((include.clone(), Path::new(OUTER_STAGE_DIR).join(rest)));
                     }
                     continue;
@@ -26289,24 +26305,19 @@ fn define_names_outer_path(cmdline: &str, outer: &[String]) -> bool {
     })
 }
 
-/// Whether a `-D`/`-U` value in a forwarded wrapper variable names an outer
-/// output path: nss carries `-DNIX_NSS_LIBDIR="<out>/lib/"` in
+/// The wrapper variables with a `-D`/`-U` value that names an outer output
+/// path: nss carries `-DNIX_NSS_LIBDIR="<out>/lib/"` in
 /// NIX_CFLAGS_COMPILE, never on the ninja command line, and gcc at
 /// `-march=znver4` splits that literal into overlapping vector stores the
 /// byte swap cannot reach. Same raw arm as the command-line half.
-fn wrapper_defines_outer_path(wrapper_vars: &HashMap<String, String>, outer: &[String]) -> bool {
+fn wrapper_vars_defining_outer_path(
+    wrapper_vars: &HashMap<String, String>,
+    outer: &[String],
+) -> HashSet<String> {
     wrapper_vars
         .iter()
         .filter(|(k, _)| k.starts_with("NIX_CFLAGS_COMPILE") || k.starts_with("NIX_LDFLAGS"))
-        .any(|(_, v)| {
-            // Without a quote or an escape the words are the text cut at
-            // spaces, so a path in none of the text is in none of the words:
-            // the wrapper's flags are some 10 KB for qemu, split for every step.
-            if !v.bytes().any(|b| matches!(b, b'\'' | b'"' | b'\\'))
-                && !outer.iter().any(|o| v.contains(o.as_str()))
-            {
-                return false;
-            }
+        .filter(|(_, v)| {
             let Ok(args) = command_words(v) else {
                 return false;
             };
@@ -26338,6 +26349,8 @@ fn wrapper_defines_outer_path(wrapper_vars: &HashMap<String, String>, outer: &[S
                 outer.iter().any(|o| value.contains(o.as_str()))
             })
         })
+        .map(|(k, _)| k.clone())
+        .collect()
 }
 
 #[cfg(test)]

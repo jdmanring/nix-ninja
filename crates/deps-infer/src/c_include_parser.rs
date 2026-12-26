@@ -65,42 +65,39 @@ pub fn retrieve_c_includes_checked(
     files: Vec<PathBuf>,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Scan> {
-    let includes = gcc_include_parser::parse_include_dirs(cmdline)?;
-    let defines = cmdline_path_defines(cmdline);
+    // Split once: every question below is about the same words.
+    let words = gcc_include_parser::words(cmdline)?;
+    let includes = gcc_include_parser::include_dirs_in(&words);
+    let defines = cmdline_path_defines(&words);
     let mut scan = bfs_parse_includes_with_defines(files, &includes, virtual_paths, defines)?;
     // A name the walk took for undefined may still be defined where it does
     // not look: in flags the compiler wrapper adds, in a response file, or in
     // a forced header that is not there yet and so was not among `files`.
     // Asked of whole words: qemu passes `-Wno-missing-include-dirs`.
     let reads_unseen = || {
-        shell_words::split(cmdline).map_or(true, |words| {
-            words.iter().flat_map(|w| w.split(',')).any(|w| {
-                ["@", "-include", "-imacros"]
-                    .iter()
-                    .any(|f| w.starts_with(f))
-            })
+        words.iter().flat_map(|w| w.split(',')).any(|w| {
+            ["@", "-include", "-imacros"]
+                .iter()
+                .any(|f| w.starts_with(f))
         })
     };
-    if scan.dead_uses.iter().any(|name| {
-        cmdline.contains(name.as_str())
-            || std::env::vars_os().any(|(k, v)| {
-                k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE")
-                    && v.to_string_lossy().contains(name.as_str())
-            })
-    }) || (!scan.dead_uses.is_empty() && reads_unseen())
-    {
-        scan.incomplete = true;
-    }
     let in_wrapper_flags = |name: &str| {
         std::env::vars_os().any(|(k, v)| {
             k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE")
                 && v.to_string_lossy().contains(name)
         })
     };
+    if scan
+        .dead_uses
+        .iter()
+        .any(|name| cmdline.contains(name.as_str()) || in_wrapper_flags(name))
+        || (!scan.dead_uses.is_empty() && reads_unseen())
+    {
+        scan.incomplete = true;
+    }
     // A word of the command line that holds the name anywhere but in
     // `-DNAME="path"` (`-DNAME=<a.h>`, a bare body, `-UNAME`, a longer name)
     // may give it a value the walk did not read.
-    let words = shell_words::split(cmdline).unwrap_or_default();
     let quoted_on_cmdline = |name: &str| {
         words.iter().filter(|w| w.contains(name)).all(|w| {
             w.strip_prefix("-D")
@@ -112,7 +109,7 @@ pub fn retrieve_c_includes_checked(
     };
     let unseen = reads_unseen();
     scan.path_uses
-        .retain(|(name, _)| !unseen && !in_wrapper_flags(name) && quoted_on_cmdline(name));
+        .retain(|(name, _)| !unseen && quoted_on_cmdline(name) && !in_wrapper_flags(name));
     Ok(scan)
 }
 
@@ -137,10 +134,7 @@ pub fn retrieve_c_includes_checked(
 /// spellings the shell hands gcc are accepted, `-DX="a.h"` after shell
 /// quoting and `-D X=...` split across two arguments; a define whose body is
 /// not one quoted literal is not path shaped and is left to the preprocessor.
-fn cmdline_path_defines(cmdline: &str) -> Vec<(String, String)> {
-    let Ok(args) = shell_words::split(cmdline) else {
-        return Vec::new();
-    };
+fn cmdline_path_defines(args: &[String]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -2631,13 +2625,17 @@ mod tests {
         // exist and declares nothing, the same as any macro whose value is
         // not a header.
         assert_eq!(
-            cmdline_path_defines("gcc -DBAR -DF(x)=q.h -DTWO='a b' -c a.c"),
+            cmdline_path_defines(
+                &shell_words::split("gcc -DBAR -DF(x)=q.h -DTWO='a b' -c a.c").unwrap()
+            ),
             Vec::<(String, String)>::new()
         );
         // The shell strips the quotes before gcc sees them; an escaped
         // spelling keeps them and is unwrapped.
         assert_eq!(
-            cmdline_path_defines("gcc -DX=\"a.h\" -DY='\"b.h\"' -c a.c"),
+            cmdline_path_defines(
+                &shell_words::split("gcc -DX=\"a.h\" -DY='\"b.h\"' -c a.c").unwrap()
+            ),
             vec![
                 ("X".to_string(), "a.h".to_string()),
                 ("Y".to_string(), "b.h".to_string())
