@@ -2272,13 +2272,8 @@ fn printed(store_dir: &StoreDir, drv: Derivation) -> (Vec<u8>, StorePathSet) {
         env: drv.env,
         structured_attrs: drv.structured_attrs,
     };
-    let bytes = aterm::print_derivation_aterm(store_dir, &full);
-    let refs = if only_sources {
-        full.inputs.srcs
-    } else {
-        roots
-    };
-    (bytes, refs)
+    let (bytes, srcs) = aterm::print(store_dir, full);
+    (bytes, if only_sources { srcs } else { roots })
 }
 
 /// The runtime the requests run on.
