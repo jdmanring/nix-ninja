@@ -156,6 +156,7 @@ pub(super) fn protoc_referenced_paths(
     incs: &[String],
     protos: &[String],
 ) -> Vec<String> {
+    static IMPORTS: FileMemo<Vec<String>> = FileMemo::new();
     let root = build_dir.join(cd_dir);
     // Each -I spelling relative to the post-cd cwd, resolved on disk.
     let roots: Vec<PathBuf> = incs
@@ -186,13 +187,13 @@ pub(super) fn protoc_referenced_paths(
     let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().cloned().collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
-        let Ok(text) = read_text(&doc) else {
+        let Ok(imports) = IMPORTS.get(&doc, |t| proto_imports(&t)) else {
             continue;
         };
-        for imp in proto_imports(&text) {
+        for imp in imports.iter() {
             // protoc's own order: the first -I root holding the target wins.
             let Some(abs) = roots.iter().find_map(|r| {
-                let c = r.join(&imp);
+                let c = r.join(imp);
                 c.is_file().then_some(c)
             }) else {
                 continue;
@@ -324,6 +325,7 @@ pub(super) fn swig_referenced_paths(
     files: &[String],
     incs: &[String],
 ) -> Vec<String> {
+    static NAMES: FileMemo<Vec<(String, bool)>> = FileMemo::new();
     let root = build_dir.join(cd_dir);
     let key_of = |p: &Path| resolved_lexical(&root.join(p));
     let mut queue: Vec<(PathBuf, Vec<PathBuf>)> = files
@@ -336,14 +338,17 @@ pub(super) fn swig_referenced_paths(
     let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|(p, _)| key_of(p)).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some((doc, outer)) = queue.pop() {
-        let Ok(text) = read_text(root.join(&doc)) else {
+        let Ok(names) = NAMES.get(root.join(&doc), |t| {
+            let names = swig_include_names(&t).into_iter();
+            names.map(|(n, angle)| (n.to_string(), angle)).collect()
+        }) else {
             continue;
         };
         let mut dirs = vec![doc.parent().unwrap_or(Path::new("")).to_path_buf()];
         dirs.extend(outer);
-        for (target, angle) in swig_include_names(&text) {
+        for (target, angle) in names.iter() {
             let roots = incs.iter().map(PathBuf::from);
-            let places: Vec<PathBuf> = if angle {
+            let places: Vec<PathBuf> = if *angle {
                 roots.chain(dirs.iter().cloned()).collect()
             } else {
                 dirs.iter().cloned().chain(roots).collect()
@@ -420,6 +425,7 @@ pub(super) fn flatc_referenced_paths(
     incs: &[String],
     files: &[String],
 ) -> Vec<String> {
+    static NAMES: FileMemo<Vec<String>> = FileMemo::new();
     // Every spelling is either as given or composed from one, so it is what
     // the post-`cd` cwd resolves; `on_disk` asks the filesystem for it.
     let root = build_dir.join(cd_dir);
@@ -455,21 +461,17 @@ pub(super) fn flatc_referenced_paths(
     let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|p| key_of(p)).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
-        let text = if doc.is_absolute() {
-            read_text(&doc)
-        } else {
-            read_text(root.join(&doc))
-        };
-        let Ok(text) = text else {
+        // An absolute `doc` replaces the root it is joined to.
+        let Ok(names) = NAMES.get(root.join(&doc), |t| flatc_include_names(&t)) else {
             continue;
         };
         let doc_dir = doc.parent().unwrap_or(Path::new("")).to_path_buf();
-        for target in flatc_include_names(&text) {
+        for target in names.iter() {
             if target.is_empty() {
                 continue;
             }
-            let Some(spelled) = std::iter::once(doc_dir.join(&target))
-                .chain(incs.iter().map(|d| Path::new(d).join(&target)))
+            let Some(spelled) = std::iter::once(doc_dir.join(target))
+                .chain(incs.iter().map(|d| Path::new(d).join(target)))
                 .find(|p| on_disk(p))
             else {
                 continue;
@@ -569,6 +571,7 @@ pub(super) fn capnp_referenced_paths(
     incs: &[String],
     files: &[String],
 ) -> Vec<String> {
+    static NAMES: FileMemo<Vec<(String, bool)>> = FileMemo::new();
     let root = build_dir.join(cd_dir);
     let key_of = |p: &Path| {
         resolved_lexical(&if p.is_absolute() {
@@ -586,14 +589,14 @@ pub(super) fn capnp_referenced_paths(
     let mut seen: rustc_hash::FxHashSet<PathBuf> = queue.iter().map(|p| key_of(p)).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
-        let Ok(text) = read_text(key_of(&doc)) else {
+        let Ok(names) = NAMES.get(key_of(&doc), |t| capnp_import_names(&t)) else {
             continue;
         };
         let doc_dir = doc.parent().unwrap_or(Path::new("")).to_path_buf();
-        for (target, is_schema) in capnp_import_names(&text) {
+        for (target, is_schema) in names.iter() {
             let candidates: Vec<PathBuf> = match target.strip_prefix('/') {
                 Some(rel) => incs.iter().map(|d| Path::new(d).join(rel)).collect(),
-                None => vec![doc_dir.join(&target)],
+                None => vec![doc_dir.join(target)],
             };
             let Some(spelled) = candidates.into_iter().find(|p| on_disk(p)) else {
                 continue;
@@ -601,7 +604,7 @@ pub(super) fn capnp_referenced_paths(
             if !seen.insert(key_of(&spelled)) {
                 continue;
             }
-            if is_schema {
+            if *is_schema {
                 queue.push(spelled.clone());
             }
             out.push(spelled.to_string_lossy().into_owned());

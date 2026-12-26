@@ -51,7 +51,9 @@ mod external_project;
 pub use external_project::*;
 mod docs;
 mod failed_output;
+mod file_memo;
 use docs::*;
+use file_memo::{file_text, FileMemo};
 mod typescript;
 pub use typescript::*;
 mod sass;
@@ -7932,7 +7934,7 @@ pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut todo = vec![source];
     while let Some(p) = todo.pop() {
-        let Ok(text) = read_text(cwd.join(&p)) else {
+        let Ok(text) = file_text(cwd.join(&p)) else {
             continue;
         };
         for name in assembler_file_names(&text) {
@@ -14387,7 +14389,7 @@ fn codegen_output_spec(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, Vec<
     if !has_python_shebang(&program) {
         return None;
     }
-    let text = read_text(&program).ok()?;
+    let text = file_text(&program).ok()?;
     let mut exts: Vec<String> = Vec::new();
     for quote in ['"', '\''] {
         let needle = format!("opts.output + {quote}");
@@ -14475,7 +14477,7 @@ struct BisonRun {
     cpp_flag: bool,
     /// Whether the command runs nothing else, a leading `cd` aside.
     alone: bool,
-    text: String,
+    text: Arc<String>,
 }
 
 /// `cmdline` followed by a `touch` of each of `outputs`, spelled from the
@@ -14570,7 +14572,7 @@ fn bison_run(cmdline: &str, build_dir: &Path) -> Option<BisonRun> {
         }
     }
     let cwd = leading_cd(&toks, build_dir);
-    let text = read_text(cwd.join(grammar?)).ok()?;
+    let text = file_text(cwd.join(grammar?)).ok()?;
     for line in text.lines() {
         let Some(rest) =
             grammar_directive(line, "%defines").or_else(|| grammar_directive(line, "%header"))
@@ -14703,7 +14705,7 @@ pub fn flex_undeclared_header(
         .enumerate()
         .filter(|(i, a)| !a.starts_with('-') && (*i == 0 || args[i - 1] != "-o"))
         .find_map(|(_, a)| {
-            let text = read_text(cwd.join(a)).ok()?;
+            let text = file_text(cwd.join(a)).ok()?;
             text.lines()
                 .take_while(|l| !l.starts_with("%%"))
                 .filter(|l| l.starts_with("%option"))
@@ -14857,7 +14859,7 @@ fn cmake_p_stamp_edge_writes(
     } else {
         build_dir.join(rebase_post_cd(&cd, script))
     };
-    let Ok(text) = read_text(&script_path) else {
+    let Ok(text) = file_text(&script_path) else {
         return Vec::new();
     };
     let mut vars = cmake_definitions(&args);
@@ -17736,26 +17738,27 @@ pub fn nasm_referenced_paths(
         defines: &mut HashMap<String, String>,
         out: &mut Vec<PathBuf>,
     ) {
-        let Ok(text) = read_text(doc) else {
+        static LINES: FileMemo<Vec<NasmLine>> = FileMemo::new();
+        let Ok(lines) = LINES.get(doc, |t| nasm_lines(&t)) else {
             return;
         };
-        for line in nasm_lines(&text) {
+        for line in lines.iter() {
             let (name, source) = match line {
                 NasmLine::Define(name, value) => {
-                    defines.insert(name, value);
+                    defines.insert(name.clone(), value.clone());
                     continue;
                 }
                 NasmLine::Read {
                     name,
                     quoted: true,
                     source,
-                } => (name, source),
-                NasmLine::Read { name, source, .. } => match defines.get(&name) {
-                    Some(value) => (value.clone(), source),
+                } => (name, *source),
+                NasmLine::Read { name, source, .. } => match defines.get(name) {
+                    Some(value) => (value, *source),
                     None => continue,
                 },
             };
-            let hit = roots.iter().map(|r| r.join(&name)).find(|c| c.is_file());
+            let hit = roots.iter().map(|r| r.join(name)).find(|c| c.is_file());
             let Some(hit) = hit.filter(|h| !out.contains(h)) else {
                 continue;
             };
@@ -18057,7 +18060,7 @@ fn msgfmt_its_referenced_paths(build_dir: &Path, cd_dir: &Path, dirs: &[String])
             // `pattern` matches is the `.its` beside it. Every target named in
             // the file is carried, which over-declares on purpose - an extra
             // input is harmless and a missing one kills the task.
-            let Ok(text) = read_text(&p) else {
+            let Ok(text) = file_text(&p) else {
                 continue;
             };
             // The spelling the command resolves, relative to the build dir.
@@ -18189,6 +18192,7 @@ fn tablegen_include_closure(
     include_dirs: &[String],
     cap: usize,
 ) -> Vec<PathBuf> {
+    static NAMES: FileMemo<Vec<String>> = FileMemo::new();
     let resolve = |name: &str| -> Option<PathBuf> {
         let direct = root.join(name);
         if direct.is_file() {
@@ -18215,11 +18219,11 @@ fn tablegen_include_closure(
         if seen.len() > cap {
             break;
         }
-        let Ok(text) = read_text(&path) else {
+        let Ok(names) = NAMES.get(&path, |t| tablegen_include_names(&t)) else {
             continue;
         };
-        for name in tablegen_include_names(&text) {
-            if let Some(p) = resolve(&name) {
+        for name in names.iter() {
+            if let Some(p) = resolve(name) {
                 // ONE ENTRY PER FILE, NOT PER OCCURRENCE. A header included
                 // by dozens of files was pushed dozens of times, and each
                 // entry is a separate upload through `new_opaque_file`:
@@ -18554,13 +18558,13 @@ fn cmake_p_references(
     cd_dir: &Path,
     script: &str,
     definitions: &HashMap<String, String>,
-) -> Option<(String, Vec<String>)> {
+) -> Option<(Arc<String>, Vec<String>)> {
     let script_path = if script.starts_with('/') {
         PathBuf::from(script)
     } else {
         build_dir.join(rebase_post_cd(cd_dir, script))
     };
-    let text = read_text(&script_path).ok()?;
+    let text = file_text(&script_path).ok()?;
     let mut refs = vec![script.to_string()];
     refs.extend(cmake_script_referenced_paths(&text, definitions));
     refs.extend(cmake_script_included_modules(&script_path, &text));
@@ -18917,7 +18921,7 @@ fn included_paths_walk(
             cwd.join(&path)
         };
         if depth < 4 && on_disk.is_file() {
-            if let Ok(child) = read_text(&on_disk) {
+            if let Ok(child) = file_text(&on_disk) {
                 included_paths_walk(&on_disk, &child, vars, out, depth + 1, cwd);
             }
         }
@@ -19229,7 +19233,7 @@ fn python_imported_segments(dir: &Path) -> HashSet<String> {
         if p.last_ext().is_none_or(|e| e != "py") {
             continue;
         }
-        let Ok(body) = read_text(&p) else {
+        let Ok(body) = file_text(&p) else {
             continue;
         };
         out.extend(import_line_segments(&body));
@@ -19753,7 +19757,7 @@ pub fn python_dotted_import_dirs(dir: &Path, pkg: &Path) -> Result<Vec<PathBuf>>
         if p.last_ext().is_none_or(|e| e != "py") {
             continue;
         }
-        let Ok(body) = read_text(&p) else {
+        let Ok(body) = file_text(&p) else {
             continue;
         };
         for line in body.lines() {
@@ -20862,7 +20866,7 @@ fn python_join_segments(dir: &Path) -> Result<Vec<PathBuf>> {
         {
             continue;
         }
-        let Ok(body) = read_text(&p) else {
+        let Ok(body) = file_text(&p) else {
             continue;
         };
         for line in body.lines() {
@@ -21022,7 +21026,7 @@ fn python_syspath_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
         if p.last_ext().is_none_or(|e| e != "py") {
             continue;
         }
-        let Ok(body) = read_text(&p) else {
+        let Ok(body) = file_text(&p) else {
             continue;
         };
         // A sys.path entry COMPUTED from `__file__` through named values
@@ -21334,7 +21338,7 @@ fn python_self_spliced_names(dir: &Path, wanted: &[String]) -> Vec<String> {
         if p.last_ext().is_none_or(|x| x != "py") {
             continue;
         }
-        let Ok(body) = read_text(&p) else {
+        let Ok(body) = file_text(&p) else {
             continue;
         };
         if !splices(&body) {
@@ -21454,7 +21458,7 @@ pub fn binary_proto_paths(cmdline: &str, build_dir: &Path) -> Vec<String> {
     let script = toks.iter().find(|t| t.ends_with(".py"));
     if !out.is_empty()
         && !script.is_some_and(|s| {
-            read_text(build_dir.join(s)).is_ok_and(|b| b.contains("binary_proto_generator"))
+            file_text(build_dir.join(s)).is_ok_and(|b| b.contains("binary_proto_generator"))
         })
     {
         out.clear();
@@ -21486,7 +21490,7 @@ pub fn grit_resource_ids_spec(cmdline: &str) -> Option<String> {
 /// on `IdRangeOverlap`. A generated (`<(...)`) entry is skipped, as the
 /// tool skips one that does not exist.
 pub fn resource_ids_spec_grds(spec: &Path) -> Vec<PathBuf> {
-    let Ok(body) = read_text(spec) else {
+    let Ok(body) = file_text(spec) else {
         return Vec::new();
     };
     let mut srcdir = None;
@@ -21520,7 +21524,7 @@ fn root_src_dir_joins(py: &Path) -> Vec<PathBuf> {
         return hit.clone();
     }
     let mut out = Vec::new();
-    if let Ok(body) = read_text(py) {
+    if let Ok(body) = file_text(py) {
         if body.contains("root_src_dir") {
             for line in py_logical_lines(&body) {
                 for (i, _) in line.match_indices("join(") {
@@ -21827,7 +21831,7 @@ fn python_computed_carries(dir: &Path) -> Result<Vec<PathBuf>> {
     entries.sort();
     let mut out = Vec::new();
     for p in entries {
-        let Ok(body) = read_text(&p) else {
+        let Ok(body) = file_text(&p) else {
             continue;
         };
         let (values, _, read_dirs) = py_computed_paths(&p, &body);
@@ -22249,7 +22253,7 @@ fn python_import_names_uncached(pkg: &Path) -> Result<Vec<String>> {
             continue;
         }
         let body =
-            read_text(&p).map_err(|e| anyhow!("read({}) for import scan: {e}", p.display()))?;
+            file_text(&p).map_err(|e| anyhow!("read({}) for import scan: {e}", p.display()))?;
         for line in body.lines() {
             let line = line.trim_start();
             let rest = if let Some(r) = line.strip_prefix("import ") {
@@ -25638,7 +25642,7 @@ pub fn gresource_preprocess_programs(cmdline: &str) -> Vec<String> {
             Some(d) if p.is_relative() => d.join(p),
             _ => p.to_path_buf(),
         };
-        let Ok(text) = read_text(&p) else {
+        let Ok(text) = file_text(&p) else {
             continue;
         };
         for rest in text.split("preprocess=").skip(1) {
@@ -25737,10 +25741,10 @@ fn command_script_text(
     cmdline: &str,
     ext: &str,
     runner: fn(&str) -> bool,
-) -> Option<(String, Option<PathBuf>)> {
+) -> Option<(Arc<String>, Option<PathBuf>)> {
     let (script, cd) = command_script(cmdline, ext, runner)?;
     let p = cd.as_deref().unwrap_or(Path::new("")).join(script);
-    Some((read_text(p).ok()?, cd))
+    Some((file_text(p).ok()?, cd))
 }
 
 /// The script `command_script_text` reads, as the command spells it, and the

@@ -81,7 +81,7 @@ pub(super) fn external_project_on_ninja<'a>(
                 let stamp_dir = Path::new(o).parent()?;
                 let name = stamp_dir.last_name()?.to_str()?.strip_suffix("-stamp")?;
                 let tmp = build_dir.join(stamp_dir.parent()?.parent()?).join("tmp");
-                read_text(tmp.join(format!("{name}-cfgcmd.txt"))).ok()
+                file_text(tmp.join(format!("{name}-cfgcmd.txt"))).ok()
             };
             record().is_some_and(|text| cfgcmd_generator_is_ninja(&text))
         })
@@ -192,7 +192,7 @@ pub(super) fn external_project_extract_dirs_all(
             // ExternalProject writes this script only for an archive
             // download; a git or svn download has none, and every step's
             // stamp touch reaches here, so absence is not a failure.
-            let Ok(text) = read_text(stamp_abs.join(format!("extract-{name}.cmake"))) else {
+            let Ok(text) = file_text(stamp_abs.join(format!("extract-{name}.cmake"))) else {
                 continue;
             };
             // The script exists, so its destination line must too.
@@ -244,7 +244,7 @@ pub(super) fn external_project_extract_dirs_all(
         // Generated at configure time, so unreadable or without a
         // destination the parse failed, and the SOURCE_DIR it extracts would
         // be dropped in silence.
-        let text = match read_text(&path) {
+        let text = match file_text(&path) {
             Ok(t) => t,
             Err(e) if in_stamp_dir => {
                 first_err.get_or_insert(anyhow!(e).context(format!(
@@ -370,7 +370,7 @@ pub(super) fn external_project_install_dir(declared: &[PathBuf], build_dir: &Pat
             continue;
         };
         let tmp = build_dir.join(prefix).join("tmp");
-        if let Ok(text) = read_text(tmp.join(format!("{name}-mkdirs.cmake"))) {
+        if let Ok(text) = file_text(tmp.join(format!("{name}-mkdirs.cmake"))) {
             if let Some(install) = cmake_call_bodies(&text, "file")
                 .into_iter()
                 .find(|b| {
@@ -381,7 +381,7 @@ pub(super) fn external_project_install_dir(declared: &[PathBuf], build_dir: &Pat
                 push(&install);
             }
         }
-        if let Ok(text) = read_text(tmp.join(format!("{name}-cfgcmd.txt"))) {
+        if let Ok(text) = file_text(tmp.join(format!("{name}-cfgcmd.txt"))) {
             if let Some(install) = cfgcmd_install_prefix(&text) {
                 push(install);
             }
@@ -466,7 +466,7 @@ pub(super) fn external_project_custom_step_trees(
             .join(prefix)
             .join("tmp")
             .join(format!("{name}-mkdirs.cmake"));
-        let Ok(text) = read_text(mkdirs) else {
+        let Ok(text) = file_text(mkdirs) else {
             continue;
         };
         let mut trees = Vec::new();
@@ -688,7 +688,7 @@ pub(super) fn ep_source_dir_trees<'a>(
         let info = build_dir
             .join(stamp_dir)
             .join(format!("{step}-source_dirinfo.txt"));
-        let Ok(text) = read_text(&info) else {
+        let Ok(text) = file_text(&info) else {
             continue;
         };
         let mut method = String::new();

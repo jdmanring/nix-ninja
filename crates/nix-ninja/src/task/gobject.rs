@@ -1002,7 +1002,7 @@ pub(super) fn gresource_referenced_files(
         } else {
             root.join(doc)
         };
-        let Ok(text) = read_text(&doc_path) else {
+        let Ok(text) = file_text(&doc_path) else {
             continue;
         };
         let mut bases: Vec<PathBuf> = dirs

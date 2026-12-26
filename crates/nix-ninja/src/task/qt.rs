@@ -349,11 +349,15 @@ pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec
             .find(|d| d.join("qmldir").is_file())
     };
     let imported = |doc: &Path| -> Vec<(PathBuf, bool)> {
-        let (Ok(text), Some(dir)) = (read_text(doc), doc.parent()) else {
+        static NAMES: FileMemo<Vec<String>> = FileMemo::new();
+        let names = NAMES.get(doc, |t| {
+            qml_imports(&t).into_iter().map(str::to_string).collect()
+        });
+        let (Ok(names), Some(dir)) = (names, doc.parent()) else {
             return Vec::new();
         };
-        qml_imports(&text)
-            .into_iter()
+        names
+            .iter()
             .filter_map(|m| module_dir(dir, m))
             .map(import)
             .collect()
@@ -364,7 +368,7 @@ pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec
     // on disk are missed. Qt's CMake writes them all at configure time.
     let mut found: Vec<PathBuf> = Vec::new();
     for qrc in &qrcs {
-        let (Ok(text), Some(dir)) = (read_text(qrc), qrc.parent()) else {
+        let (Ok(text), Some(dir)) = (file_text(qrc), qrc.parent()) else {
             continue;
         };
         found.extend(
@@ -388,7 +392,7 @@ pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec
             continue;
         }
         let qmldir = dir.join("qmldir");
-        let Ok(text) = read_text(&qmldir) else {
+        let Ok(text) = file_text(&qmldir) else {
             // A directory is a module of the documents in it.
             for doc in fs::read_dir(&dir).into_iter().flatten().flatten() {
                 if is_document(&doc.file_name().to_string_lossy()) {

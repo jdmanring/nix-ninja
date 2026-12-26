@@ -82,7 +82,7 @@ pub(super) fn doxygen_html_output(
         return None;
     }
     let (doxyfile, _) = doxygen_run(cmdline, build_dir)?;
-    let text = read_text(&doxyfile).ok()?;
+    let text = file_text(&doxyfile).ok()?;
     if text.is_empty() {
         return None;
     }
@@ -128,7 +128,7 @@ pub(super) fn doxygen_man_output(
         return None;
     }
     let (doxyfile, cwd) = doxygen_run(cmdline, build_dir)?;
-    let text = read_text(&doxyfile).ok()?;
+    let text = file_text(&doxyfile).ok()?;
     if doxyfile_tag_value(&text, "GENERATE_MAN").is_none_or(|v| v != "YES") {
         return None;
     }

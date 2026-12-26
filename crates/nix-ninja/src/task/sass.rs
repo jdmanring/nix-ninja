@@ -260,6 +260,7 @@ pub(super) fn sassc_referenced_paths(
     incs: &[String],
     files: &[String],
 ) -> Vec<String> {
+    static NAMES: FileMemo<Vec<String>> = FileMemo::new();
     let root = build_dir.join(cd_dir);
     let abs = |p: &Path| {
         if p.is_absolute() {
@@ -278,14 +279,14 @@ pub(super) fn sassc_referenced_paths(
         queue.iter().map(|p| resolved_lexical(&abs(p))).collect();
     let mut out: Vec<String> = Vec::new();
     while let Some(doc) = queue.pop() {
-        let Ok(text) = read_text(abs(&doc)) else {
+        let Ok(names) = NAMES.get(abs(&doc), |t| sassc_import_names(&t)) else {
             continue;
         };
         let doc_dir = doc.parent().unwrap_or(Path::new("")).to_path_buf();
-        for name in sassc_import_names(&text) {
+        for name in names.iter() {
             let found = std::iter::once(doc_dir.clone())
                 .chain(incs.iter().map(PathBuf::from))
-                .map(|r| sassc_resolve_in(&r, &name, &on_disk))
+                .map(|r| sassc_resolve_in(&r, name, &on_disk))
                 .find(|f| !f.is_empty())
                 .unwrap_or_default();
             for spelled in found {

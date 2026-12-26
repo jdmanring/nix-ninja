@@ -309,6 +309,7 @@ pub fn ts_library_imports(build_dir: &Path, cd_dir: &Path, args: &[String]) -> V
             );
         }
     }
+    static NAMED: FileMemo<Vec<String>> = FileMemo::new();
     static SPEC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let spec = SPEC.get_or_init(|| {
         Regex::new(r#"(?:\bfrom\s*|\bimport\s*\(?\s*|require\(\s*)['"](\.{1,2}/[^'"\n]+)['"]"#)
@@ -321,12 +322,15 @@ pub fn ts_library_imports(build_dir: &Path, cd_dir: &Path, args: &[String]) -> V
         if seen.len() > 5000 {
             break;
         }
-        let Ok(text) = read_text(at(&f)) else {
+        let Ok(named) = NAMED.get(at(&f), |t| {
+            let found = spec.captures_iter(&t);
+            found.map(|c| c[1].to_string()).collect()
+        }) else {
             continue;
         };
         let dir = f.parent().unwrap_or(Path::new("")).to_path_buf();
-        for c in spec.captures_iter(&text) {
-            let base = lexical_join(&dir, Path::new(&c[1]));
+        for sp in named.iter() {
+            let base = lexical_join(&dir, Path::new(sp));
             // tsc's own order per extension: `.mjs` resolves to `.mts`, then
             // `.d.mts`, then the file, never `<stem>.d.ts`, which for acorn
             // is the UMD declaration that leaves `Acorn.*` as `any`
@@ -428,6 +432,7 @@ pub fn node_script_requires(
             .iter()
             .filter(|a| !a.starts_with('-') && is_js(a)),
     );
+    static NAMED: FileMemo<Vec<String>> = FileMemo::new();
     static SPEC: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let spec = SPEC.get_or_init(|| {
         Regex::new(r#"(?:require\(\s*|\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"\n]+)['"]"#).unwrap()
@@ -464,12 +469,14 @@ pub fn node_script_requires(
         if seen.len() > 2000 {
             break;
         }
-        let Ok(text) = read_text(at(&f)) else {
+        let Ok(named) = NAMED.get(at(&f), |t| {
+            let found = spec.captures_iter(&t);
+            found.map(|c| c[1].to_string()).collect()
+        }) else {
             continue;
         };
         let dir = f.parent().unwrap_or(Path::new("")).to_path_buf();
-        for c in spec.captures_iter(&text) {
-            let sp = &c[1];
+        for sp in named.iter() {
             if sp.starts_with("node:") || BUILTINS.contains(&sp.split('/').next().unwrap_or("")) {
                 continue;
             }
@@ -551,7 +558,7 @@ pub(super) fn node_package_dependencies(
     mut queue: Vec<PathBuf>,
 ) {
     while let Some(pkg) = queue.pop() {
-        let Ok(body) = read_text(build_dir.join(pkg.join("package.json"))) else {
+        let Ok(body) = file_text(build_dir.join(pkg.join("package.json"))) else {
             continue;
         };
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
