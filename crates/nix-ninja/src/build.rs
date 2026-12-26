@@ -8,7 +8,7 @@ use anyhow::{anyhow, Result};
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use n2::densemap::DenseMap;
-use n2::graph::{Build, BuildId, FileId, Graph};
+use n2::graph::{BuildId, FileId, Graph};
 use n2::{canon, load, scanner};
 use nix_builder_rpc_client::BuilderRpcClient;
 use nix_ninja_task::derived_file::header_like;
@@ -785,6 +785,11 @@ struct BuildStates {
 
     /// Builds in the ready state, stored redundantly for quick access.
     ready: VecDeque<BuildId>,
+
+    /// How many of a waiting build's inputs, from the first, `inputs_done`
+    /// found done. A build stays done, so it goes on from there: a link of
+    /// thousands of objects is asked about after each of them.
+    done_ahead: HashMap<BuildId, usize>,
 }
 
 impl BuildStates {
@@ -794,7 +799,24 @@ impl BuildStates {
             total_pending: 0,
             total_wanted: 0,
             ready: VecDeque::new(),
+            done_ahead: HashMap::default(),
         }
+    }
+
+    /// Whether every build that writes an input of `bid` is done.
+    fn inputs_done(&mut self, graph: &Graph, bid: BuildId) -> bool {
+        let ins = graph.builds[bid].ordering_ins();
+        let ahead = self.done_ahead.entry(bid).or_default();
+        while let Some(fid) = ins.get(*ahead) {
+            // Only generated inputs contribute to readiness.
+            let writer = graph.files.by_id[*fid].input;
+            if writer.is_some_and(|b| self.states[b] != BuildState::Done) {
+                return false;
+            }
+            *ahead += 1;
+        }
+        self.done_ahead.remove(&bid);
+        true
     }
 
     fn get(&self, bid: BuildId) -> BuildState {
@@ -947,26 +969,6 @@ impl<'a> Scheduler<'a> {
         self.runner.upload_sources_ahead(&self.graph.files, fids);
     }
 
-    // Check whether a given build is ready, after one of its inputs was
-    // completed.
-    fn recheck_ready(&self, build: &Build) -> bool {
-        for fid in build.ordering_ins() {
-            let file = &self.graph.files.by_id[*fid];
-            match file.input {
-                None => {
-                    // Only generated inputs contribute to readiness.
-                    continue;
-                }
-                Some(bid) => {
-                    if self.build_states.get(bid) != BuildState::Done {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
-    }
-
     // Given a build that just finished generating its derivation, check
     // whether its dependent builds are now ready.
     fn ready_dependents(&mut self, bid: BuildId) {
@@ -984,11 +986,9 @@ impl<'a> Scheduler<'a> {
         }
 
         for bid in dependents {
-            let build = &self.graph.builds[bid];
-            if !self.recheck_ready(build) {
-                continue;
+            if self.build_states.inputs_done(self.graph, bid) {
+                self.build_states.set(bid, BuildState::Ready);
             }
-            self.build_states.set(bid, BuildState::Ready);
         }
     }
 
@@ -1069,6 +1069,7 @@ impl<'a> Scheduler<'a> {
                 }
                 dyndep::apply_entry(self.graph, bid, entry)
                     .map_err(|e| anyhow!("applying dyndep file {name}: {e}"))?;
+                self.build_states.done_ahead.remove(&bid);
             }
         }
 
@@ -1077,7 +1078,7 @@ impl<'a> Scheduler<'a> {
 
     /// The deferral graph edit: add the producer's fids as implicit inputs
     /// of the consumer, move the edge from Running back to Want, and make
-    /// it Ready at once if `recheck_ready` now passes. A producer that
+    /// it Ready at once if `inputs_done` now passes. A producer that
     /// already depends on the consumer is left out and named: waiting for
     /// it would never end.
     fn handle_deferred_input(
@@ -1152,7 +1153,8 @@ impl<'a> Scheduler<'a> {
         // Make it Ready at once if the producer is already done; otherwise
         // `ready_dependents` re-checks it when the producer completes,
         // through the file's `dependents` list `add_implicit_input` updated.
-        if self.recheck_ready(&self.graph.builds[consumer]) {
+        self.build_states.done_ahead.remove(&consumer);
+        if self.build_states.inputs_done(self.graph, consumer) {
             self.build_states.set(consumer, BuildState::Ready);
         }
         Ok(())
@@ -1390,6 +1392,36 @@ mod deferred_input_tests {
     /// Unneeded->* grows the pending count, only *->Done shrinks it. A
     /// Running->Want move keeps both counters, which is what makes the
     /// requeue free.
+    /// The answer after each finished input, and after an input is added in
+    /// front of ones already found done.
+    #[test]
+    fn a_build_is_ready_when_the_last_of_its_inputs_is_done() {
+        let mut loader = n2::load::Loader::new();
+        let text =
+            "rule r\n  command = r\nbuild a: r\nbuild b: r\nbuild c: r\nbuild all: r src a b\n\0";
+        loader.parse("build.ninja".into(), text).unwrap();
+        let graph = &mut loader.graph;
+        let of = |graph: &n2::graph::Graph, name: &str| {
+            let fid = graph.files.lookup(name).unwrap();
+            (fid, graph.files.by_id[fid].input.unwrap())
+        };
+        let [a, b, c, all] = ["a", "b", "c", "all"].map(|n| of(graph, n));
+        let mut states = BuildStates::new(graph.builds.next_id());
+        for (_, bid) in [a, b, c, all] {
+            states.set(bid, BuildState::Want);
+        }
+        assert!(!states.inputs_done(graph, all.1));
+        states.set(a.1, BuildState::Done);
+        assert!(!states.inputs_done(graph, all.1));
+        crate::dyndep::add_implicit_input(graph, all.1, c.0);
+        states.done_ahead.remove(&all.1);
+        states.set(b.1, BuildState::Done);
+        assert!(!states.inputs_done(graph, all.1), "c is not done");
+        states.set(c.1, BuildState::Done);
+        assert!(states.inputs_done(graph, all.1));
+        assert!(states.done_ahead.is_empty());
+    }
+
     #[test]
     fn only_unneeded_grows_and_only_done_shrinks_the_pending_count() {
         let mut states = BuildStates::new(BuildId::from(1));

@@ -1962,6 +1962,45 @@ fn summarize_holders(held: &[Holder]) -> String {
     }
 }
 
+type StepWork = Box<dyn FnOnce() + Send>;
+
+/// The threads the steps run on, kept from one step to the next: a new thread
+/// maps a stack and starts with nothing in its allocator's cache. They end
+/// with the `Runner`.
+#[derive(Default)]
+struct StepThreads {
+    idle: Arc<std::sync::Mutex<Vec<mpsc::Sender<StepWork>>>>,
+}
+
+impl StepThreads {
+    /// Runs `work` on the thread that finished last, or on a new one. The
+    /// caller holds the permits, which bound how many there are.
+    fn run(&self, work: impl FnOnce() + Send + 'static) {
+        let mut work: StepWork = Box::new(work);
+        let last = || self.idle.lock().unwrap().pop();
+        while let Some(thread) = last() {
+            match thread.send(work) {
+                Ok(()) => return,
+                Err(mpsc::SendError(unsent)) => work = unsent,
+            }
+        }
+        let idle = Arc::downgrade(&self.idle);
+        // A step that panics ends its thread, which is then in no list.
+        std::thread::spawn(move || loop {
+            work();
+            let (tx, rx) = mpsc::channel();
+            match idle.upgrade() {
+                Some(idle) => idle.lock().unwrap().push(tx),
+                None => return,
+            }
+            match rx.recv() {
+                Ok(next) => work = next,
+                Err(mpsc::RecvError) => return,
+            }
+        });
+    }
+}
+
 /// Runner is an async runtime that spawns threads for each task.
 pub struct Runner {
     pub derived_files: HashMap<FileId, DerivedFile>,
@@ -2091,6 +2130,7 @@ pub struct Runner {
     /// tree, for one). Such an edge is built once more with no index,
     /// exactly as it would be without deferral.
     no_defer: HashSet<BuildId>,
+    threads: StepThreads,
     tx: mpsc::Sender<BuildResult>,
     rx: mpsc::Receiver<BuildResult>,
     /// Every edge with a thread outstanding: (id, grep-able label, start).
@@ -2283,6 +2323,7 @@ impl Runner {
             local_edges_off: std::env::var_os(crate::local_edge::DISABLE_VAR).is_some(),
             local_edges: HashMap::default(),
             local_edges_run: HashSet::default(),
+            threads: StepThreads::default(),
             tx,
             rx,
             in_flight: Vec::new(),
@@ -3244,7 +3285,7 @@ impl Runner {
         let config = self.config.clone();
         let rpc_client = self.rpc_client.clone();
         let words = KEPT_WORDS.with_borrow(Clone::clone);
-        std::thread::spawn(move || {
+        self.threads.run(move || {
             KEPT_WORDS.set(words);
             let _permit = permit;
             let _pool_permit = pool_permit;
@@ -22569,6 +22610,9 @@ mod compile_task_tests;
 
 #[cfg(test)]
 mod job_permits_tests;
+
+#[cfg(test)]
+mod step_threads_tests;
 
 #[cfg(test)]
 mod python_import_names_tests;
