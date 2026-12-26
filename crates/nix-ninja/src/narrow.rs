@@ -216,11 +216,24 @@ pub fn unmodelled_directive(text: &[u8]) -> bool {
 /// declared the file every value names (`Scan::path_uses`) or found the line
 /// in a branch the compile cannot take (`Scan::dead_uses`).
 fn unmodelled_kind(text: &[u8], settled: &[&str]) -> Option<&'static str> {
-    if text.split(|b| *b == b'\n').any(spliced_include) {
+    let spliced = &phase2(text);
+    let asked = !has_include_asked(spliced, &[(HAS_INCLUDE, Asks::Word)]).unread;
+    unmodelled_kind_in(text, spliced, asked, settled)
+}
+
+/// `unmodelled_kind` for a file read once: `text` as it is on disk,
+/// `spliced` the same after `phase2`, and `asked` whether every
+/// `__has_include` in it could be read (`has_include_asked`).
+fn unmodelled_kind_in(
+    raw: &[u8],
+    text: &[u8],
+    asked: bool,
+    settled: &[&str],
+) -> Option<&'static str> {
+    if raw.split(|b| *b == b'\n').any(spliced_include) {
         return Some("spliced include");
     }
-    let text = &phase2(text);
-    if has_include_operands(text).is_none() {
+    if !asked {
         return Some("__has_include");
     }
     // `??=` spells `#` and `??/` a backslash where the compiler reads
@@ -363,6 +376,12 @@ pub fn narrow_compile(
         Ok(r) => r,
         Err(why) => return keep_whole(why, cmdline, ""),
     };
+    // A macro the command line or the compiler wrapper defines to the word
+    // is in no file the walk reads.
+    let outside = [cmdline, wrapper_flags()];
+    if outside.iter().any(|t| t.contains("__has_include")) {
+        return keep_whole("__has_include", cmdline, ", the command line");
+    }
     // THE VIEW UNDER BOTH SPELLINGS: it is keyed by relative build path, and
     // a walk through an absolute `-I` onto the build dir (CMake's form) asks
     // for `/build/.../gen/g.h`, missed it, and reported itself complete.
@@ -419,7 +438,8 @@ pub fn narrow_compile(
             .map(|(name, _)| name.as_str())
             .chain(s.dead_uses.iter().map(String::as_str))
             .collect();
-        let mut spelled = match inspect_reached(&s.includes, &view, store_dir, outer, &settled) {
+        let inspected = inspect_reached(&s.includes, &view, store_dir, outer, &settled, &outside);
+        let mut spelled = match inspected {
             Ok(sp) => sp,
             Err((why, file)) => return keep_whole(why, cmdline, &format!(", {}", file.display())),
         };
@@ -453,9 +473,49 @@ pub fn narrow_compile(
     keep_whole("divergence", cmdline, first.as_deref().unwrap_or(""))
 }
 
+/// The flags the compiler wrapper adds to every compile. Read once: the
+/// wrapper's variables do not change while a build is driven.
+fn wrapper_flags() -> &'static str {
+    static FLAGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FLAGS.get_or_init(|| {
+        std::env::vars_os()
+            .filter(|(k, _)| is_wrapper_flag_variable(&k.to_string_lossy()))
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// Whether the compiler wrapper reads compile flags from this variable.
+pub fn is_wrapper_flag_variable(name: &str) -> bool {
+    name.starts_with("NIX_CFLAGS_COMPILE")
+}
+
+/// Whether `text` holds `word` as an identifier of its own.
+fn names(text: &[u8], word: &[u8]) -> bool {
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut from = 0;
+    while let Some(at) = text[from..]
+        .windows(word.len())
+        .position(|w| w == word)
+        .map(|i| i + from)
+    {
+        let end = at + word.len();
+        if !(at > 0 && ident(text[at - 1]) || text.get(end).is_some_and(|b| ident(*b))) {
+            return true;
+        }
+        from = at + 1;
+    }
+    false
+}
+
 /// How many times the walk is run again for carried headers of a spelled
 /// name before the compile is kept whole.
 const SAME_NAME_ROUNDS: usize = 8;
+
+/// How many layers of macros defined by macros that ask are followed
+/// before the compile is kept whole.
+const MACRO_ROUNDS: usize = 4;
 
 /// Where the walk reads a carried header. One staged under
 /// `OUTER_STAGE_DIR` exists only in a task's sandbox; the driver reads the
@@ -469,7 +529,16 @@ fn unstaged(
     outer: &[String],
 ) -> PathBuf {
     let rest = match carried.strip_prefix(crate::task::OUTER_STAGE_DIR) {
-        Ok(rest) if !view.contains_key(carried) && !build_dir.join(carried).exists() => rest,
+        // A climb is no staged path: it would name a file outside the output.
+        Ok(rest)
+            if rest
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+                && !view.contains_key(carried)
+                && !build_dir.join(carried).exists() =>
+        {
+            rest
+        }
         _ => return carried.to_path_buf(),
     };
     outer
@@ -480,7 +549,8 @@ fn unstaged(
 }
 
 /// Reads every reached file (a generated one through the view, as the walk
-/// read it). An error naming the reason when a file outside the store, or
+/// read it). `outside` is the text that defines macros outside them: the
+/// command line and the compiler wrapper's flags. An error naming the reason when a file outside the store, or
 /// inside the outer derivation's own output, uses
 /// a directive the walk does not model, or any file cannot be read
 /// (unreachable in practice: the walk already read every file it reports,
@@ -494,24 +564,97 @@ fn inspect_reached(
     store_dir: &StoreDir,
     outer: &[String],
     settled: &[&str],
+    outside: &[&str],
 ) -> Result<Vec<PathBuf>, (&'static str, PathBuf)> {
     let mut spelled: HashSet<PathBuf> = HashSet::new();
+    // The macros that ask, each with what its definitions make it: one
+    // definition in any other form than the name alone makes it opaque.
+    let mut macros: HashMap<Vec<u8>, Asks> = HashMap::new();
+    let learn = |asked: &Asked, macros: &mut HashMap<Vec<u8>, Asks>| {
+        let before = (
+            macros.len(),
+            macros.values().filter(|k| **k == Asks::Opaque).count(),
+        );
+        for name in &asked.aliases {
+            macros.entry(name.clone()).or_insert(Asks::Alias);
+        }
+        for name in &asked.opaque {
+            macros.insert(name.clone(), Asks::Opaque);
+        }
+        before
+            != (
+                macros.len(),
+                macros.values().filter(|k| **k == Asks::Opaque).count(),
+            )
+    };
+    // A STORE HEADER GIVES SPELLINGS ONLY. Vetoing on its directives
+    // would keep nearly every compile whole (a dependency's headers use
+    // `__has_include` freely), while its spellings, `#include_next`
+    // operands included, keep any tree header it could reach. The outer
+    // derivation's own output is the exception: its headers are the
+    // package's, carried one by one and dropped like tree headers, so
+    // what one of them reaches has to be known.
+    let vetoes = |p: &Path| {
+        !p.starts_with(store_dir.to_path()) || outer.iter().any(|root| p.starts_with(root))
+    };
+    let read = |p: &PathBuf| {
+        std::fs::read(view.get(p).unwrap_or(p))
+            .map(|raw| {
+                let spliced = phase2(&raw);
+                (raw, spliced)
+            })
+            .map_err(|_| ("unreadable", p.clone()))
+    };
+    // Each file's text is kept for the passes below, which nearly every
+    // compile runs: the C library defines a macro that asks.
+    let mut texts: Vec<Vec<u8>> = Vec::with_capacity(reached.len());
     for p in reached {
-        let at = view.get(p).unwrap_or(p);
-        let text = std::fs::read(at).map_err(|_| ("unreadable", p.clone()))?;
-        // A STORE HEADER GIVES SPELLINGS ONLY. Vetoing on its directives
-        // would keep nearly every compile whole (a dependency's headers use
-        // `__has_include` freely), while its spellings, `#include_next`
-        // operands included, keep any tree header it could reach. The outer
-        // derivation's own output is the exception: its headers are the
-        // package's, carried one by one and dropped like tree headers, so
-        // what one of them reaches has to be known.
-        if !p.starts_with(store_dir.to_path()) || outer.iter().any(|root| p.starts_with(root)) {
-            if let Some(why) = unmodelled_kind(&text, settled) {
+        let (raw, text) = read(p)?;
+        let asked = has_include_asked(&text, &[(HAS_INCLUDE, Asks::Word)]);
+        if vetoes(p) {
+            if let Some(why) = unmodelled_kind_in(&raw, &text, !asked.unread, settled) {
                 return Err((why, p.clone()));
             }
         }
-        spelled.extend(include_spellings(&text));
+        learn(&asked, &mut macros);
+        spelled.extend(asked.names);
+        spelled.extend(directive_spellings(&text));
+        texts.push(text);
+    }
+    // A MACRO THAT STANDS FOR `__has_include` asks wherever it is used,
+    // which may be another file than the one defining it, a store header
+    // among them (googletest's `GTEST_INTERNAL_HAS_INCLUDE`). A macro that
+    // asks in any other form (glibc's `__glibc_has_include(header)`) is
+    // not followed: a file of the tree that uses one keeps the compile
+    // whole. The texts are searched once more for each layer of macros
+    // defined by such macros.
+    let mut rounds = 0;
+    let mut grew = !macros.is_empty();
+    while grew {
+        rounds += 1;
+        if rounds > MACRO_ROUNDS {
+            return Err(("__has_include", PathBuf::from("a chain of macros")));
+        }
+        grew = false;
+        let known: Vec<(Vec<u8>, Asks)> = macros.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let words: Vec<(&[u8], Asks)> = known.iter().map(|(k, v)| (k.as_slice(), *v)).collect();
+        for (p, text) in reached.iter().zip(&texts) {
+            let asked = has_include_asked(text, &words);
+            if asked.unread && vetoes(p) {
+                return Err(("__has_include", p.clone()));
+            }
+            grew |= learn(&asked, &mut macros);
+            spelled.extend(asked.names);
+        }
+    }
+    // A MACRO THAT ASKS, NAMED OUTSIDE THE FILES: the command line can give
+    // it another name (`-DHAS=GTH`), and a use under that name is a
+    // question no file here defines.
+    if macros
+        .keys()
+        .any(|m| outside.iter().any(|t| names(t.as_bytes(), m)))
+    {
+        return Err(("__has_include", PathBuf::from("the command line")));
     }
     Ok(spelled.into_iter().collect())
 }
@@ -560,59 +703,177 @@ fn phase2(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The operand of every `__has_include` and `__has_include_next` in `text`
-/// (already spliced), each without its leading `.` and `..` components, or
-/// None when one is not a quoted or angled name written out: a macro's
-/// argument, or the word in a comment. The word as the name a directive
-/// defines or tests (`#ifndef __has_include`, `defined(__has_include)`,
-/// `#define __has_include(x) 0`) asks about no file and is passed over.
+const HAS_INCLUDE: &[u8] = b"__has_include";
+
+/// What a name does in a `__has_include` question.
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    /// `__has_include` itself, where `_next` may follow.
+    Word,
+    /// A macro defined as a word or as another such macro, alone.
+    Alias,
+    /// A macro whose definition mentions one of them in any other way.
+    Opaque,
+}
+
+/// What a file asks with `__has_include`.
+#[derive(Default)]
+struct Asked {
+    /// The name in each question written out, without its leading `.` and
+    /// `..`.
+    names: Vec<PathBuf>,
+    /// Each macro defined as the name alone (`#define HAS __has_include`).
+    aliases: Vec<Vec<u8>>,
+    /// Each macro defined with the name in its body in any other way
+    /// (`#define HAS(x) __has_include(x)`).
+    opaque: Vec<Vec<u8>>,
+    /// A use that could not be read as a name written out: a macro's
+    /// argument, a name that climbs or is absolute, the name in a string or
+    /// in a block comment in another form than a question, any use of an
+    /// opaque macro, or a longer identifier holding `__has_include`.
+    unread: bool,
+}
+
+/// Every question `text` (already spliced) asks with one of `words`. A
+/// `//` comment is not read; a block comment is read like code. A name as
+/// what a directive defines or tests (`#ifndef __has_include`,
+/// `defined(__has_include)`, `#define __has_include(x) 0`) asks about no
+/// file. A `#define` with a name in its body asks nothing where it stands:
+/// the macro it defines is returned, for its uses to be read.
 ///
 /// A name asked about is a spelling like an included one: with every carried
 /// header of that name kept, the question has the answer it had with all of
 /// them carried.
-fn has_include_operands(text: &[u8]) -> Option<Vec<PathBuf>> {
-    const WORD: &[u8] = b"__has_include";
+///
+/// Not seen at all: the word made by pasting tokens.
+fn has_include_asked(text: &[u8], words: &[(&[u8], Asks)]) -> Asked {
+    let found = |hay: &[u8], w: &[u8]| hay.windows(w.len()).position(|x| x == w);
+    let mut out = Asked::default();
+    if !words.iter().any(|(w, _)| found(text, w).is_some()) {
+        return out;
+    }
     let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(at) = text[from..]
-        .windows(WORD.len())
-        .position(|w| w == WORD)
-        .map(|i| i + from)
-    {
-        let mut end = at + WORD.len();
-        if text[end..].starts_with(b"_next") {
-            end += 5;
-        }
-        from = end;
-        if at > 0 && ident(text[at - 1]) || text.get(end).is_some_and(|b| ident(*b)) {
-            return None;
-        }
-        // The word before, over spaces and one opening parenthesis.
-        let before = text[..at].trim_ascii_end();
-        let before = before.strip_suffix(b"(").unwrap_or(before).trim_ascii_end();
-        let prev_len = before.iter().rev().take_while(|b| ident(**b)).count();
-        let prev = &before[before.len() - prev_len..];
-        if [&b"define"[..], b"undef", b"ifdef", b"ifndef", b"defined"].contains(&prev) {
-            continue;
-        }
-        let rest = text[end..].trim_ascii_start().strip_prefix(b"(")?;
-        let rest = rest.trim_ascii_start();
-        let close = match rest.first()? {
-            b'"' => b'"',
-            b'<' => b'>',
-            _ => return None,
-        };
-        let len = rest[1..].iter().position(|b| *b == close || *b == b'\n')?;
-        if rest[1 + len] != close || !rest[2 + len..].trim_ascii_start().starts_with(b")") {
-            return None;
-        }
-        let name = plain_tail(std::str::from_utf8(&rest[1..1 + len]).ok()?);
-        if !name.as_os_str().is_empty() {
-            out.push(name);
+    for (word, kind) in words {
+        let mut from = 0;
+        while let Some(at) = found(&text[from..], word).map(|i| i + from) {
+            let mut end = at + word.len();
+            if *kind == Asks::Word && text[end..].starts_with(b"_next") {
+                end += 5;
+            }
+            from = end;
+            let line_start = text[..at]
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(0, |i| i + 1);
+            let line_end = text[end..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(text.len(), |i| end + i);
+            // The line without its `//` comment, where it has one.
+            let line_end = match line_comment_start(&text[line_start..line_end]) {
+                Some(c) if line_start + c <= at => continue,
+                Some(c) => line_start + c,
+                None => line_end,
+            };
+            if at > 0 && ident(text[at - 1]) || text.get(end).is_some_and(|b| ident(*b)) {
+                // A longer identifier that contains a macro's name is another
+                // identifier; one that contains the word itself is unknown.
+                out.unread |= *kind == Asks::Word;
+                continue;
+            }
+            // The word before, over spaces and one opening parenthesis.
+            let before = text[..at].trim_ascii_end();
+            let before = before.strip_suffix(b"(").unwrap_or(before).trim_ascii_end();
+            let prev_len = before.iter().rev().take_while(|b| ident(**b)).count();
+            let prev = &before[before.len() - prev_len..];
+            if [&b"define"[..], b"undef", b"ifdef", b"ifndef", b"defined"].contains(&prev) {
+                continue;
+            }
+            // In the body of a `#define`: the macro is what asks.
+            let defined = after_hash(&text[line_start..at])
+                .map(<[u8]>::trim_ascii_start)
+                .and_then(|d| d.strip_prefix(b"define"))
+                .filter(|d| d.first().is_some_and(u8::is_ascii_whitespace))
+                .map(<[u8]>::trim_ascii_start);
+            if let Some(d) = defined {
+                let name_len = d.iter().take_while(|b| ident(**b)).count();
+                let (name, between) = d.split_at(name_len);
+                if name.is_empty() {
+                    out.unread = true;
+                    continue;
+                }
+                let alone = *kind != Asks::Opaque
+                    && between.trim_ascii().is_empty()
+                    && text[end..line_end].trim_ascii().is_empty();
+                if alone {
+                    out.aliases.push(name.to_vec());
+                } else {
+                    out.opaque.push(name.to_vec());
+                }
+                continue;
+            }
+            if *kind == Asks::Opaque {
+                out.unread = true;
+                continue;
+            }
+            match question_name(&text[end..line_end]) {
+                Some(name) if !name.as_os_str().is_empty() => out.names.push(name),
+                Some(_) => {}
+                None => out.unread = true,
+            }
         }
     }
-    Some(out)
+    out
+}
+
+/// The name in a question, from the text after `__has_include` to the end
+/// of its line: `("x.h")` or `(<x.h>)`. None for anything else, and for a
+/// name that climbs after its start or is absolute: names are matched
+/// against carried paths by their components, so such a name would match
+/// none and its header would go.
+fn question_name(rest: &[u8]) -> Option<PathBuf> {
+    let rest = rest
+        .trim_ascii_start()
+        .strip_prefix(b"(")?
+        .trim_ascii_start();
+    let close = match rest.first()? {
+        b'"' => b'"',
+        b'<' => b'>',
+        _ => return None,
+    };
+    let len = rest[1..].iter().position(|b| *b == close)?;
+    if !rest[2 + len..].trim_ascii_start().starts_with(b")") {
+        return None;
+    }
+    let name = plain_tail(std::str::from_utf8(&rest[1..1 + len]).ok()?);
+    name.components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+        .then_some(name)
+}
+
+/// Where a `//` comment starts in `line`, or None where none can be told
+/// to. The `//` is a comment only if nothing before it could make it part of
+/// something else: a `'` (a character constant can hold `//`, and a digit
+/// separator makes pairs uncountable), an odd number of `"`, or an open `<`
+/// on a directive line (a header name). A `*/` after it means the `//` may
+/// sit inside a block comment that ends on this line, with code following.
+/// Each refusal leaves the line whole, where a word in it is read as code.
+fn line_comment_start(line: &[u8]) -> Option<usize> {
+    let at = line.windows(2).position(|w| w == b"//")?;
+    let (before, after) = line.split_at(at);
+    let in_header_name = after_hash(before).is_some()
+        && before.iter().rposition(|b| *b == b'<') > before.iter().rposition(|b| *b == b'>');
+    // A quote after a backslash is inside a literal and closes nothing.
+    let quotes = before
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| **b == b'"' && (*i == 0 || before[i - 1] != b'\\'))
+        .count();
+    (!before.contains(&b'\'')
+        && quotes % 2 == 0
+        && !in_header_name
+        && !after.windows(2).any(|w| w == b"*/"))
+    .then_some(at)
 }
 
 /// The quoted and angled operands of the file's `#include`, `#include_next`,
@@ -621,9 +882,16 @@ fn has_include_operands(text: &[u8]) -> Option<Vec<PathBuf>> {
 /// build path ending in `gen/g.h`.
 pub fn include_spellings(text: &[u8]) -> Vec<PathBuf> {
     let text = &phase2(text);
-    let mut out = has_include_operands(text).unwrap_or_default();
+    let mut out = has_include_asked(text, &[(HAS_INCLUDE, Asks::Word)]).names;
+    out.extend(directive_spellings(text));
+    out
+}
+
+/// The operands of the include directives in `text`, already spliced.
+fn directive_spellings(text: &[u8]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
     for line in text.split(|b| *b == b'\n') {
-        let Some(d) = line.trim_ascii_start().strip_prefix(b"#") else {
+        let Some(d) = after_hash(line) else {
             continue;
         };
         let d = d.trim_ascii_start();

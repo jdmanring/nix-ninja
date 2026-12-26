@@ -226,6 +226,12 @@ fn run_with(
     also_keep: &[&str],
 ) -> (Derivation, Derivation, Vec<DerivedFile>) {
     let _cwd = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // The compiler wrapper's flags are read once for the process, so they
+    // are set before every compile here; one test reads their effect.
+    std::env::set_var(
+        "NIX_CFLAGS_COMPILE_nn_narrow_test",
+        "-DWRAPPED_HAS=WRAPPED_GTH",
+    );
     let root = std::env::temp_dir().join(format!("nn-narrow-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let fx = Fixture { root: root.clone() };
@@ -428,10 +434,17 @@ fn unmodelled_directives_are_recognised() {
         b"#define H \"a.h\"\n#include H\n",
         b"#embed DATA\n",
         b"#if __has_include(GEN_FEATURE_H)\n#endif\n",
-        b"#define HAS(x) __has_include(x)\n",
         b"#if my__has_include(<x.h>)\n#endif\n",
         b"#if __has_include(<x.h\n#endif\n",
-        b"int x; // probes with __has_include where it can\n",
+        b"const char *w = \"__has_include\";\n",
+        b"g(\"a\\\"//b\"); int v = __has_include(Z);\n",
+        b"const char *u = \"http://x\"; /* __has_include */\n",
+        b"char q = '/'; // __has_include\n",
+        b"/* a // b */ int v = __has_include(V);\n",
+        b"#if __has_include(\"sub/../x.h\")\n#endif\n",
+        b"#if __has_include(\"/abs/x.h\")\n#endif\n",
+        b"int x; /* __has_include\n",
+        b"#include <a/*b.h>\n#if __has_include(X)\n#endif /* c */\n",
         b"export module m;\n",
         b"import std;\n",
         b"module;\n",
@@ -476,6 +489,16 @@ fn unmodelled_directives_are_recognised() {
         b"#ifndef __has_include\n#define __has_include(x) 0\n#endif\n",
         b"#if defined(__has_include) && __has_include(<sys/auxv.h>)\n#endif\n",
         b"#if defined __has_include\n#endif\n#ifdef __has_include\n#endif\n",
+        b"int x; // probes with __has_include where it can\n",
+        b"#endif  // __has_include\n#endif /* __has_include(<any>) && x */\n",
+        b"auto r = R\"(x)\"; // __has_include\n",
+        b"f(\"a\", \"b\"); // __has_include in a comment after strings\n",
+        b"f(\"a\\\"b\"); // __has_include after a string with a quote in it\n",
+        // A definition asks nothing where it stands; its uses do, and they
+        // are read across files (`a_macro_that_asks_in_its_own_way...`).
+        b"#define HAS(x) __has_include(x)\n#define HAS2 also __has_include\n",
+        b"#ifdef __has_include\n#define GT_HAS __has_include  // as gtest\n#else\n\
+#define GT_HAS(...) 0\n#endif\n#if GT_HAS(<version>)\n#endif\n",
     ] {
         assert!(!unmodelled_directive(no), "{}", String::from_utf8_lossy(no));
     }
@@ -592,13 +615,20 @@ fn an_absolute_include_dir_reaches_a_generated_header() {
 fn include_spellings_reads_every_include_form() {
     let text = b"#include \"../gen/a.h\"\n#include_next <b.h>\n#import \"c.h\"\n\
 #embed <d.bin>\n#  include \\\n \"./e.h\"\n#define F \"f.h\"\n\
-#if __has_include(<../g/h.h>) || __has_include_next(\"i.h\")\n#endif\n";
+#if __has_include(<../g/h.h>) || __has_include_next(\"i.h\")\n#endif\n\
+#if '//' == 12079 && __has_include(\"k.h\")\n#endif\n\
+/* a // b */ int v = __has_include(\"m.h\");\n\
+#if __has_include(<o//n.h>) && __has_include(\"n.h\")\n#endif\n\
+%:include \"p.h\"\n";
     let mut got = include_spellings(text);
     got.sort();
-    let want: Vec<PathBuf> = ["b.h", "c.h", "d.bin", "e.h", "g/h.h", "gen/a.h", "i.h"]
-        .iter()
-        .map(PathBuf::from)
-        .collect();
+    let want: Vec<PathBuf> = [
+        "b.h", "c.h", "d.bin", "e.h", "g/h.h", "gen/a.h", "i.h", "k.h", "m.h", "n.h", "o/n.h",
+        "p.h",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
     assert_eq!(got, want);
 }
 
@@ -650,15 +680,22 @@ fn both_copies_of_a_header_are_kept_with_what_each_includes() {
             // The carried `gen/q.h`, read through the view.
             write(
                 &root.join("real/q.h"),
-                "#include \"unread_gen.h\"\nint q;\n",
+                "#include \"unread_gen.h\"\n#if __has_include(\"unread.h\")\n#endif\nint q;\n",
             );
         },
         &[],
     );
     assert_eq!(
         carried(&drv),
-        vec!["a.h", "data.pak", "gen/q.h", "gen/unread_gen.h", "unit.cc"],
-        "gen/q.h for its name, gen/unread_gen.h because gen/q.h includes it; unread.h and gen/g.h go"
+        vec![
+            "a.h",
+            "data.pak",
+            "gen/q.h",
+            "gen/unread_gen.h",
+            "unit.cc",
+            "unread.h"
+        ],
+        "gen/q.h for its name, gen/unread_gen.h because gen/q.h includes it, unread.h because it asks; gen/g.h goes"
     );
 }
 
@@ -754,26 +791,180 @@ fn a_staged_header_of_a_spelled_name_is_read_in_the_outer_output() {
     );
 }
 
-/// THE STATS LINE NAMES WHY. A compile kept whole for a reached
-/// `__has_include` is counted under that reason, beside the total.
+/// A MACRO THAT STANDS FOR `__has_include` ASKS WHERE IT IS USED, which is
+/// another file than the one defining it: googletest's port header defines
+/// `GTEST_INTERNAL_HAS_INCLUDE` so, and 164 nss compiles were kept whole on
+/// it. The header asked about stays. The control uses the macro on a name
+/// that is not written out, and the compile stays whole.
+#[test]
+fn a_macro_standing_for_has_include_is_read_where_it_is_used() {
+    let header = |n: &'static str| {
+        move |root: &Path| {
+            write(
+                &root.join("build").join(n).join("a.h"),
+                "#ifdef __has_include\n#define HAS __has_include // the compiler has it\n#else\n#define HAS(...) 0\n#endif\nint a;\n",
+            )
+        }
+    };
+    let (_, drv, _) = run_with(
+        "alias",
+        "#include \"a.h\"\n#if HAS(\"unread.h\")\n#endif\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        header("alias"),
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "unit.cc", "unread.h"]
+    );
+    let (before, after, _) = run_with(
+        "aliasmacro",
+        "#include \"a.h\"\n#if HAS(WHICH)\n#endif\nint main(){return a;}\n",
+        "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
+        header("aliasmacro"),
+        &[],
+    );
+    assert_eq!(before, after);
+}
+
+/// A MACRO THAT ASKS IN ANY OTHER WAY THAN AS THE WORD ALONE keeps a compile
+/// whole where a file of the tree uses it, wherever it is defined: in the
+/// tree, in a store header (which vetoes nothing by itself), through a
+/// second macro, or on the command line. `unread.h` is included by nothing,
+/// so narrowing would drop it and the question would turn false. The first
+/// case is the control: the same definition with no use narrows.
+#[test]
+fn a_macro_that_asks_in_its_own_way_keeps_its_users_whole() {
+    let dep = "00000000000000000000000000000009-dep/include";
+    let store_header = |body: &'static str| {
+        move |root: &Path| write(&store_dir(root).to_path().join(dep).join("has.h"), body)
+    };
+    let cmd = format!("g++ -I{{n}} -I{{st}}/{dep} -c {{n}}/unit.cc -o {{n}}/unit.o");
+    let (_, drv, _) = run_with(
+        "askunused",
+        "#include <has.h>\n#include \"a.h\"\nint main(){return a;}\n",
+        &cmd,
+        store_header("#define HAS(x) __has_include(x)\n"),
+        &[],
+    );
+    assert_eq!(carried(&drv), vec!["a.h", "data.pak", "unit.cc"]);
+
+    for (name, header, unit, flags) in [
+        (
+            "askfn",
+            "#define HAS(x) __has_include(x)\n",
+            "#include <has.h>\n#if HAS(\"unread.h\")\n#endif\n",
+            "",
+        ),
+        (
+            "askcomment",
+            "#define HAS __has_include /* which headers exist */\n",
+            "#include <has.h>\n#if HAS(\"unread.h\")\n#endif\n",
+            "",
+        ),
+        (
+            "askchain",
+            "#define HAS(x) __has_include(x)\n#define HAVE(x) HAS(x)\n",
+            "#include <has.h>\n#if HAVE(\"unread.h\")\n#endif\n",
+            "",
+        ),
+        (
+            "asknot",
+            "#define HASNT !__has_include\n",
+            "#include <has.h>\n#if HASNT(\"unread.h\")\n#endif\n",
+            "",
+        ),
+        (
+            "askboth",
+            "#ifdef A\n#define HAS __has_include\n#else\n#define HAS(x) __has_include(x)\n#endif\n",
+            "#include <has.h>\n#if HAS(\"unread.h\")\n#endif\n",
+            "",
+        ),
+        (
+            "askdeep",
+            "#define A __has_include\n#define B A\n#define C B\n#define D C\n#define E D\n#define F E\n",
+            "#include <has.h>\n#if F(\"unread.h\")\n#endif\n",
+            "",
+        ),
+        // The command line gives a macro that asks another name.
+        (
+            "askrename",
+            "#define GTH __has_include\n",
+            "#include <has.h>\n#if HAS(\"unread.h\")\n#endif\n",
+            "-DHAS=GTH",
+        ),
+        // The compiler wrapper's flags do, in a variable `run_at` sets.
+        (
+            "askwrapped",
+            "#define WRAPPED_GTH __has_include\n",
+            "#include <has.h>\n#if WRAPPED_HAS(\"unread.h\")\n#endif\n",
+            "",
+        ),
+        (
+            "askflag",
+            "int unused;\n",
+            "#include <has.h>\n#if HAS(\"unread.h\")\n#endif\n",
+            "-DHAS=__has_include",
+        ),
+    ] {
+        let (before, after, _) = run_with(
+            name,
+            &format!("{unit}#include \"a.h\"\nint main(){{return a;}}\n"),
+            &format!("g++ {flags} -I{{n}} -I{{st}}/{dep} -c {{n}}/unit.cc -o {{n}}/unit.o"),
+            store_header(header),
+            &[],
+        );
+        assert_eq!(before, after, "{name}: the derivation must be untouched");
+    }
+
+    use nix_ninja::narrow::is_wrapper_flag_variable;
+    assert!(is_wrapper_flag_variable(
+        "NIX_CFLAGS_COMPILE_x86_64_unknown_linux_gnu"
+    ));
+    assert!(is_wrapper_flag_variable("NIX_CFLAGS_COMPILE"));
+    assert!(!is_wrapper_flag_variable("NIX_LDFLAGS"));
+
+    // An alias of an alias, both in a store header, is read like the word.
+    // The command line names longer identifiers that hold theirs, and no
+    // macro that asks.
+    let (_, drv, _) = run_with(
+        "askalias2",
+        "#include <has.h>\n#if HAVE(\"unread.h\")\n#endif\n#include \"a.h\"\nint main(){return a;}\n",
+        &format!("g++ -DZ=HAVE_X -DY=XHAS -I{{n}} -I{{st}}/{dep} -c {{n}}/unit.cc -o {{n}}/unit.o"),
+        store_header("#define HAS __has_include\n#define HAVE HAS\n"),
+        &[],
+    );
+    assert_eq!(
+        carried(&drv),
+        vec!["a.h", "data.pak", "unit.cc", "unread.h"]
+    );
+}
+
+/// THE STATS LINE NAMES WHY. A compile kept whole for a trigraph is counted
+/// under that reason, beside the total.
 #[test]
 fn the_stats_clause_names_the_reason_a_compile_was_kept_whole() {
+    // The counters are the process's. No other test here keeps a compile
+    // whole for a trigraph, so the count rises by this one.
+    std::env::set_var(nix_ninja::narrow::KNOB, "1");
+    let count = || {
+        let line = nix_ninja::narrow::stats_clause();
+        line.split("trigraph ")
+            .nth(1)
+            .and_then(|t| t.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+            .unwrap_or(0u64)
+    };
+    let before = count();
     let _ = run_with(
         "why",
         "#include \"a.h\"\nint main(){return a;}\n",
         "g++ -I{n} -c {n}/unit.cc -o {n}/unit.o",
         |root| {
-            std::fs::write(
-                root.join("build/why/a.h"),
-                "#if __has_include(X_H)\n#endif\nint a;\n",
-            )
-            .unwrap();
+            std::fs::write(root.join("build/why/a.h"), "??=define X 1\nint a;\n").unwrap();
         },
         &[],
     );
-    std::env::set_var(nix_ninja::narrow::KNOB, "1");
-    let line = nix_ninja::narrow::stats_clause();
-    assert!(line.contains("__has_include "), "{line}");
+    assert_eq!(count(), before + 1, "{}", nix_ninja::narrow::stats_clause());
 }
 
 /// A PRECOMPILED HEADER, AS CMAKE WRITES IT: `-include <pch header>` on the
