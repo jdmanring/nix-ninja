@@ -16460,10 +16460,10 @@ mod compile_artifact_shaped_tests;
 /// the package's whole include set.
 const MACRO_ARM_SCAN_CAP: usize = 4096;
 
-fn macro_arm_headers(
+fn macro_arm_headers<P: AsRef<Path>>(
     build_dir: &Path,
     include_dirs: &[PathBuf],
-    defining_headers: &[PathBuf],
+    defining_headers: &[P],
 ) -> Vec<PathBuf> {
     use rustc_hash::FxHashMap as HashMap;
 
@@ -16473,7 +16473,7 @@ fn macro_arm_headers(
     // was. See the gate below the loop.
     let mut arms: HashMap<String, Vec<(String, bool)>> = HashMap::default();
     for header in defining_headers {
-        for (name, path, angled) in string_macros(header).iter() {
+        for (name, path, angled) in string_macros(header.as_ref()).iter() {
             let entry = arms.entry(name.clone()).or_default();
             if !entry.iter().any(|e| e.0 == *path) {
                 entry.push((path.clone(), *angled));
@@ -24232,18 +24232,20 @@ pub fn discover_c_includes(
         // directory is not a translation unit). Only files that EXIST and
         // are not already in the scan set are added, so a unit already in
         // `v` is not read twice.
-        let mut declaring: Vec<PathBuf> = v
-            .iter()
-            .chain(files.iter())
-            .filter(|p| deps_infer::c_include_parser::is_dir_once(p) == Some(false))
-            .cloned()
-            .collect();
         // A PROPER DEDUP, not `Vec::dedup`, which removes only ADJACENT
         // repeats: the two lists overlap and a surviving duplicate would
         // inflate the count the CAP below is compared against.
-        {
-            let mut seen: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
-            declaring.retain(|p| seen.insert(p.clone()));
+        let mut seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+        let mut declaring: Vec<&Path> = v
+            .iter()
+            .chain(files.iter())
+            .map(PathBuf::as_path)
+            .filter(|p| seen.insert(p))
+            .collect();
+        // A directory or a missing file defines nothing, so it is told from a
+        // file only where counting it would pass the cap.
+        if declaring.len() > MACRO_ARM_SCAN_CAP {
+            declaring.retain(|p| deps_infer::c_include_parser::is_dir_once(p) == Some(false));
         }
         if declaring.len() <= MACRO_ARM_SCAN_CAP {
             // THE ARM READER NEEDS THE DIRECTORIES THE COMMAND GIVES, NOT THE
@@ -24632,20 +24634,22 @@ fn with_transitive_climbs(
     // per unit. The climbs a header yields depend only on the header and the
     // command's include dirs, so they are kept per process under that pair
     // (qtwebengine's core graph resolved at one task in ~1 s, driver-bound).
-    let mut seen: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
-    let mut scanned: Vec<PathBuf> = Vec::new();
-    for p in seeds.iter().chain(includes) {
-        if p.starts_with(store_dir) {
-            continue;
-        }
-        let read = virtual_paths
-            .and_then(|v| v.get(p))
-            .cloned()
-            .unwrap_or_else(|| abs(p));
-        if seen.insert(read.clone()) {
-            scanned.push(read);
-        }
-    }
+    let read: Vec<std::borrow::Cow<Path>> = seeds
+        .iter()
+        .chain(includes)
+        .filter(|p| !p.starts_with(store_dir))
+        .map(|p| match virtual_paths.and_then(|v| v.get(p)) {
+            Some(copy) => std::borrow::Cow::Borrowed(copy.as_path()),
+            None if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p.as_path()),
+            None => std::borrow::Cow::Owned(abs(p)),
+        })
+        .collect();
+    let mut seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let scanned: Vec<&Path> = read
+        .iter()
+        .map(|p| &**p)
+        .filter(|p| seen.insert(p))
+        .collect();
     if scanned.is_empty() {
         return dirs;
     }
@@ -24663,7 +24667,7 @@ fn with_transitive_climbs(
     #[derive(Default)]
     struct ClimbMemo {
         lists: rustc_hash::FxHashMap<String, u32>,
-        climbs: rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<PathBuf, Vec<PathBuf>>>,
+        climbs: rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<PathBuf, Arc<[PathBuf]>>>,
     }
     static MEMO: std::sync::OnceLock<std::sync::Mutex<ClimbMemo>> = std::sync::OnceLock::new();
     let memo = MEMO.get_or_init(Default::default);
@@ -24677,46 +24681,42 @@ fn with_transitive_climbs(
         let next = u32::try_from(m.lists.len()).expect("fewer than 2^32 include-dir lists");
         let list = *m.lists.entry(inc_key).or_insert(next);
         let known = m.climbs.get(&list);
-        let got: Vec<Option<Vec<PathBuf>>> = scanned
+        let got: Vec<Option<Arc<[PathBuf]>>> = scanned
             .iter()
-            .map(|f| known.and_then(|k| k.get(f.as_path())).cloned())
+            .map(|f| known.and_then(|k| k.get(*f)).cloned())
             .collect();
         (list, got)
     };
-    let mut fresh: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
-    for (f, slot) in scanned.iter().zip(got.iter_mut()) {
-        if slot.is_none() {
-            let v = c_include_parser::seed_dotdot_dirs(
-                &cmd_abs,
-                std::slice::from_ref(f),
-                virtual_paths,
-            );
-            fresh.push((f.clone(), v.clone()));
-            *slot = Some(v);
+    let new: Vec<&Path> = scanned
+        .iter()
+        .zip(&got)
+        .filter(|(_, known)| known.is_none())
+        .map(|(f, _)| *f)
+        .collect();
+    if !new.is_empty() {
+        let found = c_include_parser::dotdot_dirs_of_each(&cmd_abs, &new, virtual_paths);
+        for (slot, dirs) in got.iter_mut().filter(|s| s.is_none()).zip(&found) {
+            *slot = Some(dirs.clone());
         }
+        let mut m = memo.lock().unwrap();
+        let known = m.climbs.entry(list).or_default();
+        known.extend(new.iter().map(|f| f.to_path_buf()).zip(found));
     }
-    if !fresh.is_empty() {
-        memo.lock()
-            .unwrap()
-            .climbs
-            .entry(list)
-            .or_default()
-            .extend(fresh);
-    }
-    let mut cands: Vec<PathBuf> = Vec::new();
-    let mut cand_seen: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
-    for d in got.into_iter().flatten().flatten() {
-        if cand_seen.insert(d.clone()) {
-            cands.push(d);
-        }
-    }
+    let mut cand_seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let cands: Vec<&Path> = got
+        .iter()
+        .flatten()
+        .flat_map(|dirs| dirs.iter())
+        .map(PathBuf::as_path)
+        .filter(|d| cand_seen.insert(d))
+        .collect();
     if cands.is_empty() {
         return dirs;
     }
     let held: Vec<PathBuf> = seeds.iter().chain(includes).map(|p| abs(p)).collect();
     let have: rustc_hash::FxHashSet<PathBuf> = dirs.iter().map(|x| abs(x)).collect();
     for d in cands {
-        let d = abs(&d);
+        let d = abs(d);
         // Only a dir no task creates today: outside the build dir (whose
         // include dirs ride NIX_NINJA_MAKE_DIRS), inside the project, not
         // the store, and holding no input.

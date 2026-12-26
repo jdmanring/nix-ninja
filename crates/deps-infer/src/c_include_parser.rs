@@ -1608,31 +1608,44 @@ pub fn seed_dotdot_dirs(
     files: &[PathBuf],
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for d in dotdot_dirs_of_each(cmdline, files, virtual_paths)
+        .iter()
+        .flat_map(|dirs| dirs.iter())
+    {
+        if !out.contains(d) {
+            out.push(d.clone());
+        }
+    }
+    out
+}
+
+/// `seed_dotdot_dirs` for each file by itself, in the order given, with the
+/// command read once for all of them.
+pub fn dotdot_dirs_of_each<P: AsRef<Path>>(
+    cmdline: &str,
+    files: &[P],
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+) -> Vec<Arc<[PathBuf]>> {
+    let none = || Arc::from([]);
     let Ok(include_dirs) = gcc_include_parser::parse_include_dirs(cmdline) else {
-        return Vec::new();
+        return files.iter().map(|_| none()).collect();
     };
     let virtual_paths = virtual_paths.map(VirtualPaths::unscreened);
     let dirs_climb = include_dirs.iter().any(|d| holds_dotdot(d));
-    let mut out: Vec<PathBuf> = Vec::new();
-    for f in files {
+    let known = std::cell::LazyCell::new(|| Dirs::of(&include_dirs));
+    let climbs_of = |f: &Path| {
         // A climb is spelled in a directory or in the directive joined to it:
         // where neither has one there is nothing to resolve.
         let climbs =
             || scan_directives(f).is_ok_and(|s| s.directives.iter().any(|d| holds_dotdot(&d.name)));
         if !dirs_climb && !holds_dotdot(f) && !climbs() {
-            continue;
+            return none();
         }
-        let Ok(source) = extract_includes(f, f, &include_dirs, &Dirs::NONE, virtual_paths.as_ref())
-        else {
-            continue;
-        };
-        for d in source.dotdot_dirs.iter() {
-            if !out.contains(d) {
-                out.push(d.clone());
-            }
-        }
-    }
-    out
+        extract_includes(f, f, &include_dirs, &known, virtual_paths.as_ref())
+            .map_or_else(|_| none(), |source| source.dotdot_dirs)
+    };
+    files.iter().map(|f| climbs_of(f.as_ref())).collect()
 }
 
 /// Whether two dots stand together in `p`: true of every path with a `..`
