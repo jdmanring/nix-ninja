@@ -25,9 +25,13 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use std::{
-    collections::BTreeSet,
-    env, fs,
+    borrow::Cow,
+    collections::{hash_map::Entry, BTreeMap, BTreeSet},
+    env,
+    ffi::OsStr,
+    fs,
     ops::Deref,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Condvar, LazyLock, Mutex},
 };
@@ -9591,8 +9595,8 @@ fn build_task_derivation(
             .chain(discovered_inputs.iter())
             .filter(|i| matches!(i.derived_path, SingleDerivedPath::Opaque(_)))
             .collect();
-        let bps: Vec<PathBuf> = all.iter().map(|i| i.build_path.clone()).collect();
-        let keys: Vec<String> = all.iter().map(|i| i.derived_path.to_string()).collect();
+        let bps: Vec<&Path> = all.iter().map(|i| i.build_path.as_path()).collect();
+        let keys: Vec<&SingleDerivedPath> = all.iter().map(|i| &i.derived_path).collect();
         for (bp, group) in collision_groups(&bps, &keys) {
             let members: Vec<&DerivedFile> = group.iter().map(|g| all[*g]).collect();
             eprintln!(
@@ -17329,7 +17333,22 @@ pub(crate) fn is_plain(p: &Path) -> bool {
 /// exists for. The caller joins the result to the build dir when it needs a
 /// real path.
 pub(crate) fn normalize_build_path_lexical(p: &Path) -> PathBuf {
-    lexical_join(Path::new(""), p)
+    normal_spelling(p).into_owned()
+}
+
+/// `normalize_build_path_lexical`, borrowed where `p` is spelled that way
+/// already: a plain path, or one that climbs first and is plain from there,
+/// as every source file of a build directory inside its source tree is.
+fn normal_spelling(p: &Path) -> Cow<'_, Path> {
+    let mut below = p.as_os_str().as_encoded_bytes();
+    while let Some(rest) = below.strip_prefix(b"../") {
+        below = rest;
+    }
+    let climbs = below.len() < p.as_os_str().len();
+    if !(climbs && below.starts_with(b"/")) && is_plain(Path::new(OsStr::from_bytes(below))) {
+        return Cow::Borrowed(p);
+    }
+    Cow::Owned(lexical_join(Path::new(""), p))
 }
 
 /// The file an absolute spelling reaches, read lexically: as
@@ -17358,37 +17377,32 @@ pub(crate) fn resolved_lexical(p: &Path) -> PathBuf {
 /// cannot re-derive a different spelling for the re-read. A group is returned
 /// only when it has two or more members that do NOT all share one content,
 /// i.e. one path, two different files.
-fn collision_groups(bps: &[PathBuf], contents: &[String]) -> Vec<(PathBuf, Vec<usize>)> {
-    let mut by_key: rustc_hash::FxHashMap<PathBuf, Vec<usize>> = Default::default();
+fn collision_groups(
+    bps: &[impl AsRef<Path>],
+    contents: &[impl PartialEq],
+) -> Vec<(PathBuf, Vec<usize>)> {
+    // The first input at each path, and the paths with a second one: hardly
+    // any task has such a path, and one with thousands of inputs made a list
+    // for each. Ordered, so that what is said of them does not vary.
+    let mut first: HashMap<Cow<Path>, usize> =
+        HashMap::with_capacity_and_hasher(bps.len(), Default::default());
+    let mut shared: BTreeMap<Cow<Path>, Vec<usize>> = BTreeMap::new();
     for (idx, bp) in bps.iter().enumerate() {
-        by_key
-            .entry(normalize_build_path_lexical(bp))
-            .or_default()
-            .push(idx);
-    }
-    let mut out = Vec::new();
-    // SORTED, so a test can assert a deterministic answer rather than a
-    // HashMap order that changes run to run.
-    // Only a key with two spellings can collide, so only those are sorted:
-    // sorting every input path was a fifth of a large task's resolve.
-    let mut keys: Vec<PathBuf> = by_key
-        .iter()
-        .filter(|(_, g)| g.len() > 1)
-        .map(|(k, _)| k.clone())
-        .collect();
-    keys.sort();
-    for k in keys {
-        let group = &by_key[&k];
-        if group.len() < 2 {
-            continue;
+        match first.entry(normal_spelling(bp.as_ref())) {
+            Entry::Vacant(slot) => {
+                slot.insert(idx);
+            }
+            Entry::Occupied(slot) => shared
+                .entry(slot.key().clone())
+                .or_insert_with(|| vec![*slot.get()])
+                .push(idx),
         }
-        let first = &contents[group[0]];
-        if group.iter().all(|g| &contents[*g] == first) {
-            continue;
-        }
-        out.push((k.clone(), group.clone()));
     }
-    out
+    shared
+        .into_iter()
+        .filter(|(_, group)| group.iter().any(|g| contents[*g] != contents[group[0]]))
+        .map(|(path, group)| (path.into_owned(), group))
+        .collect()
 }
 
 /// The `-D<NAME>=<VALUE>` definitions on a command line.

@@ -181,6 +181,39 @@ fn a_plain_path_is_its_own_normal_form() {
     }
 }
 
+/// The borrowed spelling is the one that taking the path apart gives, over
+/// every string of a letter, a dot and a slash up to ten long.
+#[test]
+fn a_normal_spelling_is_what_joining_the_components_gives() {
+    let mut level = vec![String::new()];
+    let mut climbing = 0;
+    for _ in 0..10 {
+        level = level
+            .iter()
+            .flat_map(|s| ["a", ".", "/"].map(|c| format!("{s}{c}")))
+            .collect();
+        for s in &level {
+            let got = super::normal_spelling(Path::new(s));
+            let mut stack: Vec<std::path::Component> = Vec::new();
+            for c in Path::new(s).components() {
+                use std::path::Component::{CurDir, Normal, ParentDir};
+                match c {
+                    ParentDir if matches!(stack.last(), Some(Normal(_))) => {
+                        stack.pop();
+                    }
+                    CurDir => {}
+                    other => stack.push(other),
+                }
+            }
+            let want: PathBuf = stack.iter().map(|c| c.as_os_str()).collect();
+            assert_eq!(got.as_os_str(), want.as_os_str(), "{s}");
+            climbing +=
+                usize::from(s.starts_with("../") && matches!(got, std::borrow::Cow::Borrowed(_)));
+        }
+    }
+    assert!(climbing > 100, "{climbing}");
+}
+
 #[test]
 fn lexical_join_pops_parents_against_base() {
     use super::lexical_join;
