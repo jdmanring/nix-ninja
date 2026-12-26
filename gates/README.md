@@ -102,7 +102,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `narrow-compile-inputs-b-inner.sh` | Runs inside the derivation, on configuration B (see narrow-compile-inputs-b.sh) | Nix |
 | `narrow-compile-inputs-b.sh` | Does NIX_NINJA_NARROW_COMPILE_INPUTS narrow a real compile on the consumer's route, and does the narrowed compile still build? | Nix |
 | `narrow-wrapper-dirs-b-inner.sh` | Runs inside the derivation, on configuration B (see narrow-wrapper-dirs-b.sh) | Nix |
-| `narrow-wrapper-dirs-b.sh` | Does narrowing look where the compiler wrapper looks, so a generated header that a build input's header includes stays in the compile? | Nix |
+| `narrow-wrapper-dirs-b.sh` | Does narrowing look where the compiler wrapper looks? | Nix |
 | `ninja-flag-surface.sh` | Every option the shipped ninja offers is accepted, or listed as refused | Nix |
 | `ninja-state-dry-run-b.sh` | Real ninja asked about a driver-built tree, on configuration B (the consumer's route) | Nix |
 | `ninja-state-dry-run-repro.sh` | Real ninja must read a tree this driver built as up to date, and only then | Nix |
