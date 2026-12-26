@@ -372,3 +372,54 @@ fn an_installed_copy_finds_its_libraries_in_the_installation() {
         "libbar is in no other place, so its entry stays: {got}"
     );
 }
+
+/// A file the loader finds libraries beside is placed as a copy whatever its
+/// name and mode say: a prebuilt `addon.node` is stored without an execute
+/// bit. One with no such search path stays a link, and so does an object.
+#[test]
+fn a_loaded_file_with_an_origin_search_path_is_copied_under_any_name() {
+    use harmonia_store_path::StoreDir;
+    use nix_ninja_task::derived_file::{create_symlinks, DerivedFile};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let d = std::env::temp_dir().join(format!("nn-origin-place-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    let name = "1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-prebuilt";
+    let store = d.join("store");
+    let object = store.join(name);
+    let build = d.join("build");
+    std::fs::create_dir_all(&object).unwrap();
+    std::fs::create_dir_all(&build).unwrap();
+    std::fs::write(d.join("a.c"), "int a(void) { return 3; }\n").unwrap();
+    let files = [
+        ("addon.node", "-Wl,-rpath,$ORIGIN/lib", 0o444, true),
+        ("libx.so.1", "-Wl,-rpath,$ORIGIN/lib", 0o444, true),
+        ("tool", "-Wl,-rpath,$ORIGIN/lib", 0o555, true),
+        ("plain.node", "-Wl,-rpath,/nowhere", 0o444, false),
+        ("a.o", "-Wl,-rpath,$ORIGIN/lib", 0o444, false),
+    ];
+    let mut inputs = Vec::new();
+    for (file, rpath, mode, _) in files {
+        let kind = if file == "a.o" { "-c" } else { "-shared" };
+        let at = object.join(file);
+        let st = Command::new("cc")
+            .args([kind, "-fPIC", rpath, "-o"])
+            .args([&at, &d.join("a.c")])
+            .status()
+            .expect("cc must run");
+        assert!(st.success(), "{file}");
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).unwrap();
+        inputs.push(format!("{}:{file}:{file}", object.display()));
+    }
+    let store_dir = StoreDir::new(&store).unwrap();
+    let inputs: Vec<DerivedFile> = inputs
+        .iter()
+        .map(|i| DerivedFile::from_encoded(&store_dir, i).unwrap())
+        .collect();
+    create_symlinks(&build, &store_dir, &inputs, false).unwrap();
+    for (file, _, _, copied) in files {
+        assert_eq!(!build.join(file).is_symlink(), copied, "{file}");
+    }
+    std::fs::remove_dir_all(&d).ok();
+}

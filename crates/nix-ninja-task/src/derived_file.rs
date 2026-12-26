@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{symlink, PermissionsExt as _};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -334,13 +334,11 @@ pub fn placement_link_text(source_path: &Path) -> PathBuf {
     source_path.to_path_buf()
 }
 
-/// Whether the file is named as a shared library, `libfoo.so.1` included: the
-/// loader takes one without an execute bit, as a prebuilt one often is.
-fn shared_library_name(path: &Path) -> bool {
-    path.file_name().is_some_and(|n| {
-        let n = n.as_bytes();
-        n.ends_with(b".so") || n.windows(4).any(|w| w == b".so.")
-    })
+/// Whether the file is an object or an archive by name, which the loader never
+/// takes. Neither its mode nor its name says that it does take one: a prebuilt
+/// `addon.node` is stored without an execute bit.
+fn never_loaded(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "o" || e == "a")
 }
 
 /// Creates symlinks for derived files under the specified prefix.
@@ -580,14 +578,12 @@ pub fn create_symlinks_with<'a>(
         // `$ORIGIN/../orc` and died on `liborc-0.4.so.0` at exit 127 across
         // five task derivations while the library and a correct alias chain
         // sat in the build tree's `orc/`. See `origin_relative_executable`
-        // for the proof and for why the predicate is narrow. A program has an
-        // execute bit and a library is named as one; most inputs are neither.
+        // for the proof and for why the predicate is narrow. Most of what a
+        // link reads is passed over by name.
         let copy_not_link = !source.is_symlink()
             && (by_name
                 || copy_required.contains(&input.build_path)
-                || ((source.permissions().mode() & 0o111 != 0
-                    || shared_library_name(&source_path))
-                    && origin_relative_executable(&source_path)));
+                || (!never_loaded(&source_path) && origin_relative_executable(&source_path)));
         // The call that places it says whether the name is taken, and it
         // rarely is.
         let placed = if copy_not_link {
@@ -711,15 +707,15 @@ fn copy_input(
 ) -> std::io::Result<()> {
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let mut from = match opened {
+        Some(file) => file,
+        None => fs::File::open(source_path)?,
+    };
     let mut to = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(source.permissions().mode() & 0o777 | 0o200)
         .open(dest_path)?;
-    let mut from = match opened {
-        Some(file) => file,
-        None => fs::File::open(source_path)?,
-    };
     let len = source.len() as usize;
     if len <= COPY_IN_ONE {
         bytes.resize(len, 0);
@@ -901,7 +897,7 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
         return Ok(());
     }
     if build_path.is_dir() {
-        copy_tree(build_path, target_path)?;
+        copy_tree(build_path, target_path, copy_written)?;
         return Ok(());
     }
     copy_written(build_path, target_path).map_err(|e| {
@@ -1049,8 +1045,13 @@ fn normalize_lexically(p: &Path) -> PathBuf {
 /// Copy a directory recursively, following nothing. Symlinks inside a build
 /// tree point at materialized inputs, so copying the LINK would carry a path
 /// that does not exist on the far side; copying what it resolves to is what
-/// the consumer needs.
-pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
+/// the consumer needs. `copy` is `fs::copy` for a tree in the store, whose
+/// blocks can be shared, and `copy_written` for one a command has just left.
+pub fn copy_tree<C>(
+    src: &Path,
+    dst: &Path,
+    copy: fn(&Path, &Path) -> std::io::Result<C>,
+) -> Result<()> {
     fs::create_dir_all(dst)
         .map_err(|e| anyhow::anyhow!("create_dir_all({}): {e}", dst.display()))?;
     for entry in
@@ -1092,9 +1093,9 @@ pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
             continue;
         }
         if md.is_dir() {
-            copy_tree(&from, &to)?;
+            copy_tree(&from, &to, copy)?;
         } else {
-            copy_written(&from, &to).map_err(|e| {
+            copy(&from, &to).map_err(|e| {
                 anyhow::anyhow!("copy({} -> {}): {e}", from.display(), to.display())
             })?;
             // The copy carries the source mode, and a generated header is

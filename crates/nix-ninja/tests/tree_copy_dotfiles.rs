@@ -20,7 +20,7 @@ fn a_tree_copy_keeps_dot_files_and_drops_dot_directories() {
     fs::write(src.join(".syncqt_staging/qsvg.h"), "h").unwrap();
 
     let dst = d.join("dst/book");
-    copy_tree(&src, &dst).unwrap();
+    copy_tree(&src, &dst, |from, to| std::fs::copy(from, to)).unwrap();
 
     assert!(dst.join(".nojekyll").is_file(), "a dot file is content");
     assert!(dst.join("sub/.keep").is_file(), "at any depth");

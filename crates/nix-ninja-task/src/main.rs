@@ -287,7 +287,7 @@ fn main() -> Result<()> {
         // case needs `copy_tree` because the command edits files INSIDE it;
         // a single file needs only a writable copy of its own bytes.
         if src.is_dir() {
-            copy_tree(&src, &dst)?;
+            copy_tree(&src, &dst, |from, to| std::fs::copy(from, to))?;
         } else if let Some(parent) = dst.parent() {
             // THE DESTINATION MAY ALREADY BE THE STORE LINK, because a
             // previous pass or an earlier placement put it there; `fs::copy`
