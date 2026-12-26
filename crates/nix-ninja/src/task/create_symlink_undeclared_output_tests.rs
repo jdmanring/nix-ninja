@@ -509,3 +509,35 @@ fn angle_include_resolves_against_dash_i_dot() {
              about angle includes: {names:?}"
     );
 }
+
+/// The step's derivation and the runner's record of it are given one list:
+/// what no reader found twice, nothing the edge declares, adopted ones last.
+#[test]
+fn an_output_written_undeclared_is_listed_once() {
+    let bd = Path::new("/b");
+    let p = |s: &str| PathBuf::from(s);
+    let link = "cmake -E create_symlink hello hellocat";
+    let list = |declared: &[PathBuf], cmd, adopted: &[PathBuf]| {
+        super::outputs_not_declared(declared, Some(cmd), bd, &[], adopted)
+    };
+    let adopted = [p("late.txt"), p("hellocat"), p("late.txt"), p("stamp")];
+    assert_eq!(
+        list(&[p("stamp")], link, &adopted),
+        [p("hellocat"), p("late.txt")]
+    );
+    assert_eq!(
+        list(&[p("hellocat")], link, &adopted),
+        [p("late.txt"), p("stamp")]
+    );
+    let copy = "cmake -E copy /src/a.h inc/a.h";
+    let stamp = [p("CMakeFiles/copy")];
+    assert_eq!(list(&stamp, copy, &[p("inc/a.h")]), [p("inc/a.h")]);
+    // A copy onto an input is that input's, not an output.
+    let store = harmonia_store_path::StoreDir::default();
+    let at = format!("/nix/store/{}-a.h", "0".repeat(32));
+    let path = harmonia_store_derivation::derived_path::SingleDerivedPath::Opaque(
+        store.parse(&at).unwrap(),
+    );
+    let input = crate::derived::DerivedFile::new(path, p("inc/a.h"), None);
+    assert!(super::outputs_not_declared(&stamp, Some(copy), bd, &[input], &[]).is_empty());
+}

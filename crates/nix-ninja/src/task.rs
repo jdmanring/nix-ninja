@@ -3313,6 +3313,7 @@ impl Runner {
             // writing anything; no derived path, no derived files, and the
             // scheduler makes the implicit-input edit and re-queues the edge.
             let mut defer_out: Option<DeferMiss> = None;
+            let mut derived_outputs: Option<Vec<PathBuf>> = None;
             let (derived_path, err) = if let Some((drv_path, _)) = reused {
                 // Its outer-stage outputs are copied as a fresh one's are.
                 let shown = config.store_dir.display(&drv_path).to_string();
@@ -3334,7 +3335,8 @@ impl Runner {
                 )
             } else {
                 match build_task_derivation(tools.clone(), &rpc_client, &task) {
-                    Ok(drv) => {
+                    Ok((drv, undeclared)) => {
+                        derived_outputs = Some(undeclared);
                         let drv_name = drv.name.clone();
                         match handle_derivation_result(
                             tools.clone(),
@@ -3422,18 +3424,17 @@ impl Runner {
                 // graph DOES know, which is what the caller does below.
                 let paths: Vec<PathBuf> =
                     drv_outputs.iter().map(|d| d.build_path.clone()).collect();
+                // What the derivation declares, not what the readers would
+                // say by now: they read files another step may have placed.
                 let undeclared = match &left {
                     Some(left) => left.undeclared.clone(),
-                    None => undeclared_outputs(&paths, task.cmdline.as_deref(), &config.build_dir)
-                        .into_iter()
-                        .chain(copy_writes_not_inputs(
-                            &paths,
-                            task.cmdline.as_deref(),
-                            &config.build_dir,
-                            &task.inputs,
-                        ))
-                        .chain(task.adopted_outputs.iter().cloned())
-                        .collect(),
+                    None => derived_outputs.unwrap_or_else(|| outputs_not_declared(
+        &paths,
+        task.cmdline.as_deref(),
+        &task.build_dir,
+        &task.inputs,
+        &task.adopted_outputs,
+    )),
                 };
                 for dir in undeclared {
                     if !paths.contains(&dir) && !drv_outputs.iter().any(|d| d.build_path == dir) {
@@ -8992,7 +8993,9 @@ fn compile_split_again(
     let mut task = task.clone();
     task.raw_outer = true;
     let raw = build_task_derivation(tools.clone(), rpc_client, &task)
-        .and_then(|drv| handle_derivation_result(tools.clone(), rpc_client, &task, drv, config))
+        .and_then(|(drv, _)| {
+            handle_derivation_result(tools.clone(), rpc_client, &task, drv, config)
+        })
         .and_then(|raw| {
             for file in outputs.iter_mut() {
                 if let SingleDerivedPath::Built { drv_path, .. } = &mut file.derived_path {
@@ -9030,7 +9033,7 @@ fn build_task_derivation(
     tools: Tools,
     rpc_client: &Arc<BuilderRpcClient>,
     task: &Task,
-) -> Result<Derivation> {
+) -> Result<(Derivation, Vec<PathBuf>)> {
     let cmdline = match &task.cmdline {
         Some(c) => c,
         None => {
@@ -9925,20 +9928,14 @@ fn build_task_derivation(
             )
         })?;
     }
-    for dir in undeclared_outputs(&task_outputs, task.cmdline.as_deref(), &task.build_dir)
-        .into_iter()
-        .chain(copy_writes_not_inputs(
-            &dedup_paths(&task.outputs),
-            task.cmdline.as_deref(),
-            &task.build_dir,
-            &task.inputs,
-        ))
-        .chain(task.adopted_outputs.iter().cloned())
-    {
-        if !task_outputs.contains(&dir) {
-            task_outputs.push(dir);
-        }
-    }
+    let undeclared = outputs_not_declared(
+        &task_outputs,
+        task.cmdline.as_deref(),
+        &task.build_dir,
+        &task.inputs,
+        &task.adopted_outputs,
+    );
+    task_outputs.extend_from_slice(&undeclared);
     let depfile_out: Option<PathBuf> = accepted_depfile_output(task).inspect(|p| {
         task_outputs.push(p.clone());
     });
@@ -10449,7 +10446,28 @@ fn build_task_derivation(
     if !lto_raw && !task.alias_symlinks.is_empty() {
         alias_names_take_the_placeholder(&mut drv, outer_rewrite_map());
     }
-    Ok(drv)
+    Ok((drv, undeclared))
+}
+
+/// The outputs a step's derivation declares beside the edge's own, each once.
+fn outputs_not_declared(
+    declared: &[PathBuf],
+    cmdline: Option<&str>,
+    build_dir: &Path,
+    inputs: &[DerivedFile],
+    adopted: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for path in undeclared_outputs(declared, cmdline, build_dir)
+        .into_iter()
+        .chain(copy_writes_not_inputs(declared, cmdline, build_dir, inputs))
+        .chain(adopted.iter().cloned())
+    {
+        if !declared.contains(&path) && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
 }
 
 /// The source tree a dynamic task copies to scan for includes:
