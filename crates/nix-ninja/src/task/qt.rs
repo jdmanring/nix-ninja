@@ -1,6 +1,7 @@
 //! What moc, rcc, shiboken, qrcAlias and AUTOGEN runs read and write.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// The build-tree directories a breeze-icons `qrcAlias -o <qrc> <dir>...`
 /// run lists into its qrc. The same command writes them first
@@ -56,7 +57,7 @@ pub fn qrcalias_trees(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 pub(super) fn shiboken_program_at(args: &[String]) -> Option<usize> {
     args.iter().position(|a| {
         matches!(
-            Path::new(a).file_name().and_then(|n| n.to_str()),
+            Path::new(a).last_name().and_then(|n| n.to_str()),
             Some("shiboken6" | "shiboken2")
         )
     })
@@ -73,7 +74,7 @@ pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathB
     outputs
         .iter()
         .filter_map(|o| {
-            let file = o.file_name()?.to_str()?;
+            let file = o.last_name()?.to_str()?;
             match file.strip_suffix("_module_wrapper.cpp") {
                 Some(name) => Some(o.with_file_name(format!("{name}_python.h"))),
                 None => Some(
@@ -88,7 +89,7 @@ pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathB
 /// sit under `<dir>/<T>_autogen`; None for any other edge.
 pub(super) fn autogen_cache_dir(outputs: &[PathBuf]) -> Option<PathBuf> {
     let root = autogen_include_root(outputs)?;
-    let t = root.file_name()?.to_string_lossy().into_owned();
+    let t = root.last_name()?.to_string_lossy().into_owned();
     Some(root.parent()?.join("CMakeFiles").join(format!("{t}.dir")))
 }
 
@@ -133,7 +134,7 @@ pub fn moc_rsp_scan(
     root_view: &str,
     produced: impl Fn(&Path) -> bool,
 ) -> Option<(String, Vec<PathBuf>)> {
-    if Path::new(command_program(cmdline)?).file_name()? != "moc" {
+    if Path::new(command_program(cmdline)?).last_name()? != "moc" {
         return None;
     }
     let mut scan = String::from("moc");
@@ -296,7 +297,7 @@ pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec
     let bare = |a: &String| a.trim_matches(['"', '\'']).to_string();
     let Some(at) = args.iter().position(|a| {
         Path::new(&bare(a))
-            .file_name()
+            .last_name()
             .is_some_and(|n| n == "qmlcachegen" || n == "qmltc" || n == "qmllint")
     }) else {
         return Vec::new();
@@ -438,7 +439,7 @@ pub(super) fn rcc_invocation(args: &[String]) -> Option<Vec<String>> {
         }
         if at_program {
             at_program = false;
-            if Path::new(a).file_name().is_some_and(|n| {
+            if Path::new(a).last_name().is_some_and(|n| {
                 n.to_string_lossy().trim_matches(|c| c == '"' || c == '\'') == "rcc"
             }) {
                 found = true;

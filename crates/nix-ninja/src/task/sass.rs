@@ -1,6 +1,7 @@
 //! The files a sassc run reaches through its imports.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// A SASSC RUN READS ITS OWN `@import` TARGETS. Same family as the flatc
 /// `include` reader: the edge declares the top stylesheet and libsass opens
@@ -221,7 +222,7 @@ pub(super) fn sassc_resolve_in(
 ) -> Vec<PathBuf> {
     const EXTS: [&str; 3] = [".scss", ".sass", ".css"];
     let p = lexical_join(root, Path::new(name));
-    let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
+    let (Some(dir), Some(base)) = (p.parent(), p.last_name().and_then(|b| b.to_str())) else {
         return Vec::new();
     };
     let mut cands = vec![p.clone(), dir.join(format!("_{base}"))];

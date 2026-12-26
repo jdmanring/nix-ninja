@@ -39,6 +39,7 @@
 //! a torn compacted file falls back to the journal underneath it.
 
 use crate::derived::DerivedFile;
+use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use rustc_hash::FxHashSet as HashSet;
 use std::hash::{Hash, Hasher};
@@ -1406,7 +1407,7 @@ fn written_at(build_dir: &Path, rel: &Path) -> Option<String> {
         let bd = std::fs::canonicalize(build_dir).ok()?;
         let p = build_dir.join(&rel);
         let dir = std::fs::canonicalize(p.parent()?).ok()?;
-        normal_rel(dir.join(p.file_name()?).strip_prefix(&bd).ok()?)
+        normal_rel(dir.join(p.last_name()?).strip_prefix(&bd).ok()?)
     };
     // A write that leaves the tree through a link is kept and journaled as
     // spelled: the rewind reaches it through the same link.
@@ -2408,7 +2409,7 @@ impl Rewind {
             let (src, dest) = (build_dir.join(rel), rewind.aside.join(rel));
             let orig = rewind.originals.join(rel);
             // A copy left by a run killed between the copy and the rename.
-            let name = src.file_name().unwrap_or_default().to_string_lossy();
+            let name = src.last_name().unwrap_or_default().to_string_lossy();
             let stale = format!(".{name}.nn-orig.");
             if let Ok(entries) = src
                 .parent()

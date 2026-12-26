@@ -1,6 +1,7 @@
 //! The steps and trees of CMake's ExternalProject.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// Every undeclared directory an edge is known to write, from its declared
 /// outputs: syncqt's `include/<Module>`, and for CMake's autogen edge both
@@ -55,9 +56,9 @@ pub(super) fn external_project_step<'a>(mut outs: impl Iterator<Item = &'a str>)
         let p = Path::new(o);
         let (Some(dir), Some(file)) = (
             p.parent()
-                .and_then(|d| d.file_name())
+                .and_then(|d| d.last_name())
                 .and_then(|n| n.to_str()),
-            p.file_name().and_then(|n| n.to_str()),
+            p.last_name().and_then(|n| n.to_str()),
         ) else {
             return false;
         };
@@ -78,7 +79,7 @@ pub(super) fn external_project_on_ninja<'a>(
         .any(|o| {
             let record = || {
                 let stamp_dir = Path::new(o).parent()?;
-                let name = stamp_dir.file_name()?.to_str()?.strip_suffix("-stamp")?;
+                let name = stamp_dir.last_name()?.to_str()?.strip_suffix("-stamp")?;
                 let tmp = build_dir.join(stamp_dir.parent()?.parent()?).join("tmp");
                 read_text(tmp.join(format!("{name}-cfgcmd.txt"))).ok()
             };
@@ -173,7 +174,7 @@ pub(super) fn external_project_extract_dirs_all(
                 continue;
             }
             let Some(name) = stamp_dir
-                .file_name()
+                .last_name()
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.strip_suffix("-stamp"))
             else {
@@ -215,7 +216,7 @@ pub(super) fn external_project_extract_dirs_all(
         }
         let script = Path::new(w[1]);
         let is_extract = script
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.starts_with("extract-") && n.ends_with(".cmake"));
         if !is_extract {
@@ -233,7 +234,7 @@ pub(super) fn external_project_extract_dirs_all(
         // project's own and not this reader's.
         let in_stamp_dir = path
             .parent()
-            .and_then(|p| p.file_name())
+            .and_then(|p| p.last_name())
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.ends_with("-stamp"));
         // Generated at configure time, so unreadable or without a
@@ -347,12 +348,12 @@ pub(super) fn external_project_install_dir(declared: &[PathBuf], build_dir: &Pat
         }
     };
     for d in declared {
-        let (Some(stamp_dir), Some(file)) = (d.parent(), d.file_name().and_then(|f| f.to_str()))
+        let (Some(stamp_dir), Some(file)) = (d.parent(), d.last_name().and_then(|f| f.to_str()))
         else {
             continue;
         };
         let Some(name) = stamp_dir
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_suffix("-stamp"))
         else {
@@ -430,12 +431,12 @@ pub(super) fn external_project_custom_step_trees(
         _ => build_dir.to_path_buf(),
     };
     for d in declared {
-        let (Some(stamp_dir), Some(file)) = (d.parent(), d.file_name().and_then(|f| f.to_str()))
+        let (Some(stamp_dir), Some(file)) = (d.parent(), d.last_name().and_then(|f| f.to_str()))
         else {
             continue;
         };
         let Some(name) = stamp_dir
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_suffix("-stamp"))
         else {
@@ -648,7 +649,7 @@ pub(super) fn ep_source_dir_trees<'a>(
         return Vec::new();
     };
     let is_cmake =
-        command_program(c).is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "cmake"));
+        command_program(c).is_some_and(|p| Path::new(p).last_name().is_some_and(|n| n == "cmake"));
     // The configure step (`-S`) and every later step that drives the binary
     // dir (`cmake --build`): its ninja re-checks the configure inputs and
     // re-runs cmake against SOURCE_DIR when one is absent (qtwebengine's gn
@@ -659,12 +660,12 @@ pub(super) fn ep_source_dir_trees<'a>(
     let mut out = Vec::new();
     for name in &names {
         let p = Path::new(name);
-        let (Some(stamp_dir), Some(file)) = (p.parent(), p.file_name().and_then(|f| f.to_str()))
+        let (Some(stamp_dir), Some(file)) = (p.parent(), p.last_name().and_then(|f| f.to_str()))
         else {
             continue;
         };
         let Some(step) = stamp_dir
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_suffix("-stamp"))
         else {

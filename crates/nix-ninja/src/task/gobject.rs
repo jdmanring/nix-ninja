@@ -1,6 +1,7 @@
 //! What the gir scanner, vapigen, valac, glib-mkenums, gresource and gdbus-codegen runs read and write.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// The `.vapi` a `vapigen --library=<name>` run writes, relative to the
 /// build dir: `<directory>/<name>.vapi`, where `--directory`/`-d` defaults
@@ -64,12 +65,7 @@ pub fn vapigen_unwritten_outputs(
     }
     declared
         .iter()
-        .filter(|p| {
-            !matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("vapi" | "deps")
-            )
-        })
+        .filter(|p| !matches!(p.last_ext().and_then(|e| e.to_str()), Some("vapi" | "deps")))
         .cloned()
         .collect()
 }
@@ -393,7 +389,7 @@ pub(super) fn gir_named_include_candidates(args: &[String]) -> Vec<PathBuf> {
 pub fn vapigen_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     let at = args
         .iter()
-        .position(|a| Path::new(a).file_name().and_then(|n| n.to_str()) == Some("vapigen"))?;
+        .position(|a| Path::new(a).last_name().and_then(|n| n.to_str()) == Some("vapigen"))?;
     let (mut dirs, mut girs) = (Vec::new(), Vec::new());
     let mut it = args[at + 1..].iter();
     while let Some(a) = it.next() {

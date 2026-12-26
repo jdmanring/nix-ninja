@@ -22,6 +22,7 @@
 
 use crate::task::{encoded_build_path, normalize_build_path_lexical};
 use deps_infer::c_include_parser::after_hash;
+use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
@@ -199,7 +200,7 @@ fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str>
             }
             continue;
         }
-        let ext = Path::new(a).extension().and_then(|e| e.to_str());
+        let ext = Path::new(a).last_ext().and_then(|e| e.to_str());
         if ext.is_some_and(|e| UNIT_EXTENSIONS.contains(&e)) {
             units.push(PathBuf::from(a));
         }
@@ -402,7 +403,7 @@ pub fn narrow_to_reached(
     let mut by_last: HashMap<&std::ffi::OsStr, Vec<&PathBuf>> = HashMap::default();
     let mut no_last: Vec<&PathBuf> = Vec::new();
     for sp in spelled {
-        match sp.file_name() {
+        match sp.last_name() {
             Some(last) => by_last.entry(last).or_default().push(sp),
             None => no_last.push(sp),
         }
@@ -411,7 +412,7 @@ pub fn narrow_to_reached(
         .iter()
         .map(|e| PathBuf::from(encoded_build_path(e)))
         .filter(|bp| {
-            bp.file_name()
+            bp.last_name()
                 .and_then(|last| by_last.get(last))
                 .into_iter()
                 .flatten()

@@ -1,6 +1,7 @@
 //! What tsc, its generated tsconfig files and node build scripts read and write.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// The tsconfig devtools' `generate_css_js_files.js` writes beside the
 /// `.css.js` files it declares: `<targetGenDir>/<targetName>-tsconfig.json`
@@ -186,7 +187,7 @@ pub fn generate_tsconfig_references(args: &[String]) -> Vec<String> {
                 None => (
                     dep.as_str(),
                     Path::new(dep)
-                        .file_name()
+                        .last_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default(),
                 ),

@@ -23,6 +23,7 @@
 
 use crate::derived::DerivedFile;
 use anyhow::Result;
+use deps_infer::last_name::LastName;
 use harmonia_store_path::StoreDir;
 use rustc_hash::FxHashMap as HashMap;
 use std::fs;
@@ -509,7 +510,7 @@ pub(crate) fn append_lines(
 pub(crate) fn replace_atomically(path: &Path, body: &str) -> std::io::Result<()> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    let mut name = path.last_name().unwrap_or_default().to_os_string();
     name.push(format!(".tmp.{}.{seq}", std::process::id()));
     let tmp = path.with_file_name(name);
     let done = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, path));

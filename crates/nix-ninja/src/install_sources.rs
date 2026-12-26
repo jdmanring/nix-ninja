@@ -9,6 +9,7 @@
 //! compiler-rt's `.syms` lists, Qt's `.prl` files and KCMUtils' desktop files.
 
 use crate::task::{cd_into, cmake_call_bodies, in_build_dir};
+use deps_infer::last_name::LastName;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BTreeMap;
 use std::hash::Hash;
@@ -116,7 +117,7 @@ pub fn undeclared_writers<'a, K: Copy + Eq + Hash>(
     }
     let names: HashSet<String> = wanted
         .iter()
-        .filter_map(|p| Some(regex::escape(p.file_name()?.to_str()?)))
+        .filter_map(|p| Some(regex::escape(p.last_name()?.to_str()?)))
         .collect();
     let names = Vec::from_iter(names).join("|");
     let names = regex::Regex::new(&names).expect("escaped names are a pattern");

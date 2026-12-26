@@ -7,6 +7,7 @@ use deps_infer::c_include_parser;
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
+use deps_infer::last_name::LastName;
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -362,7 +363,7 @@ impl ProducerIndex {
     ) -> Self {
         let last = |paths: std::collections::hash_map::Keys<String, FileId>| {
             paths
-                .filter_map(|f| Path::new(f).file_name())
+                .filter_map(|f| Path::new(f).last_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .collect()
         };
@@ -379,7 +380,7 @@ impl ProducerIndex {
     /// name a file no step writes. A tree counts only from a directory outside
     /// it, so the name itself holds the tree's last component.
     fn may_hit(&self, name: &Path) -> bool {
-        name.file_name()
+        name.last_name()
             .is_none_or(|n| self.names.contains(&*n.to_string_lossy()))
             || (!self.trees.is_empty()
                 && name
@@ -5075,7 +5076,7 @@ impl Runner {
                     && !arg.starts_with('-')
                     && !arg.starts_with('/')
                     && Path::new(&arg)
-                        .extension()
+                        .last_ext()
                         .is_some_and(|e| e == "json" || e == "idl" || e == "webidl")
                     && Path::new(&arg).is_file()
                 {
@@ -5411,7 +5412,7 @@ impl Runner {
                         && !arg.starts_with('/')
                         && arg.starts_with("../")
                         && Path::new(&arg)
-                            .extension()
+                            .last_ext()
                             .is_some_and(|e| e == "idl" || e == "webidl")
                         && Path::new(&arg).is_file()
                     {
@@ -6651,11 +6652,11 @@ impl Runner {
             ))
         });
         for i in input_set.iter() {
-            let py_file = i.build_path.extension().is_some_and(|e| e == "py")
+            let py_file = i.build_path.last_ext().is_some_and(|e| e == "py")
                 && Path::new(&i.build_path).is_file();
             if py_file
                 || program.as_ref().is_some_and(|p| {
-                    p.file_name() == i.build_path.file_name()
+                    p.last_name() == i.build_path.last_name()
                         && *p == lexical_join(&self.config.build_dir, &i.build_path)
                         && has_python_shebang(&self.config.build_dir.join(&i.build_path))
                 })
@@ -6746,7 +6747,7 @@ impl Runner {
             let root = self.config.build_dir.join(&root);
             let pys: Vec<PathBuf> = input_set
                 .paths()
-                .filter(|p| p.extension().is_some_and(|e| e == "py"))
+                .filter(|p| p.last_ext().is_some_and(|e| e == "py"))
                 .cloned()
                 .collect();
             for py in pys {
@@ -6823,7 +6824,7 @@ impl Runner {
                 .flatten()
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "pydeps"))
+                .filter(|p| p.last_ext().is_some_and(|e| e == "pydeps"))
                 .collect();
             lists.sort();
             for list in lists {
@@ -6961,7 +6962,7 @@ impl Runner {
         let tmpl_dirs: rustc_hash::FxHashSet<PathBuf> = input_set
             .iter()
             .filter(|i| {
-                i.build_path.extension().is_some_and(|e| e == "template")
+                i.build_path.last_ext().is_some_and(|e| e == "template")
                     && Path::new(&i.build_path).is_file()
             })
             .map(|i| parent_dir_or_here(&i.build_path))
@@ -6969,7 +6970,7 @@ impl Runner {
         for dir in tmpl_dirs {
             for entry in std::fs::read_dir(&dir)?.flatten() {
                 let p = dir.join(entry.file_name());
-                if p.extension().is_none_or(|e| e != "template")
+                if p.last_ext().is_none_or(|e| e != "template")
                     || input_set.contains(&p)
                     || !p.is_file()
                 {
@@ -7000,7 +7001,7 @@ impl Runner {
         let mut qrc_defer_out: Option<DeferMiss> = None;
         let mut grd_list: Vec<PathBuf> = input_set
             .paths()
-            .filter(|p| p.extension().is_some_and(|e| e == "grd" || e == "grdp"))
+            .filter(|p| p.last_ext().is_some_and(|e| e == "grd" || e == "grdp"))
             .cloned()
             .collect();
         // A GRD AN EDGE PRODUCES IS NOT ON DISK WHEN ITS CONSUMER RESOLVES,
@@ -7110,7 +7111,7 @@ impl Runner {
             let pages: Vec<PathBuf> = refs
                 .iter()
                 .filter(|r| {
-                    r.extension()
+                    r.last_ext()
                         .is_some_and(|e| e == "html" || e == "css" || e == "js")
                 })
                 .cloned()
@@ -7123,7 +7124,7 @@ impl Runner {
                 let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, r.clone())?;
                 self.add_derived_file(files, up.clone());
                 input_set.put(up);
-                if r.extension().is_some_and(|e| e == "grdp") {
+                if r.last_ext().is_some_and(|e| e == "grdp") {
                     grd_list.push(r);
                 }
             }
@@ -7189,7 +7190,7 @@ impl Runner {
                 todo.extend(
                     grd_references(&m)?
                         .into_iter()
-                        .filter(|r| r.extension().is_some_and(|e| e == "grdp")),
+                        .filter(|r| r.last_ext().is_some_and(|e| e == "grdp")),
                 );
                 let up = new_opaque_file(&self.rpc_client, &self.config.build_dir, m)?;
                 self.add_derived_file(files, up.clone());
@@ -8815,7 +8816,7 @@ fn is_link_task<'a>(cmdline: Option<&str>, outs: impl Iterator<Item = &'a str>) 
 fn consumes_preprocessed_fortran(task: &Task) -> bool {
     task.inputs.iter().any(|i| {
         i.build_path
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.contains("-pp."))
     })
@@ -9801,7 +9802,7 @@ fn build_task_derivation(
         .inputs
         .iter()
         .chain(discovered_inputs.iter())
-        .any(|i| i.build_path.extension().is_some_and(|e| e == "typelib"))
+        .any(|i| i.build_path.last_ext().is_some_and(|e| e == "typelib"))
     {
         let links = outer_build_links(&task.build_dir);
         if !links.is_empty() {
@@ -10887,7 +10888,7 @@ fn add_produced_qrc_members(
         .iter()
         .filter(|i| {
             matches!(i.derived_path, SingleDerivedPath::Built { .. })
-                && i.build_path.extension().is_some_and(|e| e == "qrc")
+                && i.build_path.last_ext().is_some_and(|e| e == "qrc")
         })
         .cloned()
         .collect();
@@ -12655,7 +12656,7 @@ pub fn upload_ahead_spelling(name: &str, store_dir: &str, build_dir: &Path) -> O
         && !canonical.starts_with(store_dir)
         && same_project_tree(build_dir, &canonical)
         && canonical.is_file()
-        && canonical.file_name() == p.file_name())
+        && canonical.last_name() == p.last_name())
     .then_some(p)
 }
 
@@ -12779,8 +12780,8 @@ pub(crate) fn in_order_by_workers<T: Sync, R: Send>(
 /// the same store path, so the daemon dedupes it and takes no second mount.
 fn opaque_upload_name(source_spelling: &str, canonical_path: &Path) -> String {
     Path::new(source_spelling)
-        .file_name()
-        .or_else(|| canonical_path.file_name())
+        .last_name()
+        .or_else(|| canonical_path.last_name())
         .map(|n| normalize_output(&n.to_string_lossy()))
         .unwrap_or_else(|| "source".to_string())
 }
@@ -12934,7 +12935,7 @@ fn new_opaque_file_first(
                     std::process::id(),
                     TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                     canonical_path
-                        .file_name()
+                        .last_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default()
                 ));
@@ -13089,7 +13090,7 @@ fn rewrite_to_sandbox_build_dir(text: &str, build_dir: &Path) -> String {
 /// CMake's per-target dependency-info JSON, the one `cmake -E
 /// cmake_ninja_dyndep` is pointed at with `--tdi=`.
 fn is_cmake_depend_info(path: &Path) -> bool {
-    path.file_name()
+    path.last_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.ends_with("DependInfo.json"))
 }
@@ -13339,7 +13340,7 @@ fn patched_env_shebang(path: &Path) -> Result<Option<PathBuf>> {
         "nn-shebang-{}-{}-{}",
         std::process::id(),
         TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        path.file_name()
+        path.last_name()
             .and_then(|n| n.to_str())
             .unwrap_or("script")
     ));
@@ -13657,7 +13658,7 @@ fn dedup_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// the one rule that writes an undeclared `include/<Module>` tree.
 fn declares_syncqt_timestamp(outputs: &[PathBuf]) -> bool {
     outputs.iter().any(|o| {
-        o.file_name()
+        o.last_name()
             .is_some_and(|f| f.to_string_lossy().ends_with("_syncqt_timestamp"))
     })
 }
@@ -13740,7 +13741,7 @@ fn autogen_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
         // this matched it and declared a tree that no task writes -
         // `canonicalize(.../<T>.dir/<T>_autogen/include): No such file`.
         let Some(parent) = o.parent() else { continue };
-        let file = o.file_name().map(|f| f.to_string_lossy().into_owned());
+        let file = o.last_name().map(|f| f.to_string_lossy().into_owned());
         if !matches!(
             file.as_deref(),
             Some("mocs_compilation.cpp") | Some("timestamp")
@@ -13748,7 +13749,7 @@ fn autogen_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
             continue;
         }
         if !parent
-            .file_name()
+            .last_name()
             .is_some_and(|d| d.to_string_lossy().ends_with("_autogen"))
         {
             continue;
@@ -13938,11 +13939,11 @@ fn ki18n_run(cmdline: &str, build_dir: &Path) -> Result<Option<Ki18nRun>> {
     let Ok(args) = command_words(cmdline) else {
         return Ok(None);
     };
-    let script = cmake_script_arg(&args).and_then(|s| Path::new(s).file_name()?.to_str());
+    let script = cmake_script_arg(&args).and_then(|s| Path::new(s).last_name()?.to_str());
     let converts: fn(&Path) -> bool = match script {
-        Some("build-pofiles.cmake") => |p| p.extension().is_some_and(|e| e == "po"),
+        Some("build-pofiles.cmake") => |p| p.last_ext().is_some_and(|e| e == "po"),
         Some("build-tsfiles.cmake") => {
-            |p| p.extension().is_some_and(|e| e == "pmap") || p.iter().any(|c| c == "scripts")
+            |p| p.last_ext().is_some_and(|e| e == "pmap") || p.iter().any(|c| c == "scripts")
         }
         _ => return Ok(None),
     };
@@ -13980,7 +13981,7 @@ fn meinproc_srcdir(args: &[String]) -> Option<String> {
     let at = (0..args.len()).find(|&i| {
         (i == 0 || ends_command(&args[i - 1]))
             && Path::new(args[i].trim_matches('"'))
-                .file_name()
+                .last_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n == "meinproc6" || n == "meinproc5")
     })?;
@@ -14325,7 +14326,7 @@ pub fn codegen_undeclared_writes(
 /// would run it.
 fn token_program(t: &str) -> Option<&str> {
     Path::new(t.trim_matches(['"', '\'']))
-        .file_name()
+        .last_name()
         .and_then(|n| n.to_str())
 }
 
@@ -14469,7 +14470,7 @@ impl BisonRun {
             return None;
         }
         self.header_name.clone().or_else(|| {
-            let ext = self.out.extension()?.to_str()?;
+            let ext = self.out.last_ext()?.to_str()?;
             let h = ext.replace('c', "h").replace('C', "H");
             (h != ext).then(|| self.out.with_extension(h))
         })
@@ -14544,7 +14545,7 @@ pub fn bison_unwritten_outputs(
     declared
         .iter()
         .filter(|d| {
-            Path::new(d.file_stem().unwrap_or_default()).extension() == Some("tab".as_ref())
+            Path::new(d.file_stem().unwrap_or_default()).last_ext() == Some("tab".as_ref())
                 && !written.contains(d)
         })
         .cloned()
@@ -14806,7 +14807,7 @@ fn cmake_e_copy_stamp_edge_writes(
                 };
             }
             [prog, e, op, rest @ ..]
-                if Path::new(prog).file_name().is_some_and(|n| n == "cmake")
+                if Path::new(prog).last_name().is_some_and(|n| n == "cmake")
                     && e == "-E"
                     && (op == "copy" || op == "copy_if_different")
                     && rest.len() >= 2 =>
@@ -14820,7 +14821,7 @@ fn cmake_e_copy_stamp_edge_writes(
                 let into_dir = srcs.len() > 1 || dst.is_dir();
                 for src in srcs {
                     let target = if into_dir {
-                        match Path::new(src).file_name() {
+                        match Path::new(src).last_name() {
                             Some(n) => dst.join(n),
                             None => continue,
                         }
@@ -14879,7 +14880,7 @@ pub fn cmake_dotted_stamp_outputs(declared: &[PathBuf]) -> Vec<PathBuf> {
     declared
         .iter()
         .filter(|p| {
-            p.extension().is_some()
+            p.last_ext().is_some()
                 && p.parent()
                     .and_then(Path::file_name)
                     .is_some_and(|d| d == "CMakeFiles")
@@ -15133,7 +15134,7 @@ pub fn qapi_gen_feature_writes(
     };
     let Some(at) = args
         .iter()
-        .position(|a| Path::new(a).file_name().and_then(|n| n.to_str()) == Some("qapi-gen.py"))
+        .position(|a| Path::new(a).last_name().and_then(|n| n.to_str()) == Some("qapi-gen.py"))
     else {
         return Vec::new();
     };
@@ -16012,7 +16013,7 @@ pub fn is_noop_command(cmdline: &str) -> bool {
     };
     let name = |a: &str| {
         Path::new(a)
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .map(str::to_owned)
     };
@@ -16205,7 +16206,7 @@ mod gir_included_girs_tests;
 /// produces beside its object and never includes.
 fn compile_artifact_shaped(p: &Path) -> bool {
     matches!(
-        p.extension().and_then(|e| e.to_str()),
+        p.last_ext().and_then(|e| e.to_str()),
         Some(
             // objects, archives, shared objects
             "o" | "obj" | "lo" | "a" | "so" | "lib" | "dll" | "dylib"
@@ -16239,7 +16240,7 @@ fn compile_filter_drops(
         && !header_like(p)
         && !is_tree_path(p)
         && compile_artifact_shaped(p)
-        && !p.file_name().is_some_and(named_by_tu)
+        && !p.last_name().is_some_and(named_by_tu)
 }
 
 /// Programs that link or archive. A link that names none of them keeps
@@ -16338,7 +16339,7 @@ fn link_tool_word(args: &[String]) -> Option<&str> {
 /// line carrying one compiles too, and a compile reads headers.
 fn source_shaped(p: &Path) -> bool {
     matches!(
-        p.extension().and_then(|e| e.to_str()),
+        p.last_ext().and_then(|e| e.to_str()),
         Some(
             "c" | "cc"
                 | "cp"
@@ -16446,14 +16447,14 @@ fn is_pure_link<'a>(
 /// too: a GNU ld script's `INCLUDE` opens a file no command line names, and
 /// that suffix is a plausible spelling for one.
 fn link_filter_drops(expanded: bool, declared: bool, p: &Path, cmdline: &str) -> bool {
-    let inc = p.extension().is_some_and(|e| e == "inc");
+    let inc = p.last_ext().is_some_and(|e| e == "inc");
     expanded
         && !declared
         && !inc
         && (header_like(p) || source_shaped(p))
         && !is_tree_path(p)
         && !p
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| cmdline.contains(n))
 }
@@ -16480,7 +16481,7 @@ fn tu_include_names<I: IntoIterator<Item = PathBuf>>(
         names.extend(
             scan.directives
                 .iter()
-                .filter_map(|d| d.name.file_name().map(|n| n.to_owned())),
+                .filter_map(|d| d.name.last_name().map(|n| n.to_owned())),
         );
     }
     names
@@ -16703,10 +16704,10 @@ fn is_tree_path(p: &Path) -> bool {
     // through to a disk upload of a file that never exists outside the
     // producer's sandbox (libvmaf, ninth class, 2026-08-23). The
     // extension is the discriminator: Qt module dirs have none.
-    if comps.len() == 2 && p.starts_with("include") && p.extension().is_none() {
+    if comps.len() == 2 && p.starts_with("include") && p.last_ext().is_none() {
         return true;
     }
-    p.file_name().is_some_and(|f| {
+    p.last_name().is_some_and(|f| {
         let f = f.to_string_lossy();
         f.ends_with("_autogen") || f.ends_with("_autogen.dir")
     })
@@ -16740,7 +16741,7 @@ enum BuildDirDisposition {
 /// (`resolve_cache::replace_atomically`, left behind by a driver killed
 /// mid-save), the configure record and ninja's state files.
 pub fn is_driver_state(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+    path.last_name().and_then(|n| n.to_str()).is_some_and(|n| {
         n == crate::resolve_cache::FILE_NAME
             || crate::configure_state::is_state_dir(n)
             || n.starts_with(".ninja_log")
@@ -17388,7 +17389,7 @@ pub fn schema_bundle_impl_headers(build_dir: &Path, cd_dir: &Path, args: &[Strin
     for a in args.iter().filter(|a| {
         !a.starts_with('-')
             && Path::new(a.as_str())
-                .extension()
+                .last_ext()
                 .is_some_and(|e| e == "json" || e == "idl" || e == "webidl")
     }) {
         let schema = rebase_post_cd(cd_dir, a);
@@ -17444,7 +17445,7 @@ pub fn schema_bundle_impl_headers(build_dir: &Path, cd_dir: &Path, args: &[Strin
 pub fn nasm_invocation(args: &[String]) -> Option<NasmRun> {
     let at = args.iter().position(|a| {
         let b = Path::new(a)
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .unwrap_or("");
         b == "nasm" || b == "yasm"
@@ -17616,7 +17617,7 @@ pub fn nasm_referenced_paths(
 pub fn kdwsdl2cpp_invocation(args: &[String]) -> Option<Vec<String>> {
     let at = args.iter().position(|a| {
         Path::new(a)
-            .file_name()
+            .last_name()
             .and_then(|n| n.to_str())
             .is_some_and(|b| b.starts_with("kdwsdl2cpp"))
     })?;
@@ -17757,7 +17758,7 @@ fn cmake_e_copy_dirs(
                 base = cd_into(&base, Path::new(dir.trim_matches('"')));
             }
             [prog, e, op, rest @ ..]
-                if Path::new(prog).file_name().is_some_and(|n| n == "cmake")
+                if Path::new(prog).last_name().is_some_and(|n| n == "cmake")
                     && e == "-E"
                     && (op == "copy" || op == "copy_if_different" || op == "copy_directory")
                     && rest.len() >= 2
@@ -17866,7 +17867,7 @@ fn msgfmt_its_referenced_paths(build_dir: &Path, cd_dir: &Path, dirs: &[String])
         };
         for e in entries.flatten() {
             let p = e.path();
-            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            let Some(name) = p.last_name().and_then(|n| n.to_str()) else {
                 continue;
             };
             if !name.ends_with(".loc") {
@@ -17947,7 +17948,7 @@ fn tablegen_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
     let idx = args.iter().position(|a| {
         !a.starts_with('-')
             && Path::new(a.as_str())
-                .file_name()
+                .last_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.contains("tblgen"))
     })?;
@@ -18325,7 +18326,7 @@ fn gtkdoc_written_outputs(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     if let Some(cf) = value("--content-files") {
         for f in cf.split("@@").filter(|f| !f.is_empty()) {
             if !abs(f).starts_with(build_dir) || !f.starts_with('/') {
-                if let Some(base) = Path::new(f).file_name() {
+                if let Some(base) = Path::new(f).last_name() {
                     names.push(base.to_string_lossy().into_owned());
                 }
             }
@@ -18986,7 +18987,7 @@ fn upload_referenced_file(
     build_dir: &Path,
     path: PathBuf,
 ) -> Result<Vec<DerivedFile>> {
-    let is_py = path.extension().is_some_and(|e| e == "py");
+    let is_py = path.last_ext().is_some_and(|e| e == "py");
     let main = new_opaque_file(rpc_client, build_dir, path.clone())?;
     let mut out = vec![main];
     if is_py {
@@ -19023,7 +19024,7 @@ fn produced_ext_modules_by_dir(
 /// `_giscanner.so`; None for anything not ending `.so` or whose stem is not
 /// a python identifier.
 fn ext_module_name(path: &Path) -> Option<String> {
-    let name = path.file_name()?.to_str()?.strip_suffix(".so")?;
+    let name = path.last_name()?.to_str()?.strip_suffix(".so")?;
     let module = name.split('.').next()?;
     let ident = !module.is_empty()
         && !module.starts_with(|c: char| c.is_ascii_digit())
@@ -19045,7 +19046,7 @@ fn python_imported_segments(dir: &Path) -> HashSet<String> {
     };
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.extension().is_none_or(|e| e != "py") {
+        if p.last_ext().is_none_or(|e| e != "py") {
             continue;
         }
         let Ok(body) = read_text(&p) else {
@@ -19158,7 +19159,7 @@ fn sibling_dirs_of(dir: &Path) -> Result<Vec<PathBuf>> {
     // described as a sibling, under a spelling the walk's own listing does
     // not use. The exclusion cannot catch it because there is no name to
     // compare against, and both keyed sites then hold one directory twice.
-    let Some(name) = dir.file_name() else {
+    let Some(name) = dir.last_name() else {
         return Ok(Vec::new());
     };
     let root = parent_dir_or_here(dir);
@@ -19168,7 +19169,7 @@ fn sibling_dirs_of(dir: &Path) -> Result<Vec<PathBuf>> {
         .flatten()
         .filter(|e| e.path().is_dir())
         .map(|e| spell.join(e.file_name()))
-        .filter(|p| p.file_name() != Some(name))
+        .filter(|p| p.last_name() != Some(name))
         .collect();
     sibs.sort();
     Ok(sibs)
@@ -19541,7 +19542,7 @@ pub fn sibling_python_package(dir: &Path, imported: &[String]) -> bool {
     dir.is_dir()
         && (dir.join("__init__.py").is_file()
             || dir
-                .file_name()
+                .last_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| !PY_STDLIB.contains(&n) && imported.iter().any(|i| i == n)))
 }
@@ -19551,7 +19552,7 @@ pub fn sibling_python_package(dir: &Path, imported: &[String]) -> bool {
 /// `import mojo.public.tools.bindings.mojom_bindings_generator` gives
 /// `mojo/public/tools/bindings`. Directories strictly below `pkg` only.
 pub fn python_dotted_import_dirs(dir: &Path, pkg: &Path) -> Result<Vec<PathBuf>> {
-    let Some(name) = pkg.file_name().and_then(|n| n.to_str()) else {
+    let Some(name) = pkg.last_name().and_then(|n| n.to_str()) else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
@@ -19560,7 +19561,7 @@ pub fn python_dotted_import_dirs(dir: &Path, pkg: &Path) -> Result<Vec<PathBuf>>
         .flatten()
     {
         let p = entry.path();
-        if p.extension().is_none_or(|e| e != "py") {
+        if p.last_ext().is_none_or(|e| e != "py") {
             continue;
         }
         let Ok(body) = read_text(&p) else {
@@ -19684,9 +19685,9 @@ fn upload_python_closure_uncached(
         let imported = python_import_names(&dir)?;
         for entry in entries {
             let p = entry.path();
-            if p.extension().is_some_and(|e| e == "py") && p.is_file() {
+            if p.last_ext().is_some_and(|e| e == "py") && p.is_file() {
                 out.push(new_opaque_file(rpc_client, build_dir, p)?);
-            } else if p.is_dir() && p.file_name().is_some_and(|n| n == "node_modules") {
+            } else if p.is_dir() && p.last_name().is_some_and(|n| n == "node_modules") {
                 upload_dir(&p, out)?;
             } else if sibling_python_package(&p, &imported) && upload_dir(&p, out)? {
                 // A namespace level has no `__init__.py` to make its children
@@ -19727,7 +19728,7 @@ fn upload_python_closure_uncached(
                 for uncle in sibling_dirs_of(&dir)? {
                     let hit = unsatisfied.iter().any(|n| {
                         uncle.join(format!("{n}.py")).is_file()
-                            || (uncle.file_name().is_some_and(|f| f == n.as_str())
+                            || (uncle.last_name().is_some_and(|f| f == n.as_str())
                                 && uncle.join("__init__.py").is_file())
                     });
                     if hit && upload_dir(&uncle, out)? {
@@ -19937,7 +19938,7 @@ fn html_inline_closure(pages: &[PathBuf]) -> Vec<PathBuf> {
             }
             seen.push(p.clone());
             out.push(p.clone());
-            if p.extension().is_some_and(|e| e == "html" || e == "css") {
+            if p.last_ext().is_some_and(|e| e == "html" || e == "css") {
                 queue.push(p);
             }
         }
@@ -20665,7 +20666,7 @@ fn python_join_segments(dir: &Path) -> Result<Vec<PathBuf>> {
     for entry in entries.flatten() {
         let p = entry.path();
         if !p
-            .file_name()
+            .last_name()
             .is_some_and(|n| n.to_string_lossy().ends_with("_project.py"))
         {
             continue;
@@ -20798,7 +20799,7 @@ fn find_module_below(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
                 .collect();
             subs.sort();
             for sub in subs {
-                let fname = sub.file_name().unwrap_or_default().to_string_lossy();
+                let fname = sub.last_name().unwrap_or_default().to_string_lossy();
                 if fname.starts_with('.') || fname == "node_modules" {
                     continue;
                 }
@@ -20827,7 +20828,7 @@ fn python_syspath_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
         .map_err(|e| anyhow!("read_dir({}) for sys.path scan: {e}", dir.display()))?;
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.extension().is_none_or(|e| e != "py") {
+        if p.last_ext().is_none_or(|e| e != "py") {
             continue;
         }
         let Ok(body) = read_text(&p) else {
@@ -21102,7 +21103,7 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
             // named `name`.
             ("_GetDirAbove", [V::S(name)]) => norm(file)
                 .ancestors()
-                .find(|a| a.file_name().is_some_and(|f| f == name.as_str()))
+                .find(|a| a.last_name().is_some_and(|f| f == name.as_str()))
                 .and_then(Path::parent)
                 .map(|p| V::P(p.to_path_buf())),
             ("dirname", [a]) => Some(V::P(up(&as_path(a)))),
@@ -21134,7 +21135,7 @@ fn python_self_spliced_names(dir: &Path, wanted: &[String]) -> Vec<String> {
     };
     for e in entries.flatten() {
         let p = e.path();
-        if p.extension().is_none_or(|x| x != "py") {
+        if p.last_ext().is_none_or(|x| x != "py") {
             continue;
         }
         let Ok(body) = read_text(&p) else {
@@ -21203,9 +21204,9 @@ pub fn run_with_pythonpath_roots(cmdline: &str) -> Vec<String> {
 /// The `node_modules` directory holding PKG when PKG is rollup itself
 /// (`<nm>/rollup` or `<nm>/@rollup/wasm-node`), lexically; else None.
 pub fn rollup_node_modules(pkg: &Path) -> Option<PathBuf> {
-    let name = pkg.file_name()?.to_str()?;
+    let name = pkg.last_name()?.to_str()?;
     let parent = pkg.parent()?;
-    match (name, parent.file_name().and_then(|n| n.to_str())) {
+    match (name, parent.last_name().and_then(|n| n.to_str())) {
         ("rollup", Some("node_modules")) => Some(parent.to_path_buf()),
         ("wasm-node", Some("@rollup")) => parent.parent().map(Path::to_path_buf),
         _ => None,
@@ -21607,7 +21608,7 @@ fn python_computed_carries(dir: &Path) -> Result<Vec<PathBuf>> {
         .map_err(|e| anyhow!("read_dir({}) for computed paths: {e}", dir.display()))?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "py"))
+        .filter(|p| p.last_ext().is_some_and(|e| e == "py"))
         .collect();
     entries.sort();
     let mut out = Vec::new();
@@ -22030,7 +22031,7 @@ fn python_import_names_uncached(pkg: &Path) -> Result<Vec<String>> {
         .map_err(|e| anyhow!("read_dir({}) for import scan: {e}", pkg.display()))?;
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.extension().is_none_or(|e| e != "py") {
+        if p.last_ext().is_none_or(|e| e != "py") {
             continue;
         }
         let body =
@@ -23910,7 +23911,7 @@ pub(crate) fn tree_reached_headers(
     let mut memo: HashMap<(Option<PathBuf>, PathBuf), Option<Hit>> = HashMap::default();
     let tree_files: Vec<Arc<TreeFiles>> = trees.iter().map(|(_, dir)| files_in_tree(dir)).collect();
     let in_a_tree = |name: &Path| {
-        name.file_name()
+        name.last_name()
             .is_some_and(|n| tree_files.iter().any(|t| t.names.contains(n)))
     };
     while let Some((spelled, content, through_tree)) = pending.pop() {
@@ -25029,7 +25030,7 @@ pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
             entries
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|x| x == "lst") && p.is_file()),
+                .filter(|p| p.last_ext().is_some_and(|x| x == "lst") && p.is_file()),
         );
     }
     out.sort();
@@ -25072,7 +25073,7 @@ fn xkb_tree_entries(root: &Path, dirs: &[&str]) -> Vec<PathBuf> {
 pub fn xkb_map_variants_reads(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec<PathBuf> {
     for a in args {
         let p = Path::new(a);
-        if p.file_name().is_none_or(|n| n != "map-variants.py")
+        if p.last_name().is_none_or(|n| n != "map-variants.py")
             || !p.parent().is_some_and(|d| d.ends_with("rules/compat"))
         {
             continue;
@@ -25105,7 +25106,7 @@ pub fn xkb_map_variants_reads(build_dir: &Path, cd_dir: &Path, args: &[String]) 
 pub fn xkb_options_symbols_reads(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec<PathBuf> {
     let runs = args.iter().any(|a| {
         let p = Path::new(a);
-        p.file_name()
+        p.last_name()
             .is_some_and(|n| n == "generate-options-symbols.py")
             && p.parent().is_some_and(|d| d.ends_with("rules"))
     });
@@ -25132,7 +25133,7 @@ pub fn xkb_options_symbols_reads(build_dir: &Path, cd_dir: &Path, args: &[String
             entries
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|x| x == "part") && p.is_file()),
+                .filter(|p| p.last_ext().is_some_and(|x| x == "part") && p.is_file()),
         );
     }
     out.sort();
@@ -26146,7 +26147,7 @@ fn in_tree_scanner_gdump(args: &[String], build_dir: &Path) -> Option<PathBuf> {
         tools
     };
     let root = tools.parent()?;
-    if tools.file_name()? != "tools"
+    if tools.last_name()? != "tools"
         || root
             .components()
             .next()

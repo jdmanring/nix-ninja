@@ -1,6 +1,7 @@
 //! What Chromium's licenses.py reads: its third-party directories and their README files.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// The modelled `licenses.py credits` options: every one is accepted in `=`
 /// and space forms, and anything else is refused. Shared by the trigger,
@@ -407,7 +408,7 @@ pub(super) fn licenses_find_dirs(root: &Path, declared: &mut Vec<PathBuf>) -> Re
         {
             continue;
         }
-        let is_third_party = dir.file_name().is_some_and(|n| n == "third_party");
+        let is_third_party = dir.last_name().is_some_and(|n| n == "third_party");
         let mut dirs = Vec::new();
         for e in children {
             let Ok(ty) = e.file_type() else { continue };

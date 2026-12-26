@@ -1,4 +1,5 @@
 use crate::gcc_include_parser;
+use crate::last_name::LastName;
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use rustc_hash::FxHashMap as HashMap;
@@ -1316,7 +1317,7 @@ pub fn is_declared_virtual(path: &Path, virtual_paths: Option<&HashMap<PathBuf, 
 /// preprocessed C this scanner is ever handed.
 fn fortran_pp_origins(path: &Path, spelled: &Path) -> Vec<PathBuf> {
     let is_pp = spelled
-        .file_name()
+        .last_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.contains("-pp."));
     if !is_pp {
@@ -1363,11 +1364,14 @@ fn fortran_pp_origins(path: &Path, spelled: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// What a file's directives resolve to under one list of include dirs, when
-/// no answer came from the virtual map: the disk's answers alone, which the
-/// search keeps for the life of the process (`PairCache`), so asking again
+/// What a file's directives resolve to under one list of include dirs. An
+/// answer is the disk's, which the search keeps for the life of the process
+/// (`PairCache`), or the virtual map's, which `made` pins, so asking again
 /// gives the same.
 struct Resolved {
+    /// The `VirtualPaths::group_of` of each directive the map can answer, in
+    /// order. One number at another directive would be the same name again.
+    made: Vec<u32>,
     /// The directives these answers are to. Another parse of the file, after
     /// its bytes changed, is another allocation, and this one stays alive
     /// here, so its address is not given to a new one.
@@ -1376,7 +1380,7 @@ struct Resolved {
     dotdot_dirs: Arc<[PathBuf]>,
 }
 
-type ResolvedMemo = rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<PathKey, Resolved>>;
+type ResolvedMemo = rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<PathKey, Vec<Resolved>>>;
 
 /// List of include dirs, then the file as it was reached, to `Resolved`.
 /// 5,545 compiles of qemu search 437 different lists, so a header was
@@ -1387,6 +1391,9 @@ static RESOLVED: LazyLock<RwLock<ResolvedMemo>> = LazyLock::new(Default::default
 /// some hundred MB of them, where a graph of tens of thousands of compiles
 /// with their own lists would keep adding.
 const RESOLVED_CAP: usize = 100_000;
+/// How many answers one file keeps under one list, for as many different maps:
+/// discovery and narrowing each have their own.
+const RESOLVED_PER_FILE: usize = 8;
 static RESOLVED_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
@@ -1467,17 +1474,21 @@ pub fn extract_includes(
         });
     }
     let scan = scan_directives_keyed(path, key)?;
-    let kept_under = known.list.filter(|_| {
-        virtual_paths.is_none_or(|v| {
-            scan.directives
-                .iter()
-                .all(|d| v.for_tail(&d.name).is_none())
-        })
+    let kept_under = known.list.and_then(|list| {
+        let mut made = Vec::new();
+        for d in virtual_paths.iter().flat_map(|_| scan.directives.iter()) {
+            match virtual_paths?.group_of(&d.name)? {
+                0 => {}
+                group => made.push(group),
+            }
+        }
+        Some((list, made))
     });
-    if let Some(list) = kept_under {
+    if let Some((list, made)) = &kept_under {
         let memo = RESOLVED.read().unwrap();
-        let kept = memo.get(&list).and_then(|m| m.get(path_bytes(spelled)));
-        if let Some(r) = kept.filter(|r| Arc::ptr_eq(&r.scan, &scan)) {
+        let kept = memo.get(list).and_then(|m| m.get(path_bytes(spelled)));
+        let mut kept = kept.into_iter().flatten();
+        if let Some(r) = kept.find(|r| Arc::ptr_eq(&r.scan, &scan) && r.made == *made) {
             #[cfg(test)]
             RESOLVED_HITS.with(|n| n.set(n.get() + 1));
             return Ok(SourceWithIncludes {
@@ -1569,10 +1580,20 @@ pub fn extract_includes(
 
     let (includes, dotdot_dirs): (Arc<[PathBuf]>, Arc<[PathBuf]>) =
         (result.into(), dotdot_dirs.into());
-    if let Some(list) =
-        kept_under.filter(|_| errors == PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed))
-    {
+    // What the build has yet to write may turn out to be a directory, which
+    // is no header, so an answer that names such a file is not kept.
+    let written = |v: &VirtualPaths| {
+        let directives = scan.directives.iter();
+        directives
+            .flat_map(|d| v.group(&d.name))
+            .all(|(_, made)| meta(made).is_some())
+    };
+    if let Some((list, made)) = kept_under.filter(|(_, made)| {
+        errors == PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed)
+            && (made.is_empty() || virtual_paths.is_some_and(written))
+    }) {
         let kept = Resolved {
+            made,
             scan: scan.clone(),
             includes: includes.clone(),
             dotdot_dirs: dotdot_dirs.clone(),
@@ -1582,9 +1603,16 @@ pub fn extract_includes(
             RESOLVED_N.store(1, std::sync::atomic::Ordering::Relaxed);
             memo.clear();
         }
-        memo.entry(list)
+        let of_file = memo
+            .entry(list)
             .or_default()
-            .insert(PathKey(Arc::from(spelled)), kept);
+            .entry(PathKey(Arc::from(spelled)))
+            .or_default();
+        of_file.retain(|r| Arc::ptr_eq(&r.scan, &scan) && r.made != kept.made);
+        if of_file.len() >= RESOLVED_PER_FILE {
+            of_file.remove(0);
+        }
+        of_file.push(kept);
     }
     Ok(SourceWithIncludes {
         path: spelled.to_path_buf(),
@@ -2157,13 +2185,44 @@ fn dir_blocks(heads: &[PathBuf]) -> Vec<u32> {
 /// lookup it saved.
 pub struct VirtualPaths<'a> {
     map: &'a HashMap<PathBuf, PathBuf>,
-    names: Option<rustc_hash::FxHashSet<&'a std::ffi::OsStr>>,
+    names: Option<rustc_hash::FxHashMap<&'a std::ffi::OsStr, Group<'a>>>,
 }
+
+/// The entries of the map whose keys end in one name.
+struct Group<'a> {
+    first: (&'a PathBuf, &'a PathBuf),
+    more: Vec<(&'a PathBuf, &'a PathBuf)>,
+    /// Its number once asked for, 0 before.
+    number: std::cell::Cell<u32>,
+}
+
+/// The number of every distinct group a `VirtualPaths` was asked for, by the
+/// bytes of its entries.
+static GROUPS: LazyLock<RwLock<rustc_hash::FxHashMap<Box<[u8]>, u32>>> =
+    LazyLock::new(Default::default);
 
 impl<'a> VirtualPaths<'a> {
     pub fn new(map: &'a HashMap<PathBuf, PathBuf>) -> Self {
-        let names = Some(map.keys().filter_map(|k| k.file_name()).collect());
-        Self { map, names }
+        let mut names: rustc_hash::FxHashMap<_, Group> = Default::default();
+        names.reserve(map.len());
+        for entry in map {
+            use std::collections::hash_map::Entry;
+            match entry.0.last_name().map(|n| names.entry(n)) {
+                Some(Entry::Occupied(mut o)) => o.get_mut().more.push(entry),
+                Some(Entry::Vacant(v)) => {
+                    v.insert(Group {
+                        first: entry,
+                        more: Vec::new(),
+                        number: Default::default(),
+                    });
+                }
+                None => {}
+            }
+        }
+        Self {
+            map,
+            names: Some(names),
+        }
     }
 
     pub fn unscreened(map: &'a HashMap<PathBuf, PathBuf>) -> Self {
@@ -2173,10 +2232,45 @@ impl<'a> VirtualPaths<'a> {
     /// The map, or None when no key can equal any head joined with `tail`.
     /// A spelling with no file name (`..`, `.`) always asks the map.
     fn for_tail(&self, tail: &Path) -> Option<&'a HashMap<PathBuf, PathBuf>> {
-        match (&self.names, tail.file_name()) {
-            (Some(names), Some(name)) if !names.contains(name) => None,
+        match (&self.names, tail.last_name()) {
+            (Some(names), Some(name)) if !names.contains_key(name) => None,
             _ => Some(self.map),
         }
+    }
+
+    /// The entries that can answer for `tail` under some head.
+    fn group(&self, tail: &Path) -> impl Iterator<Item = (&'a PathBuf, &'a PathBuf)> + '_ {
+        let group = self.names.as_ref().zip(tail.last_name());
+        let group = group.and_then(|(names, name)| names.get(name));
+        group
+            .into_iter()
+            .flat_map(|g| std::iter::once(g.first).chain(g.more.iter().copied()))
+    }
+
+    /// A number that is the same in two maps only where `group` is: 0 where it
+    /// is empty, and None where it does not say what the map answers.
+    fn group_of(&self, tail: &Path) -> Option<u32> {
+        let Some(group) = self.names.as_ref()?.get(tail.last_name()?) else {
+            return Some(0);
+        };
+        if group.number.get() == 0 {
+            let mut entries: Vec<_> = self.group(tail).collect();
+            entries.sort();
+            let mut bytes = Vec::new();
+            for (key, made) in entries {
+                for p in [key, made] {
+                    bytes.extend_from_slice(path_bytes(p));
+                    bytes.push(0);
+                }
+            }
+            let known = GROUPS.read().unwrap().get(&*bytes).copied();
+            group.number.set(known.unwrap_or_else(|| {
+                let mut groups = GROUPS.write().unwrap();
+                let next = u32::try_from(groups.len() + 1).expect("fewer than 2^32 groups");
+                *groups.entry(bytes.into()).or_insert(next)
+            }));
+        }
+        Some(group.number.get())
     }
 }
 
@@ -3617,14 +3711,49 @@ mod tests {
         assert_eq!(ask(&one, &unit, None), is("src/beside.h one/a.h", 1));
 
         // The build makes an a.h of its own, and then a file of another name.
-        let made = |name: &str| HashMap::from_iter([(d.join(name), d.join("made.h"))]);
-        let (same, other) = (made("one/a.h"), made("one/z.h"));
+        // What it makes is not there at first, and may become a directory.
+        let made = |name: &str, to: &str| HashMap::from_iter([(d.join(name), d.join(to))]);
+        let (same, other) = (made("one/a.h", "made.h"), made("one/z.h", "made.h"));
         let (same, other) = (
             super::VirtualPaths::new(&same),
             super::VirtualPaths::new(&other),
         );
+        for _ in 0..2 {
+            assert_eq!(
+                ask(&one, &unit, Some(&same)),
+                is("src/beside.h one/a.h made.h", 0)
+            );
+        }
+        // Once it is there the answer is kept, for every map that makes an a.h
+        // of the same files, in whatever order, and for no other.
+        std::fs::write(d.join("made.h"), "").unwrap();
+        std::fs::write(d.join("more.h"), "").unwrap();
+        let both = [
+            ("one/a.h", "made.h"),
+            ("two/a.h", "more.h"),
+            ("one/z.h", "z"),
+        ];
+        let both = both.map(|(name, to)| (d.join(name), d.join(to)));
+        let two_of = HashMap::from_iter(both.clone());
+        let turned = HashMap::from_iter(both.into_iter().rev());
+        let elsewhere_made = made("one/a.h", "more.h");
+        for (map, names, hits) in [
+            (&made("one/a.h", "made.h"), "one/a.h made.h", [0, 1]),
+            (&two_of, "one/a.h made.h", [0, 1]),
+            (&turned, "one/a.h made.h", [1, 1]),
+            (&elsewhere_made, "one/a.h more.h", [0, 1]),
+            (&made("one/a.h", "made.h"), "one/a.h made.h", [1, 1]),
+        ] {
+            for hit in hits {
+                assert_eq!(
+                    ask(&one, &unit, Some(&super::VirtualPaths::new(map))),
+                    is(&format!("src/beside.h {names}"), hit)
+                );
+            }
+        }
+        // A file asked about without the names says nothing of what it holds.
         assert_eq!(
-            ask(&one, &unit, Some(&same)),
+            ask(&one, &unit, Some(&super::VirtualPaths::unscreened(&two_of))),
             is("src/beside.h one/a.h made.h", 0)
         );
         assert_eq!(ask(&one, &unit, None), is("src/beside.h one/a.h", 1));

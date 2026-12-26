@@ -1,6 +1,7 @@
 //! The files of a Rust crate, from its root through its modules.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// The crate root a `rustc` or `cbindgen` run reads: its positional `.rs`,
 /// past the values of the flags that take one. gstreamer 1.28.9's PTP helper
@@ -60,7 +61,7 @@ pub fn rust_crate_root(args: &[String]) -> Option<String> {
         "-Z",
     ];
     let (at, takes_value) = args.iter().enumerate().find_map(|(i, a)| {
-        match Path::new(a).file_name().and_then(|n| n.to_str()) {
+        match Path::new(a).last_name().and_then(|n| n.to_str()) {
             Some("rustc") => Some((i, RUSTC_TAKES_VALUE)),
             Some("cbindgen") => Some((i, CBINDGEN_TAKES_VALUE)),
             _ => None,
@@ -121,7 +122,7 @@ pub fn rust_module_files(
         let Some(dir) = file.parent().map(Path::to_path_buf) else {
             continue;
         };
-        let mod_dir = if owns_dir || file.file_name().is_some_and(|n| n == "mod.rs") {
+        let mod_dir = if owns_dir || file.last_name().is_some_and(|n| n == "mod.rs") {
             dir.clone()
         } else {
             dir.join(file.file_stem().unwrap_or_default())

@@ -1,6 +1,7 @@
 //! What rst, sphinx, XInclude, doxygen and gi-docgen runs read and write.
 
 use super::*;
+use deps_infer::last_name::LastName;
 
 /// One `TAG = value` line of a Doxyfile: the first binding wins, quotes
 /// stripped, `+=` folded the way `doxyfile_tag_values` folds it.
@@ -38,7 +39,7 @@ pub(super) fn doxygen_xml_trees(declared: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for index in declared
         .iter()
-        .filter(|p| p.file_name() == Some("index.xml".as_ref()))
+        .filter(|p| p.last_name() == Some("index.xml".as_ref()))
     {
         let Some(dir) = index.parent() else { continue };
         let inside = dir.is_relative()
@@ -76,7 +77,7 @@ pub(super) fn doxygen_html_output(
     if declared.is_empty()
         || !declared
             .iter()
-            .any(|o| o.extension().is_some_and(|e| e == "stamp"))
+            .any(|o| o.last_ext().is_some_and(|e| e == "stamp"))
     {
         return None;
     }
@@ -96,7 +97,7 @@ pub(super) fn doxygen_html_output(
         outdir
     } else {
         let stamp_dir = declared.iter().find_map(|o| {
-            o.extension()
+            o.last_ext()
                 .is_some_and(|e| e == "stamp")
                 .then(|| o.parent())
                 .flatten()
@@ -170,7 +171,7 @@ pub(super) fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, P
             }
             continue;
         }
-        if Path::new(first).file_name().is_none_or(|n| n != "doxygen") {
+        if Path::new(first).last_name().is_none_or(|n| n != "doxygen") {
             continue;
         }
         for t in toks {
@@ -227,7 +228,7 @@ pub(super) fn xml_closure(root: &Path, run: &XmlRun, cap: usize) -> Vec<PathBuf>
         };
         let Some(dir) = path.parent() else { continue };
         for name in xml_references(&text, run.xinclude) {
-            let last = Path::new(&name).file_name().unwrap_or_default();
+            let last = Path::new(&name).last_name().unwrap_or_default();
             let on_path = run.path.iter().map(|d| root.join(d).join(last));
             let Some(cand) = std::iter::once(dir.join(&name))
                 .chain(on_path)
@@ -593,7 +594,7 @@ pub(super) fn sphinx_referenced_files(
             let p = e.path();
             match e.file_type() {
                 Ok(t) if t.is_dir() => dirs.push(p),
-                Ok(t) if t.is_file() && p.extension().is_some_and(|x| x == "rst" || x == "inc") => {
+                Ok(t) if t.is_file() && p.last_ext().is_some_and(|x| x == "rst" || x == "inc") => {
                     docs.push(p)
                 }
                 _ => {}
@@ -639,7 +640,7 @@ pub(super) fn sphinx_referenced_files(
 
     let mut queue: Vec<PathBuf> = out
         .iter()
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter(|p| p.last_ext().is_some_and(|x| x == "json"))
         .cloned()
         .collect();
     while let Some(schema) = queue.pop() {
@@ -1024,7 +1025,7 @@ pub(super) fn xml_invocation(args: &[String]) -> Option<XmlRun> {
             }
             a if a.starts_with('-') => {}
             a => {
-                let ext = Path::new(a).extension().and_then(|e| e.to_str());
+                let ext = Path::new(a).last_ext().and_then(|e| e.to_str());
                 if matches!(ext, Some("xml" | "xsl" | "xslt" | "docbook" | "dbk")) {
                     run.docs.push(a.into());
                 }

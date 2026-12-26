@@ -1,5 +1,6 @@
 use crate::derived::DerivedFile;
 use anyhow::Result;
+use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
@@ -1541,7 +1542,7 @@ pub(crate) fn unique_sibling(dest: &Path) -> PathBuf {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = dest
-        .file_name()
+        .last_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_else(|| "out".to_string());
     dest.with_file_name(format!(".{name}.nn-tmp.{}.{n}", std::process::id()))

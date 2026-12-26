@@ -1,3 +1,4 @@
+use crate::last_name::LastName;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -73,7 +74,7 @@ pub fn forced_header_flag(word: &str) -> Option<(&'static str, Option<&str>)> {
 }
 
 fn file_name(word: &str) -> &str {
-    let name = Path::new(word).file_name();
+    let name = Path::new(word).last_name();
     name.and_then(|name| name.to_str()).unwrap_or(word)
 }
 
