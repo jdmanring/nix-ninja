@@ -550,8 +550,15 @@ pub fn run() -> Result<()> {
     // one moving files aside would pull them from under the others.
     let scanned =
         !cli.is_output_derivation && std::env::var_os("NIX_NINJA_NO_BUILD_DIR_SCAN").is_none();
+    // The manifest is read meanwhile: what this pass sets aside or puts back
+    // was placed by an earlier one, and a manifest among it is read again.
+    let mut ahead = None;
     if scanned {
         crate::configure_state::use_manifest(&cli.build_filename);
+        ahead = cli
+            .build_filename
+            .to_str()
+            .and_then(build::ManifestAhead::start);
         let reuse_allowed = !crate::resolve_cache::earlier_runs_trusted();
         if let Err(e) =
             crate::configure_state::begin_pass(&build_dir, reuse_allowed, &invocation(&cli))
@@ -599,7 +606,7 @@ pub fn run() -> Result<()> {
     // Before any input is read: ninja's records are stamped with it.
     let start = crate::ninja_state::mark_start(&build_dir);
     deps_infer::c_include_parser::outside_stands(Some(&build_dir));
-    let built = build(&cli, &build_dir, &rpc_client);
+    let built = build(&cli, ahead, &build_dir, &rpc_client);
     deps_infer::c_include_parser::outside_stands(None);
     if built.is_err() && !cli.is_output_derivation {
         // Ninja has printed what the steps before the failed one wrote.
@@ -875,7 +882,12 @@ fn submit_outer_output(
     Ok(())
 }
 
-fn build(cli: &Cli, build_dir: &Path, rpc_client: &Arc<BuilderRpcClient>) -> Result<build::Built> {
+fn build(
+    cli: &Cli,
+    ahead: Option<build::ManifestAhead>,
+    build_dir: &Path,
+    rpc_client: &Arc<BuilderRpcClient>,
+) -> Result<build::Built> {
     let config = BuildConfig {
         build_dir: build_dir.to_path_buf(),
         store_dir: cli.store_dir.clone(),
@@ -899,7 +911,14 @@ fn build(cli: &Cli, build_dir: &Path, rpc_client: &Arc<BuilderRpcClient>) -> Res
         );
     }
 
-    build::build(manifest(cli)?, cli.targets.clone(), config, rpc_client).with_context(|| {
+    build::build(
+        manifest(cli)?,
+        ahead,
+        cli.targets.clone(),
+        config,
+        rpc_client,
+    )
+    .with_context(|| {
         format!(
             "building targets {:?} from {}",
             cli.targets,
@@ -954,7 +973,7 @@ fn subtool(
                 resolved_connections(&cli, crate::task::available_gib()),
             ))?);
             let (derived_files, _all_outputs, _depths, _failed) =
-                build(&cli, build_dir, &rpc_client)?;
+                build(&cli, None, build_dir, &rpc_client)?;
             // THE NAMED TARGET'S OWN FILE, OR A SINGLE DERIVATION, OR REFUSE.
             // A phony target resolves to files with other names, so a miss on
             // the name is not an error when everything it resolved to comes

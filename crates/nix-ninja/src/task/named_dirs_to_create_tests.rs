@@ -16,7 +16,7 @@ fn a_link_changed_between_phases_is_followed_as_configure_left_it() {
     let cmd = "cc -Ideep/../inner -Ialias/inner -Ialias/x -Ireal/inner -Ireal/x \
                    -Idangle/sub -Idangle/../gen -c a.c -o a.o";
     let first = named_dirs_to_create(cmd, &bd, None);
-    let record = plan_build_dir_walk(&bd, None, |_| false).unwrap().seen;
+    let record = plan_build_dir_walk(&bd, None).unwrap().seen;
     std::fs::remove_file(bd.join("deep")).unwrap();
     std::fs::create_dir_all(bd.join("deep")).unwrap();
     std::fs::remove_file(bd.join("alias")).unwrap();
@@ -39,7 +39,7 @@ fn a_climb_from_a_linked_build_dir_starts_where_it_really_is() {
     let bd = d.join("blink");
     let cmd = "cc -I../build/sub -c a.c -o a.o";
     let first = named_dirs_to_create(cmd, &bd, None);
-    let record = plan_build_dir_walk(&bd, None, |_| false).unwrap().seen;
+    let record = plan_build_dir_walk(&bd, None).unwrap().seen;
     std::fs::create_dir_all(d.join("x/build/sub")).unwrap();
     assert_eq!(named_dirs_to_create(cmd, &bd, Some(&record)), first);
 }
@@ -91,7 +91,7 @@ fn every_include_spelling_answers_as_pass_one() {
         .iter()
         .map(|s| named_dirs_to_create(&cmd(s), &bd, None))
         .collect();
-    let record = plan_build_dir_walk(&bd, None, |_| false).unwrap().seen;
+    let record = plan_build_dir_walk(&bd, None).unwrap().seen;
     // Between phases: a hook makes directories configure never left.
     for p in ["real/sub", "gen/new", "new", "real/inner/sub", "sub"] {
         std::fs::create_dir_all(bd.join(p)).unwrap();

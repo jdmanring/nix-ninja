@@ -3396,9 +3396,7 @@ mod tests {
                 };
                 std::os::unix::fs::symlink(t, bd.join(l)).unwrap();
             }
-            let record = crate::task::plan_build_dir_walk(&bd, None, |_| false)
-                .unwrap()
-                .seen;
+            let record = crate::task::plan_build_dir_walk(&bd, None).unwrap().seen;
             save_in(&state, &bd, &record).expect("saved");
             let placed = [PathBuf::from("alias/x.h")];
             keep_originals_in(&state, &bd, &record, placed.iter().map(PathBuf::as_path))
@@ -3451,9 +3449,7 @@ mod tests {
         let state = d.join("state");
         write(&bd.join("build.ninja"), "default all\n");
         std::fs::create_dir_all(bd.join("lib64")).unwrap();
-        let record = crate::task::plan_build_dir_walk(&bd, None, |_| false)
-            .unwrap()
-            .seen;
+        let record = crate::task::plan_build_dir_walk(&bd, None).unwrap().seen;
         save_in(&state, &bd, &record).expect("saved");
         std::os::unix::fs::symlink("lib64", bd.join("lib")).unwrap();
         write(&bd.join("lib/foo.so"), "placed");

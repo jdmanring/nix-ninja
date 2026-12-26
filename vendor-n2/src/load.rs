@@ -110,6 +110,9 @@ pub struct Loader {
     /// every declared per-edge concurrency limit is silently dropped.
     pub pools: SmallMap<String, usize>,
     builddir: Option<String>,
+    /// Every file an `include` or `subninja` read, with what it was just
+    /// before: a caller that parsed early asks whether one changed since.
+    pub included: Vec<(PathBuf, Option<std::fs::Metadata>)>,
     /// Where `evaluate_path` expands a path, kept from one to the next.
     path: String,
 }
@@ -160,7 +163,7 @@ impl Loader {
 
     fn add_build(
         &mut self,
-        filename: std::rc::Rc<PathBuf>,
+        filename: std::sync::Arc<PathBuf>,
         env: &[&dyn eval::Env],
         b: parse::Build,
     ) -> anyhow::Result<()> {
@@ -272,6 +275,8 @@ impl Loader {
 
     fn read_file(&mut self, id: FileId, inherited: &[&dyn eval::Env]) -> anyhow::Result<()> {
         let path = self.graph.file(id).path().to_path_buf();
+        self.included
+            .push((path.clone(), std::fs::metadata(&path).ok()));
         let bytes = match trace::scope("read file", || scanner::read_file_with_nul(&path)) {
             Ok(b) => b,
             Err(e) => bail!("read {}: {}", path.display(), e),
@@ -321,7 +326,7 @@ impl Loader {
         text: &str,
         inherited: &[&dyn eval::Env],
     ) -> anyhow::Result<()> {
-        let filename = std::rc::Rc::new(path);
+        let filename = std::sync::Arc::new(path);
 
         let mut parser = parse::Parser::new(text);
 

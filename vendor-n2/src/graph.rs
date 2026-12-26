@@ -61,7 +61,7 @@ impl File {
 /// A textual location within a build.ninja file, used in error messages.
 #[derive(Debug)]
 pub struct FileLoc {
-    pub filename: std::rc::Rc<PathBuf>,
+    pub filename: std::sync::Arc<PathBuf>,
     pub line: usize,
 }
 impl std::fmt::Display for FileLoc {

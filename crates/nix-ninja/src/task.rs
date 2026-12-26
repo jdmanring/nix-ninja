@@ -2441,8 +2441,8 @@ impl Runner {
         self.command_read = command_read_files(graph);
     }
 
-    pub fn build_producer_index(&mut self, graph: &graph::Graph) {
-        self.producer_index = Some(Arc::new(producer_index_of(graph)));
+    pub fn build_producer_index(&mut self, graph: &graph::Graph, index: ProducerIndex) {
+        self.producer_index = Some(Arc::new(index));
         // TS PROJECT REFERENCES, FROM THE GRAPH. A ts_library edge's
         // `--deps` tsconfigs ride its output as co-outputs, so a consumer's
         // expansion walks the whole reference chain (core/root's dep
@@ -2562,25 +2562,31 @@ impl Runner {
         self.no_defer.insert(bid);
     }
 
-    pub fn read_build_dir(&mut self, graph: &mut graph::Graph) -> Result<()> {
+    /// Takes what the build dir held before any step ran, `listed` being the
+    /// walk over it.
+    pub fn read_build_dir(
+        &mut self,
+        graph: &mut graph::Graph,
+        listed: ListedBuildDir,
+    ) -> Result<()> {
         // A DEPFILE IS AN EDGE'S PRODUCT WITHOUT A NODE. The graph declares
         // it on the edge (`depfile =`), the compiler writes it, and it is
         // placed as a copy after a pass, so the next pass's walk found it
         // as an undeclared file: brotli's install pass took 40 depfiles
         // into every blanket-taking task (13 entries became 53, B, eb94be4).
-        let depfiles: HashSet<String> = graph
+        let depfiles: HashSet<&str> = graph
             .builds
             .all_ids()
-            .filter_map(|id| graph.builds[id].depfile.clone())
+            .filter_map(|id| graph.builds[id].depfile.as_deref())
             .collect();
         let files = &mut graph.files;
-        let recorded = crate::configure_state::load(&self.config.build_dir)?;
-        let plan = plan_build_dir_walk(&self.config.build_dir, recorded.as_ref(), |rel| {
+        let ListedBuildDir { recorded, mut plan } = listed;
+        plan.leave_produced(&self.config.build_dir, |rel| {
             depfiles.contains(rel)
                 || files
                     .lookup(rel)
                     .is_some_and(|f| files.by_id[f].input.is_some())
-        })?;
+        });
         let rpc_client = self.rpc_client.clone();
         let build_dir = self.config.build_dir.clone();
         // Bounded like `new_opaque_files`: 8 uploads in flight on 8 threads,
@@ -8121,10 +8127,64 @@ pub struct BuildDirWalk {
     pub seen: crate::configure_state::ConfigureState,
 }
 
-/// Walks `build_dir` and decides what `read_build_dir` takes from it.
-/// `is_produced(rel)` says an edge produces the file (a node with an input
-/// edge, or a declared depfile). The first pass (no `recorded`) answers from
-/// the disk.
+/// The build dir as a run finds it, with the record an earlier pass left of
+/// it. Read apart from the graph, so while the manifest is still parsed.
+pub struct ListedBuildDir {
+    recorded: Option<crate::configure_state::ConfigureState>,
+    plan: BuildDirWalk,
+}
+
+impl ListedBuildDir {
+    pub fn read(build_dir: &Path) -> Result<Self> {
+        let recorded = crate::configure_state::load(build_dir)?;
+        let plan = plan_build_dir_walk(build_dir, recorded.as_ref())?;
+        Ok(ListedBuildDir { recorded, plan })
+    }
+}
+
+impl BuildDirWalk {
+    /// Leaves out of the uploads what an edge makes: `is_produced(rel)` says
+    /// so (a node with an input edge, or a declared depfile). An alias that
+    /// is uploaded too keeps its upload.
+    ///
+    /// A FILE THE GRAPH PRODUCES IS NOT THIS WALK'S TO NAME, and
+    /// not its to upload either. The walk runs before any task is
+    /// created and `add_derived_file` keeps the first registration,
+    /// so an output that already exists on disk (placed by an
+    /// earlier driver pass in the same build directory and
+    /// refreshed into a real file) was registered under the
+    /// graph's own node as an opaque upload, the edge that produces
+    /// it could never claim the node, and co-output expansion
+    /// carried that upload's store path to the output's aliases:
+    /// placed as links to a plain file, refreshed into copies,
+    /// installed as three identical files (onetbb, configuration B,
+    /// 2026-09-04). Keeping the upload in the walk's map, out of
+    /// the node, still paid one store add per placed product per
+    /// pass, consumed only by an edge naming its own output, which
+    /// the choke point in `new_task` drops anyway; and the map's LENGTH
+    /// gates the blanket, so a tree grown by an earlier pass could
+    /// switch the blanket off for every later task. The producing
+    /// edge keeps the node and the walk pays nothing for it.
+    pub fn leave_produced(&mut self, build_dir: &Path, is_produced: impl Fn(&str) -> bool) {
+        let aliases = &self.aliases;
+        self.uploads.retain(|path| {
+            let rel = path.strip_prefix(build_dir).unwrap_or(path);
+            let rel = rel.to_string_lossy();
+            let left = is_produced(&rel) && !aliases.iter().any(|(link, _)| **link == *rel);
+            if left && diag_on() {
+                eprintln!(
+                    "nix-ninja: DIAG walk {} -> produced, not uploaded",
+                    path.display()
+                );
+            }
+            !left
+        });
+    }
+}
+
+/// Walks `build_dir` and decides what `read_build_dir` takes from it, but
+/// for what an edge makes (`leave_produced`). The first pass (no `recorded`)
+/// answers from the disk.
 /// A LATER PASS ANSWERS FROM WHAT CONFIGURE LEFT: an upload, an alias or an
 /// empty directory configure did not leave is something a hook, a test run
 /// (ctest's Testing/) or placement wrote since, and the first pass never saw
@@ -8132,7 +8192,6 @@ pub struct BuildDirWalk {
 pub fn plan_build_dir_walk(
     build_dir: &Path,
     recorded: Option<&crate::configure_state::ConfigureState>,
-    is_produced: impl Fn(&str) -> bool,
 ) -> Result<BuildDirWalk> {
     let left = |rel: &str| recorded.is_none_or(|r| r.files.contains(rel));
     let mut plan = BuildDirWalk::default();
@@ -8185,7 +8244,6 @@ pub fn plan_build_dir_walk(
                 }
             }
         }
-        let produced = matches!(disposition, BuildDirDisposition::Upload) && is_produced(&rel);
         if diag_on() {
             let d = match &disposition {
                 BuildDirDisposition::Alias(l, t) => format!("alias {l} -> {t}"),
@@ -8193,7 +8251,6 @@ pub fn plan_build_dir_walk(
                     format!("alias+upload {l} -> {t}")
                 }
                 BuildDirDisposition::Skip => "skip".into(),
-                BuildDirDisposition::Upload if produced => "produced, not uploaded".into(),
                 BuildDirDisposition::Upload => "upload".into(),
             };
             eprintln!(
@@ -8234,27 +8291,7 @@ pub fn plan_build_dir_walk(
             }
             BuildDirDisposition::Upload => entry.into_path(),
         };
-        // A FILE THE GRAPH PRODUCES IS NOT THIS WALK'S TO NAME, and
-        // not its to upload either. The walk runs before any task is
-        // created and `add_derived_file` keeps the first registration,
-        // so an output that already exists on disk (placed by an
-        // earlier driver pass in the same build directory and
-        // refreshed into a real file) was registered under the
-        // graph's own node as an opaque upload, the edge that produces
-        // it could never claim the node, and co-output expansion
-        // carried that upload's store path to the output's aliases:
-        // placed as links to a plain file, refreshed into copies,
-        // installed as three identical files (onetbb, configuration B,
-        // 2026-09-04). Keeping the upload in the walk's map, out of
-        // the node, still paid one store add per placed product per
-        // pass, consumed only by an edge naming its own output, which
-        // the choke point below drops anyway; and the map's LENGTH
-        // gates the blanket, so a tree grown by an earlier pass could
-        // switch the blanket off for every later task. The producing
-        // edge keeps the node and the walk pays nothing for it.
-        if !produced {
-            plan.uploads.push(path);
-        }
+        plan.uploads.push(path);
     }
     Ok(plan)
 }

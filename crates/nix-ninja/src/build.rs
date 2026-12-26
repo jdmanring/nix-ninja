@@ -134,6 +134,75 @@ pub fn failed_tasks(failed: usize) -> Result<()> {
     Ok(())
 }
 
+/// A manifest read, with what only its graph decides.
+struct Manifest {
+    loader: load::Loader,
+    /// Each dyndep binding, or why the files it could be in did not read.
+    bindings: Result<HashMap<String, String>>,
+    index: task::ProducerIndex,
+    /// The files read, each as it was just before.
+    read: Vec<(PathBuf, Option<std::fs::Metadata>)>,
+}
+
+impl Manifest {
+    fn read(build_filename: &str) -> Result<Self> {
+        let path = PathBuf::from(canon::to_owned_canon_path(build_filename));
+        let mut read = vec![(path, std::fs::metadata(build_filename).ok())];
+        let (path, text) = read_manifest(build_filename)?;
+        std::thread::scope(|scope| {
+            let bindings = scope.spawn(|| dyndep::scan_bindings(&path, &text));
+            let mut loader = parse_manifest(&path, &text)?;
+            read.append(&mut loader.included);
+            let index = task::producer_index_of(&loader.graph);
+            let bindings = bindings
+                .join()
+                .unwrap_or_else(|_| Err(anyhow!("searching {build_filename} for dyndep files")));
+            Ok(Manifest {
+                loader,
+                bindings,
+                index,
+                read,
+            })
+        })
+    }
+
+    /// Whether every file read is still the one that was read.
+    fn stands(&self) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let of = |m: &std::fs::Metadata| {
+            let written = (m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+            (m.dev(), m.ino(), m.len(), written)
+        };
+        self.read.iter().all(|(path, was)| {
+            let is = std::fs::metadata(path).ok();
+            was.is_some() && was.as_ref().map(of) == is.as_ref().map(of)
+        })
+    }
+}
+
+/// The manifest, read on a thread of its own while the caller reads what
+/// earlier passes recorded and connects to the daemon.
+pub struct ManifestAhead(std::thread::JoinHandle<Result<Manifest>>);
+
+impl ManifestAhead {
+    /// None where no thread can be had: the manifest is then read when asked.
+    pub fn start(build_filename: &str) -> Option<Self> {
+        let name = build_filename.to_string();
+        let read = std::thread::Builder::new().spawn(move || Manifest::read(&name));
+        read.ok().map(Self)
+    }
+
+    /// None where the read failed, or where a file it read has changed since:
+    /// a later pass puts configure's files back after this started.
+    fn take(self) -> Option<Manifest> {
+        let read = self.0.join().ok()?.ok()?;
+        read.stands().then_some(read)
+    }
+}
+
+#[cfg(test)]
+mod manifest_ahead_tests;
+
 /// Runs one invocation's build: parses `build_filename`, resolves the
 /// requested targets, builds every dyndep file first and applies it (a
 /// module's consumer is ordered after its producer only through them), then
@@ -141,21 +210,39 @@ pub fn failed_tasks(failed: usize) -> Result<()> {
 /// [`task::Runner::start`]. Returns what placement needs ([`Built`]).
 pub fn build(
     build_filename: &str,
+    ahead: Option<ManifestAhead>,
     targets: Vec<String>,
     config: BuildConfig,
     rpc_client: &Arc<BuilderRpcClient>,
 ) -> Result<Built> {
-    let (mut loader, bindings) = task::time_phase(task::Phase::Parse, || {
-        let (path, text) = read_manifest(build_filename)?;
-        std::thread::scope(|scope| {
-            let bindings = scope.spawn(|| dyndep::scan_bindings(&path, &text));
-            let loader = parse_manifest(&path, &text)?;
-            let bindings = bindings
-                .join()
-                .unwrap_or_else(|_| Err(anyhow!("searching {build_filename} for dyndep files")));
-            anyhow::Ok((loader, bindings))
+    // THE BUILD-DIR WALK IS OFF FOR A ONE-EDGE COMPILE. The compiler drop-in
+    // (a `cc` shim) starts one driver per `cc -c` under
+    // make's own -j, and every file in the tree registered as an opaque
+    // input, per driver, is both the cost that dominates a small compile and
+    // a race: libtool's transient `x.loT` vanished between the walk listing
+    // it and canonicalize (alsa-lib, 2026-08-23). A gcc task takes no
+    // implicit-input blanket, so the walk bought it nothing; its headers
+    // arrive through deps = gcc.
+    let walk = std::env::var_os("NIX_NINJA_NO_BUILD_DIR_SCAN").is_none();
+    // Listed while the manifest is still being read. Its errors wait for
+    // their turn.
+    let listed = (walk && ahead.is_some()).then(|| {
+        task::time_phase(task::Phase::BuildDirWalk, || {
+            task::ListedBuildDir::read(&config.build_dir)
         })
+    });
+    let manifest = task::time_phase(task::Phase::Parse, || {
+        match ahead.and_then(ManifestAhead::take) {
+            Some(read) => Ok(read),
+            None => Manifest::read(build_filename),
+        }
     })?;
+    let Manifest {
+        mut loader,
+        bindings,
+        index,
+        ..
+    } = manifest;
     let Some(targets) = targets_to_build(targets, build_filename, &loader)? else {
         return Ok((Vec::new(), HashMap::default(), HashMap::default(), 0));
     };
@@ -184,17 +271,10 @@ pub fn build(
             verbose: config.verbose,
         },
     )?;
-    // THE BUILD-DIR WALK IS OFF FOR A ONE-EDGE COMPILE. The compiler drop-in
-    // (a `cc` shim) starts one driver per `cc -c` under
-    // make's own -j, and every file in the tree registered as an opaque
-    // input, per driver, is both the cost that dominates a small compile and
-    // a race: libtool's transient `x.loT` vanished between the walk listing
-    // it and canonicalize (alsa-lib, 2026-08-23). A gcc task takes no
-    // implicit-input blanket, so the walk bought it nothing; its headers
-    // arrive through deps = gcc.
-    if std::env::var_os("NIX_NINJA_NO_BUILD_DIR_SCAN").is_none() {
+    if walk {
         task::time_phase(task::Phase::BuildDirWalk, || {
-            runner.read_build_dir(&mut loader.graph)
+            let listed = listed.unwrap_or_else(|| task::ListedBuildDir::read(&build_dir))?;
+            runner.read_build_dir(&mut loader.graph, listed)
         })?;
     }
 
@@ -202,7 +282,7 @@ pub fn build(
     // shared read-only with the worker threads. A miss that an unordered
     // producer answers defers the task instead of emitting a derivation
     // that would fail in the sandbox; the index is the static answer.
-    runner.build_producer_index(&loader.graph);
+    runner.build_producer_index(&loader.graph, index);
     runner.note_installed_outputs(&loader.graph)?;
 
     let mut scheduler = Scheduler::new(&mut loader.graph, &mut runner);

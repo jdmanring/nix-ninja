@@ -1,6 +1,6 @@
 //! What the build-dir walk takes on the first pass (the disk) and on a
 //! later one (configure's record), with the record the first pass saves.
-use super::{plan_build_dir_walk, Scratch};
+use super::{BuildDirWalk, Scratch};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -8,6 +8,38 @@ fn rels(bd: &Path, v: &[std::path::PathBuf]) -> BTreeSet<String> {
     v.iter()
         .map(|p| p.strip_prefix(bd).unwrap().to_string_lossy().into_owned())
         .collect()
+}
+
+/// The walk as `read_build_dir` takes it.
+fn plan_build_dir_walk(
+    bd: &Path,
+    recorded: Option<&crate::configure_state::ConfigureState>,
+    produced: impl Fn(&str) -> bool,
+) -> anyhow::Result<BuildDirWalk> {
+    let mut plan = super::plan_build_dir_walk(bd, recorded)?;
+    plan.leave_produced(bd, produced);
+    Ok(plan)
+}
+
+/// x265's archives: a link out of the build dir rides as a link and as
+/// content, whether or not an edge makes the name.
+#[test]
+fn an_uploaded_alias_is_kept_though_an_edge_makes_it() {
+    let d = Scratch::new(format!("nn-walkalias-{}", std::process::id()));
+    let bd = d.join("build");
+    std::fs::create_dir_all(&bd).unwrap();
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    std::fs::write(d.join("src/data.txt"), "data").unwrap();
+    std::fs::write(bd.join("plain.txt"), "plain").unwrap();
+    std::os::unix::fs::symlink("../src/data.txt", bd.join("data.txt")).unwrap();
+    let plan = plan_build_dir_walk(&bd, None, |_| true).unwrap();
+    let aliased = plan.aliases.iter().any(|(l, _)| l == "data.txt");
+    let kept: BTreeSet<String> = aliased
+        .then(|| "data.txt".to_string())
+        .into_iter()
+        .collect();
+    assert!(aliased, "the link is an alias");
+    assert_eq!(rels(&bd, &plan.uploads), kept);
 }
 
 #[test]
