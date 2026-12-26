@@ -135,6 +135,9 @@ fn a_walk_and_its_seeds_name_the_same_climbs() {
         "#include \"inner/../b.h\"\n#include <deep/../top.h>\n#include \"plain.h\"\n",
     );
     let plain = write("src/c.c", "#include \"plain.h\"\n");
+    let flat = write("src/d.c", "#include <flat.h>\n#include \"plain.h\"\n");
+    let through = dir.join("src/inner/../c.c");
+    write("inc/flat.h", "");
     write("src/b.h", "");
     write("src/plain.h", "#include \"../lib/nested.h\"\n");
     write("inc/top.h", "");
@@ -162,6 +165,9 @@ fn a_walk_and_its_seeds_name_the_same_climbs() {
             vec![&climbs],
             vec!["src/inner", "lib"],
         ),
+        // Spelled in the directory alone, and in the seed's own path alone.
+        (format!("-I{d}/lib/../inc"), vec![&flat], vec!["lib"]),
+        (format!("-I{d}/inc"), vec![&through], vec!["src/inner"]),
         (format!("-I{d}/inc"), vec![&made, &ungenerated], vec![]),
     ] {
         let cmd = format!("gcc {flags} -c x.c");
