@@ -9728,8 +9728,7 @@ fn build_task_derivation(
     // filesystem root and died at mkdir /src. Mirror the trailing
     // components of the REAL build dir so relative paths resolve to the
     // same names on either side.
-    let cmd_climb = cmdline
-        .split_whitespace()
+    let cmd_climb = words_starting(cmdline, "..")
         .map(|tok| leading_parent_components(Path::new(tok)))
         .max()
         .unwrap_or(0);
@@ -11641,7 +11640,7 @@ fn in_store(
 fn gcc_toolchain_tools_named(cmdline: &str) -> Vec<&'static str> {
     const TOOLS: [&str; 3] = ["gcc-ar", "gcc-nm", "gcc-ranlib"];
     let mut out = Vec::new();
-    for tool in TOOLS {
+    for tool in TOOLS.into_iter().filter(|tool| cmdline.contains(tool)) {
         if cmdline
             .split(|c: char| c.is_whitespace() || c == '"' || c == '\'')
             .any(|tok| tok == tool)
@@ -11832,7 +11831,7 @@ pub(crate) fn extract_store_paths(
 /// `-fno-lto` is excluded by requiring the exact token or a `=`, so a prefix
 /// match cannot pull it in.
 fn lto_needs_make(cmdline: &str, cc_dir: Option<&Path>) -> bool {
-    if cmdline.split_whitespace().any(|tok| {
+    if words_naming(cmdline, "-flto").into_iter().any(|tok| {
         let tok = tok.trim_matches(|c| c == '"' || c == '\'');
         tok == "-flto" || tok.starts_with("-flto=")
     }) {
@@ -14460,6 +14459,18 @@ fn words_naming<'a>(cmdline: &'a str, name: &str) -> Vec<&'a str> {
         return Vec::new();
     }
     cmdline.split_whitespace().collect()
+}
+
+/// The whitespace-separated words of `text` that begin with `start`, found by
+/// looking for `start` instead of taking every word out.
+fn words_starting<'a>(text: &'a str, start: &'a str) -> impl Iterator<Item = &'a str> {
+    let begins = |at: usize| {
+        let before = text[..at].chars().next_back();
+        before.is_none_or(char::is_whitespace)
+    };
+    text.match_indices(start)
+        .filter(move |(at, _)| begins(*at))
+        .filter_map(|(at, _)| text[at..].split_whitespace().next())
 }
 
 /// The program a whitespace-split command token names, its quotes
