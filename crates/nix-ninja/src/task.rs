@@ -11469,18 +11469,44 @@ fn replace_built_inputs(
         drv.inputs.remove(&input);
         drv.inputs.insert(SingleDerivedPath::Opaque(path));
     }
-    // A placeholder is a slash and a sha256 in Nix's base 32. Built once:
-    // every step with a built input came here and built it again.
-    static SHAPE: LazyLock<regex::bytes::Regex> =
-        LazyLock::new(|| regex::bytes::Regex::new("/[0-9a-z]{52}").expect("a literal pattern"));
     for text in drv.args.iter_mut().chain(drv.env.values_mut()) {
-        let new = SHAPE.replace_all(text, |c: &regex::bytes::Captures| {
-            names.get(&c[0]).cloned().unwrap_or_else(|| c[0].to_vec())
-        });
-        if let std::borrow::Cow::Owned(new) = new {
+        if let Some(new) = with_built_paths(text, &names) {
             *text = new.into();
         }
     }
+}
+
+/// `text` with each placeholder in `names` replaced, or None where it holds
+/// none of them. A placeholder is a slash and a sha256 in Nix's base 32, and
+/// one that is not in `names` stays.
+///
+/// Read from the end of the window a placeholder would fill: a byte that no
+/// hash holds rules out every start before it, so a list of paths is passed
+/// over some forty bytes at a time. A step's list of inputs is most of its
+/// derivation, and the pattern `/[0-9a-z]{52}` looked at each byte of it.
+fn with_built_paths(text: &[u8], names: &HashMap<Vec<u8>, Vec<u8>>) -> Option<Vec<u8>> {
+    const HASH: usize = 52;
+    let mut out: Option<Vec<u8>> = None;
+    let (mut copied, mut at) = (0, 0);
+    while let Some(hash) = text.get(at + 1..=at + HASH) {
+        let other = |b: &u8| !(b.is_ascii_digit() || b.is_ascii_lowercase());
+        if let Some(stop) = hash.iter().rposition(other) {
+            at += 1 + stop;
+            continue;
+        }
+        let end = at + 1 + HASH;
+        if let Some(path) = names.get(&text[at..end]) {
+            let out = out.get_or_insert_with(|| Vec::with_capacity(text.len()));
+            out.extend_from_slice(&text[copied..at]);
+            out.extend_from_slice(path);
+            copied = end;
+        }
+        at = end;
+    }
+    if let Some(out) = &mut out {
+        out.extend_from_slice(&text[copied..]);
+    }
+    out
 }
 
 #[cfg(test)]

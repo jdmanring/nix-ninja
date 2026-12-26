@@ -73,3 +73,48 @@ fn a_built_input_is_named_by_its_path_everywhere() {
     want.sort();
     assert_eq!(inputs, want);
 }
+
+/// Texts put together from placeholders, hashes a byte too short or too long,
+/// and paths, against the pattern a placeholder was found by.
+#[test]
+fn placeholders_are_found_where_the_pattern_found_them() {
+    let known = [
+        format!("/{}", "1a".repeat(26)),
+        format!("/{}", "z".repeat(52)),
+    ];
+    let names = known
+        .iter()
+        .zip(["/nix/store/x-one", "/nix/store/y-two-and-a-longer-name"])
+        .map(|(from, to)| (from.clone().into_bytes(), to.as_bytes().to_vec()))
+        .collect();
+    let pieces = [
+        known[0].clone(),
+        known[1].clone(),
+        format!("/{}", "0b".repeat(26)),
+        "z".repeat(51),
+        "/".to_string(),
+        "a".to_string(),
+        ":gen/a.h:\n".to_string(),
+        "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-src".to_string(),
+        "\u{e9}A".to_string(),
+    ];
+    let shape = regex::bytes::Regex::new("/[0-9a-z]{52}").unwrap();
+    let mut changed = 0;
+    for mut at in 0..pieces.len().pow(5) {
+        let mut text = String::new();
+        for _ in 0..5 {
+            text += &pieces[at % pieces.len()];
+            at /= pieces.len();
+        }
+        let text = text.as_bytes();
+        let names: &rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> = &names;
+        let want = shape.replace_all(text, |c: &regex::bytes::Captures| {
+            names.get(&c[0]).cloned().unwrap_or_else(|| c[0].to_vec())
+        });
+        let got = super::with_built_paths(text, names);
+        changed += usize::from(got.is_some());
+        assert_eq!(got.is_some(), *want != *text);
+        assert!(got.as_deref().unwrap_or(text) == &want[..]);
+    }
+    assert!(changed > 1000, "{changed}");
+}
