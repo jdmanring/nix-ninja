@@ -3390,6 +3390,43 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    /// A DECLARED FILE THAT IS THERE IS READ, even one with no key to keep
+    /// its parse under: only one that is absent has nothing to read. A
+    /// generated header dated before 1970 has no key, and answering "nothing
+    /// to read" for a missing key would drop what it includes.
+    #[test]
+    fn a_declared_file_with_no_key_is_still_read() {
+        let _g = scan_lock();
+        let scratch = Scratch::new("nn-declared-old");
+        let d = scratch.0.clone();
+        std::fs::create_dir_all(&d).unwrap();
+        let made = d.join("made.h");
+        std::fs::write(&made, "#include \"inner.h\"\n").unwrap();
+        std::fs::write(d.join("inner.h"), "").unwrap();
+        let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(3600);
+        std::fs::File::open(&made)
+            .unwrap()
+            .set_modified(before)
+            .unwrap();
+        assert_eq!(super::file_key(&made), None, "the fixture has no key");
+        let mut map = std::collections::HashMap::new();
+        map.insert(made.clone(), made.clone());
+        let declared = super::VirtualPaths::new(&map);
+        let includes = super::extract_includes(
+            &made,
+            &made,
+            std::slice::from_ref(&d),
+            &super::Dirs::NONE,
+            Some(&declared),
+        )
+        .unwrap()
+        .includes;
+        assert_eq!(
+            includes,
+            [std::fs::canonicalize(d.join("inner.h")).unwrap()]
+        );
+    }
+
     /// THE NEGATIVE CONTROL, and it is the half that matters: the fix must
     /// not turn every genuinely missing header into a silent empty scan.
     /// A file NOT declared virtual still fails loudly.
