@@ -565,6 +565,15 @@ fn carried_module_trees(inputs: &[DerivedFile]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The store paths of the inputs that are files the driver named itself, for
+/// `send_held_back` before one of them is read in the store.
+fn uploads(inputs: &[DerivedFile]) -> impl Iterator<Item = &StorePath> {
+    inputs.iter().filter_map(|i| match &i.derived_path {
+        SingleDerivedPath::Opaque(path) => Some(path),
+        SingleDerivedPath::Built { .. } => None,
+    })
+}
+
 /// The task's input view for the confirming preprocessor: a directory beside
 /// the build dir holding, at each build-relative input path, a symlink to the
 /// input's store path (a tree is one link to its directory), or None. The
@@ -598,6 +607,7 @@ fn task_view(
     } else {
         local::build_derived_files(rpc_client, store_dir, &built).ok()?
     };
+    rpc_client.send_held_back(uploads(inputs)).ok()?;
     build_view(store_dir, build_dir, inputs, &realised)
 }
 

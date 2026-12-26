@@ -19,7 +19,9 @@ use harmonia_protocol::daemon_wire::types2::{
 use harmonia_protocol::log::{ActivityType, LogMessage};
 use harmonia_protocol::store_path::StoreDir;
 use harmonia_protocol::types::{DaemonError, DaemonErrorKind, DaemonStore};
-use harmonia_store_content_address::ContentAddressMethodAlgorithm;
+use harmonia_store_content_address::{
+    make_store_path_from_ca, ContentAddress, ContentAddressMethodAlgorithm,
+};
 use harmonia_store_derivation::derivation::{Derivation, DerivationInputs, DerivationT};
 use harmonia_store_derivation::derived_path::{
     DerivedPath, OutputName, OutputSpec, SingleDerivedPath,
@@ -1622,6 +1624,9 @@ mod watchdog_policy_tests {
 /// ATerms. The counters `nix-ninja-stats` prints are process-global statics,
 /// not fields. Built by the `connect_*` constructors.
 pub struct BuilderRpcClient {
+    /// Files named to the caller and not yet sent (`Unsent`).
+    unsent: std::sync::RwLock<Unsent>,
+    unsent_in_flight: InFlight<StorePath>,
     /// Multi-thread so the pool's RAII drop tasks can complete asynchronously.
     runtime: Runtime,
     pool: BoundedPool,
@@ -1877,10 +1882,19 @@ pub fn placement_width(raw: Option<&str>, pool_max: usize) -> std::result::Resul
 /// being realised (`in_flight`), files being uploaded (`nar_in_flight`). A
 /// request claims all of its keys or none, and waits only while holding
 /// none, so two requests cannot each hold what the other waits for.
-#[derive(Default)]
 pub struct InFlight<K = String> {
     held: Mutex<std::collections::HashSet<K>>,
     released: std::sync::Condvar,
+}
+
+// Not derived, which would ask it of the key as well.
+impl<K> Default for InFlight<K> {
+    fn default() -> Self {
+        InFlight {
+            held: Default::default(),
+            released: Default::default(),
+        }
+    }
 }
 
 /// What `InFlight::claim` did.
@@ -2457,7 +2471,54 @@ impl BuilderRpcClient {
             nar_in_flight: Default::default(),
             raw_uploads: Default::default(),
             raw_in_flight: Default::default(),
+            unsent: Default::default(),
+            unsent_in_flight: Default::default(),
         })
+    }
+
+    /// Sends the files among `paths` that were named and held back. Every
+    /// request that names a store path to the daemon asks this first, and so
+    /// does a caller about to read one in the store. Two callers that want the
+    /// same file send it once, and both return when it is there.
+    pub fn send_held_back<'a>(&self, paths: impl Iterator<Item = &'a StorePath>) -> Result<()> {
+        let mut wanted: Vec<StorePath> = {
+            let unsent = self.unsent.read().unwrap();
+            if unsent.files.is_empty() {
+                return Ok(());
+            }
+            paths
+                .filter(|p| unsent.files.contains_key(p))
+                .cloned()
+                .collect()
+        };
+        wanted.sort_unstable();
+        wanted.dedup();
+        while !wanted.is_empty() {
+            let claim = self.unsent_in_flight.claim(wanted.clone());
+            let files: Vec<(StorePath, std::sync::Arc<Vec<u8>>)> = {
+                let unsent = self.unsent.read().unwrap();
+                wanted.retain(|p| unsent.files.contains_key(p));
+                let nar = |p: &StorePath| (p.clone(), unsent.files[p].clone());
+                wanted.iter().map(nar).collect()
+            };
+            let Claim::Held(_guard) = claim else {
+                continue;
+            };
+            for_each_bounded(files.len(), HELD_BACK_WIDTH, |i| {
+                let (named, nar) = &files[i];
+                let name = named.name().to_string();
+                let sent = timed_add(|| self.send_nar(&name, Path::new(&name), Some(nar)))?;
+                if sent != *named {
+                    return Err(Error::Nar(format!(
+                        "the daemon stored {name} as {sent}, which was named {named} here"
+                    )));
+                }
+                self.unsent.write().unwrap().remove(named);
+                Ok(())
+            })?;
+            break;
+        }
+        Ok(())
     }
 
     /// The ATerm bytes of an uploaded derivation.
@@ -2498,6 +2559,7 @@ impl BuilderRpcClient {
         };
         let bytes = aterm::print_derivation_aterm(store_dir, &full);
         let refs: StorePathSet = drv.inputs.iter().map(|p| p.root_path().clone()).collect();
+        self.send_held_back(refs.iter())?;
         let name = format!("{}.drv", drv.name);
         let info = self.runtime.block_on(async {
             let mut guard = self
@@ -2598,6 +2660,7 @@ impl BuilderRpcClient {
     /// than the filesystem: inside a `builder-rpc-v0` sandbox a path
     /// registered during the build need not be visible to `stat`.
     pub fn is_valid_path(&self, path: &StorePath) -> Result<bool> {
+        self.send_held_back(std::iter::once(path))?;
         self.runtime.block_on(async {
             let what = format!("is_valid_path {path}");
             let mut guard = self
@@ -2621,6 +2684,7 @@ impl BuilderRpcClient {
         refs: &StorePathSet,
         kind: &str,
     ) -> Result<StorePath> {
+        self.send_held_back(refs.iter())?;
         let info = self
             .runtime
             .block_on(async {
@@ -2747,13 +2811,18 @@ impl BuilderRpcClient {
     ) -> Result<StorePath> {
         let t0 = std::time::Instant::now();
         let (sp, served) = nar_single_flight(uploads, in_flight, key, file_stamp(key), || {
-            NAR_UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(nar) = small_nar(path) {
+                return match self.hold_back(name, nar)? {
+                    Ok(named) => Ok(named),
+                    Err(nar) => self.send_nar(name, path, Some(&nar)),
+                };
+            }
             // The INNER upload, not the timed public wrapper: this call is
             // already inside one, and calling the wrapper counted every
             // miss twice and nested its duration inside its own total.
             // Measured on two recorded runs, where the reported call count
             // was exactly hits + 2 * uploads.
-            self.add_to_store_nar_inner(name, path)
+            self.send_nar(name, path, None)
         })?;
         if served != NarServed::Uploaded {
             if served == NarServed::Joined {
@@ -2810,16 +2879,43 @@ impl BuilderRpcClient {
     /// connect is (`acquire_retrying`), and the pipe is read only after it
     /// returns, so a retried connect loses no bytes.
     pub fn add_to_store_nar(&self, name: &str, path: &Path) -> Result<StorePath> {
-        timed_add(|| self.add_to_store_nar_inner(name, path))
+        timed_add(|| self.send_nar(name, path, small_nar(path).as_ref()))
     }
 
-    fn add_to_store_nar_inner(&self, name: &str, path: &Path) -> Result<StorePath> {
-        // Before the runtime is entered: this reads the file.
-        let small = small_nar(path);
+    /// Names the store object `nar` would be, keeping it to be sent when
+    /// something names it to the daemon. The NAR comes back where that cannot
+    /// be: the daemon may find references in it, which are part of the name,
+    /// or enough is held already.
+    fn hold_back(
+        &self,
+        name: &str,
+        nar: Vec<u8>,
+    ) -> Result<std::result::Result<StorePath, Vec<u8>>> {
+        if may_hold_reference(&nar) {
+            return Ok(Err(nar));
+        }
+        let Ok(name) = name.parse() else {
+            return Ok(Err(nar));
+        };
+        let hash = harmonia_utils_hash::Algorithm::SHA256.digest(&nar);
+        let named =
+            make_store_path_from_ca(&StoreDir::default(), name, ContentAddress::NixArchive(hash));
+        let mut unsent = self.unsent.write().unwrap();
+        if unsent.bytes + nar.len() > HELD_BACK_BYTES {
+            return Ok(Err(nar));
+        }
+        unsent.insert(named.clone(), nar);
+        Ok(Ok(named))
+    }
+
+    /// Sends the NAR of `path`: `small` where the caller has read it, and a
+    /// stream of the file where not.
+    fn send_nar(&self, name: &str, path: &Path, small: Option<&Vec<u8>>) -> Result<StorePath> {
+        NAR_UPLOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let info = self
             .runtime
             .block_on(async {
-                let (source, producer) = match &small {
+                let (source, producer) = match small {
                     Some(nar) => (Either::Right(nar.as_slice()), None),
                     None => {
                         // Bounded pipe: the producer blocks when it is full
@@ -2936,6 +3032,10 @@ impl BuilderRpcClient {
         paths: &[SingleDerivedPath],
         patience: Patience,
     ) -> Result<Vec<StorePath>> {
+        self.send_held_back(paths.iter().filter_map(|p| match p {
+            SingleDerivedPath::Opaque(p) => Some(p),
+            SingleDerivedPath::Built { .. } => None,
+        }))?;
         // THE HIT PATH WAS O(PATHS ASKED) IN SYSCALLS, UNDER A GLOBAL LOCK.
         //
         // It computed a key string, then called `.exists()` on the cached
@@ -3700,6 +3800,7 @@ impl BuilderRpcClient {
     /// derivation. The path's name must equal
     /// `outputPathName(callingDrv.name, name)`.
     pub fn submit_output(&self, path: &SingleDerivedPath, name: &OutputName) -> Result<()> {
+        self.send_held_back(std::iter::once(path.root_path()))?;
         self.runtime.block_on(async {
             let what = format!("submit_output {name}");
             let mut guard = self
@@ -3853,6 +3954,58 @@ fn small_nar(path: &Path) -> Option<Vec<u8>> {
     std::io::copy(&mut nix_nar::Encoder::new(path).ok()?, &mut nar).ok()?;
     Some(nar)
 }
+
+/// Files whose store path the caller was given and the daemon was not.
+///
+/// A store path is a hash of the file and its name, so it is known without
+/// asking. Half the files a run asks about are named by no derivation: what
+/// configure left in the build directory, and headers narrowing drops. The
+/// bytes are kept, so what is sent is what was named, whatever has become of
+/// the file.
+#[derive(Default)]
+struct Unsent {
+    files: HashMap<StorePath, std::sync::Arc<Vec<u8>>>,
+    bytes: usize,
+}
+
+impl Unsent {
+    fn insert(&mut self, named: StorePath, nar: Vec<u8>) {
+        self.bytes += nar.len();
+        if let Some(same) = self.files.insert(named, std::sync::Arc::new(nar)) {
+            self.bytes -= same.len();
+        }
+    }
+
+    fn remove(&mut self, named: &StorePath) {
+        if let Some(nar) = self.files.remove(named) {
+            self.bytes -= nar.len();
+        }
+    }
+}
+
+/// How much `Unsent` keeps. Past it a file is sent when it is first asked for.
+const HELD_BACK_BYTES: usize = 32 * 1024 * 1024;
+
+/// How many held-back files one request sends at a time.
+const HELD_BACK_WIDTH: usize = 8;
+
+/// Whether the daemon's scan for references could find one in `bytes`: a run
+/// as long as a store path's hash, of the characters one is written in. Inside
+/// a build the daemon scans what it is sent, and a reference is part of the
+/// path. Every such run covers a multiple of its length, so most bytes are
+/// never looked at.
+fn may_hold_reference(bytes: &[u8]) -> bool {
+    const LEN: usize = 32;
+    let base32 = |b: &u8| matches!(b, b'0'..=b'9' | b'a'..=b'z') && !b"eotu".contains(b);
+    (LEN - 1..bytes.len()).step_by(LEN).any(|at| {
+        let before = bytes[..at].iter().rev().take_while(|b| base32(b)).count();
+        let after = bytes[at..].iter().take_while(|b| base32(b)).count();
+        after > 0 && before + after >= LEN
+    })
+}
+
+#[cfg(test)]
+mod unsent_tests;
 
 /// Bytes in flight per NAR upload.
 ///

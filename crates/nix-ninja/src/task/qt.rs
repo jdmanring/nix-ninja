@@ -235,6 +235,7 @@ pub(super) fn moc_walk(
     seeds: &[PathBuf],
 ) -> Result<Discovered> {
     let realise = task.local_mode && !task.emit_only;
+    rpc_client.send_held_back(super::uploads(&task.inputs))?;
     let (mut map, unbuilt) = moc_virtual_paths(&task.inputs, seeds, &task.store_dir, realise);
     if !unbuilt.is_empty() {
         map.extend(local::build_derived_files(
