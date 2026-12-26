@@ -1292,6 +1292,10 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     // mangles only the prose the scanner never reads.
     let data = std::fs::read(path)
         .map_err(|e| anyhow!("Failed to read file {}: {}", path.display(), e))?;
+    // gcc passes over a byte order mark, so a directive may follow it on the
+    // first line: qttools 6.11.2's litehtml opens `num_cvt.cpp` with one and
+    // `#include "num_cvt.h"`, and undeclared it failed the compile.
+    let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
     let mut directives = Vec::new();
     // EVERY ARM'S VALUE, NOT THE LAST ONE. A macro defined once per
     // `#if DETECT_ARCH_*` arm keeps one candidate per arm, in file order.
@@ -1312,7 +1316,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     let mut all_defines: Vec<u64> = Vec::new();
     let mut branches = Branches::default();
     let mut computed_unresolvable: Vec<String> = Vec::new();
-    let mut lines = DirectiveLines::new(&data);
+    let mut lines = DirectiveLines::new(data);
     while let Some(raw) = lines.next() {
         let spliced = directive_line(raw, &mut lines.following());
         let line = hash_spelled(String::from_utf8_lossy(&spliced));
@@ -1419,7 +1423,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     let macro_aliases = if macro_uses.is_empty() {
         Vec::new()
     } else {
-        DirectiveLines::new(&data)
+        DirectiveLines::new(data)
             .filter_map(|raw| {
                 let line = hash_spelled(String::from_utf8_lossy(raw));
                 let define = without_trailing_comment(directive_rest(&line, "define")?);
@@ -1440,7 +1444,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         directives,
         assembler_files: [".incbin", ".include"]
             .iter()
-            .any(|word| memchr::memmem::find(&data, word.as_bytes()).is_some()),
+            .any(|word| memchr::memmem::find(data, word.as_bytes()).is_some()),
         path_defines: macro_paths
             .into_iter()
             .flat_map(|(k, vs)| vs.into_iter().map(move |v| (k.clone(), v)))

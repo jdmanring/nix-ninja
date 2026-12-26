@@ -23897,177 +23897,6 @@ fn find_unresolved_miss<P: AsRef<Path>>(
     out
 }
 
-/// The `#include`/`#embed` on a file's FIRST LINE when the file opens with a
-/// UTF-8 byte order mark, as `(quoted, name)`.
-///
-/// The scanner never sees that line: its directive pattern is anchored on
-/// `^\s*#`, and U+FEFF is not whitespace. qttools 6.11.2's litehtml
-/// `num_cvt.cpp` opens `EF BB BF #include "num_cvt.h"`, the header (reached
-/// only through an absolute `-I`) went undeclared, and the sandbox compile
-/// died `num_cvt.h: No such file or directory`. gcc skips the mark, so the
-/// directive is real. Read here in the driver because the scanner is in the
-/// task binary's fileset.
-///
-/// Memoized on SUCCESSFUL reads only: a generated header read before its
-/// edge writes it is asked again.
-fn bom_first_line_directive(read: &Path) -> Option<(bool, PathBuf)> {
-    use std::io::Read;
-    // By the path's bytes and under a lock readers share: every compile asks
-    // for every file it reaches, and nearly every answer is a kept "none".
-    type BomCache = LazyLock<
-        std::sync::RwLock<rustc_hash::FxHashMap<std::ffi::OsString, Option<(bool, PathBuf)>>>,
-    >;
-    static CACHE: BomCache = LazyLock::new(Default::default);
-    if let Some(hit) = CACHE.read().unwrap().get(read.as_os_str()) {
-        return hit.clone();
-    }
-    let mut head = Vec::new();
-    fs::File::open(read)
-        .ok()?
-        .take(4096)
-        .read_to_end(&mut head)
-        .ok()?;
-    let parsed = head.strip_prefix(b"\xEF\xBB\xBF").and_then(|rest| {
-        let line = rest.split(|&b| b == b'\n').next()?;
-        let line = String::from_utf8_lossy(line);
-        let s = line.trim_start().strip_prefix('#')?.trim_start();
-        let s = s
-            .strip_prefix("include")
-            .or_else(|| s.strip_prefix("embed"))?
-            .trim_start();
-        let quoted = match s.chars().next()? {
-            '"' => true,
-            '<' => false,
-            _ => return None,
-        };
-        let body = &s[1..];
-        let end = body.find(['"', '>'])?;
-        Some((quoted, PathBuf::from(&body[..end])))
-    });
-    CACHE
-        .write()
-        .unwrap()
-        .insert(read.as_os_str().to_os_string(), parsed.clone());
-    parsed
-}
-
-/// The include walk `discover_c_includes` runs, plus the first-line
-/// directive of every in-tree file that opens with a byte order mark (see
-/// `bom_first_line_directive`), resolved and walked with the scanner's own
-/// machinery so the header's closure joins.
-///
-/// Resolution follows the compiler's search order as `find_unresolved_miss`
-/// asks it: a quoted name tries the includer's directory and then the
-/// include directories in argv order, an angle name the include directories
-/// only. A hit is added at the spelling the scanner gives a resolved
-/// directive (as spelled, then canonical). Where no file in the walk opens
-/// with a mark, or the line resolves to nothing new, the walk's answer is
-/// returned unchanged.
-///
-/// `declared` is the same map as `virtual_paths`, by reference: the walk
-/// consumes the owned one, and cloning it for every translation unit would
-/// charge every compile for a case few carry.
-pub fn scan_c_includes(
-    cmdline: &str,
-    files: Vec<PathBuf>,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
-    declared: Option<&HashMap<PathBuf, PathBuf>>,
-    store_dir: &Path,
-) -> Result<c_include_parser::Scan> {
-    let mut scan =
-        c_include_parser::retrieve_c_includes_checked(cmdline, files.clone(), virtual_paths)?;
-    let dirs = include_dirs_as_given(cmdline);
-    // By the path's bytes: two spellings of one file are each asked, and the
-    // second finds what the first added already there.
-    let mut checked: rustc_hash::FxHashSet<std::ffi::OsString> = Default::default();
-    let mut pending: Vec<PathBuf> = files.into_iter().chain(scan.includes.clone()).collect();
-    // MEMBERSHIP IS A SET, ORDER IS THE VEC, as in `defer_walk`: the BOM
-    // walk below tests `scan.includes` for every include a BOM closure
-    // yields, and a `Vec::contains` over a closure a jumbo TU reaches in
-    // the tens of thousands is quadratic in that. The Vec keeps
-    // first-occurrence order, so the scan's answer is unchanged. Made when
-    // a file with a mark is met, which for most compiles is never.
-    let mut includes_seen: Option<HashSet<PathBuf>> = None;
-    while let Some(file) = pending.pop() {
-        if under(&file, store_dir) || checked.contains(file.as_os_str()) {
-            continue;
-        }
-        let found = bom_includes(
-            &file,
-            cmdline,
-            &dirs,
-            declared,
-            store_dir,
-            &mut includes_seen,
-            &scan.includes,
-        )?;
-        checked.insert(file.into_os_string());
-        let Some(more) = found else { continue };
-        scan.incomplete |= more.incomplete;
-        scan.scans.extend(more.scans);
-        let seen = includes_seen.as_mut().expect("made before a walk");
-        for p in more.includes {
-            if seen.insert(p.clone()) {
-                // The first walk judged its macro includes without this
-                // file's defines, so neither verdict stands.
-                scan.dead_uses.clear();
-                scan.path_uses.clear();
-                scan.includes.push(p.clone());
-                pending.push(p);
-            }
-        }
-    }
-    Ok(scan)
-}
-
-/// The walk from the include on `file`'s first line, where the file opens
-/// with a byte order mark and the include names something the scan has not
-/// reached; `seen` is made from `reached` the first time it is wanted.
-fn bom_includes(
-    file: &Path,
-    cmdline: &str,
-    dirs: &[String],
-    declared: Option<&HashMap<PathBuf, PathBuf>>,
-    store_dir: &Path,
-    seen: &mut Option<HashSet<PathBuf>>,
-    reached: &[PathBuf],
-) -> Result<Option<c_include_parser::Scan>> {
-    {
-        let read = declared
-            .and_then(|v| v.get(file))
-            .map_or(file, PathBuf::as_path);
-        let Some((quoted, name)) = bom_first_line_directive(read) else {
-            return Ok(None);
-        };
-        let includer_dir = file.parent().unwrap_or(Path::new(""));
-        let hit = quoted
-            .then_some(includer_dir)
-            .into_iter()
-            .chain(dirs.iter().map(Path::new))
-            .find_map(|base| {
-                c_include_parser::canonicalize_cached(base.join(&name), declared)
-                    .ok()
-                    .flatten()
-                    .map(|p| (base, p))
-            });
-        let Some((base, canonical)) = hit else {
-            return Ok(None);
-        };
-        let spelled = lexical_join(Path::new(""), &base.join(&name));
-        let mut seeds = Vec::new();
-        if spelled != canonical && !spelled.starts_with(store_dir) {
-            seeds.push(spelled);
-        }
-        seeds.push(canonical);
-        let seen = seen.get_or_insert_with(|| reached.iter().cloned().collect());
-        seeds.retain(|s| !seen.contains(s));
-        if seeds.is_empty() {
-            return Ok(None);
-        }
-        c_include_parser::retrieve_c_includes_checked(cmdline, seeds, declared).map(Some)
-    }
-}
-
 /// The files under a directory: their paths from it, and their names.
 #[derive(Default)]
 pub(crate) struct TreeFiles {
@@ -24124,7 +23953,7 @@ pub(crate) fn files_in_tree(dir: &Path) -> Arc<TreeFiles> {
 /// or a carried input ends the walk; nothing reached only through a tree is
 /// added unless it qualifies, so a task whose trees reach nothing new is
 /// emitted exactly as before. Resolution follows the compiler's search
-/// order as `scan_c_includes` asks it: a quoted name tries the includer's
+/// order as the include walk asks it: a quoted name tries the includer's
 /// directory, then the include directories in argv order.
 ///
 /// `inputs` is the task's `NIX_NINJA_INPUTS`; `built` maps a build path to
@@ -24230,7 +24059,7 @@ pub(crate) fn tree_reached_headers(
         // Outside a tree only a tree hit continues the walk, so a name no
         // tree has a file of is skipped without a search.
         let wanted = |name: &Path| through_tree || in_a_tree(name);
-        let mut directives: Vec<(bool, PathBuf)> = c_include_parser::scan_directives(&content)
+        let directives: Vec<(bool, PathBuf)> = c_include_parser::scan_directives(&content)
             .map(|s| {
                 s.directives
                     .iter()
@@ -24239,7 +24068,6 @@ pub(crate) fn tree_reached_headers(
                     .collect()
             })
             .unwrap_or_default();
-        directives.extend(bom_first_line_directive(&content).filter(|(_, n)| wanted(n)));
         let includer_dir = spelled.parent().unwrap_or(Path::new("")).to_path_buf();
         for (quoted, name) in directives {
             let bases = || {
@@ -24481,12 +24309,10 @@ pub fn discover_c_includes(
                 scans,
                 dotdot_dirs: climbs,
                 ..
-            } = scan_c_includes(
+            } = c_include_parser::retrieve_c_includes_checked(
                 cmdline,
                 files.clone(),
                 virtual_paths,
-                virtual_paths,
-                store_dir.to_path(),
             )?;
             t_scan.report();
             walk_scans = scans;

@@ -531,7 +531,7 @@ fn narrow_compile_timed(
     let mut copies: Vec<PathBuf> = Vec::new();
     for _ in 0..SAME_NAME_ROUNDS {
         let began = std::time::Instant::now();
-        let scan = crate::task::scan_c_includes(
+        let scan = deps_infer::c_include_parser::retrieve_c_includes_checked(
             &walk_cmd,
             std::iter::once(unit.clone())
                 .chain(roots.iter().cloned())
@@ -543,10 +543,6 @@ fn narrow_compile_timed(
                 .chain(copies.iter().cloned())
                 .collect(),
             Some(&view),
-            // As discovery does: the BOM pass reads a generated file through
-            // the view, or an include on its first line is missed and dropped.
-            Some(&view),
-            store_dir.to_path(),
         );
         took(WALK, began);
         let s = match scan {
