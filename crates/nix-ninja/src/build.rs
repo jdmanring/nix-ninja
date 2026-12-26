@@ -145,7 +145,17 @@ pub fn build(
     config: BuildConfig,
     rpc_client: &Arc<BuilderRpcClient>,
 ) -> Result<Built> {
-    let mut loader = task::time_phase(task::Phase::Parse, || load_file(build_filename))?;
+    let (mut loader, bindings) = task::time_phase(task::Phase::Parse, || {
+        let (path, text) = read_manifest(build_filename)?;
+        std::thread::scope(|scope| {
+            let bindings = scope.spawn(|| dyndep::scan_bindings(&path, &text));
+            let loader = parse_manifest(&path, &text)?;
+            let bindings = bindings
+                .join()
+                .unwrap_or_else(|_| Err(anyhow!("searching {build_filename} for dyndep files")));
+            anyhow::Ok((loader, bindings))
+        })
+    })?;
     let Some(targets) = targets_to_build(targets, build_filename, &loader)? else {
         return Ok((Vec::new(), HashMap::default(), HashMap::default(), 0));
     };
@@ -217,7 +227,7 @@ pub fn build(
     // files are cheap by construction - a scan of preprocessed sources,
     // never a compile - and it removes the ordering question entirely
     // rather than answering it per generator.
-    let bindings = dyndep::scan_bindings_from_file(Path::new(build_filename))?;
+    let bindings = bindings?;
     if !bindings.is_empty() {
         scheduler.load_all_dyndep(rpc_client, &store_dir, &bindings)?;
     }
@@ -378,15 +388,12 @@ pub fn build(
         .filter_map(|id| {
             let b = &loader.graph.builds[id];
             let cmd = b.cmdline.as_ref()?;
-            let outs: Vec<PathBuf> = b
-                .dependencies
-                .outs()
-                .iter()
-                .map(|f| loader.graph.file(*f).path().to_path_buf())
-                .collect();
-            if outs.is_empty() || !outs.iter().all(|o| placed.contains(o.as_path())) {
+            let outs = b.dependencies.outs().iter();
+            let mut outs = outs.map(|f| loader.graph.file(*f).path());
+            if outs.len() == 0 || !outs.clone().all(|o| placed.contains(o)) {
                 return None;
             }
+            let outs: Vec<PathBuf> = outs.by_ref().map(Path::to_path_buf).collect();
             let command = match &b.rspfile {
                 Some(r) if !r.content.is_empty() => format!("{cmd};rspfile={}", r.content),
                 _ => cmd.clone(),
@@ -407,12 +414,16 @@ pub fn build(
     // target when only the alias is (openfec: `all` names the alias phony,
     // the installer copies through it, and the library it pointed at was
     // never placed; configuration B, 2026-09-04).
-    let all: HashMap<PathBuf, DerivedFile> = runner
-        .derived_files
-        .values()
-        .map(|df| (df.build_path.clone(), df.clone()))
+    let all: HashMap<PathBuf, DerivedFile> = std::mem::take(&mut runner.derived_files)
+        .into_values()
+        .map(|df| (df.build_path.clone(), df))
         .collect();
-    let depths = placement_depths(&loader.graph);
+    // Nothing is placed where the outputs are the derivation's own.
+    let depths = if config.is_output_derivation {
+        HashMap::default()
+    } else {
+        placement_depths(&loader.graph)
+    };
     Ok((outputs, all, depths, failed))
 }
 
@@ -451,7 +462,6 @@ pub fn placement_depths(graph: &Graph) -> HashMap<PathBuf, u32> {
             .iter()
             .chain(d.discovered_ins())
             .filter_map(|f| graph.file(*f).input)
-            .collect::<Vec<BuildId>>()
     };
     let mut out = HashMap::default();
     for root in graph.builds.all_ids() {
@@ -471,8 +481,7 @@ pub fn placement_depths(graph: &Graph) -> HashMap<PathBuf, u32> {
             } else {
                 on_path.remove(&id);
                 let below = producers(id)
-                    .iter()
-                    .filter_map(|p| memo.get(p))
+                    .filter_map(|p| memo.get(&p))
                     .max()
                     .copied()
                     .unwrap_or(0);
@@ -570,21 +579,26 @@ fn requested_targets(named: Vec<String>, loader: &load::Loader) -> Result<Vec<St
 }
 
 pub(crate) fn load_file(build_filename: &str) -> Result<load::Loader> {
-    let mut loader = load::Loader::new();
+    let (path, text) = read_manifest(build_filename)?;
+    parse_manifest(&path, &text)
+}
 
-    let id = loader
+fn read_manifest(build_filename: &str) -> Result<(PathBuf, String)> {
+    let path = PathBuf::from(canon::to_owned_canon_path(build_filename));
+    match scanner::read_file_with_nul(&path) {
+        Ok(text) => Ok((path, text)),
+        Err(e) => bail!("read {}: {}", path.display(), e),
+    }
+}
+
+fn parse_manifest(path: &Path, text: &str) -> Result<load::Loader> {
+    let mut loader = load::Loader::new();
+    // The manifest is a file of its own graph.
+    loader
         .graph
         .files
-        .id_from_canonical(canon::to_owned_canon_path(build_filename));
-
-    let path = loader.graph.file(id).path().to_path_buf();
-    let bytes = match scanner::read_file_with_nul(&path) {
-        Ok(b) => b,
-        Err(e) => bail!("read {}: {}", path.display(), e),
-    };
-
-    loader.parse(path, &bytes)?;
-
+        .id_from_canonical(path.to_string_lossy().into_owned());
+    loader.parse(path.to_path_buf(), text)?;
     Ok(loader)
 }
 
@@ -661,12 +675,16 @@ fn order_after_generated_headers(graph: &mut Graph, targets: &[FileId], build_di
         .all_ids()
         .filter(|b| wanted.contains(b))
         .collect();
-    let headers: Vec<(FileId, PathBuf)> = wanted
+    let (headers, places): (Vec<FileId>, Vec<PathBuf>) = wanted
         .iter()
         .flat_map(|bid| graph.builds[*bid].outs())
         .map(|fid| (*fid, place(&graph.files.by_id[*fid].name)))
         .filter(|(_, p)| header_like(p))
-        .collect();
+        .unzip();
+    // Each with its place in graph order. What lies in one directory is one
+    // run of the sorted list.
+    let mut places: Vec<(PathBuf, usize)> = places.into_iter().zip(0..).collect();
+    places.sort();
     let mut waiting = 0;
     for bid in wanted {
         let build = &graph.builds[bid];
@@ -707,11 +725,20 @@ fn order_after_generated_headers(graph: &mut Graph, targets: &[FileId], build_di
                 files.extend(graph.builds[b].ordering_ins());
             }
         }
-        let new: Vec<FileId> = headers
+        let mut new: Vec<usize> = dirs
             .iter()
-            .filter(|(fid, p)| !carried.contains(fid) && dirs.iter().any(|d| p.starts_with(d)))
-            .map(|(fid, _)| *fid)
+            .flat_map(|d| {
+                let from = places.partition_point(|(p, _)| p < d);
+                places[from..]
+                    .iter()
+                    .take_while(move |(p, _)| p.starts_with(d))
+            })
+            .map(|(_, at)| *at)
+            .filter(|at| !carried.contains(&headers[*at]))
             .collect();
+        new.sort();
+        new.dedup();
+        let new: Vec<FileId> = new.into_iter().map(|at| headers[at]).collect();
         let (new, _) = task::split_cyclic(graph, bid, &new);
         waiting += usize::from(!new.is_empty());
         for fid in new {
@@ -802,6 +829,14 @@ impl BuildStates {
 
     fn want_file(&mut self, graph: &Graph, stack: &mut Vec<FileId>, fid: FileId) -> Result<bool> {
         let file = &graph.files.by_id[fid];
+        // A file on the stack has a producer whose own turn is not over.
+        let Some(bid) = file.input else {
+            return Ok(true);
+        };
+        let state = self.get(bid);
+        if state != BuildState::Unneeded {
+            return Ok(state == BuildState::Done);
+        }
 
         // Check for a dependency cycle.
         if let Some(cycle) = stack.iter().position(|&sid| sid == fid) {
@@ -813,16 +848,10 @@ impl BuildStates {
             anyhow::bail!(err);
         }
 
-        let mut ready = true;
-        if let Some(bid) = file.input {
-            stack.push(fid);
-            let state = self.want_build(graph, stack, bid)?;
-            if state != BuildState::Done {
-                ready = false;
-            }
-            stack.pop();
-        }
-        Ok(ready)
+        stack.push(fid);
+        let state = self.want_build(graph, stack, bid)?;
+        stack.pop();
+        Ok(state == BuildState::Done)
     }
 
     fn want_build(

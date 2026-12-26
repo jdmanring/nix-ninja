@@ -42,6 +42,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use n2::canon;
@@ -211,7 +212,9 @@ pub fn parse_dyndep(bytes: &[u8]) -> Result<HashMap<String, DyndepEntry>> {
 ///
 /// Paths resolve against the working directory, matching n2's loader
 /// rather than resolving relative to the including file.
-pub fn scan_bindings_from_file(root: &Path) -> Result<HashMap<String, String>> {
+///
+/// `text` is `root`'s, as `read_file_with_nul` gives it.
+pub fn scan_bindings(root: &Path, text: &str) -> Result<HashMap<String, String>> {
     let mut out = HashMap::default();
     let mut queue: Vec<PathBuf> = vec![root.to_path_buf()];
     let mut seen: HashSet<PathBuf> = HashSet::default();
@@ -220,8 +223,13 @@ pub fn scan_bindings_from_file(root: &Path) -> Result<HashMap<String, String>> {
         if !seen.insert(path.clone()) {
             continue;
         }
-        let buf = n2::scanner::read_file_with_nul(&path)
-            .with_context(|| format!("reading ninja file {}", path.display()))?;
+        let buf = if path == root {
+            Cow::Borrowed(text)
+        } else {
+            n2::scanner::read_file_with_nul(&path)
+                .with_context(|| format!("reading ninja file {}", path.display()))?
+                .into()
+        };
 
         // The precheck is applied PER FILE rather than once at the root,
         // because the root of a GN build mentions neither and every real
@@ -357,6 +365,10 @@ pub fn apply_entry(graph: &mut Graph, bid: BuildId, entry: &DyndepEntry) -> Resu
 mod tests {
     use super::*;
 
+    fn scan_file(root: &Path) -> Result<HashMap<String, String>> {
+        scan_bindings(root, &n2::scanner::read_file_with_nul(root)?)
+    }
+
     // GROUND TRUTH, not invented. Both fixtures are verbatim copies of
     // files written by cmake 4.3.4 + ninja 1.13.2 building
     // `share/cmake-4.3/Modules/FortranCInterface`, the probe that blocked
@@ -470,7 +482,7 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
     /// diverged on a refusal.
     fn scan_files(files: &[(&str, &str)]) -> rustc_hash::FxHashMap<String, String> {
         let (dir, root) = write_files(files);
-        let got = scan_bindings_from_file(&root);
+        let got = scan_file(&root);
         let _ = std::fs::remove_dir_all(&dir);
         got.unwrap()
     }
@@ -481,7 +493,7 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
         for (name, body) in files {
             std::fs::write(dir.join(name), body).unwrap();
         }
-        let got = scan_bindings_from_file(&dir.join(files[0].0));
+        let got = scan_file(&dir.join(files[0].0));
         let _ = std::fs::remove_dir_all(dir);
         got.unwrap()
     }
@@ -495,7 +507,7 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
         let scan = |text: &[u8]| {
             std::fs::write(&x, text).unwrap();
             std::fs::write(&root, format!("include {}\n", x.display())).unwrap();
-            scan_bindings_from_file(&root)
+            scan_file(&root)
         };
         let edge = b"rule r\n  command = c\nbuild o: r\n  dyndep = d\n";
         let got = scan(&[b"# caf\xe9\n", &edge[..]].concat()).unwrap();
@@ -759,7 +771,7 @@ build a.o: cc a.c b.h || order.stamp
             "rule cc\n  command = gcc -c $in -o $out\n\
              build a.o: cc a.c || x//y.dd\n  dyndep = x//y.dd\n",
         )]);
-        let got = scan_bindings_from_file(&root);
+        let got = scan_file(&root);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(got.is_err(), "a binding with a hole must be refused");
     }

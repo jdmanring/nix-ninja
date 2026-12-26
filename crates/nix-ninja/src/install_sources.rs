@@ -114,14 +114,16 @@ pub fn undeclared_writers<'a, K: Copy + Eq + Hash>(
     if wanted.is_empty() {
         return out;
     }
-    let names: HashSet<&str> = wanted
+    let names: HashSet<String> = wanted
         .iter()
-        .filter_map(|p| p.file_name()?.to_str())
+        .filter_map(|p| Some(regex::escape(p.file_name()?.to_str()?)))
         .collect();
+    let names = Vec::from_iter(names).join("|");
+    let names = regex::Regex::new(&names).expect("escaped names are a pattern");
     let mut by_path: BTreeMap<PathBuf, Vec<K>> = BTreeMap::new();
     for (key, cmdline) in commands {
         // Splitting is the cost, and few commands name an installed file.
-        if !names.iter().any(|n| cmdline.contains(n)) {
+        if !names.is_match(cmdline) {
             continue;
         }
         for p in named_paths(cmdline, build_dir) {

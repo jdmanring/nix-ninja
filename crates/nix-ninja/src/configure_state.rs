@@ -954,8 +954,12 @@ fn tree_hash(path: &Path) -> Option<String> {
     TREE_HASHES.with(|n| n.set(n.get() + 1));
     use std::hash::{Hash as _, Hasher as _};
     let file = |p: &Path, h: &mut std::collections::hash_map::DefaultHasher| -> Option<()> {
-        std::fs::read(p).ok()?.hash(h);
-        (std::fs::metadata(p).ok()?.mode() & 0o111 != 0).hash(h);
+        let mut file = std::fs::File::open(p).ok()?;
+        let meta = file.metadata().ok()?;
+        let mut data = Vec::with_capacity(meta.len() as usize + 1);
+        std::io::Read::read_to_end(&mut file, &mut data).ok()?;
+        data.hash(h);
+        (meta.mode() & 0o111 != 0).hash(h);
         Some(())
     };
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1660,7 +1664,9 @@ fn header(build_dir: &Path) -> Option<String> {
     };
     let mut seen = SEEN.lock().unwrap();
     if let Some((files, h)) = &*seen {
-        if files.first().map(|f| &f.0) == Some(&build_dir.join(manifest))
+        if files
+            .first()
+            .is_some_and(|f| f.0 == build_dir.join(manifest))
             && files.iter().all(|f| stamp_of(&f.0).as_ref() == Some(f))
         {
             return Some(format!("nix-ninja-configure-state v3 {h:016x}"));
