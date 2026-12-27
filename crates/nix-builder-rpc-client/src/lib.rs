@@ -3090,13 +3090,13 @@ impl BuilderRpcClient {
     /// request - is interdependent and correct. Wrapping it leaves all of that
     /// untouched and makes the saving a property of what is ASKED rather than
     /// of how the asking works.
-    pub fn build_paths(
+    pub fn build_paths<P: std::borrow::Borrow<SingleDerivedPath>>(
         &self,
         store_dir: &StoreDir,
-        paths: &[SingleDerivedPath],
+        paths: &[P],
         patience: Patience,
     ) -> Result<Vec<StorePath>> {
-        self.send_held_back(paths.iter().filter_map(|p| match p {
+        self.send_held_back(paths.iter().filter_map(|p| match p.borrow() {
             SingleDerivedPath::Opaque(p) => Some(p),
             SingleDerivedPath::Built { .. } => None,
         }))?;
@@ -3129,7 +3129,7 @@ impl BuilderRpcClient {
         let mut to_confirm: Vec<(usize, StorePath)> = Vec::new();
         {
             let cache = self.realised.lock().unwrap();
-            for (i, p) in paths.iter().enumerate() {
+            for (i, p) in paths.iter().map(P::borrow).enumerate() {
                 match cache.get(p) {
                     Some((sp, true)) => out.push(Some(sp.clone())),
                     Some((sp, false)) => {
@@ -3155,8 +3155,8 @@ impl BuilderRpcClient {
                     // Collected under us. Demote to a miss exactly as before.
                     out[slot] = None;
                     miss_slots.push(slot);
-                    misses.push(paths[slot].clone());
-                    self.realised.lock().unwrap().remove(&paths[slot]);
+                    misses.push(paths[slot].borrow().clone());
+                    self.realised.lock().unwrap().remove(paths[slot].borrow());
                 }
             }
             if !confirmed.is_empty() {
@@ -3171,7 +3171,7 @@ impl BuilderRpcClient {
                 // the promise true. Reported by the specification session.
                 let mut cache = self.realised.lock().unwrap();
                 for (slot, stated) in confirmed {
-                    if let Some(e) = cache.get_mut(&paths[slot]) {
+                    if let Some(e) = cache.get_mut(paths[slot].borrow()) {
                         if e.0 == stated {
                             e.1 = true;
                         }
@@ -3183,7 +3183,10 @@ impl BuilderRpcClient {
             // Extracted rather than inlined because THIS is where a bug would
             // hide and `build_paths` cannot be unit-tested without a daemon.
             miss_slots = reorder_misses(&miss_slots, paths.len());
-            misses = miss_slots.iter().map(|&i| paths[i].clone()).collect();
+            misses = miss_slots
+                .iter()
+                .map(|&i| paths[i].borrow().clone())
+                .collect();
         }
 
         // A derivation another request is realising is waited for, not sent
@@ -3279,7 +3282,7 @@ impl BuilderRpcClient {
             for (&slot, sp) in miss_slots.iter().zip(built.iter()) {
                 // true: freshly realised by the daemon, so it exists now and
                 // needs no confirming stat on its first hit.
-                cache.insert(paths[slot].clone(), (sp.clone(), true));
+                cache.insert(paths[slot].borrow().clone(), (sp.clone(), true));
             }
         }
         Ok(merge_hits_and_misses(out, miss_slots, built))

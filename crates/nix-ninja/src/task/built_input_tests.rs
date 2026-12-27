@@ -1,4 +1,5 @@
 use super::*;
+use harmonia_store_derivation::placeholder::StorePathOrPlaceholder;
 
 fn output_of(drv: &str, output: &str) -> SingleDerivedPath {
     SingleDerivedPath::Built {

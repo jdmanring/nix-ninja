@@ -15,25 +15,25 @@ pub fn build_derived_files(
     store_dir: &StoreDir,
     derived_files: &[DerivedFile],
 ) -> Result<HashMap<PathBuf, PathBuf>> {
-    let derived_paths: Vec<_> = derived_files
-        .iter()
-        .map(|df| df.derived_path.clone())
-        .collect();
+    let derived_paths: Vec<_> = derived_files.iter().map(|df| &df.derived_path).collect();
 
     // Build derived paths so the Nix store paths exist on the host.
     let store_paths = rpc_client.build_paths(store_dir, &derived_paths, Patience::Escalating)?;
 
+    use std::fmt::Write;
     // Create mapping from build_path to actual store path
     let built_paths: HashMap<PathBuf, PathBuf> = derived_files
         .iter()
         .zip(store_paths.iter())
         .map(|(df, store_path)| {
-            let actual_path = if let Some(rel_path) = &df.rel_path {
-                store_path.to_absolute_path(store_dir).join(rel_path)
-            } else {
-                store_path.to_absolute_path(store_dir)
-            };
-            (df.build_path.clone(), actual_path)
+            // Written into one string of the right size: every compile asks
+            // for each of its built inputs.
+            let rel = df.rel_path.as_deref();
+            let mut at = String::with_capacity(128 + rel.map_or(0, |r| r.as_os_str().len()));
+            write!(at, "{}/{store_path}", store_dir.to_str()).expect("a String takes any write");
+            let mut at = PathBuf::from(at);
+            at.extend(rel);
+            (df.build_path.clone(), at)
         })
         .collect();
 

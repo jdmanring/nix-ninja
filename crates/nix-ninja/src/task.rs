@@ -12,7 +12,7 @@ use deps_infer::last_name::{object_in, under, LastName};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
-use harmonia_store_derivation::placeholder::{Placeholder, StorePathOrPlaceholder};
+use harmonia_store_derivation::placeholder::Placeholder;
 use harmonia_store_path::{StoreDir, StorePath};
 use n2::{
     canon,
@@ -20,7 +20,7 @@ use n2::{
     graph::{self, Build, BuildDependencies, BuildId, FileId, Graph},
 };
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
-use nix_ninja_task::derived_file::ENCODED_LIST_SEP;
+use nix_ninja_task::derived_file::{write_shown, ENCODED_LIST_SEP};
 use regex::Regex;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use sha2::{Digest, Sha256};
@@ -11491,13 +11491,16 @@ fn replace_built_inputs(
 ) {
     let mut names: HashMap<Vec<u8>, Vec<u8>> = HashMap::default();
     for (input, path) in built {
-        let placeholder = StorePathOrPlaceholder::from(&input);
-        names.insert(
-            store_dir.display(&placeholder).to_string().into_bytes(),
-            store_dir.display(&path).to_string().into_bytes(),
-        );
+        let path = SingleDerivedPath::Opaque(path);
+        // The placeholder's text is kept from when the step was written.
+        let shown = |p: &SingleDerivedPath| {
+            let mut text = String::with_capacity(128);
+            write_shown(&mut text, store_dir, p);
+            text.into_bytes()
+        };
+        names.insert(shown(&input), shown(&path));
         drv.inputs.remove(&input);
-        drv.inputs.insert(SingleDerivedPath::Opaque(path));
+        drv.inputs.insert(path);
     }
     for text in drv.args.iter_mut().chain(drv.env.values_mut()) {
         if let Some(new) = with_built_paths(text, &names) {
@@ -23554,7 +23557,8 @@ fn outer_staged_input_pairs<'a>(
 }
 
 pub(crate) fn outer_stage_output_path_in(declared: &Path, outer: &[String]) -> Option<PathBuf> {
-    outer.iter().find_map(|root| {
+    let mut within = outer.iter().filter(|o| under(declared, Path::new(o)));
+    within.find_map(|root| {
         let rest = declared.strip_prefix(root).ok()?;
         (rest != Path::new("")).then(|| Path::new(OUTER_STAGE_DIR).join(rest))
     })
@@ -23955,25 +23959,31 @@ pub(crate) fn tree_reached_headers(
     if !command_is_compile(Some(cmdline)) {
         return Vec::new();
     }
-    let content_of = |e: &str| -> Option<(PathBuf, PathBuf)> {
-        let mut f = e.split(':');
-        let (src, build, rel) = (f.next()?, f.next()?, f.next().unwrap_or(""));
-        let content = if !Path::new(src).starts_with(store_dir) {
-            built.get(Path::new(build))?.clone()
-        } else if rel.is_empty() {
-            PathBuf::from(src)
+    // Nearly every compile carries no tree and is done once that is known, so
+    // the paths are borrowed.
+    fn content_of<'a>(
+        e: &'a str,
+        store_dir: &Path,
+        built: &'a HashMap<PathBuf, PathBuf>,
+    ) -> Option<(&'a Path, Cow<'a, Path>)> {
+        let mut f = e.split(':').map(Path::new);
+        let (src, build, rel) = (f.next()?, f.next()?, f.next().unwrap_or(Path::new("")));
+        let content = if !under(src, store_dir) {
+            Cow::Borrowed(built.get(build)?.as_path())
+        } else if rel.as_os_str().is_empty() {
+            Cow::Borrowed(src)
         } else {
-            Path::new(src).join(rel)
+            Cow::Owned(src.join(rel))
         };
-        Some((PathBuf::from(build), content))
-    };
-    let carried: Vec<(PathBuf, PathBuf)> = nix_ninja_task::derived_file::split_encoded_list(inputs)
-        .filter_map(content_of)
+        Some((build, content))
+    }
+    let carried: Vec<(&Path, Cow<Path>)> = nix_ninja_task::derived_file::split_encoded_list(inputs)
+        .filter_map(|e| content_of(e, store_dir, built))
         .collect();
-    let trees: Vec<(PathBuf, &PathBuf)> = carried
+    let trees: Vec<(PathBuf, &Path)> = carried
         .iter()
-        .map(|(b, c)| (b, c))
-        .chain(built.iter())
+        .map(|(b, c)| (*b, &**c))
+        .chain(built.iter().map(|(b, c)| (b.as_path(), c.as_path())))
         .filter(|(_, c)| deps_infer::c_include_parser::is_dir_once(c) == Some(true))
         .map(|(b, c)| (lexical_join(build_dir, b), c))
         .collect();
@@ -24020,7 +24030,7 @@ pub(crate) fn tree_reached_headers(
     let mut pending: Vec<(PathBuf, PathBuf, bool)> = carried
         .iter()
         .filter(|(_, c)| deps_infer::c_include_parser::is_dir_once(c) == Some(false))
-        .map(|(b, c)| (lexical_join(build_dir, b), c.clone(), false))
+        .map(|(b, c)| (lexical_join(build_dir, b), c.to_path_buf(), false))
         .collect();
     let mut queued: HashSet<PathBuf> = pending.iter().map(|(s, _, _)| s.clone()).collect();
     let mut out: Vec<PathBuf> = Vec::new();
