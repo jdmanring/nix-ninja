@@ -27,7 +27,7 @@ use deps_infer::last_name::LastName;
 use harmonia_store_path::StoreDir;
 use rustc_hash::FxHashMap as HashMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -69,12 +69,20 @@ fn header() -> &'static str {
     })
 }
 
-/// The first 128 bits of the SHA-256 of FILE's bytes, in hex, or None
-/// when it cannot be read. Read once per process, about 10 MB.
+/// A hash of FILE's bytes, in hex, or None when it cannot be read. Read once
+/// per process, about 10 MB, and where a build starts one process for each
+/// compile, once per compile: by the block, so that it stays in the cache.
 pub fn binary_stamp(file: &Path) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(fs::read(file).ok()?);
-    Some(digest[..16].iter().map(|b| format!("{b:02x}")).collect())
+    use crate::ninja_state::rapidhash;
+    let mut file = fs::File::open(file).ok()?;
+    let mut block = vec![0; 128 * 1024];
+    let mut hashes = Vec::new();
+    loop {
+        match file.read(&mut block).ok()? {
+            0 => return Some(format!("{:016x}", rapidhash(&hashes))),
+            n => hashes.extend(rapidhash(&block[..n]).to_le_bytes()),
+        }
+    }
 }
 /// Separates encoded DerivedFiles within one line; never appears in a
 /// store path or a build-relative path.
@@ -911,6 +919,15 @@ mod tests {
         );
         assert_ne!(binary_stamp(&a), binary_stamp(&b));
         assert_eq!(binary_stamp(&a), binary_stamp(&c));
+        // As long as several blocks, and other bytes in one of them.
+        let long = vec![7; 300_000];
+        let whole = binary_stamp(&write("long", &long));
+        for at in [0, 131_071, 131_072, 299_999] {
+            let mut other = long.clone();
+            other[at] = 8;
+            assert_ne!(binary_stamp(&write("other", &other)), whole, "{at}");
+        }
+        assert_ne!(binary_stamp(&write("cut", &long[..262_144])), whole);
         let stamp = binary_stamp(&a).unwrap();
         assert!(
             !stamp.contains(' '),
