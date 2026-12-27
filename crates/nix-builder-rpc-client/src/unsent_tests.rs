@@ -1,4 +1,9 @@
-use super::{may_hold_reference, Unsent};
+use super::{may_hold_reference, BuilderRpcClient, Patience, Unsent};
+use harmonia_store_content_address::ContentAddressMethodAlgorithm;
+use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
+use harmonia_store_derivation::derived_path::SingleDerivedPath;
+use harmonia_store_path::{StoreDir, StorePath};
+use std::path::Path;
 
 /// A run of 32 is found wherever it lies against the stride, one of 31 never
 /// is, and neither is one broken by a character no store hash holds.
@@ -66,4 +71,86 @@ fn a_text_names_the_held_files_whose_paths_stand_in_it() {
     ] {
         assert!(named(none.clone()).is_empty(), "{none}");
     }
+}
+
+/// Every request that names a held file sends the file first. One that does
+/// not leaves the store with a path that is not there, which the step reading
+/// it finds out and this process does not.
+#[test]
+fn a_request_that_names_a_held_file_sends_it() {
+    let socket = Path::new(super::DEFAULT_DAEMON_SOCKET);
+    if !socket.exists() {
+        eprintln!("SKIP: no daemon socket");
+        return;
+    }
+    let client = BuilderRpcClient::connect_unix_sized(socket, false, 2).unwrap();
+    let store_dir = StoreDir::default();
+    let dir = std::env::temp_dir().join(format!("nn-held-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let started = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let add = |name: &str, text: &str| {
+        let file = dir.join(name);
+        std::fs::write(&file, text).unwrap();
+        let md = std::fs::metadata(&file).unwrap();
+        client.add_to_store_nar_cached(name, &file, &file, &md, None)
+    };
+    let text_of = |p: &StorePath| p.to_absolute_path(&store_dir).display().to_string();
+
+    type Request<'a> = (&'a str, &'a dyn Fn(&StorePath));
+    let requests: [Request; 7] = [
+        ("a text that spells its path", &|p| {
+            client
+                .add_to_store_text("nn-held-text", text_of(p).as_bytes())
+                .unwrap();
+        }),
+        ("a text that spells its last component", &|p| {
+            let json = format!("[\"{p}\"]");
+            client
+                .add_to_store_text("nn-held-json", json.as_bytes())
+                .unwrap();
+        }),
+        ("a text that refers to it", &|p| {
+            let refs = [p.clone()].into_iter().collect();
+            client
+                .add_to_store_text_referring("nn-held-ref", b"", &refs)
+                .unwrap();
+        }),
+        ("another file that spells its path", &|p| {
+            add(&format!("nn-held-by-{p}.h"), &text_of(p)).unwrap();
+        }),
+        ("a derivation that reads it", &|p| {
+            let mut drv = Derivation::new(
+                "nn-held".parse().unwrap(),
+                b"x86_64-linux"[..].into(),
+                b"/bin/sh"[..].into(),
+            );
+            let out = DerivationOutput::CAFloating(ContentAddressMethodAlgorithm::Text);
+            drv.outputs.insert("out".parse().unwrap(), out);
+            drv.inputs.insert(SingleDerivedPath::Opaque(p.clone()));
+            client.add_drv_to_store(&store_dir, drv).unwrap();
+        }),
+        ("whether it is valid", &|p| {
+            assert!(client.is_valid_path(p).unwrap());
+        }),
+        ("a build of it", &|p| {
+            let built = [SingleDerivedPath::Opaque(p.clone())];
+            client
+                .build_paths(&store_dir, &built, Patience::Escalating)
+                .unwrap();
+        }),
+    ];
+    for (n, (what, request)) in requests.iter().enumerate() {
+        let held = match add(&format!("nn-held-{n}.h"), &format!("{started} {n}\n")) {
+            Ok(held) => held,
+            Err(e) => {
+                eprintln!("SKIP: daemon not answering ({e})");
+                return;
+            }
+        };
+        let there = held.to_absolute_path(&store_dir);
+        assert!(!there.exists(), "{what}: the file is held back");
+        request(&held);
+        assert!(there.exists(), "{what}: the file was not sent");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
