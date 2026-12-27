@@ -51,7 +51,8 @@ fn a_built_input_is_named_by_its_path_everywhere() {
     replace_built_inputs(
         &mut drv,
         &store,
-        [(a, built_a.clone()), (b, built_b.clone())].into_iter(),
+        &[a, b],
+        vec![built_a.clone(), built_b.clone()],
     );
 
     let (ra, rb) = (

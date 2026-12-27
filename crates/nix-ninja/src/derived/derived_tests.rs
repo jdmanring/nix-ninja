@@ -1,6 +1,6 @@
 use super::{
-    paths_differ, place_of, sort_and_dedup, DerivedFile, Files, InPlace, InputLines, InputSet,
-    Kinds,
+    paths_differ, place_of, same_path, sort_and_dedup, DerivedFile, Files, InPlace, InputLines,
+    InputSet, Kinds,
 };
 use crate::task::{encoded_build_path, join_encoded_inputs};
 use harmonia_store_derivation::derivation::Derivation;
@@ -370,5 +370,18 @@ fn paths_differ_only_where_no_two_can_be_one() {
     assert!(!differ(&["a.h", "b.h", "a.h"]));
     for odd in ["./a.h", "b/../a.h", "b//a.h", "a.h/"] {
         assert!(!differ(&["a.h", odd]), "{odd}");
+    }
+}
+
+#[test]
+fn a_path_is_the_same_by_its_bytes_as_by_its_names() {
+    let paths = [
+        "", ".", "..", "/", "a", "a/", "a/.", "./a", "a//b", "a/b", "a/./b", "a/b/", "a/b/.",
+        "a/b/..", "/a/b", "a/x.h", "a/x.hh", "b/x.h", "a/x.", "a/x..",
+    ];
+    for a in paths.map(Path::new) {
+        for b in paths.map(Path::new) {
+            assert_eq!(same_path(a, b), a == b, "{a:?} {b:?}");
+        }
     }
 }

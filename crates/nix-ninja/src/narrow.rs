@@ -399,7 +399,14 @@ pub fn narrow_to_reached(
     // carried as `../src/s.h` and a walk through an absolute `-I` reports
     // `/build/source/src/s.h`; joining onto the build dir names both alike.
     // Compared by bytes, which is the same question once both are normal.
-    let norm = |p: &Path| normalize_build_path_lexical(&build_dir.join(p)).into_os_string();
+    let plain_dir = build_dir.is_absolute() && is_plain(build_dir);
+    let norm = |p: &Path| {
+        let mut joined = PathBuf::new();
+        if !(plain_dir && crate::task::joined_by_text(build_dir, p, &mut joined)) {
+            joined = normalize_build_path_lexical(&build_dir.join(p));
+        }
+        joined.into_os_string()
+    };
     let mut keep: rustc_hash::FxHashSet<std::borrow::Cow<std::ffi::OsStr>> = Default::default();
     keep.extend(reached.iter().map(AsRef::as_ref).map(|p| {
         if p.is_absolute() && is_plain(p) {
@@ -408,7 +415,6 @@ pub fn narrow_to_reached(
             norm(p).into()
         }
     }));
-    let plain_dir = build_dir.is_absolute() && is_plain(build_dir);
     let mut joined = PathBuf::new();
     let mut stays = |file: &DerivedFile| {
         let bp = Path::new(file.line_path(store_dir));

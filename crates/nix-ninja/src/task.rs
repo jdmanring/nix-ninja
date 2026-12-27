@@ -11424,7 +11424,7 @@ fn name_built_inputs(
             *path = with_outer_paths(rpc_client, &config.store_dir, path, restore)?;
         }
     }
-    replace_built_inputs(drv, &config.store_dir, built.into_iter().zip(paths));
+    replace_built_inputs(drv, &config.store_dir, &built, paths);
     Ok(())
 }
 
@@ -11505,26 +11505,31 @@ fn copy_with_outer_paths(src: &Path, dst: &Path, restore: &[(String, String)]) -
 
 /// `name_built_inputs` over known paths: Nix's `tryResolve`, which replaces
 /// the inputs and, in the arguments and the environment, the placeholder that
-/// stands for each.
+/// stands for each. `built` are inputs of `drv`, in its order, and `paths` what
+/// each was built to.
 fn replace_built_inputs(
     drv: &mut Derivation,
     store_dir: &StoreDir,
-    built: impl Iterator<Item = (SingleDerivedPath, StorePath)>,
+    built: &[SingleDerivedPath],
+    paths: Vec<StorePath>,
 ) {
-    let built_n = built.size_hint().0;
     // Each placeholder and the path in its place, one after the other.
-    let mut shown = String::with_capacity(built_n * 128);
-    let mut ends = Vec::with_capacity(built_n);
-    for (input, path) in built {
-        let path = SingleDerivedPath::Opaque(path);
+    let mut shown = String::with_capacity(built.len() * 128);
+    let mut ends = Vec::with_capacity(built.len());
+    let paths: Vec<_> = paths.into_iter().map(SingleDerivedPath::Opaque).collect();
+    for (input, path) in built.iter().zip(&paths) {
         // The placeholder's text is kept from when the step was written.
-        write_shown(&mut shown, store_dir, &input);
+        write_shown(&mut shown, store_dir, input);
         let middle = shown.len();
-        write_shown(&mut shown, store_dir, &path);
+        write_shown(&mut shown, store_dir, path);
         ends.push((middle, shown.len()));
-        drv.inputs.remove(&input);
-        drv.inputs.insert(path);
     }
+    // The set is made anew: taking out and putting in one at a time looks each
+    // up twice, and most of them are changed.
+    let mut gone = built.iter().peekable();
+    let stay = std::mem::take(&mut drv.inputs).into_iter();
+    let stay = stay.filter(|input| gone.next_if_eq(&input).is_none());
+    drv.inputs = stay.chain(paths).collect();
     let mut names = HashMap::with_capacity_and_hasher(ends.len(), Default::default());
     let mut start = 0;
     for (middle, end) in ends {
@@ -11543,18 +11548,19 @@ fn replace_built_inputs(
 /// none of them. A placeholder is a slash and a sha256 in Nix's base 32, and
 /// one that is not in `names` stays.
 ///
-/// Read from the end of the window a placeholder would fill: a byte that no
-/// hash holds rules out every start before it, so a list of paths is passed
-/// over some forty bytes at a time. A step's list of inputs is most of its
-/// derivation, and the pattern `/[0-9a-z]{52}` looked at each byte of it.
+/// Looked for at each slash. The byte where a store path has the dash after its
+/// own hash is asked first: most of the text is such paths.
 fn with_built_paths(text: &[u8], names: &HashMap<&[u8], &[u8]>) -> Option<Vec<u8>> {
     const HASH: usize = 52;
+    const STORE_HASH: usize = 32;
+    let in_hash = |b: &u8| b.is_ascii_digit() || b.is_ascii_lowercase();
     let mut out: Option<Vec<u8>> = None;
-    let (mut copied, mut at) = (0, 0);
-    while let Some(hash) = text.get(at + 1..=at + HASH) {
-        let other = |b: &u8| !(b.is_ascii_digit() || b.is_ascii_lowercase());
-        if let Some(stop) = hash.iter().rposition(other) {
-            at += 1 + stop;
+    let mut copied = 0;
+    for at in memchr::memchr_iter(b'/', text) {
+        let Some(hash) = text.get(at + 1..=at + HASH) else {
+            break;
+        };
+        if !in_hash(&hash[STORE_HASH]) || !hash.iter().all(in_hash) {
             continue;
         }
         let end = at + 1 + HASH;
@@ -11566,7 +11572,6 @@ fn with_built_paths(text: &[u8], names: &HashMap<&[u8], &[u8]>) -> Option<Vec<u8
             out.extend_from_slice(path);
             copied = end;
         }
-        at = end;
     }
     if let Some(out) = &mut out {
         out.extend_from_slice(&text[copied..]);
@@ -17856,6 +17861,7 @@ pub(crate) fn joined_by_text(dir: &Path, p: &Path, to: &mut PathBuf) -> bool {
     }
     let to = to.as_mut_os_string();
     to.clear();
+    to.reserve(dir.len() + 1 + below.len());
     to.push(OsStr::from_bytes(dir));
     if !from_root {
         to.push("/");

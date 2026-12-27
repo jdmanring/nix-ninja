@@ -20,6 +20,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::ops::{Deref, DerefMut};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -383,8 +384,20 @@ impl<F: Borrow<DerivedFile>> Hash for ByPath<F> {
 impl<F: Borrow<DerivedFile>> PartialEq for ByPath<F> {
     fn eq(&self, other: &Self) -> bool {
         let (a, b) = (&self.0.borrow().build_path, &other.0.borrow().build_path);
-        a.as_os_str() == b.as_os_str() || a == b
+        same_path(a, b)
     }
+}
+
+/// `a == b`, which takes both apart from their ends, answered by the last byte
+/// of each where neither ends in a `/` or a `.`: two that differ there are two
+/// names.
+fn same_path(a: &Path, b: &Path) -> bool {
+    let (x, y) = (a.as_os_str().as_bytes(), b.as_os_str().as_bytes());
+    let plain_end = |p: &[u8]| p.last().is_some_and(|c| !b"/.".contains(c));
+    if plain_end(x) && plain_end(y) && x.last() != y.last() {
+        return false;
+    }
+    x == y || a == b
 }
 
 impl<F: Borrow<DerivedFile>> Eq for ByPath<F> {}
@@ -411,7 +424,7 @@ impl<'a> InPlace<'a> {
     fn files(&self) -> impl Iterator<Item = &'a DerivedFile> {
         let outputs = self.outputs;
         let inputs = self.inputs.iter();
-        inputs.filter(move |f| !outputs.contains(&f.build_path))
+        inputs.filter(move |f| !outputs.iter().any(|o| same_path(o, &f.build_path)))
     }
 }
 

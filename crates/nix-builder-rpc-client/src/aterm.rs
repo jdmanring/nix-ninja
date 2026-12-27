@@ -145,7 +145,7 @@ const HASH_LEN: usize = 32;
 ///
 /// The hash is written last digit first, five bits to a digit, so every five
 /// bytes of it are eight digits.
-fn push_base_name(out: &mut Vec<u8>, path: &StorePath) {
+pub(super) fn push_base_name(out: &mut Vec<u8>, path: &StorePath) {
     const DIGITS: &[u8; 32] = b"0123456789abcdfghijklmnpqrsvwxyz";
     let hash: &[u8; 20] = path.hash().as_ref();
     let mut digits = [0u8; HASH_LEN];

@@ -2320,15 +2320,18 @@ fn text_path(
     text: &[u8],
     refs: &StorePathSet,
 ) -> StorePath {
-    use std::fmt::Write;
+    use std::io::Write;
     let dir: &str = store_dir.as_ref();
-    let mut print = String::with_capacity(160 + refs.len() * 100);
-    print.push_str("text");
+    let mut print = Vec::with_capacity(160 + refs.len() * 100);
+    print.extend_from_slice(b"text");
     for path in refs {
-        let _ = write!(print, ":{dir}/{path}");
+        print.push(b':');
+        print.extend_from_slice(dir.as_bytes());
+        print.push(b'/');
+        aterm::push_base_name(&mut print, path);
     }
     let hash = Sha256::digest(text);
-    print.push_str(":sha256:");
+    print.extend_from_slice(b":sha256:");
     for byte in hash.digest_bytes() {
         let _ = write!(print, "{byte:02x}");
     }
