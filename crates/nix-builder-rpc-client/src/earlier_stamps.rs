@@ -9,15 +9,70 @@
 use super::{BuilderRpcClient, HashMap, Stamp};
 use harmonia_store_path::{StoreDir, StorePath};
 use std::fmt::Write as _;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Earlier {
     store_dir: Option<StoreDir>,
+    body: &'static [u8],
+    /// How many files were looked for in `body` itself.
+    searched: usize,
+    lines: Option<Lines>,
+}
+
+/// The stamps by their files, which is worth making for more than a few.
+struct Lines {
     /// A file, and its size, time, store path and note as they were written.
-    lines: HashMap<&'static str, &'static str>,
+    of: HashMap<&'static [u8], &'static [u8]>,
     /// Lines of the file that a later one replaced.
     replaced: usize,
+}
+
+/// How many files are looked for in the text before its lines are sorted out.
+/// A compile of a few files is over sooner without, in a file that holds a
+/// line for every source of the build.
+const SEARCHED: usize = 8;
+
+impl Earlier {
+    /// What the last line for `key` says of it.
+    fn take(&mut self, key: &[u8]) -> Option<&'static [u8]> {
+        let body = self.body;
+        if self.lines.is_none() && self.searched < SEARCHED {
+            self.searched += 1;
+            return last_line(body, key);
+        }
+        (self.lines.get_or_insert_with(|| Lines::of(body)).of).remove(key)
+    }
+}
+
+fn last_line(body: &'static [u8], key: &[u8]) -> Option<&'static [u8]> {
+    let start = [b"\n", key, b"\t"].concat();
+    let from = memchr::memmem::find_iter(body, &start).last()? + start.len();
+    // A line without its end is still being written.
+    let (rest, before) = (&body[from..], &body[..from - start.len()]);
+    match memchr::memchr(b'\n', rest) {
+        Some(end) => Some(&rest[..end]),
+        None => last_line(before, key),
+    }
+}
+
+impl Lines {
+    fn of(body: &'static [u8]) -> Self {
+        let ends = || memchr::memchr_iter(b'\n', body);
+        let mut of = HashMap::with_capacity_and_hasher(ends().count(), Default::default());
+        let (mut from, mut given) = (0, 0);
+        for end in ends() {
+            let line = &body[from..end];
+            from = end + 1;
+            if let Some(tab) = memchr::memchr(b'\t', line) {
+                given += 1;
+                of.insert(&line[..tab], &line[tab + 1..]);
+            }
+        }
+        let replaced = given - of.len();
+        Lines { of, replaced }
+    }
 }
 
 /// What a run adds to the file for the runs after it.
@@ -29,34 +84,26 @@ pub struct NewStamps {
 }
 
 impl BuilderRpcClient {
-    /// Gives the client the lines earlier runs saved (`nar_stamps_to_save`),
-    /// of which the last for a file counts. One is believed only where the
-    /// file still has its size and time and the store path is still there.
-    pub fn seed_nar_stamps(&self, store_dir: &StoreDir, body: String) {
-        // Kept for the life of the process, which asks for it once.
-        let body: &'static str = Box::leak(body.into_boxed_str());
-        let mut given = 0;
-        // A line without its end is still being written.
-        let whole = body.split_inclusive('\n').filter_map(|l| {
-            let line = l.strip_suffix('\n')?.split_once('\t')?;
-            given += 1;
-            Some(line)
-        });
-        let lines: HashMap<_, _> = whole.collect();
+    /// Gives the client the file earlier runs saved (`nar_stamps_to_save`),
+    /// its first line with it, of which the last line for a file counts. One
+    /// is believed only where the file still has its size and time and the
+    /// store path is still there.
+    pub fn seed_nar_stamps(&self, store_dir: &StoreDir, body: Vec<u8>) {
         *self.earlier.lock().unwrap() = Earlier {
             store_dir: Some(store_dir.clone()),
-            replaced: given - lines.len(),
-            lines,
+            // Kept for the life of the process, which asks for it once.
+            body: Box::leak(body.into_boxed_slice()),
+            ..Default::default()
         };
     }
 
     /// Takes over what an earlier run knew of `key`, if it still holds.
     pub(super) fn adopt_earlier(&self, key: &Path, stamp: impl FnOnce() -> Option<(u64, u128)>) {
         let earlier = &mut *self.earlier.lock().unwrap();
-        if earlier.lines.is_empty() {
+        if earlier.body.is_empty() {
             return;
         }
-        let line = key.to_str().and_then(|key| earlier.lines.remove(key));
+        let line = earlier.take(key.as_os_str().as_bytes());
         let (Some(line), Some(store_dir)) = (line, &earlier.store_dir) else {
             return;
         };
@@ -104,7 +151,8 @@ impl BuilderRpcClient {
         if sent().all(|s| s.saved) {
             return None;
         }
-        let whole = earlier.replaced > earlier.lines.len() + uploads.len();
+        let mut lines = earlier.lines.as_mut();
+        let whole = (lines.as_ref()).is_some_and(|l| l.replaced > l.of.len() + uploads.len());
         let mut body = String::new();
         for (key, stamp) in uploads.iter_mut() {
             if unsent.files.contains_key(&stamp.path) || stamp.saved && !whole {
@@ -115,7 +163,9 @@ impl BuilderRpcClient {
             let Some(name) = key.to_str().filter(|k| !k.contains(['\t', '\n'])) else {
                 continue;
             };
-            earlier.lines.remove(name);
+            if let Some(lines) = &mut lines {
+                lines.of.remove(name.as_bytes());
+            }
             let (size, mtime, path) = (stamp.size, stamp.mtime, store_dir.display(&stamp.path));
             let _ = write!(body, "{name}\t{size}\t{mtime}\t{path}");
             if let Some(note) = &stamp.note {
@@ -126,18 +176,20 @@ impl BuilderRpcClient {
         if body.is_empty() {
             return None;
         }
-        if whole {
-            for (key, line) in &earlier.lines {
-                let _ = writeln!(body, "{key}\t{line}");
+        if let Some(lines) = lines.filter(|_| whole) {
+            for (key, line) in &lines.of {
+                if let (Ok(key), Ok(line)) = (str::from_utf8(key), str::from_utf8(line)) {
+                    let _ = writeln!(body, "{key}\t{line}");
+                }
             }
-            earlier.replaced = 0;
+            lines.replaced = 0;
         }
         Some(NewStamps { lines: body, whole })
     }
 }
 
-fn parsed(store_dir: &StoreDir, line: &str) -> Option<(u64, u128, StorePath, Option<String>)> {
-    let mut fields = line.split('\t');
+fn parsed(store_dir: &StoreDir, line: &[u8]) -> Option<(u64, u128, StorePath, Option<String>)> {
+    let mut fields = str::from_utf8(line).ok()?.split('\t');
     let size = fields.next()?.parse().ok()?;
     let mtime = fields.next()?.parse().ok()?;
     let sp = store_dir.parse(fields.next()?).ok()?;
@@ -158,7 +210,7 @@ mod tests {
         let client = |body: String| {
             let mut c = BuilderRpcClient::connect_unix(&d.join("no-daemon.sock"), true).unwrap();
             c.of_this_build = false;
-            c.seed_nar_stamps(&store_dir, body);
+            c.seed_nar_stamps(&store_dir, format!("first\n{body}").into_bytes());
             c
         };
         let store_path = |c: char, there: bool| -> StorePath {
@@ -248,14 +300,28 @@ mod tests {
         // The last line for a file counts, and one half written does not.
         let half = added.lines.lines().next().unwrap();
         let body = format!("{body}{}{half}", added.lines);
-        let third = client(body.clone());
-        assert_eq!(third.nar_uploaded(&other), Some(kept.clone()));
-        assert_eq!(third.nar_uploaded(&c), Some(kept.clone()));
-        assert_eq!(noted(&third, &other).1.as_deref(), Some("late"));
-        assert!(third.nar_stamps_to_save(&store_dir).is_none());
+        // Looked for in the text, and once more were asked for, in its lines.
+        let ask_for_more = |client: &BuilderRpcClient| {
+            for n in 0..=super::SEARCHED {
+                assert_eq!(client.nar_uploaded(&file(&format!("new{n}"))), None);
+            }
+            assert!(client.earlier.lock().unwrap().lines.is_some());
+        };
+        for more in [false, true] {
+            let third = client(body.clone());
+            if more {
+                ask_for_more(&third);
+            }
+            assert_eq!(third.nar_uploaded(&other), Some(kept.clone()));
+            assert_eq!(third.nar_uploaded(&c), Some(kept.clone()));
+            assert_eq!(noted(&third, &other).1.as_deref(), Some("late"));
+            assert!(third.nar_stamps_to_save(&store_dir).is_none());
+            assert_eq!(third.earlier.lock().unwrap().lines.is_some(), more);
+        }
 
         // Written anew once most of it is replaced, with what nobody asked for.
         let fourth = client(added.lines.repeat(4) + &body);
+        ask_for_more(&fourth);
         std::fs::write(&c, "longer still than it was").unwrap();
         let stamp = super::super::file_stamp(&c);
         remember_nar_stamp(&fourth.nar_uploads, &c, stamp, &kept);

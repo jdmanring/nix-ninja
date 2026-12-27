@@ -571,14 +571,13 @@ pub(crate) fn replace_atomically(path: &Path, body: &str) -> std::io::Result<()>
 pub(crate) const NAR_FILE: &str = ".nix-ninja-nar-stamps.v1";
 const NAR_HEADER: &str = "nix-ninja-nar-stamps v1";
 
-/// The lines the previous run saved, for `seed_nar_stamps`, which believes
+/// The file the previous run saved, for `seed_nar_stamps`, which believes
 /// each only once it is asked about and still holds. A file under another
 /// header is discarded.
-pub fn load_nar_stamps() -> Option<String> {
+pub fn load_nar_stamps() -> Option<Vec<u8>> {
     let path = &CACHE.get()?.as_ref()?.nar_path;
-    let mut body = fs::read_to_string(path).ok()?;
-    if body.lines().next() == Some(NAR_HEADER) {
-        body.drain(..(NAR_HEADER.len() + 1).min(body.len()));
+    let body = fs::read(path).ok()?;
+    if body.split(|b| *b == b'\n').next() == Some(NAR_HEADER.as_bytes()) {
         return Some(body);
     }
     if let Err(e) = fs::remove_file(path) {
@@ -764,7 +763,7 @@ mod tests {
             save_nar_stamps(&NewStamps { lines, whole }).unwrap();
             let body = fs::read_to_string(bd.join(NAR_FILE)).unwrap();
             assert_eq!(body, format!("{NAR_HEADER}\n{now}"));
-            assert_eq!(load_nar_stamps(), Some(now));
+            assert_eq!(load_nar_stamps(), Some(body.into_bytes()));
         }
         fs::write(bd.join(NAR_FILE), "wrong-header\njunk\n").unwrap();
         assert_eq!(load_nar_stamps(), None);
