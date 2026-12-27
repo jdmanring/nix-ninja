@@ -12318,26 +12318,26 @@ fn alias_names_take_the_placeholder(
     lines: &InputLines,
     map: &[(String, String)],
 ) {
-    let holds = |real: &str, b: &[u8]| literal_pattern(in_tree(real)).is_match(b);
+    let finds: Vec<_> = (map.iter())
+        .map(|(real, _)| literal_pattern(in_tree(real)))
+        .collect();
     let list = aliases.text(&[], map);
     // What any of the names stands in is asked once of a file: every step that
     // reads it would ask again.
-    let named = |line: &str| map.iter().any(|(real, _)| holds(real, line.as_bytes()));
-    let in_a_line = |real: &str| {
+    let named = |line: &str| finds.iter().any(|f| f.find(line.as_bytes()).is_some());
+    let in_a_line = |holds: &dyn Fn(&[u8]) -> bool| {
         lines
             .iter()
             .any(|f| f.names_outer(lines.store_dir(), named))
-            && lines.lines().any(|line| holds(real, line.as_bytes()))
+            && lines.lines().any(|line| holds(line.as_bytes()))
     };
     let mut hidden = Vec::new();
-    for (n, (real, _)) in map.iter().enumerate() {
-        if holds(real, &list)
-            && !drv.args.iter().any(|a| holds(real, a))
-            && !drv
-                .env
-                .iter()
-                .any(|(k, v)| &k[..] != ALIASES && holds(real, v))
-            && !in_a_line(real)
+    for (n, find) in finds.iter().enumerate() {
+        let holds = |b: &[u8]| find.find(b).is_some();
+        if holds(&list)
+            && !drv.args.iter().any(|a| holds(a))
+            && !drv.env.iter().any(|(k, v)| &k[..] != ALIASES && holds(v))
+            && !in_a_line(&holds)
         {
             hidden.push(n);
         }
@@ -12402,14 +12402,12 @@ impl Aliases {
             return text.clone();
         }
         let lines: Vec<String> = self.pairs.iter().map(|(l, t)| format!("{l}={t}")).collect();
-        let mut text = lines.join(ENCODED_LIST_SEP).into_bytes();
-        for (real, fake) in hidden.iter().map(|n| &map[*n]) {
-            let fake = regex::bytes::NoExpand(in_tree(fake).as_bytes());
-            text = literal_pattern(in_tree(real))
-                .replace_all(&text, fake)
-                .into_owned();
-        }
-        let text = Bytes::from(text);
+        let text = lines.join(ENCODED_LIST_SEP).into_bytes();
+        let hide = hidden.iter().map(|n| &map[*n]);
+        let hide: Vec<_> = hide
+            .map(|(real, fake)| (in_tree(real).into(), in_tree(fake).into()))
+            .collect();
+        let text = Bytes::from(rewrite_bytes(&text, &hide).unwrap_or(text));
         texts.push((hidden.to_vec(), text.clone()));
         text
     }
@@ -12423,18 +12421,17 @@ mod outer_rewrite_boundary_tests;
 
 /// A search for `literal`, built once: the few outer paths are looked for in
 /// every file uploaded or placed, and building one takes longer than using it.
-fn literal_pattern(literal: &str) -> regex::bytes::Regex {
-    static BUILT: LazyLock<std::sync::RwLock<HashMap<String, regex::bytes::Regex>>> =
+fn literal_pattern(literal: &str) -> &'static memchr::memmem::Finder<'static> {
+    type Finder = memchr::memmem::Finder<'static>;
+    static BUILT: LazyLock<std::sync::RwLock<HashMap<String, &'static Finder>>> =
         LazyLock::new(Default::default);
     if let Some(found) = BUILT.read().unwrap().get(literal) {
-        return found.clone();
+        return found;
     }
-    let new = regex::bytes::Regex::new(&regex::escape(literal)).expect("an escaped literal");
-    BUILT
-        .write()
-        .unwrap()
-        .insert(literal.to_string(), new.clone());
-    new
+    let new = memchr::memmem::Finder::new(literal).into_owned();
+    (BUILT.write().unwrap())
+        .entry(literal.to_string())
+        .or_insert_with(|| Box::leak(Box::new(new)))
 }
 
 /// Byte-wise form for file contents, which may be binary.
@@ -12443,10 +12440,7 @@ pub fn rewrite_bytes(data: &[u8], map: &[(String, String)]) -> Option<Vec<u8>> {
     for (from, to) in map {
         debug_assert_eq!(from.len(), to.len());
         let find = literal_pattern(from);
-        let at: Vec<usize> = find
-            .find_iter(out.as_deref().unwrap_or(data))
-            .map(|m| m.start())
-            .collect();
+        let at: Vec<usize> = find.find_iter(out.as_deref().unwrap_or(data)).collect();
         for i in at {
             out.get_or_insert_with(|| data.to_vec())[i..i + to.len()]
                 .copy_from_slice(to.as_bytes());
