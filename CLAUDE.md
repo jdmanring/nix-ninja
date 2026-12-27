@@ -451,8 +451,9 @@ binding rule; the long form is the detail file's mechanism notes.
   (`.nix-ninja-scans-*.v1`, `kept_scans.rs`). Each ADDS its lines in one
   write, the last line for a file counts, and an entry is believed only while
   the file has its size and time; the stamps are replaced whole only once more
-  of them is outdated than not. Measure this route with `one-compile.sh`, and inside a build
-  with `one-compile-b.sh` (`local/tools/qemu-host`).
+  of them is outdated than not. Measure this route with
+  `local/tools/qemu-host/one-compile.sh`, and inside a build with
+  `one-compile-b` beside it.
 - **A held-back upload**: the client works out a file's store path and sends
   the file only when a request names the path (`hold_back`, `send_held_back`).
   Whatever gives the daemon a store path by another way (text with no

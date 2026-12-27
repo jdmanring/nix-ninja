@@ -51,6 +51,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `daemon-gap-cpu-probe.sh` | Is the daemon working or stuck during a watchdog gap? | Nix |
 | `declared-output-unwritten-repro.sh` | A declared output the command never writes | Nix |
 | `dir-arg-no-package-repro.sh` | A directory argument over the upload cap, holding no Python package | Nix |
+| `dir-link-include-repro.sh` | A compile's step has the links to directories and the climbs its headers are reached through | Nix |
 | `discovery-cache-added-input.sh` | An input added to an edge between two driver runs, with the discovery cache present, must change the task derivation, and a cache hit must emit the exactly equal derivation to the first run | Nix |
 | `discovery-merge-two-claimants-b.sh` | One build path, two claimants, meeting in the local-mode discovery merge | Nix |
 | `doc-paths.sh` | Does every file a published document names still exist? | a clone |
