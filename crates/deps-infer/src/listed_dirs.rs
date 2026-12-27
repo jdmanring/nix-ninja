@@ -2,7 +2,9 @@
 //! asked for each: a search looks for a header in every directory of the
 //! command until one has it, and nearly all of them lack it.
 
-use crate::c_include_parser::{holds_dotdot, lexical_normalize, standing, standing_for};
+use crate::c_include_parser::{
+    holds_dotdot, is_file_once, lexical_normalize, standing, standing_for,
+};
 use crate::real_path::WhileStanding;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::OsString;
@@ -20,6 +22,12 @@ enum Listed {
 
 static LISTED: LazyLock<WhileStanding<FxHashMap<OsString, Listed>>> =
     LazyLock::new(Default::default);
+
+/// Whether the file `name` is below `dir`, for a caller with many names to
+/// look for in the same few directories.
+pub fn holds_file(dir: &Path, name: &str) -> bool {
+    !lacks(dir, Path::new(name)) && is_file_once(&dir.join(name))
+}
 
 /// Whether `dir`, which stands, holds nothing that `tail` could begin with.
 /// It is listed once it was asked for a few names, so that one asked for a

@@ -1,8 +1,8 @@
 //! `real_path`: where a path leads, asked of the disk once for a directory
 //! that stands (`outside_stands`).
 
-use crate::c_include_parser::{holds_dotdot, spelled_outside, standing};
-use rustc_hash::FxHashSet;
+use crate::c_include_parser::{holds_dotdot, spelled_outside, standing, standing_for};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, RwLock, RwLockReadGuard};
@@ -46,6 +46,27 @@ pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
         }
     }
     std::fs::canonicalize(path)
+}
+
+/// Whether what `path` names is itself a link, None where nothing is there.
+/// Asked once of a name in a directory that stands: a link there may lead to
+/// a file that changes, but stays a link.
+pub fn is_link(path: &Path) -> Option<bool> {
+    static KNOWN: LazyLock<WhileStanding<FxHashMap<OsString, bool>>> =
+        LazyLock::new(Default::default);
+    if let Some(kept) = KNOWN.read(standing()) {
+        if let Some(link) = kept.1.get(path.as_os_str()) {
+            return Some(*link);
+        }
+    }
+    let period = path.parent().and_then(standing_for);
+    let link = std::fs::symlink_metadata(path).ok()?.is_symlink();
+    if let Some(period) = period {
+        KNOWN.keep(period, |known| {
+            known.insert(path.into(), link);
+        });
+    }
+    Some(link)
 }
 
 /// The real path of one that goes through no link; None where it does, where

@@ -3,7 +3,8 @@
 //! directory outside the build directory stands is the process's.
 
 use deps_infer::c_include_parser::outside_stands;
-use deps_infer::listed_dirs::lacks;
+use deps_infer::listed_dirs::{holds_file, lacks};
+use deps_infer::real_path::is_link;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -28,6 +29,7 @@ fn a_listed_directory_lacks_only_what_is_not_in_it() {
         (0..40).any(|n| lacks(&dir, Path::new(&format!("no{n}.h"))))
     };
     let lacks = |dir: &str, tail: &str| lacks(&d.join(dir), Path::new(tail));
+    let links = |p: &str| is_link(&d.join(p));
 
     assert!(!asked("inc"), "nothing stands yet");
     for _ in 0..2 {
@@ -47,6 +49,27 @@ fn a_listed_directory_lacks_only_what_is_not_in_it() {
                 assert!(!lacks(dir, asked), "{dir} {asked}");
             }
         }
+        let holds = |name: &str| holds_file(&d.join("inc"), name);
+        assert!(holds("a.h") && holds("link.h") && holds("sys/b.h"));
+        assert!(!holds("sys") && !holds("b.h") && !holds("broken.h"));
+
+        // A link in a directory that stands stays one; what the build
+        // directory holds is asked every time.
+        assert_eq!(links("made"), Some(true));
+        assert_eq!(links("inc/a.h"), Some(false));
+        assert_eq!(links("inc/b.h"), None);
+        assert_eq!(links("build/inc/a.h"), Some(false));
+        fs::remove_file(d.join("build/inc/a.h")).unwrap();
+        for a in ["build/inc/a.h", "made/a.h"] {
+            assert_eq!(links(a), None);
+        }
+        symlink("../../inc/a.h", d.join("build/inc/a.h")).unwrap();
+        for a in ["build/inc/a.h", "made/a.h"] {
+            assert_eq!(links(a), Some(true));
+        }
+        fs::remove_file(d.join("build/inc/a.h")).unwrap();
+        fs::write(d.join("build/inc/a.h"), "").unwrap();
+
         // A step may write here, by either name, and these say nothing.
         for dir in ["build/inc", "made", "inc/../build/inc", "inc/a.h", "none"] {
             assert!(!asked(dir), "{dir}");

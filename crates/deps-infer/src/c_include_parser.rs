@@ -1087,6 +1087,12 @@ pub fn is_dir_once(path: &Path) -> Option<bool> {
     meta(path).map(|m| m.is_dir)
 }
 
+/// `is_file`, asked once of a path that stands: true too of what is neither a
+/// file nor a directory, which no source tree or store object holds.
+pub fn is_file_once(path: &Path) -> bool {
+    is_dir_once(path) == Some(false)
+}
+
 /// A file's size and modification time, the key a cached parse of it is kept
 /// under: nothing for a file with no usable time, whose parse is then not
 /// kept. A store path is asked once.

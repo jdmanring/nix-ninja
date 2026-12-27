@@ -4,13 +4,14 @@ use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use bytes::Bytes;
-use deps_infer::c_include_parser;
+use deps_infer::c_include_parser::{self, is_file_once};
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
 use deps_infer::gcc_include_parser::include_dirs_placed;
 use deps_infer::last_name::{object_in, under, LastName};
-use deps_infer::real_path::real_path;
+use deps_infer::listed_dirs::{holds_file, lacks};
+use deps_infer::real_path::{is_link, real_path};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -5464,11 +5465,7 @@ impl Runner {
                     if !arg.starts_with('-')
                         && !arg.starts_with('/')
                         && arg.contains('/')
-                        && self
-                            .config
-                            .build_dir
-                            .join(rebase_post_cd(&cd_dir, &arg))
-                            .is_file()
+                        && is_file_once(&self.config.build_dir.join(rebase_post_cd(&cd_dir, &arg)))
                     {
                         for input in upload_referenced_file(
                             &self.rpc_client,
@@ -6756,7 +6753,7 @@ impl Runner {
             .as_deref()
             .map_or(Kinds::PYTHON, |p| Kinds::PYTHON | Kinds::of(p));
         for i in input_set.of_kind(kinds) {
-            let py_file = i.is_of(Kinds::PYTHON) && Path::new(&i.build_path).is_file();
+            let py_file = i.is_of(Kinds::PYTHON) && is_file_once(&i.build_path);
             if py_file
                 || program.as_ref().is_some_and(|p| {
                     p.last_name() == i.build_path.last_name()
@@ -11908,7 +11905,7 @@ pub(crate) fn extract_store_paths(
         if store_path.is_derivation() {
             continue;
         }
-        if !store_path.to_absolute_path(store_dir).exists() {
+        if c_include_parser::is_dir_once(&store_path.to_absolute_path(store_dir)).is_none() {
             continue;
         }
         // THE OUTER DERIVATION'S OWN OUTPUTS ARE NEVER INPUTS. They do not
@@ -17336,11 +17333,7 @@ pub fn declared_source_alias(
     // SYMLOOP_MAX's usual value: a cycle ends here rather than in the task.
     for _ in 0..40 {
         let on_disk = build_dir.join(&at);
-        if !fs::symlink_metadata(&on_disk)
-            .ok()?
-            .file_type()
-            .is_symlink()
-        {
+        if !is_link(&on_disk)? {
             break;
         }
         let text = fs::read_link(&on_disk).ok()?;
@@ -20147,8 +20140,8 @@ fn upload_python_closure_uncached(
             .iter()
             .filter(|name| {
                 !PY_STDLIB.contains(&name.as_str())
-                    && !dir.join(format!("{name}.py")).is_file()
-                    && !dir.join(name).is_dir()
+                    && !holds_file(&dir, &format!("{name}.py"))
+                    && (lacks(&dir, Path::new(name)) || !dir.join(name).is_dir())
             })
             .cloned()
             .collect();
@@ -20168,7 +20161,7 @@ fn upload_python_closure_uncached(
                 // reached first and therefore what the closure contained.
                 for uncle in sibling_dirs_of(&dir)? {
                     let hit = unsatisfied.iter().any(|n| {
-                        uncle.join(format!("{n}.py")).is_file()
+                        holds_file(&uncle, &format!("{n}.py"))
                             || (uncle.last_name().is_some_and(|f| f == n.as_str())
                                 && uncle.join("__init__.py").is_file())
                     });
@@ -20213,7 +20206,13 @@ fn upload_python_closure_uncached(
                     'levels: for _ in 0..4 {
                         let Some(up) = anc.parent() else { break };
                         anc = up.to_path_buf();
-                        for cand in [anc.join(name), anc.join("third_party").join(name)] {
+                        for (first, cand) in [
+                            (name.as_str(), anc.join(name)),
+                            ("third_party", anc.join("third_party").join(name)),
+                        ] {
+                            if lacks(&anc, Path::new(first)) {
+                                continue;
+                            }
                             let module = cand.join(format!("{name}.py")).is_file();
                             let package = cand.join("__init__.py").is_file();
                             if module || package {
@@ -21244,7 +21243,7 @@ fn find_module_below(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
                 if fname.starts_with('.') || fname == "node_modules" {
                     continue;
                 }
-                if sub.join(format!("{name}.py")).is_file() {
+                if holds_file(&sub, &format!("{name}.py")) {
                     return Some(sub);
                 }
                 if fname == name && sub.join("__init__.py").is_file() {
