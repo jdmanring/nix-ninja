@@ -1,6 +1,7 @@
 pub mod derived_file;
 pub mod patchelf;
 pub mod prelude;
+pub mod start;
 
 use std::path::Path;
 

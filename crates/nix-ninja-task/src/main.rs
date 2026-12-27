@@ -1,3 +1,5 @@
+#![cfg_attr(all(not(test), target_os = "linux", target_env = "gnu"), no_main)]
+
 use anyhow::{Context as _, Result};
 use clap::Parser;
 use harmonia_store_path::StoreDir;
@@ -95,7 +97,15 @@ fn leading_ups(p: &std::path::Path) -> usize {
         .count()
 }
 
-fn main() -> Result<()> {
+nix_ninja_task::start!(|| {
+    let done = run();
+    if let Err(err) = &done {
+        eprintln!("Error: {err:?}");
+    }
+    done.is_ok()
+});
+
+fn run() -> Result<()> {
     let started = std::time::Instant::now();
     let cli = Cli::parse();
 

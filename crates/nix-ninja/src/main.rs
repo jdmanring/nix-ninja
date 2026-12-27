@@ -1,7 +1,11 @@
+#![cfg_attr(all(not(test), target_os = "linux", target_env = "gnu"), no_main)]
+
 use nix_builder_rpc_client::eprintln;
 use nix_ninja::cli;
 use std::os::unix::process::CommandExt as _;
-use std::process::{Command, ExitCode};
+use std::process::Command;
+
+nix_ninja_task::start!(run);
 
 /// Returning `Result` from `main` hands the error to Rust's own reporter,
 /// which prints `Error:` and an unprefixed `Caused by:` chain. Every other
@@ -21,19 +25,19 @@ use std::process::{Command, ExitCode};
 /// `{:#}`, because the cause chain is what names the failing operation and a
 /// single line long enough to hold it is the length that gets spliced when
 /// many drivers share one fd.
-fn main() -> ExitCode {
+fn run() -> bool {
     grow_heaps_in_steps();
     let run = hand_off_test_suite().and_then(|()| cli::run());
     let report = cli::report_pass();
     let run = run.and(report);
     match run {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => true,
         Err(err) => {
             eprintln!("nix-ninja: ABORTED: {err}");
             for cause in err.chain().skip(1) {
                 eprintln!("nix-ninja:   caused by: {cause}");
             }
-            ExitCode::FAILURE
+            false
         }
     }
 }
