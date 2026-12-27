@@ -317,7 +317,8 @@ on B without a pin bump.
   (`retrieve_c_includes_checked`, `canonicalize_cached`), outside the
   task fileset since the trim; a
   header reached through a link is declared canonical AND as spelled
-  (`extract_includes`), store spellings excepted.
+  (`resolve_includes`), store spellings excepted; a compile is then given the
+  links to directories themselves and the files below once (`keep_dir_links`).
   `crates/nix-builder-rpc-client`: `builder-rpc-v0`.
 - `modules/flake/pkgs/mkMesonPackage`, `mkCMakePackage` set
   `NIX_NINJA_DRV=true` and `builder-rpc-v0`, and hand CMake
@@ -460,6 +461,11 @@ binding rule; the long form is the detail file's mechanism notes.
   a REGULAR FILE through the command's own include dirs; a single quoted
   arm skipped, a single angle arm carried. `include_dirs_named` is for dirs
   a task CREATES, not RESOLVES.
+- **Which header gcc reads** is asked of gcc, not reasoned:
+  `local/tools/fuzz/compile-inputs.py OLD NEW TASK CASES SEED` makes random
+  trees of links, climbs and mixed include flags, and holds each step to what
+  `gcc -M` opens and to the text gcc makes where only the step's inputs are.
+  Run it after any change to the include walk, its memos or the shared files.
 - **Aliases**: co-outputs expand at resolution (`co_outputs`); a symlink
   output naming a sibling is placed as LINK TEXT
   (`copy_outputs_to_placeholders`, `create_symlinks`); a dangling link in a
@@ -470,8 +476,9 @@ binding rule; the long form is the detail file's mechanism notes.
   entry, empty and `$ORIGIN` included, because CMake's install looks for
   them; the post-install rewrite of delivered files
   (`fix_installed_rpaths`) puts the installation's `$ORIGIN` entries first.
-- **Uploads** name from the path asked about, never the canonical store
-  path (`new_opaque_file`, `new_opaque_file_raw`); rewritten uploads are
+- **Uploads** are named after the file itself, where its path leads, without
+  a store object's hash (`opaque_upload_name`): the memo is by real path, so a
+  name from the path asked about depended on which was asked first; rewritten uploads are
   temp copies (`upload_temp_done`). Caps (`DIR_UPLOAD_CAP`, `DATA_DIR_CAP`,
   `PYTHON_DEP_DIR_CAP`, `CLOSURE_DIR_CAP`) REFUSE when exceeded, never skip;
   `dir_exceeds_files` passes over an oversized dir only where it is not
