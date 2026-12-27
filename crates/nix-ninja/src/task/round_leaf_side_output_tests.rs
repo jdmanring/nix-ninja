@@ -424,3 +424,37 @@ fn a_build_file_is_found_under_its_absolute_node_too() {
     assert_eq!(twin("../s/q.h", rel), None);
     assert_eq!(twin("/w/b/src/p.h", rel), None);
 }
+
+/// What a step makes is read from its copy in the store, and includes from the
+/// place it has in the build.
+#[test]
+fn a_made_source_climbs_from_its_place_in_the_build() {
+    let root = scratch("climb-made");
+    let b = root.join("build");
+    for dir in ["build/gen", "far", "a", "copy"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("a/n.h"), "").unwrap();
+    let climbs = |place: &str, copy: &str, text: &str| {
+        std::fs::write(root.join("copy").join(copy), text).unwrap();
+        let made: HashMap<PathBuf, PathBuf> =
+            HashMap::from_iter([(place.into(), root.join("copy").join(copy))]);
+        with_transitive_climbs(
+            "gcc -c u.c",
+            &b,
+            Path::new("/nix/store"),
+            &[place.into()],
+            &[root.join("a/n.h")],
+            Some(&made),
+            Vec::new(),
+        )
+    };
+    let text = "#include \"../far/../a/n.h\"\n";
+    assert_eq!(climbs("u.c", "1", text), [root.join("far")]);
+    // From one directory further down it leads elsewhere, and what was made
+    // there anew is read anew.
+    assert!(climbs("gen/u.c", "2", text).is_empty());
+    let text = "#include \"../../far/../a/n.h\"\n";
+    assert_eq!(climbs("gen/u.c", "3", text), [root.join("far")]);
+    let _ = std::fs::remove_dir_all(&root);
+}

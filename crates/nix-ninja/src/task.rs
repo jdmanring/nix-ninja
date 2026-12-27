@@ -25391,33 +25391,34 @@ fn with_transitive_climbs(
         })
     };
     // A generated file is read from its realised copy: its build path exists
-    // only in the map, and an unreadable file yields no climbs. Its quoted
-    // includes then miss beside the store copy and resolve through the
-    // include dirs, which is where the climb this pass is for happens.
+    // only in the map, and an unreadable file yields no climbs. What it
+    // includes is looked for from its build path, as the compiler does.
     // HASHED AND MEMOIZED, because this runs for every compile over every
     // header the unit reaches (a Chromium unit reaches about two thousand):
     // a Vec dedup was quadratic in that, and each header was parsed again
     // per unit. The climbs a header yields depend only on the header and the
     // command's include dirs, so they are kept per process under that pair
     // (qtwebengine's core graph resolved at one task in ~1 s, driver-bound).
-    let read: Vec<std::borrow::Cow<Path>> = seeds
+    let own = |p| match p {
+        p if Path::is_absolute(p) && is_plain(p) => std::borrow::Cow::Borrowed(p),
+        p => std::borrow::Cow::Owned(abs(p)),
+    };
+    let read: Vec<(std::borrow::Cow<Path>, Option<&Path>)> = seeds
         .iter()
         .map(PathBuf::as_path)
         .chain(includes.iter().map(AsRef::as_ref))
         .filter(|p| !under(p, store_dir))
         // An input that is no product is its own copy, by its relative name.
-        .map(
-            |p| match virtual_paths.and_then(|v| v.get(p)).unwrap_or(p) {
-                p if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p),
-                p => std::borrow::Cow::Owned(abs(p)),
-            },
-        )
+        .map(|p| {
+            let copy = virtual_paths.and_then(|v| v.get(p));
+            (own(p), copy.filter(|copy| copy.is_absolute()))
+        })
         .collect();
     let mut seen: rustc_hash::FxHashSet<&std::ffi::OsStr> = Default::default();
-    let scanned: Vec<&Path> = read
+    let scanned: Vec<(&Path, &Path)> = read
         .iter()
-        .map(|p| &**p)
-        .filter(|p| seen.insert(p.as_os_str()))
+        .map(|(p, copy)| (&**p, copy.unwrap_or(p)))
+        .filter(|(p, _)| seen.insert(p.as_os_str()))
         .collect();
     if scanned.is_empty() {
         return dirs;
@@ -25428,11 +25429,12 @@ fn with_transitive_climbs(
     // lists x headers x list length. The list is interned to an id, and the
     // lock is taken once to read the unit's headers and once to add the new
     // ones, rather than once or twice per header.
+    /// By a file's place, the file that was read there and the answer.
+    type OfPlaces = rustc_hash::FxHashMap<std::ffi::OsString, (std::ffi::OsString, Arc<[PathBuf]>)>;
     #[derive(Default)]
     struct ClimbMemo {
         lists: rustc_hash::FxHashMap<String, u32>,
-        climbs:
-            rustc_hash::FxHashMap<u32, rustc_hash::FxHashMap<std::ffi::OsString, Arc<[PathBuf]>>>,
+        climbs: rustc_hash::FxHashMap<u32, OfPlaces>,
     }
     static MEMO: std::sync::OnceLock<std::sync::Mutex<ClimbMemo>> = std::sync::OnceLock::new();
     let memo = MEMO.get_or_init(Default::default);
@@ -25449,11 +25451,14 @@ fn with_transitive_climbs(
         let known = m.climbs.get(&list);
         let got: Vec<Option<Arc<[PathBuf]>>> = scanned
             .iter()
-            .map(|f| known.and_then(|k| k.get(f.as_os_str())).cloned())
+            .map(|(f, copy)| {
+                let (read, dirs) = known?.get(f.as_os_str())?;
+                (read == copy.as_os_str()).then(|| dirs.clone())
+            })
             .collect();
         (list, got)
     };
-    let new: Vec<&Path> = scanned
+    let new: Vec<(&Path, &Path)> = scanned
         .iter()
         .zip(&got)
         .filter(|(_, known)| known.is_none())
@@ -25478,7 +25483,9 @@ fn with_transitive_climbs(
         }
         let mut m = memo.lock().unwrap();
         let known = m.climbs.entry(list).or_default();
-        known.extend(new.iter().map(|f| f.as_os_str().to_owned()).zip(found));
+        for ((f, copy), dirs) in new.iter().zip(found) {
+            known.insert(f.as_os_str().into(), (copy.as_os_str().into(), dirs));
+        }
     }
     let mut cand_seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
     let cands: Vec<&Path> = got

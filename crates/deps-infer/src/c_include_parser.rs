@@ -2363,7 +2363,8 @@ pub fn seed_dotdot_dirs(
     let Ok(include_dirs) = gcc_include_parser::parse_include_dirs(cmdline) else {
         return out;
     };
-    for d in dotdot_dirs_of_each(&include_dirs, files, virtual_paths)
+    let files: Vec<(&Path, &Path)> = files.iter().map(|f| (&**f, &**f)).collect();
+    for d in dotdot_dirs_of_each(&include_dirs, &files, virtual_paths)
         .iter()
         .flat_map(|dirs| dirs.iter())
     {
@@ -2374,29 +2375,37 @@ pub fn seed_dotdot_dirs(
     out
 }
 
-/// `seed_dotdot_dirs` for each file by itself, in the order given.
-pub fn dotdot_dirs_of_each<P: AsRef<Path>>(
+/// `seed_dotdot_dirs` for each file by itself, in the order given: where it is
+/// in the build, and what is there, which for one a step makes is elsewhere.
+pub fn dotdot_dirs_of_each(
     IncludeDirs { dirs, quoted_only }: &IncludeDirs,
-    files: &[P],
+    files: &[(&Path, &Path)],
     virtual_paths: Option<&dyn Files>,
 ) -> Vec<Arc<[PathBuf]>> {
     let none = || Arc::from([]);
     let virtual_paths = virtual_paths.map(VirtualPaths::unscreened);
     let dirs_climb = dirs.iter().any(|d| holds_dotdot(d));
     let known = std::cell::LazyCell::new(|| Dirs::of(dirs, *quoted_only));
-    let climbs_of = |f: &Path| {
+    let climbs_of = |f: &Path, read: &Path| {
         // A climb is spelled in a directory or in the directive joined to it:
         // where neither has one there is nothing to resolve.
-        let climbs =
-            || scan_directives(f).is_ok_and(|s| s.directives.iter().any(|d| holds_dotdot(&d.name)));
+        let climbs = || {
+            scan_directives(read).is_ok_and(|s| s.directives.iter().any(|d| holds_dotdot(&d.name)))
+        };
         if !dirs_climb && !holds_dotdot(f) && !climbs() {
             return none();
         }
-        let file = reached(f);
-        resolve_includes(file, file, dirs, &known, virtual_paths.as_ref(), true)
-            .map_or_else(|_| none(), |source| source.dotdot_dirs.clone())
+        resolve_includes(
+            reached(read),
+            reached(f),
+            dirs,
+            &known,
+            virtual_paths.as_ref(),
+            true,
+        )
+        .map_or_else(|_| none(), |source| source.dotdot_dirs.clone())
     };
-    files.iter().map(|f| climbs_of(f.as_ref())).collect()
+    files.iter().map(|(f, read)| climbs_of(f, read)).collect()
 }
 
 /// Whether two dots stand together in `p`: true of every path with a `..`
