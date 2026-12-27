@@ -509,6 +509,10 @@ pub fn build(
     } else {
         placement_depths(&loader.graph)
     };
+    // The process ends soon and gives all of it back at once. To take the
+    // graph, the steps and the client's stamps and connections apart first
+    // is work for nothing.
+    std::mem::forget((runner, loader, rpc_client.clone()));
     Ok((outputs, all, depths, failed))
 }
 
