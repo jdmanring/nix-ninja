@@ -16,8 +16,8 @@ use std::path::Path;
 pub(super) struct Earlier {
     store_dir: Option<StoreDir>,
     body: &'static [u8],
-    /// How many files were looked for in `body` itself.
-    searched: usize,
+    /// The files that were looked for in `body` itself.
+    searched: Vec<Vec<u8>>,
     lines: Option<Lines>,
 }
 
@@ -35,11 +35,14 @@ struct Lines {
 const SEARCHED: usize = 8;
 
 impl Earlier {
-    /// What the last line for `key` says of it.
+    /// What the last line for `key` says of it, once.
     fn take(&mut self, key: &[u8]) -> Option<&'static [u8]> {
         let body = self.body;
-        if self.lines.is_none() && self.searched < SEARCHED {
-            self.searched += 1;
+        if self.searched.iter().any(|k| k == key) {
+            return None;
+        }
+        if self.lines.is_none() && self.searched.len() < SEARCHED {
+            self.searched.push(key.to_vec());
             return last_line(body, key);
         }
         (self.lines.get_or_insert_with(|| Lines::of(body)).of).remove(key)

@@ -1015,7 +1015,7 @@ fn proc_text(path: &str) -> Option<String> {
     use std::io::Read as _;
     let mut text = [0; 4096];
     let n = std::fs::File::open(path).ok()?.read(&mut text).ok()?;
-    Some(String::from_utf8_lossy(&text[..n]).into_owned())
+    Some(str::from_utf8(&text[..n]).ok()?.to_string())
 }
 
 /// `field` of /proc/meminfo's `text`, in KiB.
