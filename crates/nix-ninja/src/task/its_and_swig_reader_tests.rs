@@ -1524,14 +1524,13 @@ fn a_carried_tree_yields_the_store_paths_its_files_name() {
     use super::Scratch;
     let d = Scratch::new(format!("nn-tree-store-{}", std::process::id()));
     let store = super::StoreDir::new(Path::new("/nix/store")).unwrap();
-    let re = super::store_path_regex(&store).unwrap();
     std::fs::create_dir_all(d.join("dtd")).unwrap();
     std::fs::write(
         d.join("dtd/x.dtd"),
         "<!ENTITY % d SYSTEM \"/nix/store/00000000000000000000000000000000-absent/x.dtd\">",
     )
     .unwrap();
-    assert!(super::store_paths_named_below(&store, &re, &d)
+    assert!(super::store_paths_named_below(&store, &d)
         .unwrap()
         .is_empty());
     let cargo = std::fs::canonicalize(env!("CARGO")).unwrap();
@@ -1551,7 +1550,7 @@ fn a_carried_tree_yields_the_store_paths_its_files_name() {
         format!("<!ENTITY % d SYSTEM \"{}/x\">", real.display()),
     )
     .unwrap();
-    let got = super::store_paths_named_below(&store, &re, &e).unwrap();
+    let got = super::store_paths_named_below(&store, &e).unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
 }
 

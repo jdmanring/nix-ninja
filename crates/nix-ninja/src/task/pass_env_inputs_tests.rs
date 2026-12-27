@@ -1,4 +1,4 @@
-use super::{pass_env_inputs, store_path_regex};
+use super::pass_env_inputs;
 use harmonia_store_path::StoreDir;
 use std::path::Path;
 
@@ -7,8 +7,7 @@ const B: &str = "/nix/store/yd7b19apvrgy9al2zshyyy50ag983f1a-b";
 
 fn run(value: &str, host: bool) -> anyhow::Result<Vec<String>> {
     let store = StoreDir::new(Path::new("/nix/store")).unwrap();
-    let re = store_path_regex(&store);
-    Ok(pass_env_inputs(&store, &re, "V", value, host)?
+    Ok(pass_env_inputs(&store, "V", value, host)?
         .iter()
         .map(|sp| store.display(sp).to_string())
         .collect())

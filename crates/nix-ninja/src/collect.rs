@@ -8,7 +8,7 @@
 //! Adapted from tobim/nix-ninja 55f57a0.
 
 use crate::derived::DerivedFile;
-use crate::task::{extract_store_paths, store_path_regex, task_binary_derivation, Tools};
+use crate::task::{extract_store_paths, task_binary_derivation, Tools};
 use anyhow::{anyhow, bail, Context as _, Result};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::DerivationOutput;
@@ -118,7 +118,7 @@ pub(crate) fn collect_derivation(
         }
     };
 
-    for store_path in extract_store_paths(store_dir, &store_path_regex(store_dir)?, &cmdline)? {
+    for store_path in extract_store_paths(store_dir, &cmdline)? {
         drv.inputs.insert(SingleDerivedPath::Opaque(store_path));
     }
     let mut inputs: Vec<String> = Vec::with_capacity(files.len());

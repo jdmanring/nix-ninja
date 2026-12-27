@@ -26,9 +26,8 @@ fn a_path_under_the_outer_output_is_not_an_input() {
     let out = out.as_str();
     std::env::set_var("outputs", "out");
     std::env::set_var("out", out);
-    let re = super::store_path_regex(&store).expect("regex");
     let cmdline = format!("gcc -I{out}/private/nss -I{out}/public/nss -c a.c -o a.o");
-    let got = super::extract_store_paths(&store, &re, &cmdline).expect("extract");
+    let got = super::extract_store_paths(&store, &cmdline).expect("extract");
     assert!(
         got.is_empty(),
         "the outer output leaked in as an input: {got:?}"
@@ -40,7 +39,7 @@ fn a_path_under_the_outer_output_is_not_an_input() {
     // it, not the existence check it sits behind.
     std::env::remove_var("out");
     std::env::remove_var("outputs");
-    let control = super::extract_store_paths(&store, &re, &cmdline).expect("extract");
+    let control = super::extract_store_paths(&store, &cmdline).expect("extract");
     assert!(
         !control.is_empty(),
         "the fixture cannot discriminate: nothing extracts this path even unguarded"

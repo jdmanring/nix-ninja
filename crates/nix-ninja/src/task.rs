@@ -2271,7 +2271,6 @@ pub struct Runner {
     environments: HashMap<BTreeSet<StorePath>, (StorePath, Arc<BTreeSet<StorePath>>)>,
     /// By which of `wrapper_vars` are chosen (`forwarded_set`).
     forwarded_sets: HashMap<Vec<bool>, ForwardedSet>,
-    store_regex: Regex,
     permits: JobPermits,
     /// Inputs per unit of admission weight (`inputs_per_weight`).
     inputs_per_weight: usize,
@@ -2297,8 +2296,6 @@ impl Runner {
         rpc_client: Arc<BuilderRpcClient>,
         config: RunnerConfig,
     ) -> Result<Self> {
-        let store_regex = store_path_regex(&config.store_dir)?;
-
         // Load the cross-round resolve cache before any task resolves,
         // and seed the client's NAR stamp cache from the previous run so
         // a restart's source-file adds become stat calls (upstream #18's
@@ -2365,7 +2362,7 @@ impl Runner {
         // Extract store paths from wrapper variables once, per key
         let mut wrapper_store_paths = HashMap::default();
         for (key, value) in &wrapper_vars {
-            let found_store_paths = extract_store_paths(&config.store_dir, &store_regex, value)?;
+            let found_store_paths = extract_store_paths(&config.store_dir, value)?;
             wrapper_store_paths.insert(key.clone(), found_store_paths);
         }
 
@@ -2434,7 +2431,6 @@ impl Runner {
             wrapper_store_paths,
             environments: HashMap::default(),
             forwarded_sets: HashMap::default(),
-            store_regex,
         })
     }
 
@@ -5743,11 +5739,8 @@ impl Runner {
                     // a task's does not. Without it the DTD fails to load and
                     // every man page dies `Entity 'kde' not defined`
                     // (kdoctools 6.30.0, task fhqk9vmh).
-                    reader_store_paths.extend(store_paths_named_below(
-                        &self.config.store_dir,
-                        &self.store_regex,
-                        &tree,
-                    )?);
+                    reader_store_paths
+                        .extend(store_paths_named_below(&self.config.store_dir, &tree)?);
                 }
             }
             if let Some(run) = ki18n_run(cmdline, &self.config.build_dir)? {
@@ -7565,8 +7558,7 @@ impl Runner {
         let given = self.forwarded_set(chosen)?;
         let mut input_srcs = given.store_paths;
         if let Some(cmdline) = &cmdline {
-            let found_store_paths =
-                extract_store_paths(&self.config.store_dir, &self.store_regex, cmdline)?;
+            let found_store_paths = extract_store_paths(&self.config.store_dir, cmdline)?;
             input_srcs.extend(found_store_paths);
         }
         for sp in reader_store_paths {
@@ -8668,20 +8660,15 @@ pub fn passed_env_names(
 /// input the daemon cannot find, loudly.
 pub fn pass_env_inputs(
     store_dir: &StoreDir,
-    store_regex: &Result<Regex>,
     name: &str,
     value: &str,
     host_access: bool,
 ) -> Result<Vec<StorePath>> {
-    let re = store_regex
-        .as_ref()
-        .map_err(|e| anyhow!("store path pattern: {e}"))?;
-    let named: Vec<StorePath> = re
-        .find_iter(value)
-        .map(|m| {
+    let named: Vec<StorePath> = store_path_spellings(store_dir, value)
+        .map(|spelled| {
             store_dir
-                .parse(m.as_str())
-                .map_err(|e| anyhow!("{name}={value}: {} is unparseable: {e}", m.as_str()))
+                .parse(spelled)
+                .map_err(|e| anyhow!("{name}={value}: {spelled} is unparseable: {e}"))
         })
         .collect::<Result<_>>()?;
     let store = AsRef::<Path>::as_ref(store_dir);
@@ -9299,7 +9286,6 @@ fn build_task_derivation<'t>(
     // correct and fails inside the sandbox somewhere unrelated, which is the
     // most expensive shape a build error can have.
     {
-        let store_regex = std::cell::OnceCell::new();
         for name in passed_env_names(
             env::var("NIX_NINJA_PASS_ENV").ok().as_deref(),
             env::var(PASSTHROUGH_ENV_VAR).ok().as_deref(),
@@ -9314,13 +9300,7 @@ fn build_task_derivation<'t>(
                      failure thousands of tasks later."
                 )
             })?;
-            for sp in pass_env_inputs(
-                &task.store_dir,
-                store_regex.get_or_init(|| store_path_regex(&task.store_dir)),
-                name,
-                &value,
-                task.allow_host_commands,
-            )? {
+            for sp in pass_env_inputs(&task.store_dir, name, &value, task.allow_host_commands)? {
                 drv.inputs.insert(SingleDerivedPath::Opaque(sp));
             }
             drv.env.insert(
@@ -11873,11 +11853,7 @@ pub fn store_path_of_binary(
 /// Every store path named in the text files below DIR, memoized per
 /// directory: a reader that carries a configured tree carries the store
 /// paths that tree loads by absolute path too.
-fn store_paths_named_below(
-    store_dir: &StoreDir,
-    store_regex: &Regex,
-    dir: &Path,
-) -> Result<Vec<StorePath>> {
+fn store_paths_named_below(store_dir: &StoreDir, dir: &Path) -> Result<Vec<StorePath>> {
     static MEMO: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Vec<StorePath>>>> =
         std::sync::OnceLock::new();
     let memo = MEMO.get_or_init(Default::default);
@@ -11897,7 +11873,7 @@ fn store_paths_named_below(
             if p.is_dir() {
                 stack.push(p);
             } else if let Ok(text) = read_text(&p) {
-                for sp in extract_store_paths(store_dir, store_regex, &text)? {
+                for sp in extract_store_paths(store_dir, &text)? {
                     if !found.contains(&sp) {
                         found.push(sp);
                     }
@@ -11911,39 +11887,43 @@ fn store_paths_named_below(
     Ok(found)
 }
 
-/// Returns a regex that matches store paths in `store_dir`.
+/// What in `s` is spelled as a path of `store_dir` is, left to right: a hash
+/// of characters in Nix's base-32 alphabet, and a name as long as it goes.
 ///
-/// The hash part only matches characters of Nix's base-32 alphabet.
-///
-/// Built once for a store directory: a step that forwards a variable asked
-/// for it again, and building one takes longer than a step's use of it.
-pub(crate) fn store_path_regex(store_dir: &StoreDir) -> Result<Regex> {
-    static BUILT: LazyLock<std::sync::RwLock<HashMap<String, Regex>>> =
-        LazyLock::new(Default::default);
+/// By hand: compiling the expression for it was a tenth of what a process that
+/// builds one compile executes.
+fn store_path_spellings<'a>(
+    store_dir: &'a StoreDir,
+    s: &'a str,
+) -> impl Iterator<Item = &'a str> + 'a {
     let dir: &str = store_dir.as_ref();
-    if let Some(found) = BUILT.read().unwrap().get(dir) {
-        return Ok(found.clone());
-    }
-    let pattern = format!(
-        r"{}\/[0-9a-df-np-sv-z]{{32}}-[0-9a-zA-Z\+\-\._\?=]+",
-        regex::escape(dir)
-    );
-    let new = Regex::new(&pattern)?;
-    BUILT.write().unwrap().insert(dir.to_string(), new.clone());
-    Ok(new)
+    let finder = memchr::memmem::Finder::new(dir);
+    let is_hash = |b: &u8| matches!(b, b'0'..=b'9' | b'a'..=b'z') && !b"eotu".contains(b);
+    let is_name = |b: &u8| b.is_ascii_alphanumeric() || b"+-._?=".contains(b);
+    let mut from = 0;
+    std::iter::from_fn(move || loop {
+        let at = from + finder.find(&s.as_bytes()[from..])?;
+        from = at + 1;
+        let rest = s.as_bytes()[at + dir.len()..].strip_prefix(b"/");
+        let Some((hash, rest)) = rest.and_then(|rest| rest.split_at_checked(32)) else {
+            continue;
+        };
+        let name = rest.strip_prefix(b"-").unwrap_or_default();
+        let len = name.iter().take_while(|b| is_name(b)).count();
+        if len > 0 && hash.iter().all(is_hash) {
+            from = at + dir.len() + 1 + 32 + 1 + len;
+            return Some(&s[at..from]);
+        }
+    })
 }
 
-pub(crate) fn extract_store_paths(
-    store_dir: &StoreDir,
-    store_regex: &Regex,
-    s: &str,
-) -> Result<Vec<StorePath>> {
+pub(crate) fn extract_store_paths(store_dir: &StoreDir, s: &str) -> Result<Vec<StorePath>> {
     let mut store_paths = Vec::new();
-    for cap in store_regex.find_iter(s) {
+    for spelled in store_path_spellings(store_dir, s) {
         // A match the pattern admits but Nix does not (a name past Nix's
         // length limit, run together with the text after it) cannot be an
         // input; skipping it costs nothing, aborting the edge costs the edge.
-        let Ok(store_path) = store_dir.parse::<StorePath>(cap.as_str()) else {
+        let Ok(store_path) = store_dir.parse::<StorePath>(spelled) else {
             continue;
         };
         if store_path.is_derivation() {
@@ -27796,7 +27776,7 @@ mod compiler_assignment_tests;
 mod rust_module_tests;
 
 #[cfg(test)]
-mod store_path_regex_tests;
+mod store_path_spelling_tests;
 
 #[cfg(test)]
 mod task_desc_tests;
