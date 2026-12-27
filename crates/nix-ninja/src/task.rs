@@ -3,6 +3,7 @@ use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
+use bytes::Bytes;
 use deps_infer::c_include_parser;
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
@@ -270,7 +271,7 @@ struct Task {
     verbose: bool,
     // Configure-time relative symlinks to recreate in the sandbox; see
     // Runner::alias_symlinks.
-    alias_symlinks: Arc<Vec<(String, String)>>,
+    alias_symlinks: Arc<Aliases>,
     // Directories to create in the sandbox after inputs are placed, as
     // relative paths. Two populations reach it, which is why it is named for
     // what the task DOES with them rather than for where they came from: a
@@ -2192,7 +2193,7 @@ pub struct Runner {
     /// after input setup, where the relative target resolves against
     /// whatever the task actually materialized (orc, thirteenth class,
     /// 2026-08-23).
-    alias_symlinks: Arc<Vec<(String, String)>>,
+    alias_symlinks: Arc<Aliases>,
     /// A DIRECTORY THAT IS EMPTY AT CONFIGURE TIME UPLOADS NOTHING, and a
     /// generator that writes a side product into it dies with ENOENT in
     /// the sandbox: rdma-core's pandoc-prebuilt.py copies each man page
@@ -7622,7 +7623,7 @@ impl Runner {
             alias_symlinks: if source_aliases.is_empty() {
                 Arc::clone(&self.alias_symlinks)
             } else {
-                let mut all = self.alias_symlinks.to_vec();
+                let mut all: Aliases = self.alias_symlinks.pairs.clone().into();
                 all.extend(source_aliases);
                 all.sort();
                 all.dedup();
@@ -9891,15 +9892,8 @@ fn build_task_derivation<'t>(
     // any path carrying a space or '='. Inserted only when non-empty so
     // graphs with no aliases keep their existing derivation hashes.
     if !task.alias_symlinks.is_empty() {
-        let encoded: Vec<String> = task
-            .alias_symlinks
-            .iter()
-            .map(|(l, t)| format!("{l}={t}"))
-            .collect();
-        drv.env.insert(
-            b"NIX_NINJA_ALIASES"[..].into(),
-            encoded.join(ENCODED_LIST_SEP).into_bytes().into(),
-        );
+        drv.env
+            .insert(ALIASES.into(), task.alias_symlinks.text(&[], &[]));
     }
     // Directories to create in the sandbox (see Task::make_dirs), relative
     // paths joined with ENCODED_LIST_SEP, so a space in a path is carried.
@@ -10542,7 +10536,8 @@ fn build_task_derivation<'t>(
     // println!("Derivation:\n{json}");
 
     if !lto_raw && !task.alias_symlinks.is_empty() {
-        alias_names_take_the_placeholder(&mut drv, &input_set, outer_rewrite_map());
+        let map = outer_rewrite_map();
+        alias_names_take_the_placeholder(&mut drv, &task.alias_symlinks, &input_set, map);
     }
     Ok((drv, input_set, undeclared))
 }
@@ -12194,27 +12189,104 @@ fn replace_occurrences_that_name_the_path(s: &str, from: &str, to: &str) -> Stri
 /// keep the spelling its command uses.
 fn alias_names_take_the_placeholder(
     drv: &mut Derivation,
+    aliases: &Aliases,
     lines: &InputLines,
     map: &[(String, String)],
 ) {
-    const KEY: &[u8] = b"NIX_NINJA_ALIASES";
-    for (real, fake) in map {
-        let Some(list) = drv.env.get(KEY) else {
-            return;
-        };
-        // Inside the build tree the path can open a name, without its slash.
-        let (real, fake) = (real.trim_start_matches('/'), fake.trim_start_matches('/'));
-        let real_bytes = literal_pattern(real);
-        let holds = |b: &[u8]| real_bytes.is_match(b);
-        if holds(list)
-            && !drv.args.iter().any(|a| holds(a))
-            && !drv.env.iter().any(|(k, v)| &k[..] != KEY && holds(v))
-            && !lines.lines().any(|line| holds(line.as_bytes()))
+    let holds = |real: &str, b: &[u8]| literal_pattern(in_tree(real)).is_match(b);
+    let list = aliases.text(&[], map);
+    // What any of the names stands in is asked once of a file: every step that
+    // reads it would ask again.
+    let named = |line: &str| map.iter().any(|(real, _)| holds(real, line.as_bytes()));
+    let in_a_line = |real: &str| {
+        lines
+            .iter()
+            .any(|f| f.names_outer(lines.store_dir(), named))
+            && lines.lines().any(|line| holds(real, line.as_bytes()))
+    };
+    let mut hidden = Vec::new();
+    for (n, (real, _)) in map.iter().enumerate() {
+        if holds(real, &list)
+            && !drv.args.iter().any(|a| holds(real, a))
+            && !drv
+                .env
+                .iter()
+                .any(|(k, v)| &k[..] != ALIASES && holds(real, v))
+            && !in_a_line(real)
         {
-            let fake = regex::bytes::NoExpand(fake.as_bytes());
-            let list = real_bytes.replace_all(list, fake).into_owned();
-            drv.env.insert(KEY.into(), list.into());
+            hidden.push(n);
         }
+    }
+    if !hidden.is_empty() {
+        let list = aliases.text(&hidden, map);
+        drv.env.insert(ALIASES.into(), list);
+    }
+}
+
+/// An outer path as a name inside the build tree can open: without its slash.
+fn in_tree(path: &str) -> &str {
+    path.trim_start_matches('/')
+}
+
+const ALIASES: &[u8] = b"NIX_NINJA_ALIASES";
+
+/// The links steps are to make again (`Runner::alias_symlinks`), each by its
+/// name and what it points at. Every step that is no compile carries the list,
+/// so it is written out once.
+#[derive(Default)]
+struct Aliases {
+    pairs: Vec<(String, String)>,
+    /// The list as `NIX_NINJA_ALIASES` has it, by which outer paths have given
+    /// way in it to their placeholders.
+    texts: Mutex<Vec<(Vec<usize>, Bytes)>>,
+}
+
+impl From<Vec<(String, String)>> for Aliases {
+    fn from(pairs: Vec<(String, String)>) -> Self {
+        let texts = Default::default();
+        Aliases { pairs, texts }
+    }
+}
+
+impl Clone for Aliases {
+    fn clone(&self) -> Self {
+        self.pairs.clone().into()
+    }
+}
+
+impl std::ops::Deref for Aliases {
+    type Target = Vec<(String, String)>;
+    fn deref(&self) -> &Self::Target {
+        &self.pairs
+    }
+}
+
+impl std::ops::DerefMut for Aliases {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.texts = Default::default();
+        &mut self.pairs
+    }
+}
+
+impl Aliases {
+    /// The list, with the outer paths of `map` at the places in `hidden` as
+    /// their placeholders. A process has one map.
+    fn text(&self, hidden: &[usize], map: &[(String, String)]) -> Bytes {
+        let mut texts = self.texts.lock().unwrap();
+        if let Some((_, text)) = texts.iter().find(|(h, _)| h == hidden) {
+            return text.clone();
+        }
+        let lines: Vec<String> = self.pairs.iter().map(|(l, t)| format!("{l}={t}")).collect();
+        let mut text = lines.join(ENCODED_LIST_SEP).into_bytes();
+        for (real, fake) in hidden.iter().map(|n| &map[*n]) {
+            let fake = regex::bytes::NoExpand(in_tree(fake).as_bytes());
+            text = literal_pattern(in_tree(real))
+                .replace_all(&text, fake)
+                .into_owned();
+        }
+        let text = Bytes::from(text);
+        texts.push((hidden.to_vec(), text.clone()));
+        text
     }
 }
 

@@ -1,4 +1,4 @@
-use super::alias_names_take_the_placeholder;
+use super::{alias_names_take_the_placeholder, Aliases, ALIASES};
 use crate::derived::{DerivedFile, InputLines};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -24,12 +24,17 @@ fn aliases_beside(cmd: &str, input: &str, list: &str) -> String {
         b"/builder"[..].into(),
     );
     drv.args.push(cmd.as_bytes().to_vec().into());
-    drv.env.insert(
-        b"NIX_NINJA_ALIASES"[..].into(),
-        list.as_bytes().to_vec().into(),
-    );
-    alias_names_take_the_placeholder(&mut drv, &lines, &[(REAL.into(), FAKE.into())]);
-    String::from_utf8(drv.env[&b"NIX_NINJA_ALIASES"[..]].to_vec()).unwrap()
+    let pairs = list.lines().map(|l| l.split_once('=').unwrap());
+    let pairs: Vec<_> = pairs.map(|(l, t)| (l.into(), t.into())).collect();
+    let list = Aliases::from(pairs);
+    drv.env.insert(ALIASES.into(), list.text(&[], &[]));
+    // Asked twice of one list, as the steps of a build ask.
+    let mut again = drv.clone();
+    let map = [(REAL.into(), FAKE.into())];
+    alias_names_take_the_placeholder(&mut drv, &list, &lines, &map);
+    alias_names_take_the_placeholder(&mut again, &list, &lines, &map);
+    assert_eq!(drv.env, again.env);
+    String::from_utf8(drv.env[ALIASES].to_vec()).unwrap()
 }
 
 #[test]

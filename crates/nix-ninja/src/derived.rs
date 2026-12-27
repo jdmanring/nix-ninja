@@ -33,6 +33,8 @@ struct Kept {
     line: OnceLock<Line>,
     /// Whether it is a directory of the store, once it is there.
     tree: OnceLock<bool>,
+    /// Whether an outer output's path is in its line.
+    outer: OnceLock<bool>,
     /// `place_of` its path.
     place: OnceLock<u64>,
 }
@@ -124,6 +126,7 @@ impl From<Record> for Kept {
             path: OnceLock::new(),
             line: OnceLock::new(),
             tree: OnceLock::new(),
+            outer: OnceLock::new(),
             place: OnceLock::new(),
         }
     }
@@ -158,6 +161,12 @@ impl DerivedFile {
     pub fn line_path(&self, store_dir: &StoreDir) -> &str {
         let line = self.kept_line(store_dir);
         &line.text[line.path.clone()]
+    }
+
+    /// What `named` answers of the line. It is asked once, so always with the
+    /// same question: whether an outer output is named there.
+    pub fn names_outer(&self, store_dir: &StoreDir, named: impl FnOnce(&str) -> bool) -> bool {
+        *(self.0.outer).get_or_init(|| named(self.line(store_dir)))
     }
 
     /// Whether this is a directory that is in the store by its own path. One a
@@ -267,6 +276,7 @@ impl DerefMut for DerivedFile {
         kept.path = OnceLock::new();
         kept.line = OnceLock::new();
         kept.tree = OnceLock::new();
+        kept.outer = OnceLock::new();
         kept.place = OnceLock::new();
         &mut kept.record
     }
