@@ -11773,13 +11773,46 @@ fn stays_on_path(store: &Path, dirs: &OsStr, name: &str, at: &Path) -> bool {
 #[cfg(test)]
 mod path_lookup_tests;
 
+/// What `which` answers for `name`. Every process looks for a dozen tools in
+/// up to a hundred directories, and does nothing for each but ask.
+fn on_path(name: &str, path: &OsStr) -> which::Result<PathBuf> {
+    if name.is_empty() || name.contains('/') {
+        return which(name);
+    }
+    let mut at = Vec::new();
+    for dir in path.as_encoded_bytes().split(|&b| b == b':') {
+        // Beside the working directory, or in a home.
+        if !dir.starts_with(b"/") {
+            return which(name);
+        }
+        at.clear();
+        at.extend_from_slice(dir);
+        at.push(b'/');
+        at.extend_from_slice(name.as_bytes());
+        let file = Path::new(OsStr::from_bytes(&at));
+        if file.is_file() && may_run(file) {
+            return Ok(Path::new(OsStr::from_bytes(dir)).join(name));
+        }
+    }
+    Err(which::Error::CannotFindBinaryPath)
+}
+
+fn may_run(file: &Path) -> bool {
+    let Ok(file) = std::ffi::CString::new(file.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: a string that ends in a zero byte and lives through the call.
+    unsafe { libc::access(file.as_ptr(), libc::X_OK) == 0 }
+}
+
 /// Where PATH has the binary, and the store path it lives in.
 fn which_store_path_now(
     store_dir: &StoreDir,
     binary_name: &str,
 ) -> Result<Option<(PathBuf, StorePath)>> {
-    let binary_path =
-        which(binary_name).map_err(|err| anyhow!("Failed to find {}: {}", binary_name, err))?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let binary_path = on_path(binary_name, &path)
+        .map_err(|err| anyhow!("Failed to find {}: {}", binary_name, err))?;
 
     // Canonicalize will resolve all symlinks and return an absolute path
     let canonical_path = real_path(&binary_path).with_context(|| {
