@@ -7391,11 +7391,9 @@ impl Runner {
         // claiming one destination is a real conflict and must keep
         // failing loudly rather than silently dropping one.
         for df in &mut inputs {
-            if df
-                .build_path
-                .components()
-                .any(|c| matches!(c, std::path::Component::CurDir))
-            {
+            // Only the first component is ever given as a `.`.
+            let first = df.build_path.components().next();
+            if first == Some(std::path::Component::CurDir) {
                 df.build_path = df
                     .build_path
                     .components()
@@ -16304,13 +16302,27 @@ pub fn produced_output(
     derived_files: &HashMap<FileId, DerivedFile>,
     path: &Path,
 ) -> Option<DerivedFile> {
-    let name = n2::canon::to_owned_canon_path(path.to_string_lossy().into_owned());
+    // Asked of every source a step reads, and nearly all are spelled as the
+    // graph would: then nothing is copied.
+    let name = path.to_string_lossy();
+    let kept = !name.contains('\\') && matches!(normal_spelling(path), Cow::Borrowed(_));
+    let name = match kept {
+        true => name,
+        false => n2::canon::to_owned_canon_path(name).into(),
+    };
     wl_produced_output(build_dir, files, derived_files, &name)
         .or_else(|| {
             let rest = name.strip_prefix("../")?;
-            let mut abs = format!("{}/../{rest}", build_dir.to_string_lossy());
-            n2::canon::canonicalize_path(&mut abs);
-            let fid = files.lookup(&abs)?;
+            let mut joined = PathBuf::new();
+            let by_text = kept && joined_by_text(build_dir, Path::new(&*name), &mut joined);
+            let fid = match joined.to_str().filter(|_| by_text) {
+                Some(abs) => files.lookup(abs)?,
+                None => {
+                    let mut abs = format!("{}/../{rest}", build_dir.to_string_lossy());
+                    n2::canon::canonicalize_path(&mut abs);
+                    files.lookup(&abs)?
+                }
+            };
             files.by_id[fid].input?;
             derived_files.get(&fid).cloned()
         })
@@ -17108,7 +17120,11 @@ fn is_tree_path(p: &Path) -> bool {
         Some(stripped) => Path::new(stripped),
         None => p,
     };
-    let comps: Vec<_> = p.components().collect();
+    let one_below = |dir: &str| {
+        let mut below = p.strip_prefix(dir).ok()?.components();
+        below.next()?;
+        below.next().is_none().then_some(())
+    };
     // A syncqt module tree is `include/<Module>` where Module is a
     // DIRECTORY with no extension (include/QtSvg). A plain generated
     // FILE directly under include/ matches the same two-component shape:
@@ -17119,12 +17135,13 @@ fn is_tree_path(p: &Path) -> bool {
     // through to a disk upload of a file that never exists outside the
     // producer's sandbox (libvmaf, ninth class, 2026-08-23). The
     // extension is the discriminator: Qt module dirs have none.
-    if comps.len() == 2 && p.starts_with("include") && p.last_ext().is_none() {
+    let may_be = p.as_os_str().as_bytes().starts_with(b"include");
+    if may_be && one_below("include").is_some() && p.last_ext().is_none() {
         return true;
     }
     p.last_name().is_some_and(|f| {
-        let f = f.to_string_lossy();
-        f.ends_with("_autogen") || f.ends_with("_autogen.dir")
+        let f = f.as_bytes();
+        f.ends_with(b"_autogen") || f.ends_with(b"_autogen.dir")
     })
 }
 

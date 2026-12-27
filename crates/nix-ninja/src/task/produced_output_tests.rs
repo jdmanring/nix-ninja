@@ -93,3 +93,54 @@ fn a_source_an_unregistered_producer_and_an_upload_answer_nothing() {
     assert_eq!(ask("src/not-a-node.json"), None);
     assert_eq!(ask("../ext/y.h"), None);
 }
+
+/// Paths of every shape, against the name the graph's own rules make of each.
+#[test]
+fn every_spelling_reaches_the_node_its_canonical_name_has() {
+    let bd = Path::new("/b/d");
+    let mut files = GraphFiles::default();
+    let mut derived = HashMap::default();
+    for (n, name) in ["a", "a/a", "/b/a", "/a", "/b/d/a", "../a", "a\\a"]
+        .iter()
+        .enumerate()
+    {
+        let fid = files.id_from_canonical(name.to_string());
+        files.by_id[fid].input = Some(BuildId::from(n));
+        derived.insert(fid, built(name));
+    }
+    let node = |name: &str| {
+        let fid = files.lookup(name)?;
+        Some(derived[&fid].build_path.clone())
+    };
+    let canon = |p: String| n2::canon::to_owned_canon_path(p);
+    let want = |p: &str| {
+        let name = canon(p.to_string());
+        let below = match name.starts_with('/') {
+            true => Path::new(&name)
+                .strip_prefix(bd)
+                .ok()
+                .map(|p| p.to_str().unwrap()),
+            false => Some(name.as_str()),
+        };
+        below.and_then(node).or_else(|| {
+            let rest = name.strip_prefix("../")?;
+            node(&canon(format!("/b/d/../{rest}")))
+        })
+    };
+    let pieces = ["", "a", "/", "../", "./", ".a", "\\", "/b/d/"];
+    let mut found = 0;
+    for mut at in 0..pieces.len().pow(5) {
+        let mut p = String::new();
+        while at > 0 {
+            p += pieces[at % pieces.len()];
+            at /= pieces.len();
+        }
+        if p.is_empty() {
+            continue;
+        }
+        let got = produced_output(bd, &files, &derived, Path::new(&p));
+        found += usize::from(got.is_some());
+        assert_eq!(got.map(|d| d.build_path.clone()), want(&p), "{p}");
+    }
+    assert!(found > 500, "{found}");
+}

@@ -116,6 +116,17 @@ fn a_generated_header_under_include_is_not_a_tree() {
     assert!(is_tree_path(Path::new("include/QtSvg")));
     assert!(is_tree_path(Path::new("include/QtSvg/.nn-tree")));
     assert!(is_tree_path(Path::new("foo/bar_autogen")));
+    assert!(is_tree_path(Path::new("foo/bar_autogen.dir")));
+    for no in [
+        "include",
+        "include/",
+        "includes/QtSvg",
+        "include/a/b",
+        "./include/a",
+        "a/b",
+    ] {
+        assert!(!is_tree_path(Path::new(no)), "{no}");
+    }
 }
 
 #[test]
