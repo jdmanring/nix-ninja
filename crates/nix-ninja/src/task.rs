@@ -24998,6 +24998,9 @@ pub fn discover_c_includes(
     // secret.h:24, qtbase's qgtk3interface_p.h:25), and a seeds-only walk
     // never saw them. Store paths are left out: a system header cannot spell
     // a header this project generates.
+    // Which of the candidates are live is asked with the unit, so an answer that
+    // had any is this compile's alone.
+    let mut asked_with_the_unit = false;
     let defer_miss = producer.as_ref().and_then(|idx| {
         let t_walk = PhaseTimer::new(&DYN_DEFER_WALK_US);
         let store = store_dir.to_path();
@@ -25028,6 +25031,7 @@ pub fn discover_c_includes(
         if candidates.is_empty() {
             return None;
         }
+        asked_with_the_unit = true;
         let t_confirm = PhaseTimer::new(&DYN_DEFER_CONFIRM_US);
         DYN_DEFER_CONFIRM_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // NIX_NINJA_DEBUG_DEFER=1 names each candidate and what the
@@ -25074,7 +25078,7 @@ pub fn discover_c_includes(
         fids.dedup();
         Some(DeferMiss { fids, header, at })
     });
-    let stands = (walk_only.is_some() && view.may_realise && defer_miss.is_none())
+    let stands = (walk_only.is_some() && view.may_realise && !asked_with_the_unit)
         .then(|| {
             let read = c_includes.iter().map(AsRef::as_ref);
             Stands::of(read, store_dir.to_path(), virtual_paths?)

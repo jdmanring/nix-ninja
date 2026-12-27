@@ -4,7 +4,9 @@
 use crate::derived::DerivedFile;
 use crate::subtool::dynamic_task::scan_inputs;
 use crate::task::USED_HEADERS;
-pub use crate::task::{DeferMiss, Discovered, Stands};
+pub use crate::task::{
+    discover_c_includes, DeferMiss, Discovered, EdgeView, ProducerIndex, Stands,
+};
 use anyhow::Result;
 use nix_ninja_task::derived_file::header_like;
 use rustc_hash::FxHashMap as HashMap;

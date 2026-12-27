@@ -3,14 +3,22 @@
 //! in which files outside the build directory stand is the process's.
 
 use deps_infer::c_include_parser::outside_stands;
-use nix_ninja::made_inputs::{shared_flags, DeferMiss, Discovered, MadeInputs, Stands};
+use nix_ninja::made_inputs::{
+    discover_c_includes, shared_flags, DeferMiss, Discovered, EdgeView, MadeInputs, ProducerIndex,
+    Stands,
+};
 use rustc_hash::FxHashMap as HashMap;
 use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// The period is the process's.
+static PERIOD: Mutex<()> = Mutex::new(());
 
 #[test]
 fn an_answer_is_given_again_while_what_it_read_stands() {
+    let _period = PERIOD.lock().unwrap();
     let dir = std::env::temp_dir().join(format!("nn-shared-{}", std::process::id()));
     let build = dir.join("build");
     fs::create_dir_all(&build).unwrap();
@@ -116,4 +124,70 @@ fn the_flags_two_compiles_share_leave_out_their_own_files() {
     for odd in ["cc -o 'a b.o' -c a.c", "cc -o a\\ b.o -c a.c", "cc -o  a.o"] {
         assert_eq!(shared_flags(odd), None, "{odd}");
     }
+}
+
+/// Two compiles of a target are given `gen.inc`, which includes a header that
+/// another step makes and that neither is ordered after. Only `b.c` includes
+/// `gen.inc`, so only it has to wait. What was found for `a.c`, which was asked
+/// first, was taken for `b.c` too, and that failed without the header (qemu's
+/// `genptr.c`).
+#[test]
+fn a_compile_that_needs_a_header_is_not_answered_by_one_that_does_not() {
+    let _period = PERIOD.lock().unwrap();
+    let dir = std::env::temp_dir().join(format!("nn-shared-defer-{}", std::process::id()));
+    let (build, view) = (dir.join("build"), dir.join("view"));
+    fs::create_dir_all(&build).unwrap();
+    let gen = build.join("gen.inc");
+    fs::write(&gen, "#include \"made.h\"\n").unwrap();
+    // The files a step is given are laid out anew for each question.
+    let task_view = || {
+        fs::create_dir_all(&view).ok()?;
+        fs::copy(&gen, view.join("gen.inc")).ok()?;
+        fs::write(view.join("a.c"), "int a;\n").ok()?;
+        fs::write(view.join("b.c"), "#include \"gen.inc\"\n").ok()?;
+        Some(view.clone())
+    };
+    let index = |made: &str| {
+        let made = (made.to_string(), n2::graph::FileId::from(0));
+        ProducerIndex::new([made].into_iter().collect(), Default::default())
+    };
+    let store = harmonia_store_path::StoreDir::new(Path::new("/nix/store")).unwrap();
+    // Asked for nothing: the one file read is one the step is given.
+    let client = nix_builder_rpc_client::BuilderRpcClient::connect_unix(&dir.join("none"), true);
+    let client = std::sync::Arc::new(client.unwrap());
+    let found = |index: &ProducerIndex, made: &MadeInputs, unit: &str| {
+        let cmd = format!("gcc -I{0} -o {unit}.o -c {0}/{unit}.c", build.display());
+        let view = EdgeView {
+            label: unit,
+            may_realise: true,
+            task_view: &task_view,
+        };
+        let find = || {
+            discover_c_includes(
+                &client,
+                &store,
+                &build,
+                &cmd,
+                (&made.seeds).into(),
+                Some(&made.paths),
+                None,
+                Some(index),
+                &[],
+                &view,
+            )
+        };
+        let (found, defer) = made.answer(shared_flags(&cmd), &[], Some(0), find).unwrap();
+        (found.stands.is_some(), defer.map(|d| d.header))
+    };
+    let inputs = || MadeInputs::from(HashMap::from_iter([(gen.clone(), gen.clone())]));
+
+    outside_stands(Some(&build), &[]);
+    let (index, other) = (index("made.h"), index("other.h"));
+    let made = inputs();
+    let answers = ["a", "b"].map(|unit| found(&index, &made, unit));
+    assert_eq!(answers, [(false, None), (false, Some("made.h".into()))]);
+    // With no such header to ask about, the answer is every compile's.
+    assert_eq!(found(&other, &inputs(), "a"), (true, None));
+    outside_stands(None, &[]);
+    fs::remove_dir_all(&dir).unwrap();
 }
