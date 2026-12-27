@@ -94,6 +94,25 @@ impl<'a> Scanner<'a> {
         c
     }
 
+    /// Moves to the next byte that can end a binding's text or begin an escape
+    /// in it. Most of a manifest is long command lines.
+    pub fn skip_literal(&mut self) {
+        #[cfg(not(feature = "crlf"))]
+        if let Some(at) = memchr::memchr3(b'\0', b'\n', b'$', &self.buf[self.ofs..]) {
+            self.ofs += at;
+        }
+    }
+
+    /// Moves to the last byte of `text`, which is on one line but for that byte,
+    /// where the input goes on with it.
+    pub fn passes(&mut self, text: &str) -> bool {
+        let found = self.buf[self.ofs..].starts_with(text.as_bytes());
+        if found {
+            self.ofs += text.len() - 1;
+        }
+        found
+    }
+
     pub fn skip(&mut self, ch: char) -> bool {
         if self.read() != ch {
             self.back();

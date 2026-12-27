@@ -166,9 +166,18 @@ impl Loader {
         filename: std::sync::Arc<PathBuf>,
         env: &[&dyn eval::Env],
         b: parse::Build,
+        order_only: &mut Vec<FileId>,
     ) -> anyhow::Result<()> {
+        let mut ids = self.evaluate_paths(b.ins, &chain(&[&b.vars], env));
+        let at = b.explicit_ins + b.implicit_ins;
+        if b.order_only_again {
+            ids.splice(at..at, order_only.iter().copied());
+        } else if b.order_only_ins > 0 {
+            order_only.clear();
+            order_only.extend_from_slice(&ids[at..at + b.order_only_ins]);
+        }
         let ins = graph::BuildIns {
-            ids: self.evaluate_paths(b.ins, &chain(&[&b.vars], env)),
+            ids,
             explicit: b.explicit_ins,
             implicit: b.implicit_ins,
             order_only: b.order_only_ins,
@@ -329,6 +338,8 @@ impl Loader {
         let filename = std::sync::Arc::new(path);
 
         let mut parser = parse::Parser::new(text);
+        // The files of the last order-only list, for a step that repeats it.
+        let mut order_only = Vec::new();
 
         loop {
             let stmt = match parser
@@ -364,7 +375,7 @@ impl Loader {
                 }
                 Statement::Build(build) => {
                     let envs = chain(&[&parser.vars], inherited);
-                    self.add_build(filename.clone(), &envs, build)?
+                    self.add_build(filename.clone(), &envs, build, &mut order_only)?
                 }
                 Statement::Pool(pool) => {
                     self.pools.insert(pool.name.to_string(), pool.depth);
@@ -414,6 +425,73 @@ pub fn read(build_filename: &str) -> anyhow::Result<State> {
         default: loader.default,
         pools: loader.pools,
     })
+}
+
+#[cfg(test)]
+mod order_only_tests {
+    use super::*;
+
+    /// Each step's files, by kind, of a manifest whose lists may repeat.
+    fn steps(text: &str) -> Vec<[Vec<String>; 4]> {
+        let graph = parse("build.ninja", text.to_string()).unwrap();
+        let of = |ids: &[FileId]| ids.iter().map(|id| graph.file(*id).name.clone()).collect();
+        let step = |build: &graph::Build| {
+            let ins = &build.ins;
+            let (explicit, rest) = ins.ids.split_at(ins.explicit);
+            let (implicit, rest) = rest.split_at(ins.implicit);
+            let (order_only, validation) = rest.split_at(ins.order_only);
+            [of(explicit), of(implicit), of(order_only), of(validation)]
+        };
+        graph
+            .builds
+            .all_ids()
+            .map(|id| step(&graph.builds[id]))
+            .collect()
+    }
+
+    /// A list that repeats the last one is not read again, and the step has
+    /// what it would have had: here beside the same lists spelled apart, by a
+    /// space more before the first path of every other one.
+    #[test]
+    fn a_repeated_order_only_list_is_the_list_it_repeats() {
+        let lists = [
+            "|| a b",
+            "|| a b",
+            "|| a b c",
+            "|| a",
+            "|| a |@ v",
+            "|| a |@ v w",
+            "|| a",
+            "",
+            "|@ v",
+            "|| a",
+            "| i || a",
+            "| i j || a",
+            "|| $x",
+            "|| $x",
+            "|| a",
+            "|| ./a b/../c",
+            "|| ./a b/../c",
+        ];
+        let text = |apart: bool| {
+            let mut text = String::from("rule r\n  command = c\n");
+            for (n, list) in lists.iter().enumerate() {
+                let list = match apart && n % 2 == 1 {
+                    true => list.replace("|| ", "||  "),
+                    false => list.to_string(),
+                };
+                text += &format!("x = x{n}\nbuild o{n}: r s{n} {list}\n  k = v\n");
+            }
+            text
+        };
+        let (reused, read) = (steps(&text(false)), steps(&text(true)));
+        assert_eq!(reused, read);
+        assert_eq!(reused.len(), lists.len());
+        assert_eq!(reused[1][2], ["a", "b"]);
+        assert_eq!(reused[5][2..], [vec!["a"], vec!["v", "w"]]);
+        assert_eq!(reused[13][2], ["x13"]);
+        assert_eq!(reused[16][2], ["a", "c"]);
+    }
 }
 
 /// Parse a single file's content.

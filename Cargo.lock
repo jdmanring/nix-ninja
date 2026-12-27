@@ -1058,6 +1058,7 @@ dependencies = [
  "jemallocator",
  "lexopt",
  "libc",
+ "memchr",
  "rustc-hash",
  "tempfile",
  "windows-sys 0.48.0",

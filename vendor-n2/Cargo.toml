@@ -18,6 +18,7 @@ description = "a ninja compatible build system"
 anyhow = "1.0"
 lexopt = "0.3.0"
 libc = "0.2"
+memchr = "2"
 rustc-hash = "1.1.0"
 
 [target.'cfg(windows)'.dependencies.windows-sys]

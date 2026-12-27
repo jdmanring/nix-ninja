@@ -30,6 +30,10 @@ pub struct Build<'text> {
     pub explicit_ins: usize,
     pub implicit_ins: usize,
     pub order_only_ins: usize,
+    /// The order-only list is the last one the parser read before this, text
+    /// for text, and names no variable: it is counted above and is not in
+    /// `ins`.
+    pub order_only_again: bool,
     pub validation_ins: usize,
     pub vars: VarList<'text>,
 }
@@ -55,6 +59,11 @@ pub struct Parser<'text> {
     /// Reading EvalStrings is very hot when parsing, so we always read into
     /// this buffer and then move its parts out.
     eval_buf: Vec<EvalPart<&'text str>>,
+    /// The last order-only list, up to and with the byte that ends it, and how
+    /// many paths it holds. Meson gives every compile of a target one list of
+    /// all its generated headers: 53 of the 78 MB of qemu's manifest are these
+    /// lists, and 52 of them repeat the one before.
+    order_only: Option<(&'text str, usize)>,
 }
 
 impl<'text> Parser<'text> {
@@ -63,6 +72,7 @@ impl<'text> Parser<'text> {
             scanner: Scanner::new(buf),
             vars: Vars::default(),
             eval_buf: Vec::with_capacity(16),
+            order_only: None,
         }
     }
 
@@ -221,23 +231,28 @@ impl<'text> Parser<'text> {
         }
         let implicit_ins = ins.len() - explicit_ins;
 
+        let mut order_only_again = false;
         if self.scanner.peek() == '|' {
             self.scanner.next();
             if self.scanner.peek() == '@' {
                 self.scanner.back();
             } else {
                 self.scanner.expect('|')?;
-                self.read_unevaluated_paths_to(&mut ins)?;
+                order_only_again = self.read_order_only(&mut ins)?;
             }
         }
-        let order_only_ins = ins.len() - implicit_ins - explicit_ins;
+        let order_only_ins = match self.order_only {
+            Some((_, count)) if order_only_again => count,
+            _ => ins.len() - implicit_ins - explicit_ins,
+        };
 
+        let before_validation = ins.len();
         if self.scanner.peek() == '|' {
             self.scanner.next();
             self.scanner.expect('@')?;
             self.read_unevaluated_paths_to(&mut ins)?;
         }
-        let validation_ins = ins.len() - order_only_ins - implicit_ins - explicit_ins;
+        let validation_ins = ins.len() - before_validation;
 
         self.scanner.expect('\n')?;
         let vars = self.read_scoped_vars(|_| true)?;
@@ -250,9 +265,28 @@ impl<'text> Parser<'text> {
             explicit_ins,
             implicit_ins,
             order_only_ins,
+            order_only_again,
             validation_ins,
             vars,
         })
+    }
+
+    /// Reads an order-only list into `ins`, or passes over one that repeats the
+    /// last and says so.
+    fn read_order_only(&mut self, ins: &mut Vec<EvalString<&'text str>>) -> ParseResult<bool> {
+        if let Some((text, _)) = self.order_only {
+            if self.scanner.passes(text) {
+                return Ok(true);
+            }
+        }
+        let (start, before) = (self.scanner.ofs, ins.len());
+        self.read_unevaluated_paths_to(ins)?;
+        if ins.len() > before {
+            // Without a `$` it reads the same wherever it stands.
+            let text = self.scanner.slice(start, self.scanner.ofs + 1);
+            self.order_only = (!text.contains('$')).then(|| (text, ins.len() - before));
+        }
+        Ok(false)
     }
 
     fn read_default(&mut self) -> ParseResult<Vec<EvalString<&'text str>>> {
@@ -328,6 +362,7 @@ impl<'text> Parser<'text> {
             }
         } else {
             loop {
+                self.scanner.skip_literal();
                 match self.scanner.read() {
                     '\0' => return self.scanner.parse_error("unexpected EOF"),
                     '\n' => {
