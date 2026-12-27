@@ -4,6 +4,7 @@ use crate::real_path::real_dir_kept;
 use anyhow::{anyhow, Result};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The directories a command line has its includes searched in, in the order
 /// gcc searches them, which is not the order they are written in.
@@ -38,8 +39,8 @@ pub fn include_dirs_placed(
 }
 
 /// Split the command line respecting quotes and escapes.
-pub(crate) fn words(cmdline: &str) -> Result<Vec<String>> {
-    crate::words::split(cmdline).map_err(|e| anyhow!("Invalid command line syntax: {}", e))
+pub(crate) fn words(cmdline: &str) -> Result<Arc<Vec<String>>> {
+    crate::words::command_words(cmdline).map_err(|e| anyhow!("Invalid command line syntax: {}", e))
 }
 
 /// `parse_include_dirs` of a command line already in words.

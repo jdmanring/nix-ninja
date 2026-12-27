@@ -1,6 +1,40 @@
 //! A command line's words, as `shell_words::split` gives them.
 
 pub use shell_words::ParseError;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+type Kept = VecDeque<(Arc<str>, Arc<Vec<String>>)>;
+
+thread_local!(static KEPT: RefCell<Kept> = Default::default());
+
+/// The words of a command, keeping the answers each thread used last:
+/// preparing one step asks for the same command up to a dozen times. The
+/// thread that derives the step is handed them (`kept_here`, `keep_here`).
+pub fn command_words(text: &str) -> Result<Arc<Vec<String>>, ParseError> {
+    const KEEP: usize = 4;
+    KEPT.with_borrow_mut(|kept| {
+        let at = kept.iter().position(|(of, _)| **of == *text);
+        let (of, words) = match at.and_then(|at| kept.remove(at)) {
+            Some(known) => known,
+            None => (text.into(), Arc::new(split(text)?)),
+        };
+        kept.truncate(KEEP - 1);
+        kept.push_front((of, words.clone()));
+        Ok(words)
+    })
+}
+
+/// What `command_words` keeps on this thread, for another to begin with.
+pub fn kept_here() -> Kept {
+    KEPT.with_borrow(Clone::clone)
+}
+
+/// Begins with what another thread kept.
+pub fn keep_here(kept: Kept) {
+    KEPT.set(kept);
+}
 
 /// `shell_words::split`, which adds to a word one character at a time: this
 /// copies each run between quotes and backslashes at once. Every step's command

@@ -66,7 +66,7 @@ pub(super) fn shiboken_program_at(args: &[String]) -> Option<usize> {
 pub fn shiboken_written_headers(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
     let is_shiboken = cmdline
         .contains("shiboken")
-        .then(|| deps_infer::words::split(cmdline).ok())
+        .then(|| command_words(cmdline).ok())
         .flatten()
         .and_then(|args| shiboken_program_at(&args))
         .is_some();
@@ -184,7 +184,7 @@ pub fn shiboken_scan(root_view: &str) -> Option<(String, Vec<PathBuf>)> {
     if !root_view.contains("shiboken") {
         return None;
     }
-    let args = deps_infer::words::split(root_view).ok()?;
+    let args = command_words(root_view).ok()?;
     let at = shiboken_program_at(&args)?;
     let mut scan = String::from("shiboken");
     let mut seeds: Vec<PathBuf> = Vec::new();

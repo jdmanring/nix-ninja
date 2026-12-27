@@ -15,6 +15,7 @@ use deps_infer::gcc_include_parser::{include_dirs_in, include_dirs_placed, Inclu
 use deps_infer::last_name::{object_in, under, LastName};
 use deps_infer::listed_dirs::{holds_file, lacks};
 use deps_infer::real_path::{is_dir_kept, is_link, real_path};
+use deps_infer::words::command_words;
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -3415,9 +3416,9 @@ impl Runner {
 
         let config = self.config.clone();
         let rpc_client = self.rpc_client.clone();
-        let words = KEPT_WORDS.with_borrow(Clone::clone);
+        let words = deps_infer::words::kept_here();
         self.threads.run(move || {
-            KEPT_WORDS.set(words);
+            deps_infer::words::keep_here(words);
             let _permit = permit;
             let _pool_permit = pool_permit;
             // A DISCOVERED DEFERRAL CARRIES OUT OF THE THREAD AS THE RESULT'S
@@ -9072,29 +9073,6 @@ impl WalkMarks {
     fn first_visit(&mut self, fid: FileId) -> bool {
         self.set(fid, 1)
     }
-}
-
-type KeptWords = std::collections::VecDeque<(Arc<str>, Arc<Vec<String>>)>;
-
-thread_local!(static KEPT_WORDS: std::cell::RefCell<KeptWords> = Default::default());
-
-/// The words of a command, keeping the answers each thread used last:
-/// preparing one step asks for the same command up to a dozen times. The
-/// thread that derives the step is handed them (`KEPT_WORDS`).
-fn command_words(
-    text: &str,
-) -> std::result::Result<Arc<Vec<String>>, deps_infer::words::ParseError> {
-    const KEEP: usize = 4;
-    KEPT_WORDS.with_borrow_mut(|kept| {
-        let at = kept.iter().position(|(of, _)| **of == *text);
-        let (of, words) = match at.and_then(|at| kept.remove(at)) {
-            Some(known) => known,
-            None => (text.into(), Arc::new(deps_infer::words::split(text)?)),
-        };
-        kept.truncate(KEEP - 1);
-        kept.push_front((of, words.clone()));
-        Ok(words)
-    })
 }
 
 /// Whether the step's outputs can hold a string its own compiler cut up: it

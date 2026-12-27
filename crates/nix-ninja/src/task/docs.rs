@@ -421,7 +421,7 @@ pub(super) fn sphinx_output_tree(
     if !cmdline.contains("sphinx") {
         return None;
     }
-    let args = deps_infer::words::split(cmdline).ok()?;
+    let args = command_words(cmdline).ok()?;
     let out = sphinx_run(&args)?.2?;
     let run_dir = build_dir.join(rewritten_cd_dir(&args));
     let rel = in_tree_output_dir(&lexical_join(&run_dir, &out), build_dir)?;
