@@ -86,7 +86,7 @@ fn placeholders_are_found_where_the_pattern_found_them() {
     let names = known
         .iter()
         .zip(["/nix/store/x-one", "/nix/store/y-two-and-a-longer-name"])
-        .map(|(from, to)| (from.clone().into_bytes(), to.as_bytes().to_vec()))
+        .map(|(from, to)| (from.as_bytes(), to.as_bytes()))
         .collect();
     let pieces = [
         known[0].clone(),
@@ -108,9 +108,9 @@ fn placeholders_are_found_where_the_pattern_found_them() {
             at /= pieces.len();
         }
         let text = text.as_bytes();
-        let names: &rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> = &names;
+        let names: &rustc_hash::FxHashMap<&[u8], &[u8]> = &names;
         let want = shape.replace_all(text, |c: &regex::bytes::Captures| {
-            names.get(&c[0]).cloned().unwrap_or_else(|| c[0].to_vec())
+            names.get(&c[0]).map_or(c[0].to_vec(), |path| path.to_vec())
         });
         let got = super::with_built_paths(text, names);
         changed += usize::from(got.is_some());

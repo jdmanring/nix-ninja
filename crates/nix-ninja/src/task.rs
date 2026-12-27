@@ -11502,18 +11502,26 @@ fn replace_built_inputs(
     store_dir: &StoreDir,
     built: impl Iterator<Item = (SingleDerivedPath, StorePath)>,
 ) {
-    let mut names: HashMap<Vec<u8>, Vec<u8>> = HashMap::default();
+    let built_n = built.size_hint().0;
+    // Each placeholder and the path in its place, one after the other.
+    let mut shown = String::with_capacity(built_n * 128);
+    let mut ends = Vec::with_capacity(built_n);
     for (input, path) in built {
         let path = SingleDerivedPath::Opaque(path);
         // The placeholder's text is kept from when the step was written.
-        let shown = |p: &SingleDerivedPath| {
-            let mut text = String::with_capacity(128);
-            write_shown(&mut text, store_dir, p);
-            text.into_bytes()
-        };
-        names.insert(shown(&input), shown(&path));
+        write_shown(&mut shown, store_dir, &input);
+        let middle = shown.len();
+        write_shown(&mut shown, store_dir, &path);
+        ends.push((middle, shown.len()));
         drv.inputs.remove(&input);
         drv.inputs.insert(path);
+    }
+    let mut names = HashMap::with_capacity_and_hasher(ends.len(), Default::default());
+    let mut start = 0;
+    for (middle, end) in ends {
+        let shown = shown.as_bytes();
+        names.insert(&shown[start..middle], &shown[middle..end]);
+        start = end;
     }
     for text in drv.args.iter_mut().chain(drv.env.values_mut()) {
         if let Some(new) = with_built_paths(text, &names) {
@@ -11530,7 +11538,7 @@ fn replace_built_inputs(
 /// hash holds rules out every start before it, so a list of paths is passed
 /// over some forty bytes at a time. A step's list of inputs is most of its
 /// derivation, and the pattern `/[0-9a-z]{52}` looked at each byte of it.
-fn with_built_paths(text: &[u8], names: &HashMap<Vec<u8>, Vec<u8>>) -> Option<Vec<u8>> {
+fn with_built_paths(text: &[u8], names: &HashMap<&[u8], &[u8]>) -> Option<Vec<u8>> {
     const HASH: usize = 52;
     let mut out: Option<Vec<u8>> = None;
     let (mut copied, mut at) = (0, 0);
@@ -11542,7 +11550,9 @@ fn with_built_paths(text: &[u8], names: &HashMap<Vec<u8>, Vec<u8>>) -> Option<Ve
         }
         let end = at + 1 + HASH;
         if let Some(path) = names.get(&text[at..end]) {
-            let out = out.get_or_insert_with(|| Vec::with_capacity(text.len()));
+            // A path is some way longer than the placeholder it replaces.
+            let room = || text.len() + names.len() * 32;
+            let out = out.get_or_insert_with(|| Vec::with_capacity(room()));
             out.extend_from_slice(&text[copied..at]);
             out.extend_from_slice(path);
             copied = end;
