@@ -43,8 +43,16 @@ struct Kept {
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 /// How many headers are read before the file is: a compile of a few is over
-/// sooner without it.
+/// sooner without it. Going through 1 MiB of it takes as long as reading some
+/// 16 headers, which come on top.
 const READ: usize = 8;
+
+impl Kept {
+    /// Whether the header last looked for is read without looking in the file.
+    fn is_early(&self) -> bool {
+        self.asked <= READ + (self.body.len() >> 16)
+    }
+}
 
 /// From here on scans are taken from `body` and kept for `to_save`. `now` is
 /// the time, in nanoseconds since 1970.
@@ -73,7 +81,7 @@ pub(crate) fn find(path: &Path, key: Key) -> Option<ScanResult> {
         let mut kept = KEPT.lock().unwrap();
         let kept = kept.as_mut()?;
         kept.asked += 1;
-        if kept.body.is_empty() || kept.asked <= READ {
+        if kept.body.is_empty() || kept.is_early() {
             return None;
         }
         let body = kept.body;
@@ -101,6 +109,11 @@ pub(crate) fn keep(path: &Path, key: Key, found: &ScanResult) {
     let Some(kept) = kept.as_mut().filter(|kept| key.1 < kept.settled) else {
         return;
     };
+    // The file may have it. Added again by each compile, these made the file
+    // longer for all the others.
+    if !kept.body.is_empty() && kept.is_early() {
+        return;
+    }
     let new = &mut kept.new;
     let start = new.len();
     new.extend([0; 4]);
@@ -279,6 +292,8 @@ mod tests {
         for n in 0..READ {
             assert_eq!(of(&header(&format!("{n}.h"))), Path::new("read.h"));
         }
+        // The file was not looked in for these, which are not added to it.
+        assert_eq!(to_save(), None);
         assert_eq!(of(&known), Path::new("kept.h"));
         // A source is read, and is not kept for others.
         let _ = to_save();
@@ -329,6 +344,10 @@ mod tests {
         for other in [(8, 5), (7, 6)] {
             assert_eq!(look(one.clone(), path, other), None);
         }
+        // More are read first where the file is long.
+        let long = [one.clone(), vec![0; 1 << 16]].concat();
+        assert_eq!(look(long.clone(), path, key), None);
+        assert_eq!(find(path, key).map(|f| format!("{f:?}")), told);
         // The last record counts.
         seed(b"", 1 << 70);
         keep(path, (9, 9), &ScanResult::of(Vec::new()));
