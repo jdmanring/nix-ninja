@@ -4824,6 +4824,7 @@ pub(crate) mod tests {
     /// declared once; one reached through `..` is declared in both forms.
     #[test]
     fn a_spelling_that_differs_only_in_bytes_is_declared_once() {
+        let _g = scan_lock();
         let d = std::env::temp_dir().join(format!("nn-spelled-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("inc/sub")).unwrap();
