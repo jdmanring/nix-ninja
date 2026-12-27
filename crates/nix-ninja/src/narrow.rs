@@ -575,7 +575,7 @@ fn narrow_compile_timed(
             .chain(s.dead_uses.iter().map(String::as_str))
             .collect();
         let began = std::time::Instant::now();
-        let inspected = inspect_reached(&s.includes, view, store_dir, outer, &settled, &outside);
+        let inspected = inspect_reached(&s.includes, &s.made, store_dir, outer, &settled, &outside);
         took(READ, began);
         let mut spelled = match inspected {
             Ok(sp) => sp,
@@ -678,7 +678,7 @@ pub struct Held {
     fixed: Vec<(PathBuf, HashSet<std::ffi::OsString>)>,
     live: Vec<PathBuf>,
     /// The files the fixed ones hold under a spelled name, links resolved.
-    under: RwLock<rustc_hash::FxHashMap<PathBuf, Arc<[PathBuf]>>>,
+    under: RwLock<rustc_hash::FxHashMap<std::ffi::OsString, Arc<[PathBuf]>>>,
 }
 
 impl Held {
@@ -726,7 +726,7 @@ impl Held {
         });
         let mut more: Vec<PathBuf> = Vec::new();
         for name in spelled.iter().map(AsRef::as_ref) {
-            let known = self.under.read().unwrap().get(name).cloned();
+            let known = self.under.read().unwrap().get(name.as_os_str()).cloned();
             let kept = known.unwrap_or_else(|| {
                 let first = name.components().next().map(|c| c.as_os_str().to_owned());
                 let found: Arc<[PathBuf]> = self
@@ -738,7 +738,7 @@ impl Held {
                 self.under
                     .write()
                     .unwrap()
-                    .insert(name.to_path_buf(), found.clone());
+                    .insert(name.into(), found.clone());
                 found
             });
             let live = self.live.iter().filter_map(|d| file(d.join(name)));
@@ -932,8 +932,8 @@ impl ByPlace {
 
 static BY_PLACE: LazyLock<RwLock<ByPlace>> = LazyLock::new(Default::default);
 
-/// Asks every reached file (a generated one through the view, as the walk
-/// read it). `outside` is the text that defines macros outside them: the
+/// Asks every reached file (a generated one at its place in `copies`, as the
+/// walk read it). `outside` is the text that defines macros outside them: the
 /// command line and the compiler wrapper's flags. An error naming the
 /// reason when a file outside the store, or
 /// inside the outer derivation's own output, uses
@@ -945,7 +945,7 @@ static BY_PLACE: LazyLock<RwLock<ByPlace>> = LazyLock::new(Default::default);
 /// trailing plain components.
 fn inspect_reached(
     reached: &[&'static Path],
-    view: Made,
+    copies: &[(usize, PathBuf)],
     store_dir: &StoreDir,
     outer: &[String],
     settled: &[&str],
@@ -990,7 +990,10 @@ fn inspect_reached(
     };
     // What each file holds is kept for the passes below, which nearly
     // every compile runs: the C library defines a macro that asks.
-    let made: Vec<Option<&Path>> = reached.iter().map(|p| view.get(p)).collect();
+    let mut made: Vec<Option<&Path>> = vec![None; reached.len()];
+    for (i, at) in copies {
+        made[*i] = Some(at);
+    }
     let known: Vec<Option<&'static FileFacts>> = {
         let kept = BY_PLACE.read().unwrap();
         let of = |(&p, made): (_, &Option<_>)| made.is_none().then(|| kept.get(p)).flatten();

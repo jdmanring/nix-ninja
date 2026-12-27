@@ -52,6 +52,9 @@ pub struct Scan {
     /// directives without asking the filesystem whether each has changed
     /// since the walk, a moment ago, asked.
     pub scans: Vec<(&'static Path, Parse)>,
+    /// Which of `includes` the build makes, by their places there in order,
+    /// each with where it is read from.
+    pub made: Vec<(usize, PathBuf)>,
     /// How many of `includes` are the files the walk began at. They lead it.
     pub seeds: usize,
     /// Whether an include directory of the command may be spelled with a `..`
@@ -495,8 +498,16 @@ fn bfs_parse_includes_with_defines(
         }
     }
 
+    let made = virtual_paths.map(|v| {
+        let of = |(i, r): (usize, &&'static Reached)| {
+            let at = v.for_name(r.name)?.get(&r.path)?;
+            Some((i, at.to_path_buf()))
+        };
+        result.iter().enumerate().filter_map(of).collect()
+    });
     Ok(Scan {
         includes: result.iter().map(|r| &*r.path).collect(),
+        made: made.unwrap_or_default(),
         dotdot_dirs,
         incomplete,
         dead_uses,
