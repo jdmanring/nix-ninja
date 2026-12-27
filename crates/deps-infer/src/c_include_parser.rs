@@ -890,7 +890,12 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
         Some(b) => {
             outside.build_dir = b.to_path_buf();
             let outputs = outputs.iter().map(PathBuf::from);
-            outside.written = std::iter::once(b.to_path_buf()).chain(outputs).collect();
+            let written = std::iter::once(b.to_path_buf()).chain(outputs);
+            // As spelled, and where that leads.
+            outside.written = written
+                .flat_map(|dir| [std::fs::canonicalize(&dir).ok(), Some(dir)])
+                .flatten()
+                .collect();
             PERIODS.fetch_add(1, Ordering::Relaxed) + 1
         }
         None => 0,
@@ -899,8 +904,18 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
 }
 
 /// The period that runs now, where what is read of `path` stands for the rest
-/// of it: see `outside_stands`.
+/// of it: see `outside_stands`. Not where a link leads from outside to a file
+/// the build makes, nor where nothing is there.
 pub fn standing_for(path: &Path) -> Option<u64> {
+    let period = spelled_outside(path)?;
+    let at = OUTSIDE.read().unwrap().build_dir.join(path);
+    let real = crate::real_path::real_path(&at).ok()?;
+    spelled_outside(&real).filter(|p| *p == period)
+}
+
+/// The period that runs now, where `path` as it is spelled is outside the
+/// places this driver writes in.
+pub(crate) fn spelled_outside(path: &Path) -> Option<u64> {
     let period = standing()?;
     let outside = OUTSIDE.read().unwrap();
     let at = lexical_normalize(&outside.build_dir.join(path));

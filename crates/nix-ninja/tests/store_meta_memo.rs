@@ -12,6 +12,7 @@
 use deps_infer::c_include_parser::{
     file_key, meta_under, outside_stands, standing, standing_for, MetaCache,
 };
+use deps_infer::real_path::real_path;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
@@ -269,5 +270,108 @@ fn a_file_outside_the_build_directory_is_read_once_while_it_stands() {
     write(4);
     assert_eq!(len(&source), Some(4), "a new period begins empty");
     outside_stands(None, &[]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A link outside the build directory that leads to a file in it, or through a
+/// directory in it, is no file that stands: a step may write the file.
+#[test]
+fn a_link_from_outside_to_a_made_file_is_read_every_time() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = std::env::temp_dir().join(format!("nn-outside-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let build = d.join("build");
+    for dir in ["build/gen", "src/sub", "elsewhere"] {
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+    }
+    let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, d.join(at)).unwrap();
+    link("../build/gen.sh", "src/file.sh");
+    link("../build/gen", "src/dir");
+    link("../build", "src/sub/up");
+    link("../elsewhere/plain.sh", "src/plain.sh");
+    link("elsewhere", "other");
+    // The build directory by another name is the same place.
+    link("build", "by-link");
+    let made = [
+        "src/file.sh",
+        "src/dir/x.sh",
+        "by-link/gen.sh",
+        "build/gen.sh",
+    ];
+    let stand = ["src/plain.sh", "other/plain.sh", "elsewhere/plain.sh"];
+    let write = |n: usize| {
+        for p in ["build/gen.sh", "build/gen/x.sh", "elsewhere/plain.sh"] {
+            std::fs::write(d.join(p), "x".repeat(n)).unwrap();
+        }
+    };
+    let len = |p: &str| file_key(&d.join(p)).map(|(len, _)| len);
+    for given in ["build", "by-link"] {
+        write(1);
+        outside_stands(Some(&d.join(given)), &[]);
+        assert!(made.iter().chain(&stand).all(|p| len(p) == Some(1)));
+        write(2);
+        for p in made {
+            assert_eq!(len(p), Some(2), "{p} from {given}");
+        }
+        for p in stand {
+            assert_eq!(len(p), Some(1), "{p} from {given}");
+        }
+        outside_stands(None, &[]);
+    }
+    assert_eq!(standing_for(&build), None);
+
+    // Every spelling leads where the library says, asked twice.
+    outside_stands(Some(&build), &[]);
+    let spelled = [
+        "src/file.sh",
+        "src/dir/x.sh",
+        "src/dir/../gen.sh",
+        "src/sub/../plain.sh",
+        "src/sub/up/gen/x.sh",
+        "src/./plain.sh",
+        "src//sub",
+        "src/sub/",
+        "elsewhere/plain.sh/",
+        "elsewhere/plain.sh/..",
+        "elsewhere/plain.sh/x",
+        "elsewhere/plain.sh/../plain.sh",
+        "elsewhere/absent",
+        "absent/../src",
+        "src/sub/.",
+        "..",
+        "",
+    ];
+    for p in spelled.iter().chain(&spelled) {
+        let p = d.join(p);
+        assert_eq!(
+            real_path(&p).map_err(|e| e.kind()),
+            std::fs::canonicalize(&p).map_err(|e| e.kind()),
+            "{}",
+            p.display()
+        );
+    }
+    for p in [
+        "",
+        ".",
+        "..",
+        "../nix-ninja/src/task.rs",
+        "src/../src",
+        "src",
+        "/",
+        "absent",
+    ] {
+        let (ours, theirs) = (real_path(Path::new(p)), std::fs::canonicalize(p));
+        assert_eq!(
+            ours.map_err(|e| e.kind()),
+            theirs.map_err(|e| e.kind()),
+            "{p}"
+        );
+    }
+    // A directory that stands may be replaced once nothing does.
+    outside_stands(None, &[]);
+    std::fs::rename(d.join("elsewhere"), d.join("moved")).unwrap();
+    link("moved", "elsewhere");
+    let p = d.join("elsewhere/plain.sh");
+    assert_eq!(real_path(&p).unwrap(), std::fs::canonicalize(&p).unwrap());
     let _ = std::fs::remove_dir_all(&d);
 }
