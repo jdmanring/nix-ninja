@@ -165,9 +165,11 @@
         };
 
         # Run tests with cargo-nextest. The `nix-ninja` package does not run
-        # its own.
+        # its own. Every test runs, though one fails: some fail only here, and
+        # each would otherwise hide the next.
         nix-ninja-nextest = craneLib.cargoNextest (commonArgs // {
           inherit cargoArtifacts;
+          cargoNextestExtraArgs = "--no-fail-fast";
           partitions = 1;
           partitionType = "count";
           cargoNextestPartitionsExtraArgs = "--no-tests=pass";

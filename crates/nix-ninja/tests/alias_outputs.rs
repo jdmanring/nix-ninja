@@ -1027,7 +1027,12 @@ fn a_stored_output_keeps_its_mode() {
         for mode in [0o644, 0o755, 0o444, 0o600, 0o666, 0o4755] {
             let from = d.join(format!("{name}-{mode:o}"));
             std::fs::write(&from, bytes).unwrap();
-            std::fs::set_permissions(&from, std::fs::Permissions::from_mode(mode)).unwrap();
+            let set = std::fs::set_permissions(&from, std::fs::Permissions::from_mode(mode));
+            if set.is_err() && mode & 0o4000 != 0 {
+                // A Nix build may not make a file setuid.
+                continue;
+            }
+            set.unwrap();
             for there in [false, true] {
                 let to = d.join(format!("{name}-{mode:o}-{there}"));
                 if there {
