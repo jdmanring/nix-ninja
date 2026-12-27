@@ -1827,22 +1827,26 @@ pub fn for_each_bounded<T: Send>(
 ) -> Result<Vec<T>> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: Mutex<Vec<Option<Result<T>>>> = Mutex::new((0..n).map(|_| None).collect());
-    std::thread::scope(|scope| {
-        for _ in 0..width.clamp(1, n.max(1)) {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if i >= n {
-                    break;
-                }
-                let r = f(i);
-                let failed = r.is_err();
-                slots.lock().unwrap()[i] = Some(r);
-                if failed {
-                    // Stop handing out work; requests in flight finish.
-                    next.store(n, std::sync::atomic::Ordering::Relaxed);
-                }
-            });
+    let work = || loop {
+        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if i >= n {
+            break;
         }
+        let r = f(i);
+        let failed = r.is_err();
+        slots.lock().unwrap()[i] = Some(r);
+        if failed {
+            // Stop handing out work; requests in flight finish.
+            next.store(n, std::sync::atomic::Ordering::Relaxed);
+        }
+    };
+    // The caller is one of the threads: most calls have one item, and a step
+    // makes at least one call.
+    std::thread::scope(|scope| {
+        for _ in 1..width.clamp(1, n.max(1)) {
+            scope.spawn(work);
+        }
+        work();
     });
     let mut out = Vec::with_capacity(n);
     for r in slots.into_inner().unwrap() {
@@ -5586,6 +5590,12 @@ mod fan_out_tests {
         let live = AtomicUsize::new(0);
         let peak = AtomicUsize::new(0);
         let w = placement_width(Some("1"), 6).unwrap();
+        let caller = std::thread::current().id();
+        for_each_bounded(1, 6, |_| {
+            assert_eq!(std::thread::current().id(), caller, "a thread for one item");
+            Ok(())
+        })
+        .unwrap();
         for_each_bounded(8, w, |i| {
             let now = live.fetch_add(1, Ordering::SeqCst) + 1;
             peak.fetch_max(now, Ordering::SeqCst);

@@ -1517,19 +1517,11 @@ pub fn copy_derived_files(
         if let Some(rel) = &df.rel_path {
             src = src.join(rel);
         }
-        if !src.is_file() {
-            continue;
-        }
         let dest = prefix.join(&df.build_path);
-        if let Some(parent) = dest.parent() {
-            if std::fs::create_dir_all(parent).is_err() {
-                continue;
-            }
+        let made = |dir: &Path| dir.is_dir() || std::fs::create_dir_all(dir).is_ok();
+        if dest.parent().is_none_or(made) && place_file(&src, &dest, None).is_ok_and(|c| c) {
+            copied += 1;
         }
-        if copy_over(&src, &dest).is_err() {
-            continue;
-        }
-        copied += 1;
     }
     Ok(copied)
 }
@@ -1550,52 +1542,9 @@ pub(crate) fn unique_sibling(dest: &Path) -> PathBuf {
     dest.with_file_name(format!(".{name}.nn-tmp.{}.{n}", std::process::id()))
 }
 
-/// Copy `src` over `dest`, replacing whatever is there, and leave the result
-/// WRITABLE and a REGULAR FILE.
-///
-/// Both properties are the point and neither is incidental:
-///
-/// - a previous run leaves a SYMLINK into the store at this path, and
-///   `fs::copy` onto a symlink writes THROUGH it, into a read-only store
-///   file. The rename below replaces the link itself instead.
-/// - store files are read-only and a copy inherits the mode, so without the
-///   permission fix the next run cannot replace it in place.
-/// - the result must not itself be a symlink, because the whole reason
-///   depfiles are copied is that `fs::metadata` follows a symlink into the
-///   store and reads mtime 1, which the freshness guard treats as older than
-///   every source. That made the feature inert for a day.
-///
-/// WRITTEN TO A SIBLING AND RENAMED, because a copy that fails part way
-/// through is worse here than one that does not happen at all. `fs::copy`
-/// writes in place, so a failure mid-write left a TRUNCATED depfile at the
-/// destination carrying a fresh mtime, and the freshness guard then preferred
-/// it to the scan: the next run compiled that unit against a short input list,
-/// header edits stopped invalidating it, and the object was quietly wrong.
-/// A rename either happens or does not.
-///
-/// The rename also subsumes the symlink case. Renaming over a symlink
-/// replaces the link itself, where a copy would have written through it into
-/// a read-only store file.
-fn copy_over(src: &Path, dest: &Path) -> std::io::Result<()> {
-    let tmp = unique_sibling(dest);
-
-    let copied = std::fs::copy(src, &tmp).and_then(|_| {
-        // The source's mode plus owner write, which is a union rather than a
-        // swap. `set_readonly(false)` ORs in every write bit, so a 0444 store
-        // file became 0666 and the depfile landed world-writable.
-        let mode = std::fs::metadata(src)?.permissions().mode() | 0o200;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
-        std::fs::rename(&tmp, dest)
-    });
-    if copied.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    copied
-}
-
 #[cfg(test)]
-mod copy_over_tests {
-    use super::copy_over;
+mod copied_depfile_tests {
+    use super::place_file;
     use std::os::unix::fs::PermissionsExt;
 
     /// THE MUTANT THE FIRST TEST DID NOT KILL. A plain `fs::copy` onto the
@@ -1620,7 +1569,7 @@ mod copy_over_tests {
             "0444 does not block this uid (root?), the arm cannot discriminate"
         );
 
-        copy_over(&src, &dest).expect("rename must replace a read-only file");
+        place_file(&src, &dest, None).expect("rename must replace a read-only file");
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new\n");
         std::fs::remove_dir_all(&d).ok();
     }
@@ -1635,7 +1584,7 @@ mod copy_over_tests {
         std::fs::write(&src, b"x").unwrap();
         std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
         let dest = d.join("b.d");
-        copy_over(&src, &dest).unwrap();
+        place_file(&src, &dest, None).unwrap();
         let m = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
         assert_eq!(m, 0o644, "expected owner-write only, got {m:o}");
         std::fs::remove_dir_all(&d).ok();
@@ -1647,8 +1596,8 @@ mod copy_over_tests {
     /// carrying a fresh mtime - and a fresh mtime is exactly what makes the
     /// freshness guard prefer a depfile to the scan.
     ///
-    /// The failure is induced by handing it a directory as the source, which
-    /// `fs::copy` refuses.
+    /// The failure is a directory as the source, and then one that is not
+    /// there.
     #[test]
     fn a_failed_copy_leaves_the_destination_untouched() {
         let d = std::env::temp_dir().join(format!("nn-cov-{}", std::process::id()));
@@ -1658,7 +1607,8 @@ mod copy_over_tests {
         let bad_src = d.join("a-directory");
         std::fs::create_dir_all(&bad_src).unwrap();
 
-        assert!(copy_over(&bad_src, &dest).is_err());
+        assert!(!place_file(&bad_src, &dest, None).unwrap());
+        assert!(place_file(&d.join("gone"), &dest, None).is_err());
         assert_eq!(
             std::fs::read_to_string(&dest).unwrap(),
             "main.o: main.c header.h\n"
@@ -1691,7 +1641,7 @@ mod copy_over_tests {
         let src = d.join("src.d");
         std::fs::write(&src, b"a.o: a.c\n").unwrap();
         let dest = d.join("out.d");
-        copy_over(&src, &dest).unwrap();
+        place_file(&src, &dest, None).unwrap();
         assert!(
             !dest.is_symlink(),
             "a symlink here reads the target's mtime"
@@ -1714,7 +1664,7 @@ mod copy_over_tests {
 
         let src = d.join("src.d");
         std::fs::write(&src, b"new").unwrap();
-        copy_over(&src, &dest).unwrap();
+        place_file(&src, &dest, None).unwrap();
 
         assert!(!dest.is_symlink());
         assert_eq!(std::fs::read(&dest).unwrap(), b"new");
@@ -1737,7 +1687,7 @@ mod copy_over_tests {
         std::fs::set_permissions(&src, p).unwrap();
 
         let dest = d.join("out.d");
-        copy_over(&src, &dest).unwrap();
+        place_file(&src, &dest, None).unwrap();
         assert!(!std::fs::metadata(&dest).unwrap().permissions().readonly());
         std::fs::remove_dir_all(&d).ok();
     }
