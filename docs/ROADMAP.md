@@ -17,14 +17,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.178** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.179** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 178 says how much of `0.3`
+counts verified deliverables inside the milestone, so 179 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished. The full rule, with
 what a tag means and what is and is not a stable interface, is
@@ -61,7 +61,7 @@ Before it is tagged, at the revision to be tagged:
 The maintainer then tags it.
 
 The state of the tree today, class by class, is a table of 317 rows. It remains
-in the private development repository, and the gate inventory beyond the published 111 is still
+in the private development repository, and the gate inventory beyond the published 112 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -98,7 +98,7 @@ And the supporting sections:
 ## Where this file comes from
 
 This project continues `pdtpartners/nix-ninja`: the tree is
-more than 1700 commits past the upstream commit it forked from, and the
+more than 1800 commits past the upstream commit it forked from, and the
 milestone numbering above two is new. [Inherited issues](todo.md) records the state
 of the issues that came with the project; this file is what comes after them.
 
@@ -756,7 +756,7 @@ during a watchdog gap.
 
 107 of 127 development-corpus paths are symlinked to published tools under
 `gates/`; the private repository holds 20 scripts of its own and those 107
-symlinks. `gates/` carries 111, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
+symlinks. `gates/` carries 112, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
 written in the public tree and have no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
