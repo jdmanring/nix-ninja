@@ -1386,7 +1386,55 @@ fn macro_arm(define: &str) -> Option<(String, String, bool)> {
 
 /// Parse a file's include directives, memoized across translation units.
 pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
-    scan_directives_keyed(path, file_key(path)).cloned()
+    // Nothing to open where one look has found that nothing is there.
+    let meta = meta(path).ok_or_else(|| unread(path, std::io::ErrorKind::NotFound.into()))?;
+    scan_directives_keyed(path, meta.key()).cloned()
+}
+
+fn unread(path: &Path, e: std::io::Error) -> anyhow::Error {
+    anyhow!("Failed to read file {}: {e}", path.display())
+}
+
+/// The text of files the scan has read, for the one reader that asks for it
+/// after: None until `keep_texts`.
+static TEXTS: std::sync::Mutex<Option<Texts>> = std::sync::Mutex::new(None);
+
+#[derive(Default)]
+struct Texts {
+    of: rustc_hash::FxHashMap<PathKey, ((u64, u128), Vec<u8>)>,
+    bytes: usize,
+}
+
+/// From here on what the scan reads of a file is held for `take_text`.
+pub fn keep_texts() {
+    TEXTS.lock().unwrap().get_or_insert_with(Default::default);
+}
+
+/// What the scan read of the file at `path` when its `file_key` was `key`,
+/// once.
+pub fn take_text(path: &Path, key: (u64, u128)) -> Option<Vec<u8>> {
+    let mut texts = TEXTS.lock().unwrap();
+    let texts = texts.as_mut()?;
+    let (of, text) = texts.of.remove(path_bytes(path))?;
+    texts.bytes -= text.len();
+    (of == key).then_some(text)
+}
+
+/// Holds `text`, and drops all of them first where they come to too much:
+/// most are asked for within the step that read them.
+fn keep_text(path: &Path, key: Option<(u64, u128)>, text: Vec<u8>) {
+    const MOST: usize = 64 << 20;
+    let mut texts = TEXTS.lock().unwrap();
+    let (Some(texts), Some(key)) = (texts.as_mut(), key) else {
+        return;
+    };
+    if texts.bytes + text.len() > MOST {
+        *texts = Default::default();
+    }
+    texts.bytes += text.len();
+    if let Some((_, old)) = texts.of.insert(PathKey(Arc::from(path)), (key, text)) {
+        texts.bytes -= old.len();
+    }
 }
 
 /// `scan_directives` for a caller that has asked `file_key` already.
@@ -1427,12 +1475,11 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     // compile died on <config.h> (2026-08-23, seventh class). Directives
     // are ASCII; a lossy per-line decode preserves every one of them and
     // mangles only the prose the scanner never reads.
-    let data = std::fs::read(path)
-        .map_err(|e| anyhow!("Failed to read file {}: {}", path.display(), e))?;
+    let text = std::fs::read(path).map_err(|e| unread(path, e))?;
     // gcc passes over a byte order mark, so a directive may follow it on the
     // first line: qttools 6.11.2's litehtml opens `num_cvt.cpp` with one and
     // `#include "num_cvt.h"`, and undeclared it failed the compile.
-    let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
+    let data = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&text);
     let mut directives = Vec::new();
     // EVERY ARM'S VALUE, NOT THE LAST ONE. A macro defined once per
     // `#if DETECT_ARCH_*` arm keeps one candidate per arm, in file order.
@@ -1599,6 +1646,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     })));
     SCAN_MISSES.fetch_add(1, Relaxed);
     keep(directives);
+    keep_text(path, key, text);
     Ok(directives)
 }
 

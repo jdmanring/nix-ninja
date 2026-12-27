@@ -609,6 +609,9 @@ pub fn run() -> Result<()> {
         Some(&build_dir),
         crate::task::outer_output_paths(),
     );
+    if crate::narrow::enabled() {
+        deps_infer::c_include_parser::keep_texts();
+    }
     let built = build(&cli, ahead, &build_dir, &rpc_client);
     deps_infer::c_include_parser::outside_stands(None, &[]);
     if built.is_err() && !cli.is_output_derivation {

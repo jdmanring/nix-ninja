@@ -25,6 +25,7 @@ use crate::task::normalize_build_path_lexical;
 pub use deps_infer::c_include_parser::is_wrapper_flag_variable;
 use deps_infer::c_include_parser::{after_hash, wrapper_flags, Made};
 use deps_infer::last_name::{under, LastName};
+use deps_infer::real_path::real_path;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
@@ -710,7 +711,7 @@ impl Held {
         reached: &[impl AsRef<Path>],
         walked: &[PathBuf],
     ) -> Vec<PathBuf> {
-        let file = |p: PathBuf| p.is_file().then(|| std::fs::canonicalize(p).ok()).flatten();
+        let file = |p: PathBuf| p.is_file().then(|| real_path(&p).ok()).flatten();
         let read = reached.iter().map(AsRef::as_ref);
         let have: HashSet<&Path> = read.chain(walked.iter().map(PathBuf::as_path)).collect();
         let mut more: Vec<PathBuf> = Vec::new();
@@ -865,7 +866,8 @@ fn facts_of(read: &Path) -> std::io::Result<(FileKey, &'static FileFacts)> {
             }
         }
     }
-    let raw = std::fs::read(read)?;
+    let held = key.and_then(|key| deps_infer::c_include_parser::take_text(read, key));
+    let raw = held.map_or_else(|| std::fs::read(read), Ok)?;
     let text = phase2(&raw);
     let asked = has_include_asked(&text, &[(HAS_INCLUDE, Asks::Word)]);
     let f: &'static FileFacts = Box::leak(Box::new(FileFacts {
