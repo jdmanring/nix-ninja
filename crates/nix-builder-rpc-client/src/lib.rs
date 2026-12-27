@@ -532,8 +532,9 @@ fn upload_allowance() -> std::time::Duration {
 /// reads; the count of releases; the release quota after which a
 /// connection is closed rather than parked (0 for never); whether the
 /// pool is reaped, which is also whether `acquire_retrying` retries; the
-/// derivation bytes realised through the pool; and the byte quota after
-/// which a connection is closed rather than parked (0 for never).
+/// derivation bytes realised through the pool; the byte quota after
+/// which a connection is closed rather than parked (0 for never); and the
+/// connection `connect_ahead` began, for the first request to take.
 struct BoundedPool(
     ConnectionPool,
     std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -542,7 +543,11 @@ struct BoundedPool(
     bool,
     std::sync::Arc<std::sync::atomic::AtomicU64>,
     u64,
+    std::sync::Mutex<Option<BegunConnection>>,
 );
+
+type BegunConnection =
+    tokio::task::JoinHandle<std::result::Result<PooledConnectionGuard, DaemonError>>;
 
 /// Close the connections parked idle in POOL, stopping as soon as a release
 /// moves LAST past SEEN or nothing is left parked, and return how many
@@ -769,7 +774,25 @@ impl BoundedPool {
             false,
             std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             0,
+            std::sync::Mutex::default(),
         )
+    }
+
+    /// Begins a connection on RT that the first request takes.
+    fn connect_ahead(&self, rt: &Runtime) {
+        let pool = self.0.clone();
+        *self.7.lock().unwrap() = Some(rt.spawn(async move { pool.acquire().await }));
+    }
+
+    async fn connection(&self) -> std::result::Result<PooledConnectionGuard, DaemonError> {
+        let begun = self.7.lock().unwrap().take();
+        if let Some(begun) = begun {
+            // One that failed is asked for again, by the rules of the request.
+            if let Ok(Ok(guard)) = begun.await {
+                return Ok(guard);
+            }
+        }
+        self.0.acquire().await
     }
 
     /// A pool whose parked connections are closed once no lease has been
@@ -818,7 +841,7 @@ impl BoundedPool {
         what: impl std::fmt::Display,
         allowance: std::time::Duration,
     ) -> Result<Lease> {
-        match tokio::time::timeout(allowance, self.0.acquire()).await {
+        match tokio::time::timeout(allowance, self.connection()).await {
             Ok(out) => out
                 .map(|g| {
                     Lease(
@@ -1201,6 +1224,63 @@ mod bounded_exchange_tests {
             .await
         });
         assert!(got.is_err(), "a reaped pool returned instead of retrying");
+    }
+
+    /// A connection begun ahead is the one the first request gets, the next
+    /// makes its own, and where the one begun fails the request connects.
+    #[test]
+    fn the_first_request_takes_the_connection_begun_ahead() {
+        use super::BoundedPool;
+        use harmonia_store_remote::PoolConfig;
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let at = std::env::temp_dir().join(format!("nn-ahead-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&at);
+        let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        static ACCEPTED: AtomicUsize = AtomicUsize::new(0);
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                if ACCEPTED.fetch_add(1, Ordering::SeqCst) == 2 {
+                    continue;
+                }
+                // The daemon's side of a handshake at protocol 1.37: its magic
+                // number and version, then its name, its trust and the end.
+                let mut hello = Vec::new();
+                for word in [0x6478696f_u64, 0x125, 1, u64::from(b'x'), 1, 0x616c7473] {
+                    hello.extend(word.to_le_bytes());
+                }
+                stream.write_all(&hello).unwrap();
+                open.push(stream);
+            }
+        });
+        let rt = super::rpc_runtime(false).unwrap();
+        let pool = BoundedPool::new(&at, PoolConfig::default());
+        let connect = || rt.block_on(pool.acquire("probe", Duration::from_secs(10)));
+        let accepted = |n: usize| {
+            for _ in 0..500 {
+                if ACCEPTED.load(Ordering::SeqCst) == n {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        pool.connect_ahead(&rt);
+        assert!(accepted(1), "begun without a request");
+        let first = connect().expect("the connection begun ahead");
+        assert!(accepted(1), "the first request connected again");
+        let second = connect().expect("a connection of its own");
+        assert!(accepted(2));
+        // The third is dropped before a word is said.
+        pool.connect_ahead(&rt);
+        let third = connect().expect("a connection after the one that failed");
+        assert!(accepted(4));
+        drop((first, second, third));
+        std::fs::remove_file(&at).unwrap();
     }
 
     /// THE ROUTE DECIDES THE POOL: a client inside a build gets the default
@@ -2590,6 +2670,17 @@ impl BuilderRpcClient {
             unsent: Default::default(),
             unsent_in_flight: Default::default(),
         })
+    }
+
+    /// Begins the connection the first request will take, for a caller with
+    /// work to do before it. A host's daemon starts a process for each
+    /// connection, which took 17 of the 22 ms of a run of one compile. Inside
+    /// a build nothing would drive it before the request, and the daemon
+    /// answers from a thread.
+    pub fn connect_ahead(&self) {
+        if !self.in_drv {
+            self.pool.connect_ahead(&self.runtime);
+        }
     }
 
     /// Sends the files among `paths` that were named and held back. Every

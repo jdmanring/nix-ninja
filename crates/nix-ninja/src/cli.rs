@@ -603,6 +603,7 @@ pub fn run() -> Result<()> {
         Some(resolved_connections(&cli, crate::task::available_gib())),
         cli.is_output_derivation,
     )?);
+    rpc_client.connect_ahead();
     // Before any input is read: ninja's records are stamped with it.
     let start = crate::ninja_state::mark_start(&build_dir);
     deps_infer::c_include_parser::outside_stands(
