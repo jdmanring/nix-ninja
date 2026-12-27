@@ -24,7 +24,8 @@ use crate::task::{encoded_build_path, normalize_build_path_lexical};
 use deps_infer::c_include_parser::after_hash;
 use deps_infer::last_name::{under, LastName};
 use harmonia_store_derivation::derivation::Derivation;
-use harmonia_store_path::StoreDir;
+use harmonia_store_derivation::derived_path::SingleDerivedPath;
+use harmonia_store_path::{StoreDir, StorePath};
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::path::{Path, PathBuf};
@@ -431,18 +432,36 @@ pub fn narrow_to_reached(
     if !same_name.is_empty() {
         return Err(same_name);
     }
-    let path_of = |e: &str| e.split(':').next().unwrap_or("").to_string();
-    let still_named: HashSet<String> = kept.iter().map(|e| path_of(e)).collect();
-    let gone: HashSet<String> = dropped
-        .iter()
-        .map(|e| path_of(e))
-        .filter(|p| !still_named.contains(p))
-        .collect();
+    fn path_of<'a>(e: &&'a str) -> &'a str {
+        e.split(':').next().unwrap_or("")
+    }
+    let still_named: HashSet<&str> = kept.iter().map(path_of).collect();
+    // A store path is compared as one, so that only an input that is shown as
+    // a placeholder has to be written out.
+    let mut gone: HashSet<StorePath> = Default::default();
+    let mut gone_placeholders: HashSet<&str> = Default::default();
+    for p in dropped.iter().map(path_of) {
+        if still_named.contains(p) {
+            continue;
+        }
+        match store_dir.parse(p) {
+            Ok(path) => {
+                gone.insert(path);
+            }
+            Err(_) => {
+                gone_placeholders.insert(p);
+            }
+        }
+    }
     let mut shown = String::new();
-    drv.inputs.retain(|dp| {
-        shown.clear();
-        nix_ninja_task::derived_file::write_shown(&mut shown, store_dir, dp);
-        !gone.contains(shown.as_str())
+    drv.inputs.retain(|dp| match dp {
+        SingleDerivedPath::Opaque(path) => !gone.contains(path),
+        _ if gone_placeholders.is_empty() => true,
+        _ => {
+            shown.clear();
+            nix_ninja_task::derived_file::write_shown(&mut shown, store_dir, dp);
+            !gone_placeholders.contains(shown.as_str())
+        }
     });
     drv.env
         .insert(key.into(), kept.join(ENCODED_LIST_SEP).into_bytes().into());
