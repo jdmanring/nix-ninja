@@ -1,4 +1,4 @@
-use crate::task::is_plain;
+use deps_infer::c_include_parser::is_plain;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Component, Path, PathBuf};

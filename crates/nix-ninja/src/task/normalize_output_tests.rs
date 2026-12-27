@@ -162,17 +162,15 @@ fn a_plain_path_is_its_own_normal_form() {
             .collect();
         for s in &level {
             let p = Path::new(s);
-            if !super::is_plain(p) {
-                not += 1;
-                continue;
-            }
-            plain += 1;
-            assert!(
-                p.components().all(|c| matches!(c, Normal(_) | RootDir)),
-                "{s}"
-            );
             let again: PathBuf = p.components().collect();
-            assert_eq!(again.as_os_str(), p.as_os_str());
+            let named = p.components().any(|c| matches!(c, Normal(_)));
+            let whole = p.components().all(|c| matches!(c, Normal(_) | RootDir));
+            let is_plain = named && whole && again.as_os_str() == p.as_os_str();
+            assert_eq!(super::is_plain(p), is_plain, "{s}");
+            match is_plain {
+                true => plain += 1,
+                false => not += 1,
+            }
         }
     }
     assert!(plain > 100 && not > 100, "{plain} plain, {not} not");

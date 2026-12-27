@@ -1,11 +1,13 @@
 //! `real_path`: where a path leads, asked of the disk once for a directory
 //! that stands (`outside_stands`).
 
-use crate::c_include_parser::{holds_dotdot, spelled_outside, standing, standing_for};
+use crate::c_include_parser::{
+    climbed, is_lexically_normal, past_climb, spelled_outside, standing, standing_for,
+};
 use crate::last_name::under;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock, RwLockReadGuard};
 
@@ -86,7 +88,7 @@ pub(crate) fn is_spelled_real(spelled: &Path, real: &Path) -> bool {
         return false;
     };
     let mut below = spelled.as_os_str().as_encoded_bytes();
-    while let Some(rest) = below.strip_prefix(b"../") {
+    while let Some(rest) = past_climb(below) {
         below = rest;
         match dir.parent() {
             Some(above) => dir = above,
@@ -154,9 +156,11 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
     let period = standing();
     let cwd = working_dir(period)?;
     let mut asked: Vec<PathBuf> = Vec::new();
-    let mut at = cwd.to_path_buf();
+    // Climbs from a directory whose path has no link leave it by name.
+    let (from, below) = climbed(&cwd, path);
+    let mut at = from.to_path_buf();
     // What is left of the path, from `at` on.
-    let mut left = Cow::Borrowed(path);
+    let mut left = Cow::Borrowed(below);
     for _ in 0..=LINKS {
         if asks_for_a_dir(&left) {
             return None;
@@ -168,14 +172,11 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
         };
         let known = |p: &Path| under(&cwd, p) || real(p);
         let mut parts = left.components();
-        if left.is_absolute() {
-            match left.parent().filter(|p| known(p) && !holds_dotdot(&left)) {
-                Some(dir) => {
-                    at = dir.to_path_buf();
-                    parts = Path::new(left.file_name()?).components();
-                }
-                None => at = PathBuf::from("/"),
-            }
+        // The directory whole, before a name at a time.
+        match known_dir(&at, &left, known) {
+            Some((dir, name)) => (at, parts) = (dir, name.components()),
+            None if left.is_absolute() => at = PathBuf::from("/"),
+            None => {}
         }
         let mut is_dir = true;
         let mut link = None;
@@ -229,6 +230,25 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
         });
     }
     None
+}
+
+/// The directory of `at.join(left)`, if it is `known`, and the name in it.
+fn known_dir<'a>(
+    at: &Path,
+    left: &'a Path,
+    known: impl Fn(&Path) -> bool,
+) -> Option<(PathBuf, &'a Path)> {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    if !is_lexically_normal(left) {
+        return None;
+    }
+    let mut whole = at.join(left).into_os_string().into_vec();
+    let slash = whole.iter().rposition(|b| *b == b'/').filter(|s| *s > 0)?;
+    let named = whole.len() - slash - 1;
+    whole.truncate(slash);
+    let dir = PathBuf::from(OsString::from_vec(whole));
+    let name = &left.as_os_str().as_bytes()[left.as_os_str().len() - named..];
+    known(&dir).then(|| (dir, Path::new(OsStr::from_bytes(name))))
 }
 
 /// Keeps `at` and the directories on the way to it, of the names that were

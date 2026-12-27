@@ -997,7 +997,7 @@ pub(crate) fn spelled_outside(path: &Path) -> Option<u64> {
     let outside = OUTSIDE.read().unwrap();
     let at = match path.is_absolute() && is_lexically_normal(path) {
         true => Cow::Borrowed(path),
-        false => Cow::Owned(lexical_normalize(&outside.build_dir.join(path))),
+        false => Cow::Owned(normal_from(&outside.build_dir, path)),
     };
     let written = |dir: &PathBuf| under(&at, dir);
     (!outside.written.iter().any(written)).then_some(period)
@@ -1506,6 +1506,17 @@ fn keep_text(path: &Path, key: Option<(u64, u128)>, text: Vec<u8>) {
     }
 }
 
+/// Whether `.incbin` or `.include` stands anywhere in `data`: one search for
+/// how both begin.
+fn names_assembler_file(data: &[u8]) -> bool {
+    static BEGINS: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(".inc"));
+    BEGINS.find_iter(data).any(|at| {
+        let rest = &data[at + 4..];
+        rest.starts_with(b"bin") || rest.starts_with(b"lude")
+    })
+}
+
 /// `scan_directives` for a caller that has asked `file_key` already.
 fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse> {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1699,9 +1710,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         climbs: directives.iter().any(|d| holds_dotdot(&d.name)),
         arms,
         directives,
-        assembler_files: [".incbin", ".include"]
-            .iter()
-            .any(|word| memchr::memmem::find(data, word.as_bytes()).is_some()),
+        assembler_files: names_assembler_file(data),
         path_defines: macro_paths
             .into_iter()
             .flat_map(|(k, vs)| vs.into_iter().map(move |v| (k.clone(), v)))
@@ -2532,24 +2541,83 @@ mod dotdot_prefix_tests {
 /// component is `.` or `..`, no separator is doubled and none ends it. A
 /// name that only begins with a dot is taken for one that might, and goes
 /// the long way.
-fn is_lexically_normal(p: &Path) -> bool {
+pub(crate) fn is_lexically_normal(p: &Path) -> bool {
     are_normal(path_bytes(p))
 }
 
+/// `dir.join(path)` in its normal form, for a `dir` that is in its own.
+fn normal_from(dir: &Path, path: &Path) -> PathBuf {
+    let (dir, below) = climbed(dir, path);
+    let joined = dir.join(below);
+    match is_lexically_normal(&joined) {
+        true => joined,
+        false => lexical_normalize(&joined),
+    }
+}
+
+/// What follows the climb `path` begins with.
+pub fn past_climb(path: &[u8]) -> Option<&[u8]> {
+    past(b"../", path)
+}
+
+/// `path` after `step`. After `..//` it would read as an absolute path, and is
+/// left as it is.
+fn past<'a>(step: &[u8], path: &'a [u8]) -> Option<&'a [u8]> {
+    let below = path.strip_prefix(step)?;
+    (!below.starts_with(b"/")).then_some(below)
+}
+
+/// `dir` and `path` without the climbs `path` begins with, as far as `dir`
+/// has directories to leave.
+pub(crate) fn climbed<'a>(mut dir: &'a Path, mut path: &'a Path) -> (&'a Path, &'a Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    while let (Some(below), Some(above)) = (past_climb(path_bytes(path)), dir.parent()) {
+        (dir, path) = (above, Path::new(std::ffi::OsStr::from_bytes(below)));
+    }
+    (dir, path)
+}
+
 fn are_normal(b: &[u8]) -> bool {
-    !(b.starts_with(b".") || b.ends_with(b"/") || b.windows(2).any(|w| w == b"/." || w == b"//"))
+    b.is_empty() || are_plain(b)
+}
+
+/// Whether taking `p` apart and putting it together again gives the same
+/// bytes: no component is empty, `.` or `..`, and no slash ends it.
+pub fn is_plain(p: &Path) -> bool {
+    are_plain(path_bytes(p))
+}
+
+fn are_plain(b: &[u8]) -> bool {
+    // Every pair is asked, with no way out early: the compiler then asks them
+    // sixteen at a time, and nearly every path needs no more.
+    let parted = b.windows(2).fold(false, |found, w| {
+        found | (w[0] == b'/') & ((w[1] == b'/') | (w[1] == b'.'))
+    });
+    if !parted && b.first().is_some_and(|c| *c != b'.') {
+        return b.last() != Some(&b'/');
+    }
+    // A name such as `.libs` is as good as another.
+    let goes = |name: &[u8]| matches!(name, b"" | b"." | b"..");
+    let mut names = b.strip_prefix(b"/").unwrap_or(b).split(|c| *c == b'/');
+    !names.any(goes)
 }
 
 /// Remove `.` and collapse `a/..` components without touching the
 /// filesystem, so a symlink in the path is NOT followed - that is the point.
 pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
-    // Nearly every path is spelled so already, but for climbs it begins with.
-    let mut below = path_bytes(p);
-    while let Some(rest) = below.strip_prefix(b"../") {
+    use std::os::unix::ffi::OsStrExt as _;
+    // Nearly every path is spelled so already, but for a `./` of an `-I.` and
+    // climbs it begins with.
+    let mut from = path_bytes(p);
+    while let Some(rest) = past(b"./", from) {
+        from = rest;
+    }
+    let mut below = from;
+    while let Some(rest) = past_climb(below) {
         below = rest;
     }
     if !below.is_empty() && are_normal(below) {
-        return p.to_path_buf();
+        return Path::new(std::ffi::OsStr::from_bytes(from)).to_path_buf();
     }
     let mut out = PathBuf::new();
     for c in p.components() {
@@ -4135,6 +4203,9 @@ pub(crate) mod tests {
             "x.h",
             "/nix/store/h-n/include/a.h",
             "a.b/c..d/e.h",
+            "a/.hidden/b.h",
+            "/a/..b/...",
+            ".hidden/b.h",
             "",
         ] {
             assert!(is_lexically_normal(Path::new(p)), "{p}");
@@ -4145,13 +4216,29 @@ pub(crate) mod tests {
             );
         }
         for p in [
-            "a/./b.h", "a/../b.h", "./a.h", "../a.h", "a//b.h", "a/b/", "a/.", "a/..", "/",
+            "a/./b.h", "a/../b.h", "./a.h", "../a.h", "a//b.h", "a/b/", "a/.", "a/..", "/", "//a",
+            ".a/", "/.", "/..", ".", "..",
         ] {
             assert!(!is_lexically_normal(Path::new(p)), "{p}");
         }
-        // Taken for one that might change, at the cost of the long way only.
-        assert!(!is_lexically_normal(Path::new("a/.hidden/b.h")));
-        assert!(!is_lexically_normal(Path::new(".hidden/b.h")));
+    }
+
+    #[test]
+    fn an_assembler_file_is_named_by_either_word() {
+        for (text, named) in [
+            (".incbin \"a\"", true),
+            ("x.inc .inc.include", true),
+            ("#include \"a.inc\"", false),
+            (".inc", false),
+            (".incbi", false),
+            ("", false),
+        ] {
+            assert_eq!(
+                super::names_assembler_file(text.as_bytes()),
+                named,
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -4168,12 +4255,28 @@ pub(crate) mod tests {
         );
         // As they are spelled, not only as they compare.
         for (p, to) in [
+            ("../../a/b.h", "/x/a/b.h"),
+            ("../a/../b", "/x/y/b"),
+            ("..//a", "/x/y/a"),
+            ("a", "/x/y/z/a"),
+            ("/a", "/a"),
+            ("..", "/x/y"),
+        ] {
+            let from = super::normal_from(Path::new("/x/y/z"), Path::new(p));
+            assert_eq!(from.as_os_str(), to, "{p}");
+        }
+        for (p, to) in [
             ("a/b.h", "a/b.h"),
             ("/a/b.h", "/a/b.h"),
             ("../../a", "../../a"),
             ("..", ".."),
             ("../", ".."),
             ("../..", "../.."),
+            ("..//a", "../a"),
+            (".//a", "a"),
+            ("././../a/b", "../a/b"),
+            ("./", ""),
+            ("../..//a", "../../a"),
             ("a//b/", "a/b"),
             ("./a", "a"),
             ("../.a/b", "../.a/b"),

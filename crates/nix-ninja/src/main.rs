@@ -22,6 +22,7 @@ use std::process::{Command, ExitCode};
 /// single line long enough to hold it is the length that gets spliced when
 /// many drivers share one fd.
 fn main() -> ExitCode {
+    grow_heaps_in_steps();
     let run = hand_off_test_suite().and_then(|()| cli::run());
     let report = cli::report_pass();
     let run = run.and(report);
@@ -34,6 +35,25 @@ fn main() -> ExitCode {
             }
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Has malloc extend a heap by megabytes. A thread's heap grew by the page: a
+/// compile that reaches 800 headers asked the kernel for 1,300 pages one at a
+/// time, and touched each as a page of its own.
+///
+/// To set one of the three ends malloc's own raising of the other two, so they
+/// are set where it takes them to at most.
+fn grow_heaps_in_steps() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    for (what, bytes) in [
+        (libc::M_TOP_PAD, 16 << 20),
+        (libc::M_MMAP_THRESHOLD, 32 << 20),
+        (libc::M_TRIM_THRESHOLD, 64 << 20),
+    ] {
+        // SAFETY: sets a number, before there is a second thread. One that is
+        // refused leaves malloc as it was.
+        unsafe { libc::mallopt(what, bytes) };
     }
 }
 

@@ -23,7 +23,7 @@
 use crate::derived::{DerivedFile, InputLines};
 use crate::task::normalize_build_path_lexical;
 pub use deps_infer::c_include_parser::is_wrapper_flag_variable;
-use deps_infer::c_include_parser::{after_hash, wrapper_flags, Made};
+use deps_infer::c_include_parser::{after_hash, is_plain, wrapper_flags, Made};
 use deps_infer::last_name::{under, LastName};
 use deps_infer::real_path::real_path;
 use harmonia_store_derivation::derivation::Derivation;
@@ -402,13 +402,13 @@ pub fn narrow_to_reached(
     let norm = |p: &Path| normalize_build_path_lexical(&build_dir.join(p)).into_os_string();
     let mut keep: rustc_hash::FxHashSet<std::borrow::Cow<std::ffi::OsStr>> = Default::default();
     keep.extend(reached.iter().map(AsRef::as_ref).map(|p| {
-        if p.is_absolute() && crate::task::is_plain(p) {
+        if p.is_absolute() && is_plain(p) {
             p.as_os_str().into()
         } else {
             norm(p).into()
         }
     }));
-    let plain_dir = build_dir.is_absolute() && crate::task::is_plain(build_dir);
+    let plain_dir = build_dir.is_absolute() && is_plain(build_dir);
     let mut joined = PathBuf::new();
     let mut stays = |file: &DerivedFile| {
         let bp = Path::new(file.line_path(store_dir));

@@ -7,7 +7,7 @@ use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use bytes::Bytes;
-use deps_infer::c_include_parser::{self, is_file_once, Files};
+use deps_infer::c_include_parser::{self, is_file_once, is_plain, Files};
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
@@ -17782,22 +17782,6 @@ pub(crate) fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
     stack.iter().map(|c| c.as_os_str()).collect()
 }
 
-/// Whether taking `p` apart and putting it together again gives the same
-/// bytes: no component begins with a dot, none is empty and no slash ends
-/// it. Nearly every path asked about is such a one, and a compile asks about
-/// each of its inputs. A name such as `.config` is not plain here, which
-/// costs it the long way and nothing else.
-pub(crate) fn is_plain(p: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let b = p.as_os_str().as_bytes();
-    // Every pair is asked, with no way out early: the compiler then asks them
-    // sixteen at a time.
-    let parted = b.windows(2).fold(false, |found, w| {
-        found | (w[0] == b'/') & ((w[1] == b'/') | (w[1] == b'.'))
-    });
-    !parted && b.first().is_some_and(|c| *c != b'.') && b.last() != Some(&b'/')
-}
-
 /// A build path with its `..` and `.` components resolved LEXICALLY, so two
 /// spellings of one file compare equal. `lexical_join` against the empty base
 /// does exactly that: each `ParentDir` pops a preceding `Normal` component,
@@ -23618,7 +23602,7 @@ impl PathTexts<'_> {
 /// The bytes that every path equal to `p` comes to.
 fn one_spelling(p: &Path) -> Cow<'_, std::ffi::OsStr> {
     let mut below = p.as_os_str().as_bytes();
-    while let Some(rest) = below.strip_prefix(b"../") {
+    while let Some(rest) = c_include_parser::past_climb(below) {
         below = rest;
     }
     if is_plain(Path::new(std::ffi::OsStr::from_bytes(below))) {

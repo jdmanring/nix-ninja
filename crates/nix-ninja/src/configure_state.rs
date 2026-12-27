@@ -817,6 +817,10 @@ fn managed_ancestors(managed: &rustc_hash::FxHashSet<String>) -> rustc_hash::FxH
 /// Notes the task derivation written for an edge with `outputs`, and the
 /// tree files (build paths) it read.
 pub fn note_task(outputs: &[PathBuf], drv: &str, inputs: &[&str]) {
+    // Where nothing decided a pass, no exit reads the note (`pass_report`).
+    if PASS.lock().unwrap().is_none() {
+        return;
+    }
     if let Some(key) = task_key(outputs) {
         // Journal the edge for the retry: each input first, then the edge, so a torn tail always
         // drops the edge with the inputs it lost.
@@ -873,12 +877,7 @@ fn journal_edge(key: &str, drv: &str, inputs: &[&str]) {
         .create(true)
         .append(true)
         .open(dir.join("journal.v1"))
-        .and_then(|mut f| {
-            for l in buf.iter() {
-                writeln!(f, "{l}")?;
-            }
-            Ok(())
-        })
+        .and_then(|mut f| f.write_all((buf.join("\n") + "\n").as_bytes()))
         .is_ok()
     {
         buf.clear();
