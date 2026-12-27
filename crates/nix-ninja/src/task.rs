@@ -23821,9 +23821,7 @@ impl Stands {
         let period = c_include_parser::standing()?;
         let mut others = Vec::new();
         for path in read {
-            if under(path, store_dir)
-                || made.contains_key(path)
-                || c_include_parser::standing_for(path).is_some()
+            if under(path, store_dir) || made.contains_key(path) || c_include_parser::is_kept(path)
             {
                 continue;
             }

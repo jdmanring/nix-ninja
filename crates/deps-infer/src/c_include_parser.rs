@@ -893,7 +893,12 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
             let written = std::iter::once(b.to_path_buf()).chain(outputs);
             // As spelled, and where that leads.
             outside.written = written
-                .flat_map(|dir| [std::fs::canonicalize(&dir).ok(), Some(dir)])
+                .flat_map(|dir| {
+                    [
+                        std::fs::canonicalize(&dir).ok(),
+                        Some(lexical_normalize(&dir)),
+                    ]
+                })
                 .flatten()
                 .collect();
             PERIODS.fetch_add(1, Ordering::Relaxed) + 1
@@ -908,9 +913,21 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
 /// the build makes, nor where nothing is there.
 pub fn standing_for(path: &Path) -> Option<u64> {
     let period = spelled_outside(path)?;
-    let at = OUTSIDE.read().unwrap().build_dir.join(path);
-    let real = real_path(&at).ok()?;
+    let real = match path.is_absolute() {
+        true => real_path(path),
+        false => real_path(&OUTSIDE.read().unwrap().build_dir.join(path)),
+    }
+    .ok()?;
+    if real == path {
+        return Some(period);
+    }
     spelled_outside(&real).filter(|p| *p == period)
+}
+
+/// Whether what the file at `path` was found to be stands for the period that
+/// runs: true of every file outside that a walk read in it.
+pub fn is_kept(path: &Path) -> bool {
+    standing().is_some() && (OUTSIDE.read().unwrap().kept).contains_key(path_bytes(path))
 }
 
 /// The period that runs now, where `path` as it is spelled is outside the
@@ -918,8 +935,11 @@ pub fn standing_for(path: &Path) -> Option<u64> {
 pub(crate) fn spelled_outside(path: &Path) -> Option<u64> {
     let period = standing()?;
     let outside = OUTSIDE.read().unwrap();
-    let at = lexical_normalize(&outside.build_dir.join(path));
-    let written = |dir: &PathBuf| at.starts_with(dir);
+    let at = match path.is_absolute() && is_lexically_normal(path) {
+        true => Cow::Borrowed(path),
+        false => Cow::Owned(lexical_normalize(&outside.build_dir.join(path))),
+    };
+    let written = |dir: &PathBuf| under(&at, dir);
     (!outside.written.iter().any(written)).then_some(period)
 }
 

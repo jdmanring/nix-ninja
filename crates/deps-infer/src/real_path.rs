@@ -2,6 +2,7 @@
 //! that stands (`outside_stands`).
 
 use crate::c_include_parser::{holds_dotdot, spelled_outside, standing, standing_for};
+use crate::last_name::under;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -80,7 +81,7 @@ fn without_links(path: &Path) -> Option<PathBuf> {
     {
         let kept = REAL.read(period);
         let real = |p: &Path| kept.as_ref().is_some_and(|k| k.1.contains(p.as_os_str()));
-        let known = |p: &Path| cwd.starts_with(p) || real(p);
+        let known = |p: &Path| under(&cwd, p) || real(p);
         let mut parts = path.components();
         if path.is_absolute() {
             match path.parent().filter(|p| known(p) && !holds_dotdot(path)) {
