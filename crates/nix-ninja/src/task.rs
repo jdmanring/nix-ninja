@@ -1,5 +1,5 @@
 use crate::derived::{
-    paths_differ, sort_and_dedup, DerivedFile, InPlace, InputLines, InputSet, Kinds,
+    made_first_each_once, paths_differ, DerivedFile, InPlace, InputLines, InputSet, Kinds,
 };
 use crate::found_on_path::{self, Found};
 use crate::local;
@@ -7483,7 +7483,7 @@ impl Runner {
             );
             inputs.extend(left);
         }
-        sort_and_dedup(&mut inputs);
+        made_first_each_once(&mut inputs);
         // A LINK CARRIED AS TEXT IS NOT ALSO CARRIED AS CONTENT. A command
         // that names the link (`cat ../icons/a-symbolic.svg`) uploads it again
         // through the argv scan, and the task places inputs before it makes

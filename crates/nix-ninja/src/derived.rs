@@ -258,9 +258,19 @@ impl DerivedFile {
     }
 }
 
-/// Puts `files` in their order, each once. They are sorted with their places
-/// beside them, so that most of the files are not looked at.
-pub fn sort_and_dedup(files: &mut Vec<DerivedFile>) {
+/// Puts what steps make first among `files`, in its order, and leaves each file
+/// once. What the store holds is in no order that says anything. They are
+/// sorted with their places beside them, so that most of the files are not
+/// looked at.
+///
+/// What was found for one list of made files is looked up by that list.
+pub fn made_first_each_once(files: &mut Vec<DerivedFile>) {
+    let made = |f: &DerivedFile| matches!(f.derived_path, SingleDerivedPath::Built { .. });
+    // Files at different paths are different files.
+    let rest = match paths_differ(files.iter()) {
+        true => files.extract_if(.., |f| !made(f)).collect(),
+        false => Vec::new(),
+    };
     let placed = files.drain(..).map(|f| (f.place(), f));
     let mut placed: Vec<(u64, DerivedFile)> = placed.collect();
     placed.sort_unstable_by(|(at, a), (other_at, b)| {
@@ -268,6 +278,7 @@ pub fn sort_and_dedup(files: &mut Vec<DerivedFile>) {
     });
     placed.dedup_by(|(at, a), (other_at, b)| at == other_at && a.cmp_in_place(b).is_eq());
     files.extend(placed.into_iter().map(|(_, f)| f));
+    files.extend(rest);
 }
 
 /// A number that puts paths in the order they have, where it tells them apart:

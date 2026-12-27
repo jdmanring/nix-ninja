@@ -1,6 +1,6 @@
 use super::{
-    paths_differ, place_of, same_path, sort_and_dedup, DerivedFile, Files, InPlace, InputLines,
-    InputSet, Kinds,
+    made_first_each_once, paths_differ, place_of, same_path, DerivedFile, Files, InPlace,
+    InputLines, InputSet, Kinds,
 };
 use crate::task::encoded_build_path;
 use harmonia_store_derivation::derivation::Derivation;
@@ -392,8 +392,25 @@ fn files_are_ordered_as_their_records() {
     want.sort();
     want.dedup();
     assert_eq!(want.len(), mixed.len() / 3);
-    sort_and_dedup(&mut mixed);
+    made_first_each_once(&mut mixed);
     assert!(mixed.iter().map(|f| &**f).eq(&want));
+
+    // Where no two share a path, what steps make is a list that does not
+    // depend on the rest nor on the order they came in.
+    let mut apart = mixed.clone();
+    apart.splice(3..3, ["x", "y", "z"].map(|name| self::file(name, name)));
+    for (n, f) in apart.iter_mut().enumerate() {
+        f.build_path = format!("at/{n}").into();
+    }
+    want = apart.iter().map(|f| (**f).clone()).collect();
+    want.sort();
+    let made = want.partition_point(|f| matches!(f.derived_path, SingleDerivedPath::Built { .. }));
+    apart.reverse();
+    made_first_each_once(&mut apart);
+    assert!(0 < made && made < want.len());
+    assert!(apart[..made].iter().map(|f| &**f).eq(&want[..made]));
+    apart.sort();
+    assert!(apart.iter().map(|f| &**f).eq(&want));
 }
 
 #[test]
