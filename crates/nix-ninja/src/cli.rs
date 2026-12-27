@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Parser)]
+#[derive(Parser, Debug, PartialEq)]
 #[command(
     author,
     disable_version_flag = true,
@@ -174,6 +174,83 @@ pub struct Cli {
     /// Target to build (only used with certain subtools)
     #[arg(trailing_var_arg = true)]
     pub targets: Vec<String>,
+}
+
+impl Cli {
+    /// The command line this process was given.
+    fn given() -> Self {
+        Self::plain(env::args_os().skip(1), |name| env::var_os(name)).unwrap_or_else(Self::parse)
+    }
+
+    /// What `parse` answers for the few words a compile of its own is called
+    /// with, `-C DIR -f FILE TARGET` among them: a driver is started for each,
+    /// and to describe every option was a tenth of its instructions. None for
+    /// anything else, right or wrong.
+    pub fn plain(
+        args: impl Iterator<Item = std::ffi::OsString>,
+        var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Option<Self> {
+        let other = [
+            "NIX_NINJA_ALLOW_HOST_COMMANDS",
+            "NIX_NINJA_DRV",
+            "NIX_NINJA_COLLECT",
+            "NIX_NINJA_INSTALL",
+        ];
+        if other.iter().any(|name| var(name).is_some()) {
+            return None;
+        }
+        let (mut dir, mut file, mut jobs) = (None, None, None);
+        let (mut verbose, mut targets) = (false, Vec::new());
+        let mut args = args.map(|arg| arg.into_string().ok());
+        while let Some(arg) = args.next() {
+            let arg = arg?;
+            let once = match arg.as_str() {
+                a if !a.starts_with('-') => {
+                    targets.push(arg);
+                    continue;
+                }
+                // The first target ends the options.
+                _ if !targets.is_empty() => return None,
+                "-v" if !verbose => {
+                    verbose = true;
+                    continue;
+                }
+                "-C" => &mut dir,
+                "-f" => &mut file,
+                "-j" => &mut jobs,
+                _ => return None,
+            };
+            let value = args.next()??;
+            if value.starts_with('-') || once.replace(value).is_some() {
+                return None;
+            }
+        }
+        let store_dir = match var("NIX_STORE") {
+            Some(dir) => dir.into_string().ok()?,
+            None => "/nix/store".to_string(),
+        };
+        Some(Cli {
+            dir: dir.map(PathBuf::from),
+            build_filename: file.unwrap_or_else(|| "build.ninja".to_string()).into(),
+            tool: None,
+            expand_rspfile: false,
+            jobs: jobs.map_or(Some(0), |n| n.parse().ok())?,
+            load_average: 0.0,
+            keep_going: 1,
+            quiet: false,
+            debug_mode: None,
+            warn_flag: None,
+            verbose,
+            print_version: false,
+            store_dir: store_dir.parse().ok()?,
+            system: None,
+            allow_host_commands: false,
+            is_output_derivation: false,
+            collect: false,
+            install: None,
+            targets,
+        })
+    }
 }
 
 /// Warn once about flags this accepts and does not implement.
@@ -457,7 +534,7 @@ pub fn test_suite_real_ninja(
 /// (`--install` and `--collect` choose what it holds); local mode realises
 /// the requested outputs and places them in the build directory.
 pub fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = Cli::given();
     warn_ignored_flags(&cli);
 
     if cli.print_version {
@@ -966,7 +1043,7 @@ fn subtool(
             Ok(())
         }
         "drv" => {
-            let cli = Cli::parse();
+            let cli = Cli::given();
             // `drv` prints ONE derivation: the one producing the NAMED target.
             // A target expands to its co-outputs, and an ExternalProject stamp
             // carries the source tree the earlier step wrote, which belongs to
@@ -1041,7 +1118,7 @@ fn subtool(
         // 2026-08-30, which handed every caller an empty
         // compile_commands.json and an exit status of zero.
         "compdb" => {
-            let cli = Cli::parse();
+            let cli = Cli::given();
             let loader = crate::build::load_file(manifest(&cli)?)?;
             compdb::run(&loader.graph, build_dir, &targets, cli.expand_rspfile)
         }

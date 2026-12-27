@@ -41,6 +41,39 @@ fn the_compatibility_flags_parse() {
     }
 }
 
+/// `Cli::plain` answers what clap does, or leaves the command line to clap.
+#[test]
+fn the_short_way_through_the_arguments_answers_as_clap_does() {
+    let plain = |args: &[&str]| Cli::plain(args.iter().map(Into::into), |n| std::env::var_os(n));
+    let clap = |args: &[&str]| Cli::try_parse_from([&["nix-ninja"], args].concat());
+    for args in [
+        &["-C", "src", "-f", "1.ninja", "a.o"][..],
+        &["-v", "-j", "3", "a.o", "b.o"],
+        &["-f", "x"],
+        &["a b", ""],
+        &[],
+    ] {
+        assert_eq!(plain(args), Some(clap(args).unwrap()), "{args:?}");
+    }
+    for args in [
+        &["-Csrc", "a.o"][..],
+        &["a.o", "-v"],
+        &["-C", "a", "-C", "b"],
+        &["-f", "-v"],
+        &["-v", "-v"],
+        &["-j", "x"],
+        &["-j"],
+        &["-"],
+        &["--"],
+        &["-t", "list"],
+        &["--version"],
+    ] {
+        assert_eq!(plain(args), None, "{args:?}");
+    }
+    let drv = |name: &str| (name == "NIX_NINJA_DRV").then(|| "true".into());
+    assert_eq!(Cli::plain(["a.o".into()].into_iter(), drv), None);
+}
+
 /// `-k`'s VALUE, which is the half this file can reach. ninja's default is
 /// 1, meaning stop after the first failure; any other value asks to keep
 /// going, and 0 means never stop.
