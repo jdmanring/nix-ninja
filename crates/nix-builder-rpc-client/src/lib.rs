@@ -24,6 +24,7 @@ pub use earlier_stamps::NewStamps;
 
 // The keys are paths the driver made, looked up for every input of every step.
 use rustc_hash::FxHashMap as HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -1742,6 +1743,10 @@ pub struct BuilderRpcClient {
     /// Needed since scanning is not available outside derivations
     in_drv: bool,
 
+    /// Whether the daemon is the one a build is given, whose socket lies in its
+    /// directory: what it was sent stays in the store while the build lasts.
+    of_this_build: bool,
+
     /// Whether uploaded ATerm bytes are retained at all.
     ///
     /// `clone_drv` is the ONLY reader, and it serves two call sites, both in
@@ -2637,6 +2642,7 @@ impl BuilderRpcClient {
             pool,
             placement_width,
             in_drv,
+            of_this_build: std::env::var_os("NIX_BUILD_TOP").is_some_and(|b| path.starts_with(b)),
             retain_drvs,
             uploaded_drvs: Default::default(),
             realised: Default::default(),
@@ -3006,18 +3012,24 @@ impl BuilderRpcClient {
     /// counted as that call. None where it would upload.
     pub fn nar_uploaded(&self, key: &Path) -> Option<StorePath> {
         let t0 = std::time::Instant::now();
-        self.nar_uploaded_as(key, stamp_of(&std::fs::metadata(key).ok()?), t0)
+        self.nar_uploaded_as(key, stamp_of(&std::fs::metadata(key).ok()?), t0, |_| true)
     }
 
-    /// `nar_uploaded` for a file whose metadata the caller read after `t0`.
+    /// `nar_uploaded` for a file whose size and time the caller read after
+    /// `t0`, where `noted` takes what was noted of the upload (`note_upload`).
     pub fn nar_uploaded_as(
         &self,
         key: &Path,
         stamp: Option<(u64, u128)>,
         t0: std::time::Instant,
+        noted: impl FnOnce(Option<&str>) -> bool,
     ) -> Option<StorePath> {
         self.adopt_earlier(key, || stamp);
-        let sp = nar_stamp_hit(&self.nar_uploads, key, stamp)?;
+        let uploads = self.nar_uploads.lock().unwrap();
+        let known = uploads.get(key.as_os_str())?;
+        let holds = Some((known.size, known.mtime)) == stamp && noted(known.note.as_deref());
+        let sp = holds.then(|| known.path.clone())?;
+        drop(uploads);
         count_nar_hit(t0);
         count_add(t0);
         Some(sp)
@@ -4138,7 +4150,19 @@ fn count_nar_hit(t0: std::time::Instant) {
 }
 
 /// The uploads made: a file's size, modification time and store path.
-type Stamps = Mutex<HashMap<PathBuf, (u64, u128, StorePath)>>;
+type Stamps = Mutex<HashMap<OsString, Stamp>>;
+
+/// A file as it was when it was uploaded, and where it went. By its real path,
+/// which has one spelling.
+struct Stamp {
+    size: u64,
+    mtime: u128,
+    path: StorePath,
+    /// What the caller has to remember of the upload, one word.
+    note: Option<String>,
+    /// Whether the file of stamps says all of it.
+    saved: bool,
+}
 
 /// The size and modification time an upload is remembered under.
 fn file_stamp(key: &Path) -> Option<(u64, u128)> {
@@ -4825,8 +4849,7 @@ mod nar_upload_memo_tests {
         let sp = sd
             .parse("/nix/store/00000000000000000000000000000000-probe")
             .unwrap();
-        let map: Mutex<HashMap<std::path::PathBuf, (u64, u128, _)>> =
-            Mutex::new(HashMap::default());
+        let map = Mutex::new(HashMap::default());
         let key = std::path::Path::new("/nonexistent/nn-memo-probe");
 
         // The precondition, kept because it is what makes the case real:
@@ -4874,8 +4897,8 @@ mod nar_upload_memo_tests {
 fn nar_stamp_hit(map: &Stamps, key: &Path, stamp: Option<(u64, u128)>) -> Option<StorePath> {
     let (size, mtime) = stamp?;
     let guard = map.lock().unwrap();
-    let (s, m, sp) = guard.get(key)?;
-    (*s == size && *m == mtime).then(|| sp.clone())
+    let known = guard.get(key.as_os_str())?;
+    (known.size == size && known.mtime == mtime).then(|| known.path.clone())
 }
 
 /// How `nar_single_flight` answered one call.
@@ -4935,11 +4958,23 @@ fn nar_single_flight(
     Ok((sp, NarServed::Uploaded))
 }
 
+impl Stamp {
+    fn new(size: u64, mtime: u128, path: StorePath) -> Self {
+        Stamp {
+            size,
+            mtime,
+            path,
+            note: None,
+            saved: false,
+        }
+    }
+}
+
 fn remember_nar_stamp(map: &Stamps, key: &Path, stamp: Option<(u64, u128)>, sp: &StorePath) {
     if let Some((size, mtime)) = stamp {
         map.lock()
             .unwrap()
-            .insert(key.to_path_buf(), (size, mtime, sp.clone()));
+            .insert(key.into(), Stamp::new(size, mtime, sp.clone()));
     }
 }
 
@@ -5389,13 +5424,9 @@ mod nar_stamp_hit_tests {
             .expect("fixture store path must parse")
     }
 
-    fn map_with(
-        key: &Path,
-        size: u64,
-        mtime: u128,
-    ) -> Mutex<HashMap<PathBuf, (u64, u128, StorePath)>> {
+    fn map_with(key: &Path, size: u64, mtime: u128) -> Stamps {
         let mut m = HashMap::default();
-        m.insert(key.to_path_buf(), (size, mtime, sp()));
+        m.insert(key.into(), Stamp::new(size, mtime, sp()));
         Mutex::new(m)
     }
 
@@ -5556,7 +5587,7 @@ mod nar_single_flight_tests {
     #[test]
     fn a_cached_path_is_a_hit_without_an_upload() {
         let key = Path::new("/build/main.c");
-        let map = &Mutex::new(HashMap::from_iter([(key.to_path_buf(), (5, 6, sp()))]));
+        let map = &Mutex::new(HashMap::from_iter([(key.into(), Stamp::new(5, 6, sp()))]));
         let r = nar_single_flight(map, &InFlight::default(), key, Some((5, 6)), || {
             panic!("a cached path is not uploaded")
         });

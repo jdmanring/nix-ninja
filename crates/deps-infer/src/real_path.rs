@@ -2,7 +2,7 @@
 //! that stands (`outside_stands`).
 
 use crate::c_include_parser::{
-    climbed, is_lexically_normal, past_climb, spelled_outside, standing, standing_for,
+    climbed, is_lexically_normal, past_climb, same_text, spelled_outside, standing, standing_for,
 };
 use crate::last_name::under;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -200,7 +200,7 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
                     }
                     if parts.as_path().as_os_str().is_empty() {
                         let known = |k: &RwLockReadGuard<(u64, Known)>| {
-                            k.1.answers.get(at.as_os_str()) == Some(&at)
+                            (k.1.answers.get(at.as_os_str())).is_some_and(|a| same_text(a, &at))
                         };
                         if kept.as_ref().is_some_and(known) {
                             continue;
@@ -272,10 +272,10 @@ fn keep_real(period: u64, mut asked: Vec<PathBuf>, at: &Path, path: Option<&Path
     }
     // Those a further name was found in are directories. The last may be one
     // too, and is only ever taken for itself.
-    let file = asked.pop_if(|p| p == at).map(OsString::from);
+    let file = asked.pop_if(|p| same_text(p, at)).map(OsString::from);
     let dirs = asked.into_iter().map(OsString::from);
     KNOWN.keep(period, |known| {
-        if let Some(path) = path.filter(|path| *path != at) {
+        if let Some(path) = path.filter(|path| !same_text(path, at)) {
             known.answers.insert(path.into(), at.into());
         }
         known.answers.extend(file.map(|file| (file, at.into())));

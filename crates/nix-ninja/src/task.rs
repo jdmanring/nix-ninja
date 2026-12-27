@@ -7981,7 +7981,8 @@ pub fn assembler_referenced_paths(cmdline: &str, cwd: &Path) -> Vec<String> {
     };
     // Most sources name no such file, and the scan for includes has read this
     // one or is about to.
-    if c_include_parser::scan_directives(&cwd.join(&source)).is_ok_and(|s| !s.assembler_files) {
+    let scan = c_include_parser::scan_directives(&cwd.join(&source));
+    if scan.is_ok_and(|s| s.assembler_files == Some(false)) {
         return Vec::new();
     }
     let mut dirs = compile_search_roots(cmdline);
@@ -13313,7 +13314,7 @@ static ASKED: LazyLock<AskedPaths> = LazyLock::new(Default::default);
 fn asked_again(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
     let t0 = std::time::Instant::now();
     let (asked, md) = asked_file(relative_path, c_include_parser::standing())?;
-    let store_path = rpc_client.nar_uploaded_as(&asked.canonical, md.key(), t0)?;
+    let store_path = rpc_client.nar_uploaded_as(&asked.canonical, md.key(), t0, |_| true)?;
     Some(DerivedFile::new(
         SingleDerivedPath::Opaque(store_path),
         relative_path.to_path_buf(),
@@ -13390,15 +13391,23 @@ fn to_upload(relative_path: &Path) -> Result<ToUpload> {
 
 /// The answer for a file that was uploaded as it is, by this process or by an
 /// earlier one that left a stamp: what `new_opaque_file_first` reads a file
-/// for stands while its size and mtime do.
+/// for stands while its size and mtime do. The note beside the stamp says that
+/// it was looked through for the outer output paths there are now, and what
+/// was found.
 fn known_upload(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
     let t0 = std::time::Instant::now();
     let file = to_upload(relative_path).ok()?;
     let md = c_include_parser::meta_standing(&file.canonical_path)?;
-    if !checked_before(rpc_client, &file.canonical_path, &md) {
-        return None;
+    let mut names_outer = false;
+    let store_path = rpc_client.nar_uploaded_as(&file.canonical_path, md.key(), t0, |note| {
+        let found = note.and_then(|n| n.strip_prefix(outer_note()));
+        names_outer = found == Some(NAMES_OUTER);
+        names_outer || found == Some("")
+    })?;
+    if names_outer {
+        let mut rewritten = rewritten_uploads().lock().unwrap();
+        rewritten.insert(file.canonical_path.clone());
     }
-    let store_path = rpc_client.nar_uploaded_as(&file.canonical_path, md.key(), t0)?;
     remember_asked(
         relative_path,
         &file.path,
@@ -13568,7 +13577,6 @@ fn new_opaque_file_first(
     remember_asked(&relative_path, &path, &canonical_path, meta_of(&md), now);
     let names_outer = if names_outer { NAMES_OUTER } else { "" };
     rpc_client.note_upload(&canonical_path, format!("{}{names_outer}", outer_note()));
-    checked_uploads().lock().unwrap().insert(canonical_path);
 
     Ok(DerivedFile::new(
         SingleDerivedPath::Opaque(store_path),
@@ -13649,22 +13657,6 @@ fn is_cmake_depend_info(path: &Path) -> bool {
         .is_some_and(|n| n.ends_with("DependInfo.json"))
 }
 
-/// Whether this file was read before, as it is, and looked through for the
-/// outer output paths there are now: in this process, or by an earlier driver
-/// that noted beside the file's stamp what it found. A driver on the compiler
-/// route read every header of its compile for that and nothing else.
-fn checked_before(rpc_client: &BuilderRpcClient, canonical: &Path, md: &Meta) -> bool {
-    if checked_uploads().lock().unwrap().contains(canonical) {
-        return true;
-    }
-    let note = rpc_client.upload_note(canonical, md.key());
-    let found = note.as_deref().and_then(|n| n.strip_prefix(outer_note()));
-    if found == Some(NAMES_OUTER) {
-        rewritten_uploads().lock().unwrap().insert(canonical.into());
-    }
-    matches!(found, Some("" | NAMES_OUTER))
-}
-
 /// Ends the note of an upload that carries a stand-in.
 const NAMES_OUTER: &str = "+";
 
@@ -13674,12 +13666,6 @@ fn outer_note() -> &'static str {
         [] => "none",
         _ => &outer().note,
     }
-}
-
-/// Canonical paths `new_opaque_file` has read and uploaded in this process.
-fn checked_uploads() -> &'static std::sync::Mutex<HashSet<PathBuf>> {
-    static SET: LazyLock<std::sync::Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
-    &SET
 }
 
 /// Canonical paths whose upload carried an outer output path and was

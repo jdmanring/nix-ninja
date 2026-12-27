@@ -6,10 +6,10 @@
 //! the disk about each store path in it, for the few files one unit reads,
 //! made each compile cost what the whole build had uploaded so far.
 
-use super::{BuilderRpcClient, HashMap};
+use super::{BuilderRpcClient, HashMap, Stamp};
 use harmonia_store_path::{StoreDir, StorePath};
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Earlier {
@@ -18,15 +18,7 @@ pub(super) struct Earlier {
     lines: HashMap<&'static str, &'static str>,
     /// Lines of the file that a later one replaced.
     replaced: usize,
-    /// Of this run's uploads, what the file says already: taken over from it,
-    /// or added to it.
-    saved: HashMap<PathBuf, Said>,
-    /// What the caller has to remember of an upload beside where it went.
-    notes: HashMap<PathBuf, String>,
 }
-
-/// A file's size and time, and the note.
-type Said = (u64, u128, Option<String>);
 
 /// What a run adds to the file for the runs after it.
 pub struct NewStamps {
@@ -55,7 +47,6 @@ impl BuilderRpcClient {
             store_dir: Some(store_dir.clone()),
             replaced: given - lines.len(),
             lines,
-            ..Default::default()
         };
     }
 
@@ -72,27 +63,27 @@ impl BuilderRpcClient {
         let Some((size, mtime, sp, note)) = parsed(store_dir, line) else {
             return;
         };
-        if stamp() == Some((size, mtime)) && sp.to_absolute_path(store_dir).exists() {
-            if let Some(note) = &note {
-                earlier.notes.insert(key.into(), note.clone());
-            }
-            earlier.saved.insert(key.into(), (size, mtime, note));
-            let mut uploads = self.nar_uploads.lock().unwrap();
-            uploads.entry(key.into()).or_insert((size, mtime, sp));
+        if stamp() != Some((size, mtime))
+            || !(self.of_this_build || sp.to_absolute_path(store_dir).exists())
+        {
+            return;
         }
+        let adopted = Stamp {
+            note,
+            saved: true,
+            ..Stamp::new(size, mtime, sp)
+        };
+        let mut uploads = self.nar_uploads.lock().unwrap();
+        uploads.entry(key.into()).or_insert(adopted);
     }
 
-    /// What was noted of the upload of `key`, whose metadata is `md`, by this
-    /// run or by an earlier one whose stamp still holds.
-    pub fn upload_note(&self, key: &Path, stamp: Option<(u64, u128)>) -> Option<String> {
-        self.adopt_earlier(key, || stamp);
-        self.earlier.lock().unwrap().notes.get(key).cloned()
-    }
-
-    /// Notes something of the upload of `key`, one word, for `upload_note`.
+    /// Notes something of the upload of `key`, one word, which its stamp then
+    /// carries (`nar_uploaded_as`).
     pub fn note_upload(&self, key: &Path, note: String) {
-        let mut earlier = self.earlier.lock().unwrap();
-        earlier.notes.insert(key.into(), note);
+        if let Some(known) = (self.nar_uploads.lock().unwrap()).get_mut(key.as_os_str()) {
+            known.saved &= known.note.as_ref() == Some(&note);
+            known.note = Some(note);
+        }
     }
 
     /// What the file does not say yet, None where that is nothing. A file
@@ -104,37 +95,35 @@ impl BuilderRpcClient {
     pub fn nar_stamps_to_save(&self, store_dir: &StoreDir) -> Option<NewStamps> {
         let earlier = &mut *self.earlier.lock().unwrap();
         let unsent = self.unsent.read().unwrap();
-        let uploads = self.nar_uploads.lock().unwrap();
-        let sent = uploads
-            .iter()
-            .filter(|(_, (.., sp))| !unsent.files.contains_key(sp));
-        let whole = earlier.replaced > earlier.lines.len() + earlier.saved.len();
-        let mut new = false;
+        let mut uploads = self.nar_uploads.lock().unwrap();
+        let sent = || {
+            uploads
+                .values()
+                .filter(|s| !unsent.files.contains_key(&s.path))
+        };
+        if sent().all(|s| s.saved) {
+            return None;
+        }
+        let whole = earlier.replaced > earlier.lines.len() + uploads.len();
         let mut body = String::new();
-        for (key, (size, mtime, sp)) in sent {
+        for (key, stamp) in uploads.iter_mut() {
+            if unsent.files.contains_key(&stamp.path) || stamp.saved && !whole {
+                continue;
+            }
+            stamp.saved = true;
             // A name the format cannot carry; no real path here is one.
             let Some(name) = key.to_str().filter(|k| !k.contains(['\t', '\n'])) else {
                 continue;
             };
             earlier.lines.remove(name);
-            let note = earlier.notes.get(key);
-            let known = earlier
-                .saved
-                .get(key)
-                .is_some_and(|(s, m, n)| (s, m) == (size, mtime) && n.as_ref() == note);
-            new |= !known;
-            if known && !whole {
-                continue;
-            }
-            let _ = write!(body, "{name}\t{size}\t{mtime}\t{}", store_dir.display(sp));
-            if let Some(note) = note {
+            let (size, mtime, path) = (stamp.size, stamp.mtime, store_dir.display(&stamp.path));
+            let _ = write!(body, "{name}\t{size}\t{mtime}\t{path}");
+            if let Some(note) = &stamp.note {
                 let _ = write!(body, "\t{note}");
             }
             body.push('\n');
-            let said = (*size, *mtime, note.cloned());
-            earlier.saved.insert(key.clone(), said);
         }
-        if !new {
+        if body.is_empty() {
             return None;
         }
         if whole {
@@ -167,7 +156,8 @@ mod tests {
         std::fs::create_dir_all(d.join("store")).unwrap();
         let store_dir = StoreDir::new(d.join("store")).unwrap();
         let client = |body: String| {
-            let c = BuilderRpcClient::connect_unix(&d.join("no-daemon.sock"), true).unwrap();
+            let mut c = BuilderRpcClient::connect_unix(&d.join("no-daemon.sock"), true).unwrap();
+            c.of_this_build = false;
             c.seed_nar_stamps(&store_dir, body);
             c
         };
@@ -201,22 +191,33 @@ mod tests {
         // The next believes `a`, not `b` whose store path went, nor `c` which
         // has changed.
         std::fs::write(&c, "longer than it was").unwrap();
-        let md = |key: &std::path::Path| std::fs::metadata(key).unwrap();
+        let noted = |client: &BuilderRpcClient, key: &std::path::Path| {
+            let mut note = None;
+            let now = std::time::Instant::now();
+            let sp = client.nar_uploaded_as(key, super::super::file_stamp(key), now, |n| {
+                note = n.map(str::to_string);
+                true
+            });
+            (sp, note)
+        };
         let second = client(body.clone());
         assert_eq!(
-            second
-                .upload_note(&a, super::super::stamp_of(&md(&a)))
-                .as_deref(),
-            Some("plain")
+            noted(&second, &a),
+            (Some(kept.clone()), Some("plain".into()))
         );
-        assert_eq!(
-            second.upload_note(&other, super::super::stamp_of(&md(&other))),
-            None
-        );
+        assert_eq!(noted(&second, &other), (Some(kept.clone()), None));
+        let now = std::time::Instant::now();
+        let stamp = super::super::file_stamp(&a);
+        assert_eq!(second.nar_uploaded_as(&a, stamp, now, |_| false), None);
         assert_eq!(second.nar_uploaded(&a), Some(kept.clone()));
         assert_eq!(second.nar_uploaded(&a), Some(kept.clone()));
         assert_eq!(second.nar_uploaded(&b), None);
         assert_eq!(second.nar_uploaded(&c), None);
+        // The daemon of one build keeps what it was sent, and is not asked.
+        let mut of_a_build = client(body.clone());
+        of_a_build.of_this_build = true;
+        assert_eq!(of_a_build.nar_uploaded(&b), Some(gone.clone()));
+        assert_eq!(of_a_build.nar_uploaded(&c), None);
         assert!(
             second.nar_stamps_to_save(&store_dir).is_none(),
             "nothing new"
@@ -250,12 +251,7 @@ mod tests {
         let third = client(body.clone());
         assert_eq!(third.nar_uploaded(&other), Some(kept.clone()));
         assert_eq!(third.nar_uploaded(&c), Some(kept.clone()));
-        assert_eq!(
-            third
-                .upload_note(&other, super::super::stamp_of(&md(&other)))
-                .as_deref(),
-            Some("late")
-        );
+        assert_eq!(noted(&third, &other).1.as_deref(), Some("late"));
         assert!(third.nar_stamps_to_save(&store_dir).is_none());
 
         // Written anew once most of it is replaced, with what nobody asked for.

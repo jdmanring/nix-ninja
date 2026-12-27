@@ -529,15 +529,18 @@ struct Reached {
 static REACHED: LazyLock<RwLock<rustc_hash::FxHashMap<&'static [u8], &'static Reached>>> =
     LazyLock::new(Default::default);
 
+fn is_unit(path: &Path) -> bool {
+    path.last_ext()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["c", "cc", "cpp", "cxx", "C", "m", "mm", "S", "s"].contains(&e))
+}
+
 fn reached(path: &Path) -> &'static Reached {
     if let Some(known) = REACHED.read().unwrap().get(path_bytes(path)) {
         return known;
     }
     let name = name_id(path);
-    let unit = path
-        .last_ext()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| ["c", "cc", "cpp", "cxx", "C", "m", "mm", "S", "s"].contains(&e));
+    let unit = is_unit(path);
     let mut all = REACHED.write().unwrap();
     if let Some(known) = all.get(path_bytes(path)) {
         return known;
@@ -749,8 +752,9 @@ pub struct ScanResult {
     pub directives: Vec<Directive>,
     /// `name_id` of each directive's name, in their order.
     names: Box<[u32]>,
-    /// Whether the text holds a word that has the assembler read a file.
-    pub assembler_files: bool,
+    /// Whether the text holds a word that has the assembler read a file. Asked
+    /// of a source, whose compile is then looked at, and not of a header.
+    pub assembler_files: Option<bool>,
     /// Whether a name among `directives` holds `..`.
     pub climbs: bool,
     /// Each object-like macro whose whole value is one quoted or angled name:
@@ -984,7 +988,7 @@ fn stands_as(
         false => real(&OUTSIDE.read().unwrap().build_dir.join(path)),
     }
     .ok()?;
-    let stands = real == path || spelled_outside(&real) == Some(period);
+    let stands = same_text(&real, path) || spelled_outside(&real) == Some(period);
     stands.then_some((period, real))
 }
 
@@ -999,6 +1003,9 @@ pub fn is_kept(path: &Path) -> bool {
 pub(crate) fn spelled_outside(path: &Path) -> Option<u64> {
     let period = standing()?;
     let outside = OUTSIDE.read().unwrap();
+    if outside.written.is_empty() {
+        return Some(period);
+    }
     let at = match path.is_absolute() && is_lexically_normal(path) {
         true => Cow::Borrowed(path),
         false => Cow::Owned(normal_from(&outside.build_dir, path)),
@@ -1010,6 +1017,11 @@ pub(crate) fn spelled_outside(path: &Path) -> Option<u64> {
 /// The period that runs now, if one does.
 pub fn standing() -> Option<u64> {
     Some(STANDING.load(std::sync::atomic::Ordering::SeqCst)).filter(|p| *p != 0)
+}
+
+/// Two spellings of one path are two texts.
+pub(crate) fn same_text(a: &Path, b: &Path) -> bool {
+    path_bytes(a) == path_bytes(b)
 }
 
 /// What the file at `path` is, by what a walk was told of it in the period
@@ -1038,7 +1050,7 @@ fn kept_outside(path: &Path) -> Option<Meta> {
         // One that ended while the file was read keeps nothing.
         if standing() == Some(period) && began == Some(period) {
             // Asked for by its own name too: a walk reads each file by it.
-            if real != path {
+            if !same_text(&real, path) {
                 outside.kept.insert(PathKey(Arc::from(real)), m);
             }
             outside.kept.insert(PathKey(Arc::from(path)), m);
@@ -1739,7 +1751,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         climbs: directives.iter().any(|d| holds_dotdot(&d.name)),
         arms,
         directives,
-        assembler_files: names_assembler_file(data),
+        assembler_files: is_unit(path).then(|| names_assembler_file(data)),
         path_defines: macro_paths
             .into_iter()
             .flat_map(|(k, vs)| vs.into_iter().map(move |v| (k.clone(), v)))
