@@ -42,7 +42,18 @@ pub fn keep_here(kept: Kept) {
 pub fn split(text: &str) -> Result<Vec<String>, ParseError> {
     let b = text.as_bytes();
     let blank = |c: u8| matches!(c, b' ' | b'\t' | b'\n');
-    let mut words = Vec::new();
+    // Whether a byte ends a word or stands for something else in one.
+    const ODD: [bool; 256] = {
+        let mut odd = [false; 256];
+        let mut of = b" \t\n'\"\\".as_slice();
+        while let [c, rest @ ..] = of {
+            odd[*c as usize] = true;
+            of = rest;
+        }
+        odd
+    };
+    // A word of a compile is a flag and its value, seldom shorter.
+    let mut words = Vec::with_capacity(b.len() / 16 + 1);
     let mut at = 0;
     loop {
         while at < b.len() && blank(b[at]) {
@@ -66,9 +77,10 @@ pub fn split(text: &str) -> Result<Vec<String>, ParseError> {
         // so it never cuts a character.
         let mut run = at;
         loop {
+            let plain = b[at..].iter().position(|c| ODD[usize::from(*c)]);
+            at = plain.map_or(b.len(), |n| at + n);
             match b.get(at) {
-                None => break,
-                Some(c) if blank(*c) => break,
+                None | Some(b' ' | b'\t' | b'\n') => break,
                 Some(b'\'') => {
                     word.push_str(&text[run..at]);
                     let len = memchr::memchr(b'\'', &b[at + 1..]).ok_or(ParseError)?;
@@ -113,7 +125,7 @@ pub fn split(text: &str) -> Result<Vec<String>, ParseError> {
                     }
                     at += 1;
                 }
-                Some(_) => at += 1,
+                Some(_) => unreachable!("a byte that is not odd"),
             }
         }
         word.push_str(&text[run..at]);

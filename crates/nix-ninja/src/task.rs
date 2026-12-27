@@ -21951,13 +21951,9 @@ fn py_logical_lines(body: &str) -> Vec<std::borrow::Cow<'_, str>> {
             joined.push(' ');
             joined.push_str(code.trim());
         }
-        for b in code.bytes() {
-            depth += match b {
-                b'(' | b'[' => 1,
-                b')' | b']' => -1,
-                _ => 0,
-            };
-        }
+        // Without a branch, which the compiler counts many at a time.
+        let step = |b| i32::from(b == b'(' || b == b'[') - i32::from(b == b')' || b == b']');
+        depth += code.bytes().map(step).sum::<i32>();
         if depth <= 0 {
             out.push(std::mem::take(&mut cur));
             depth = 0;
