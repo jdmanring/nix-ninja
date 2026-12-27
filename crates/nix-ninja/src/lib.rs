@@ -12,6 +12,7 @@ mod dyndep;
 mod install_sources;
 pub mod local;
 pub(crate) mod local_edge;
+pub mod made_inputs;
 pub mod narrow;
 mod ninja_state;
 mod relative_from;

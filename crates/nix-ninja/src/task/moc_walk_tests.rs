@@ -91,6 +91,7 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
         deps: vec![iface.clone(), iface.clone()],
         store_paths: vec![boost.clone()],
         dotdot_dirs: vec![],
+        ..Default::default()
     };
     let entered = [PathBuf::from("/build/kdsoap-2.2.0/examples")];
     apply_moc_walk(
@@ -119,6 +120,7 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
         deps: vec![iface.clone()],
         store_paths: vec![],
         dotdot_dirs: vec![],
+        ..Default::default()
     };
     apply_moc_walk(&mut drv2, build_dir, &mut set2, &mut d2, found2, &[]);
     assert!(d2.is_empty());

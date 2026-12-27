@@ -328,6 +328,7 @@ impl DiscoveryCache {
             deps,
             store_paths,
             dotdot_dirs,
+            ..Default::default()
         })
     }
 
@@ -412,6 +413,11 @@ pub fn init(store_dir: StoreDir, build_dir: PathBuf) {
             .map(PathBuf::from)?;
         DiscoveryCache::new(store_dir, build_dir, dir)
     });
+}
+
+/// Whether there is a cache, which then is told of every answer.
+pub fn enabled() -> bool {
+    CACHE.get().is_some_and(|c| c.is_some())
 }
 
 /// A validated hit, or None (miss, invalidated, or cache disabled).
@@ -566,6 +572,7 @@ mod tests {
             deps: vec![],
             store_paths: vec![],
             dotdot_dirs: vec![PathBuf::from("..")],
+            ..Default::default()
         };
         cache.record("cc a.c", &seeds, None, None, &[], &found);
         let hit = cache.lookup("cc a.c", &seeds, None, None, &[]).unwrap();
@@ -588,18 +595,7 @@ mod tests {
         write_seed(&dir, "build.ninja", "x");
         let cache = test_cache(&dir);
         let seeds = vec![write_seed(&dir, "a.c", "int x;\n")];
-        cache.record(
-            "cc a.c",
-            &seeds,
-            None,
-            None,
-            &[],
-            &Discovered {
-                deps: vec![],
-                store_paths: vec![],
-                dotdot_dirs: vec![],
-            },
-        );
+        cache.record("cc a.c", &seeds, None, None, &[], &Discovered::default());
         // Same byte length, different content, newer mtime: the max-mtime
         // half of the fingerprint drops it.
         write_seed(&dir, "a.c", "int y;\n");

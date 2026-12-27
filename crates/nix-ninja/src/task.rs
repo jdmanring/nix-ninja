@@ -9544,6 +9544,7 @@ fn build_task_derivation<'t>(
                     deps: discovered_deps,
                     store_paths: discovered_store_paths,
                     dotdot_dirs,
+                    ..
                 },
                 defer,
             ) = discover_c_includes(
@@ -11192,7 +11193,7 @@ fn handle_derivation_result(
             // locally (real work). Naming which dominates decides whether
             // anything is left to optimize here or whether it is the build.
             let t_realise = std::time::Instant::now();
-            static LAST: LazyLock<dynamic_task::LastMade> = LazyLock::new(Default::default);
+            static LAST: LazyLock<crate::made_inputs::LastMade> = LazyLock::new(Default::default);
             let made = LAST.get(built_inputs, |files| {
                 local::build_derived_files(rpc_client, &config.store_dir, files)
             })?;
@@ -11217,6 +11218,7 @@ fn handle_derivation_result(
                     deps: mut discovered_deps,
                     store_paths: discovered_store_paths,
                     dotdot_dirs,
+                    ..
                 },
                 defer,
             ) = dynamic_task::discover_dynamic_dependencies(
@@ -20431,7 +20433,7 @@ fn self_heap_mib() -> Option<(u64, u64)> {
 /// Counted whether or not pruning is enabled, so the next round anybody runs
 /// prices the change with no behavior change and no risk.
 static DECLARED_HEADERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static USED_HEADERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static USED_HEADERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Discovery-cache lookups and hits (`discovery_cache.rs`). Counted whether
 /// or not the cache is enabled, so a run with the directory unset prints
 /// `0/0` instead of silence, which reads as "never consulted" rather than
@@ -23667,10 +23669,53 @@ pub(crate) fn outer_stage_output_path_in(declared: &Path, outer: &[String]) -> O
 #[cfg(test)]
 mod outer_stage_output_tests;
 
+#[derive(Clone, Default)]
 pub struct Discovered {
     pub deps: Vec<DerivedFile>,
     pub store_paths: Vec<StorePath>,
     pub dotdot_dirs: Vec<PathBuf>,
+    /// How many declared headers were opened.
+    pub used: u64,
+    /// While what was read stands, where the include scan alone answered.
+    pub stands: Option<Stands>,
+}
+
+/// What an answer of the include scan rests on. A file of the store does not
+/// change, nor one outside the build directory while `period` lasts; of each
+/// other one its `file_key` is asked again.
+#[derive(Clone)]
+pub struct Stands {
+    period: u64,
+    others: Vec<(PathBuf, (u64, u128))>,
+}
+
+impl Stands {
+    /// For an answer that read `read`, where `made` says which of them are the
+    /// build's: those are read in the store. None where one of the others is
+    /// not there, or where nothing stands.
+    pub fn of<'p>(
+        read: impl Iterator<Item = &'p Path>,
+        store_dir: &Path,
+        made: &HashMap<PathBuf, PathBuf>,
+    ) -> Option<Stands> {
+        let period = c_include_parser::standing()?;
+        let mut others = Vec::new();
+        for path in read {
+            if under(path, store_dir)
+                || made.contains_key(path)
+                || c_include_parser::standing_for(path).is_some()
+            {
+                continue;
+            }
+            others.push((path.to_path_buf(), c_include_parser::file_key(path)?));
+        }
+        Some(Stands { period, others })
+    }
+
+    pub fn holds(&self) -> bool {
+        let same = |(path, key): &(PathBuf, _)| c_include_parser::file_key(path) == Some(*key);
+        c_include_parser::standing() == Some(self.period) && self.others.iter().all(same)
+    }
 }
 
 /// The candidates the compiler's own preprocessor confirms. The scanner does
@@ -24732,6 +24777,12 @@ pub fn discover_c_includes(
         fids.dedup();
         Some(DeferMiss { fids, header, at })
     });
+    let stands = (walk_only.is_some() && view.may_realise && defer_miss.is_none())
+        .then(|| {
+            let read = c_includes.iter().map(AsRef::as_ref);
+            Stands::of(read, store_dir.to_path(), virtual_paths?)
+        })
+        .flatten();
     let c_include_count = c_includes.len();
     let mut discovered_deps = Vec::new();
     let mut discovered_store_paths = Vec::new();
@@ -24955,11 +25006,12 @@ pub fn discover_c_includes(
         used_declared.len() as u64,
         std::sync::atomic::Ordering::Relaxed,
     );
-
     let discovered = Discovered {
         deps: discovered_deps,
         store_paths: discovered_store_paths,
         dotdot_dirs,
+        used: used_declared.len() as u64,
+        stands,
     };
     // Only no-defer answers enter the persistent cache. A deferred edge's
     // answer depends on which producers have run, which changes as the run
