@@ -31,7 +31,8 @@ struct BuildImplicitVars<'a> {
 }
 impl<'a> BuildImplicitVars<'a> {
     fn file_list(&self, ids: &[FileId], sep: char) -> String {
-        let mut out = String::new();
+        let names = ids.iter().map(|&id| self.graph.file(id).name.len() + 1);
+        let mut out = String::with_capacity(names.sum());
         for &id in ids {
             if !out.is_empty() {
                 out.push(sep);
@@ -46,11 +47,18 @@ impl<'a> BuildImplicitVars<'a> {
     }
 }
 
-/// Whether `ch` can reach a POSIX shell unquoted. The set is ninja's own
+/// Whether a byte can reach a POSIX shell unquoted. The set is ninja's own
 /// `IsKnownShellSafeCharacter` (src/util.cc): alphanumerics and `_+-./`.
-fn shell_safe(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '+' | '-' | '.' | '/')
-}
+const SHELL_SAFE: [bool; 256] = {
+    let mut safe = [false; 256];
+    let mut b = 0;
+    while b < 256 {
+        safe[b] = (b as u8).is_ascii_alphanumeric()
+            || matches!(b as u8, b'_' | b'+' | b'-' | b'.' | b'/');
+        b += 1;
+    }
+    safe
+};
 
 /// Append `path` to `out` the way ninja's `GetShellEscapedString` does: a
 /// path made only of safe characters is appended bare; anything else is
@@ -63,7 +71,7 @@ fn shell_safe(ch: char) -> bool {
 /// after its target (`test/khronos typedefs.p/`, libepoxy 1.5.10) split
 /// `-o test/khronos typedefs.p/x.o` into two arguments at the shell.
 fn shell_escape_into(path: &str, out: &mut String) {
-    if path.chars().all(shell_safe) {
+    if path.bytes().all(|b| SHELL_SAFE[usize::from(b)]) {
         out.push_str(path);
         return;
     }
