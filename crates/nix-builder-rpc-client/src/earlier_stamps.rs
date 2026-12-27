@@ -148,7 +148,7 @@ impl BuilderRpcClient {
         let sent = || {
             uploads
                 .values()
-                .filter(|s| !unsent.files.contains_key(&s.path))
+                .filter(|s| !unsent.files.contains_key(s.path.hash()))
         };
         if sent().all(|s| s.saved) {
             return None;
@@ -157,7 +157,7 @@ impl BuilderRpcClient {
         let whole = (lines.as_ref()).is_some_and(|l| l.replaced > l.of.len() + uploads.len());
         let mut body = String::new();
         for (key, stamp) in uploads.iter_mut() {
-            if unsent.files.contains_key(&stamp.path) || stamp.saved && !whole {
+            if unsent.files.contains_key(stamp.path.hash()) || stamp.saved && !whole {
                 continue;
             }
             stamp.saved = true;

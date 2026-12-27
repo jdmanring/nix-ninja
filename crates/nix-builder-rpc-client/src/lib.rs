@@ -2672,7 +2672,7 @@ impl BuilderRpcClient {
                 return Ok(());
             }
             paths
-                .filter(|p| unsent.files.contains_key(p))
+                .filter(|p| unsent.files.contains_key(p.hash()))
                 .cloned()
                 .collect()
         };
@@ -2682,8 +2682,8 @@ impl BuilderRpcClient {
             let claim = self.unsent_in_flight.claim(wanted.clone());
             let files: Vec<(StorePath, std::sync::Arc<Vec<u8>>)> = {
                 let unsent = self.unsent.read().unwrap();
-                wanted.retain(|p| unsent.files.contains_key(p));
-                let nar = |p: &StorePath| (p.clone(), unsent.files[p].clone());
+                wanted.retain(|p| unsent.files.contains_key(p.hash()));
+                let nar = |p: &StorePath| unsent.files[p.hash()].clone();
                 wanted.iter().map(nar).collect()
             };
             let Claim::Held(_guard) = claim else {
@@ -4221,25 +4221,23 @@ fn is_executable(md: &std::fs::Metadata) -> bool {
 /// the file.
 #[derive(Default)]
 struct Unsent {
-    files: HashMap<StorePath, std::sync::Arc<Vec<u8>>>,
-    /// The same files by the hash in their name, which is how a text's
-    /// references are found.
-    by_hash: HashMap<StorePathHash, StorePath>,
+    /// By the hash in the store path, which is one of the name as well, and is
+    /// how a text's references are found.
+    files: HashMap<StorePathHash, (StorePath, std::sync::Arc<Vec<u8>>)>,
     bytes: usize,
 }
 
 impl Unsent {
     fn insert(&mut self, named: StorePath, nar: Vec<u8>) {
         self.bytes += nar.len();
-        self.by_hash.insert(*named.hash(), named.clone());
-        if let Some(same) = self.files.insert(named, std::sync::Arc::new(nar)) {
+        let file = (named, std::sync::Arc::new(nar));
+        if let Some((_, same)) = self.files.insert(*file.0.hash(), file) {
             self.bytes -= same.len();
         }
     }
 
     fn remove(&mut self, named: &StorePath) {
-        if let Some(nar) = self.files.remove(named) {
-            self.by_hash.remove(named.hash());
+        if let Some((_, nar)) = self.files.remove(named.hash()) {
             self.bytes -= nar.len();
         }
     }
@@ -4254,7 +4252,7 @@ impl Unsent {
         let dashes = (LEN..text.len()).filter(|at| text[*at] == b'-');
         let hashes = dashes.filter_map(|at| StorePathHash::decode_digest(&text[at - LEN..at]).ok());
         hashes
-            .filter_map(|hash| self.by_hash.get(&hash).cloned())
+            .filter_map(|hash| Some(self.files.get(&hash)?.0.clone()))
             .collect()
     }
 }
