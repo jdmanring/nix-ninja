@@ -9856,39 +9856,7 @@ fn build_task_derivation<'t>(
     // `..` at `/` is a no-op: a five-up alias from a two-deep dir climbs
     // to the root and re-descends into `build/<src>/...` - the same file.
     // The mirror is kept for a build dir outside /build (a dev shell).
-    if task.build_dir.starts_with("/build/") {
-        // Same function the DependInfo rewrite asks, so the path written
-        // into an uploaded file and the directory the task runs in cannot
-        // disagree again.
-        drv.args.push(b"--build-dir"[..].into());
-        drv.args.push(
-            sandbox_build_dir(&task.build_dir)
-                .to_string_lossy()
-                .into_owned()
-                .into_bytes()
-                .into(),
-        );
-    } else if max_up > 0 {
-        let comps: Vec<_> = task.build_dir.components().collect();
-        if comps.len() < max_up {
-            return Err(anyhow!(
-                "inputs climb {} levels above build dir {}, which has only {} components",
-                max_up,
-                task.build_dir.display(),
-                comps.len()
-            ));
-        }
-        let mirrored: PathBuf = comps[comps.len() - max_up..].iter().collect();
-        let sandbox_build_dir = Path::new("/build/source").join(mirrored);
-        drv.args.push(b"--build-dir"[..].into());
-        drv.args.push(
-            sandbox_build_dir
-                .to_string_lossy()
-                .into_owned()
-                .into_bytes()
-                .into(),
-        );
-    }
+    mirror_build_dir(&mut drv, &task.build_dir, max_up)?;
 
     // EVERY ENTRY THAT SURVIVED KEEPS ITS REFERENCE; see
     // reference_surviving_inputs. Where nothing was dropped each still has it,
@@ -11349,6 +11317,14 @@ fn handle_derivation_result(
                 std::sync::atomic::Ordering::Relaxed,
             );
             DYN_UPDATE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+            // Known before is what the headers that are no step's climb. In a
+            // package's build the step runs where the build does.
+            if !config.build_dir.starts_with("/build/") {
+                let climb = |file: &DerivedFile| leading_parent_components(&file.build_path);
+                let climb = lines.iter().map(climb).max().unwrap_or(0);
+                mirror_build_dir(&mut drv, &config.build_dir, climb)?;
+            }
 
             if let (true, Some(cmd)) = (narrows, task.cmdline.as_deref()) {
                 crate::narrow::narrow_compile(
@@ -13633,6 +13609,41 @@ fn new_opaque_file_first(
         relative_path,
         None,
     ))
+}
+
+/// Tells the step of `drv` the directory it runs in, where files are `climb`
+/// levels above it: as many of BUILD_DIR's own names, so that a path that
+/// climbs out of it and comes back by them arrives. One told before stays
+/// where it is as deep.
+fn mirror_build_dir(drv: &mut Derivation, build_dir: &Path, climb: usize) -> Result<()> {
+    let dir = if build_dir.starts_with("/build/") {
+        // Same function the DependInfo rewrite asks, so the path written
+        // into an uploaded file and the directory the task runs in cannot
+        // disagree again.
+        sandbox_build_dir(build_dir)
+    } else if climb > 0 {
+        let comps: Vec<_> = build_dir.components().collect();
+        if comps.len() < climb {
+            return Err(anyhow!(
+                "inputs climb {climb} levels above build dir {}, which has only {} components",
+                build_dir.display(),
+                comps.len()
+            ));
+        }
+        let mirrored: PathBuf = comps[comps.len() - climb..].iter().collect();
+        Path::new("/build/source").join(mirrored)
+    } else {
+        return Ok(());
+    };
+    let deep = |dir: &Path| dir.components().count();
+    let told = drv.args.iter().position(|arg| &arg[..] == b"--build-dir");
+    let text = dir.to_string_lossy().into_owned().into_bytes().into();
+    match told.and_then(|at| drv.args.get_mut(at + 1)) {
+        Some(had) if deep(Path::new(OsStr::from_bytes(had))) >= deep(&dir) => {}
+        Some(had) => *had = text,
+        None => drv.args.extend([b"--build-dir"[..].into(), text]),
+    }
+    Ok(())
 }
 
 /// Where a task's build directory lives inside the sandbox.

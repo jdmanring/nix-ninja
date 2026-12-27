@@ -119,3 +119,27 @@ fn placeholders_are_found_where_the_pattern_found_them() {
     }
     assert!(changed > 1000, "{changed}");
 }
+
+/// A step runs in as many of the build directory's own names as its files
+/// climb, the deepest it was told of.
+#[test]
+fn a_step_runs_below_the_names_its_files_climb_over() {
+    let told = |build_dir: &str, climbs: &[usize]| {
+        let mut drv = Derivation::new("step".parse().unwrap(), "x".into(), "/b".into());
+        drv.args.push(b"cc -c u.c"[..].into());
+        for climb in climbs {
+            mirror_build_dir(&mut drv, Path::new(build_dir), *climb).unwrap();
+        }
+        let args = drv.args.iter().skip(1);
+        let args = args.map(|a| String::from_utf8(a.to_vec()).unwrap());
+        args.collect::<Vec<_>>().join(" ")
+    };
+    let on_a_host = |climbs: &[usize]| told("/home/me/p/src", climbs);
+    assert_eq!(on_a_host(&[0, 0]), "");
+    assert_eq!(on_a_host(&[0, 1]), "--build-dir /build/source/src");
+    assert_eq!(on_a_host(&[1, 2]), "--build-dir /build/source/p/src");
+    assert_eq!(on_a_host(&[2, 1]), "--build-dir /build/source/p/src");
+    assert_eq!(told("/build/p/src", &[0, 1]), "--build-dir /build/p/src");
+    let mut drv = Derivation::new("step".parse().unwrap(), "x".into(), "/b".into());
+    assert!(mirror_build_dir(&mut drv, Path::new("/src"), 3).is_err());
+}
