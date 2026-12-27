@@ -479,7 +479,8 @@ pub fn narrow_to_reached(
 /// reads it. `also_keep` is what discovery itself added in this call (its
 /// uploads include tree members and staged outer-output headers, which
 /// need not sit on disk where the walk looks), and is never dropped. Every
-/// doubt keeps the derivation whole and counts it.
+/// doubt keeps the derivation whole and counts it. Returns the names the files
+/// it reaches spell in their includes, where it was narrowed.
 pub fn narrow_compile(
     lines: &mut InputLines,
     cmdline: &str,
@@ -487,10 +488,11 @@ pub fn narrow_compile(
     view: &dyn Files,
     also_keep: &[PathBuf],
     outer: &[String],
-) {
+) -> Option<Vec<Cow<'static, Path>>> {
     let began = std::time::Instant::now();
-    narrow_compile_timed(lines, cmdline, build_dir, view, also_keep, outer);
+    let spelled = narrow_compile_timed(lines, cmdline, build_dir, view, also_keep, outer);
     took(ALL, began);
+    spelled
 }
 
 fn narrow_compile_timed(
@@ -500,7 +502,11 @@ fn narrow_compile_timed(
     view: &dyn Files,
     also_keep: &[PathBuf],
     outer: &[String],
-) {
+) -> Option<Vec<Cow<'static, Path>>> {
+    let keep_whole = |why, cmdline: &str, detail: &str| {
+        keep_whole(why, cmdline, detail);
+        None
+    };
     let store_dir = lines.store_dir();
     let (unit, forced) = match compile_roots(cmdline) {
         Ok(r) => r,
@@ -612,7 +618,7 @@ fn narrow_compile_timed(
                 DROPPED_INPUTS.fetch_add(n as u64, Ordering::Relaxed);
                 SAME_NAME_KEPT.fetch_add(same_name.len() as u64, Ordering::Relaxed);
                 WRAPPER_COPIES.fetch_add(copies.len() as u64, Ordering::Relaxed);
-                return;
+                return Some(spelled);
             }
             Err(more) => same_name.extend(more),
         }

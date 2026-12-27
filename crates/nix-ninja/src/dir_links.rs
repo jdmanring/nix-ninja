@@ -21,7 +21,7 @@ use deps_infer::real_path::{holds_no_link, is_link, is_spelled_real, real_dir_ke
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
@@ -106,11 +106,77 @@ impl Links<'_> {
     }
 }
 
+const LINKS: &[u8] = b"NIX_NINJA_ALIASES";
+
+/// Leaves a narrowed compile, of the links the build directory had, those it
+/// may open: one whose name `cmdline` holds or is a part of a name in
+/// `spelled`, which are all the names its files include, and one that such a
+/// link leads through. Every compile of qemu carried 97, to `.gdbinit`,
+/// `Makefile` and the like, and its step made each of them.
+///
+/// The links its files are reached through are given by `keep_dir_links`.
+pub fn keep_named_links(drv: &mut Derivation, cmdline: &str, spelled: &[impl AsRef<Path>]) {
+    let Some(had) = drv.env.get(LINKS) else {
+        return;
+    };
+    let had = String::from_utf8_lossy(had).into_owned();
+    let name = |link: &str| link.rfind('/').map_or(0, |slash| slash + 1);
+    let links: Vec<(&str, &[u8], &str)> = split_encoded_list(&had)
+        .filter_map(|pair| Some((pair, pair.split_once('=')?)))
+        .map(|(pair, (link, to))| (pair, &link.as_bytes()[name(link)..], to))
+        .collect();
+    // Told from nearly every other name by its first byte and its length.
+    let mut firsts = [0u64; 256];
+    let bit = |name: &[u8]| 1u64 << name.len().min(63);
+    for (_, name, _) in &links {
+        firsts[usize::from(*name.first().unwrap_or(&0))] |= bit(name);
+    }
+    let mut wanted: FxHashSet<&[u8]> = FxHashSet::default();
+    fn parts(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+        path.split(|b| *b == b'/').filter(|part| !part.is_empty())
+    }
+    let spelled = spelled.iter().map(|p| p.as_ref().as_os_str().as_bytes());
+    let named = spelled.flat_map(parts);
+    wanted.extend(named.filter(|part| firsts[usize::from(part[0])] & bit(part) != 0));
+    let holds = |name| memchr::memmem::find(cmdline.as_bytes(), name).is_some();
+    let mut left = links;
+    let mut kept: Vec<&str> = Vec::new();
+    loop {
+        let before = kept.len();
+        left.retain(|(pair, name, to)| {
+            let stays = wanted.contains(name) || holds(name);
+            if stays {
+                kept.push(pair);
+                wanted.extend(parts(to.as_bytes()));
+            }
+            !stays
+        });
+        if kept.len() == before {
+            break;
+        }
+    }
+    if left.is_empty() {
+        return;
+    }
+    if !kept.is_empty() {
+        let in_order = split_encoded_list(&had).filter(|pair| kept.contains(pair));
+        let in_order: Vec<&str> = in_order.collect();
+        let kept = in_order.join(ENCODED_LIST_SEP).into_bytes();
+        drv.env.insert(LINKS.into(), kept.into());
+        return;
+    }
+    drv.env.remove(LINKS);
+    let as_file: &[u8] = b"passAsFile";
+    if let Some(names) = drv.env.get(as_file) {
+        let names = String::from_utf8_lossy(names).replace(" NIX_NINJA_ALIASES", "");
+        drv.env.insert(as_file.into(), names.into_bytes().into());
+    }
+}
+
 /// Gives the step of `drv` the links its files and its include directories are
 /// reached through, and the files of `lines` below them at their own places,
 /// each by the one name it has from the working directory.
 pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &Path) {
-    const LINKS: &[u8] = b"NIX_NINJA_ALIASES";
     const LISTS: [(&[u8], &str); 2] = [
         (b"NIX_NINJA_MAKE_DIRS", ENCODED_LIST_SEP),
         (b"NIX_NINJA_MKDIRS", " "),
@@ -228,7 +294,7 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
 
 #[cfg(test)]
 mod tests {
-    use super::keep_dir_links;
+    use super::{keep_dir_links, keep_named_links, ENCODED_LIST_SEP, LINKS};
     use crate::derived::{DerivedFile, InputLines};
     use harmonia_store_derivation::derivation::Derivation;
     use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -355,5 +421,50 @@ mod tests {
         assert_eq!(places, ["../host/h.h", "../plain/z.h"]);
         assert_eq!((links, dirs.as_str()), (None, "../plain\n../plain"));
         std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// A link stays by a name in an include, by one in the command, and where
+    /// one that stays leads through it, however long the way.
+    #[test]
+    fn a_narrowed_compile_keeps_the_links_it_may_open() {
+        let all = [
+            ".gdbinit=../.gdbinit",
+            "Makefile=../Makefile",
+            // After it in the way, and before it here.
+            "a-third=../far",
+            "first=second/inner",
+            "linux-headers/asm=../../linux-headers/asm-x86",
+            "pyvenv/lib64=lib",
+            "second=a-third",
+            "unit.c=../src/unit.c",
+        ];
+        let left = |cmdline: &str, spelled: &[&str]| {
+            let mut drv = Derivation::new("step".parse().unwrap(), "x".into(), "/b".into());
+            let mut set = |key: &[u8], value: String| {
+                drv.env
+                    .insert(key.to_vec().into(), value.into_bytes().into());
+            };
+            set(LINKS, all.join(ENCODED_LIST_SEP));
+            set(b"passAsFile", "NIX_NINJA_INPUTS NIX_NINJA_ALIASES".into());
+            keep_named_links(&mut drv, cmdline, spelled);
+            let text = |key: &[u8]| {
+                let value = drv.env.get(key);
+                value.map_or(String::new(), |v| String::from_utf8_lossy(v).into())
+            };
+            let named = text(b"passAsFile").contains("ALIASES");
+            assert_eq!(named, drv.env.contains_key(LINKS));
+            text(LINKS)
+        };
+        let some = |at: &[usize]| {
+            let some: Vec<&str> = at.iter().map(|i| all[*i]).collect();
+            some.join(ENCODED_LIST_SEP)
+        };
+        let cc = "gcc -c x.c";
+        assert_eq!(left(cc, &["stdio.h", "Makefiles", "akefile", "q/z.h"]), "");
+        assert_eq!(left(cc, &["asm/types.h", "a.h"]), some(&[4]));
+        assert_eq!(left(cc, &["a/../first/x.h"]), some(&[2, 3, 6]));
+        assert_eq!(left("gcc -c unit.c", &["a.h"]), some(&[7]));
+        let names = ["Makefile", ".gdbinit", "lib64", "asm", "first", "unit.c"];
+        assert_eq!(left(cc, &names), all.join(ENCODED_LIST_SEP));
     }
 }

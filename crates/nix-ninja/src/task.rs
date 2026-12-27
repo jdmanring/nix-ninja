@@ -11251,7 +11251,7 @@ fn handle_derivation_result(
             DYN_UPDATE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
             if let (true, Some(cmd)) = (narrows, task.cmdline.as_deref()) {
-                crate::narrow::narrow_compile(
+                let spelled = crate::narrow::narrow_compile(
                     &mut lines,
                     cmd,
                     &config.build_dir,
@@ -11259,6 +11259,9 @@ fn handle_derivation_result(
                     &discovered_bps,
                     outer_output_paths(),
                 );
+                if let Some(spelled) = spelled {
+                    crate::dir_links::keep_named_links(&mut drv, cmd, &spelled);
+                }
             }
             if task.is_gcc_task {
                 crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
