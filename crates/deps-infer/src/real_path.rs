@@ -75,6 +75,31 @@ fn working_dir(period: Option<u64>) -> Option<Arc<Path>> {
     Some(cwd)
 }
 
+/// Whether a relative `spelled`, with nothing to remove from it but climbs it
+/// begins with, goes to `real` from the working directory through no link.
+/// Only answered while a period runs, which knows that directory.
+pub(crate) fn is_spelled_real(spelled: &Path, real: &Path) -> bool {
+    let Some(known) = KNOWN.read(standing()) else {
+        return false;
+    };
+    let Some(mut dir) = known.1.cwd.as_deref() else {
+        return false;
+    };
+    let mut below = spelled.as_os_str().as_encoded_bytes();
+    while let Some(rest) = below.strip_prefix(b"../") {
+        below = rest;
+        match dir.parent() {
+            Some(above) => dir = above,
+            None => return false,
+        }
+    }
+    let real = real.as_os_str().as_encoded_bytes();
+    let dir = dir.as_os_str().as_encoded_bytes();
+    let dir = dir.strip_suffix(b"/").unwrap_or(dir);
+    let past = real.strip_prefix(dir).and_then(|r| r.strip_prefix(b"/"));
+    past.is_some_and(|past| past == below)
+}
+
 /// Whether what `path` names is itself a link, None where nothing is there.
 /// Asked once of a name in a directory that stands: a link there may lead to
 /// a file that changes, but stays a link.

@@ -13185,6 +13185,11 @@ pub(crate) fn new_opaque_files_because(
             }
         }
     }
+    // Nor does one an earlier driver of the build uploaded need a worker.
+    rest.retain(|&i| {
+        files[i] = known_upload(rpc_client, &declared[i]);
+        files[i].is_none()
+    });
     let added = in_order_by_workers(&rest, PER_TASK_ADDS, |&i| {
         new_opaque_file_first(rpc_client, build_dir, paths[i].clone())
     })?;
@@ -13363,6 +13368,59 @@ fn remember_asked(
         .insert(relative_path.to_path_buf(), Arc::new(asked));
 }
 
+/// A file to upload, by the path a step declares it under.
+struct ToUpload {
+    path: String,
+    canonical_path: PathBuf,
+    /// Read before anything reads the file, so that a file written meanwhile
+    /// is remembered as it was and asked about again.
+    md: fs::Metadata,
+    now: Option<u64>,
+}
+
+fn to_upload(relative_path: &Path) -> Result<ToUpload> {
+    let mut path = relative_path
+        .to_str()
+        .context("Path was not valid UTF-8")?
+        .to_owned();
+    canon::canonicalize_path(&mut path);
+    let canonical_path =
+        real_path(Path::new(&path)).with_context(|| format!("canonicalize {path}"))?;
+    let now = c_include_parser::standing_for(Path::new(&path))
+        .and(c_include_parser::standing_for(&canonical_path));
+    let md = fs::metadata(&canonical_path)?;
+    Ok(ToUpload {
+        path,
+        canonical_path,
+        md,
+        now,
+    })
+}
+
+/// The answer for a file that was uploaded as it is, by this process or by an
+/// earlier one that left a stamp: what `new_opaque_file_first` reads a file
+/// for stands while its size and mtime do.
+fn known_upload(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
+    let t0 = std::time::Instant::now();
+    let file = to_upload(relative_path).ok()?;
+    if !checked_before(rpc_client, &file.canonical_path, &file.md) {
+        return None;
+    }
+    let store_path = rpc_client.nar_uploaded_as(&file.canonical_path, &file.md, t0)?;
+    remember_asked(
+        relative_path,
+        &file.path,
+        &file.canonical_path,
+        file.md,
+        file.now,
+    );
+    Some(DerivedFile::new(
+        SingleDerivedPath::Opaque(store_path),
+        relative_path.to_path_buf(),
+        None,
+    ))
+}
+
 /// `new_opaque_file` for a path `asked_again` has no answer for.
 fn new_opaque_file_first(
     rpc_client: &Arc<BuilderRpcClient>,
@@ -13370,34 +13428,15 @@ fn new_opaque_file_first(
     path: PathBuf,
 ) -> Result<DerivedFile> {
     let relative_path = relative_from(&path, build_dir).unwrap_or(path);
-    let mut path = relative_path
-        .to_str()
-        .context("Path was not valid UTF-8")?
-        .to_owned();
-    canon::canonicalize_path(&mut path);
-
-    let canonical_path =
-        real_path(Path::new(&path)).with_context(|| format!("canonicalize {path}"))?;
-
-    // Read before anything reads the file, so that a file written meanwhile is
-    // remembered as it was and asked about again.
-    let now = c_include_parser::standing_for(Path::new(&path))
-        .and(c_include_parser::standing_for(&canonical_path));
-    let t0 = std::time::Instant::now();
-    let md = fs::metadata(&canonical_path)?;
-
-    // Everything below reads the file to decide what to upload. Once that was
-    // done, the answer stands while size and mtime do.
-    if checked_before(rpc_client, &canonical_path, &md) {
-        if let Some(store_path) = rpc_client.nar_uploaded_as(&canonical_path, &md, t0) {
-            remember_asked(&relative_path, &path, &canonical_path, md, now);
-            return Ok(DerivedFile::new(
-                SingleDerivedPath::Opaque(store_path),
-                relative_path,
-                None,
-            ));
-        }
+    if let Some(known) = known_upload(rpc_client, &relative_path) {
+        return Ok(known);
     }
+    let ToUpload {
+        path,
+        canonical_path,
+        md,
+        now,
+    } = to_upload(&relative_path)?;
 
     // builder-rpc-v0 restricts the allowlist; `nix store add` issues
     // AddTempRoot which the daemon refuses. Upload as a NAR-hashed CA

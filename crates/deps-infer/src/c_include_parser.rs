@@ -2102,6 +2102,12 @@ fn resolve_includes<'k>(
                 && !spelled.starts_with("/nix/store")
             {
                 result.push(reached(&spelled));
+                // The step declares a file by its path from the working
+                // directory, so where both names say one place, one says it.
+                // The other was walked again, to the same files.
+                if crate::real_path::is_spelled_real(&spelled, &canonical) {
+                    return;
+                }
             }
             result.push(reached(&canonical));
         };
@@ -2527,13 +2533,24 @@ mod dotdot_prefix_tests {
 /// name that only begins with a dot is taken for one that might, and goes
 /// the long way.
 fn is_lexically_normal(p: &Path) -> bool {
-    let b = path_bytes(p);
+    are_normal(path_bytes(p))
+}
+
+fn are_normal(b: &[u8]) -> bool {
     !(b.starts_with(b".") || b.ends_with(b"/") || b.windows(2).any(|w| w == b"/." || w == b"//"))
 }
 
 /// Remove `.` and collapse `a/..` components without touching the
 /// filesystem, so a symlink in the path is NOT followed - that is the point.
 pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
+    // Nearly every path is spelled so already, but for climbs it begins with.
+    let mut below = path_bytes(p);
+    while let Some(rest) = below.strip_prefix(b"../") {
+        below = rest;
+    }
+    if !below.is_empty() && are_normal(below) {
+        return p.to_path_buf();
+    }
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
@@ -4149,6 +4166,23 @@ pub(crate) mod tests {
             lexical_normalize(&PathBuf::from("a/b/../c.h")),
             PathBuf::from("a/c.h")
         );
+        // As they are spelled, not only as they compare.
+        for (p, to) in [
+            ("a/b.h", "a/b.h"),
+            ("/a/b.h", "/a/b.h"),
+            ("../../a", "../../a"),
+            ("..", ".."),
+            ("../", ".."),
+            ("../..", "../.."),
+            ("a//b/", "a/b"),
+            ("./a", "a"),
+            ("../.a/b", "../.a/b"),
+            ("/", "/"),
+            ("/..", "/.."),
+            ("", ""),
+        ] {
+            assert_eq!(lexical_normalize(Path::new(p)).as_os_str(), to, "{p}");
+        }
         assert_eq!(
             lexical_normalize(&PathBuf::from("../a/../../c.h")),
             PathBuf::from("../../c.h")

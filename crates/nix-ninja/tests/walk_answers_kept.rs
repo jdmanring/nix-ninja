@@ -69,5 +69,34 @@ fn a_kept_answer_is_given_again_only_while_it_holds() {
     }
     assert_eq!(walk(None), "src/u.c src/a.h");
     assert!(!Path::new(&key).exists());
+
+    // From the working directory a header is named as it is spelled, and by
+    // its real path too only where that is another place.
+    write("src/a.h", "#include \"b.h\"\n#include <../src/c.h>\n");
+    std::os::unix::fs::symlink("src", d.join("link")).unwrap();
+    std::env::set_current_dir(d.join("build")).unwrap();
+    let relative = |dir: &str| {
+        let cmd = format!("cc -I../{dir} -c ../src/u.c");
+        let unit = PathBuf::from("../src/u.c");
+        write("src/u.c", "#include <a.h>\n");
+        let scan = retrieve_c_includes_checked(&cmd, vec![unit], None).unwrap();
+        assert_eq!(scan.scans.len(), scan.includes.len());
+        let all: Vec<_> = scan
+            .includes
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        all.join(" ").replace(d.to_str().unwrap(), "$d")
+    };
+    outside_stands(Some(&d.join("build")), &[]);
+    assert_eq!(
+        relative("src"),
+        "../src/u.c ../src/a.h ../src/b.h ../src/c.h"
+    );
+    let linked = relative("link");
+    for both in ["../link/a.h $d/src/a.h", "../link/b.h $d/src/b.h"] {
+        assert!(linked.contains(both), "{linked}");
+    }
+    outside_stands(None, &[]);
     fs::remove_dir_all(&d).ok();
 }
