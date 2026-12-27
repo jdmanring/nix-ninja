@@ -12208,23 +12208,23 @@ fn replace_occurrences_that_name_the_path(s: &str, from: &str, to: &str) -> Stri
 /// keep the spelling its command uses.
 fn alias_names_take_the_placeholder(drv: &mut Derivation, map: &[(String, String)]) {
     const KEY: &[u8] = b"NIX_NINJA_ALIASES";
-    let Some(list) = drv.env.get(KEY) else {
-        return;
-    };
-    let mut text = String::from_utf8_lossy(list).into_owned();
     for (real, fake) in map {
+        let Some(list) = drv.env.get(KEY) else {
+            return;
+        };
         // Inside the build tree the path can open a name, without its slash.
         let (real, fake) = (real.trim_start_matches('/'), fake.trim_start_matches('/'));
         let real_bytes = literal_pattern(real);
         let holds = |b: &[u8]| real_bytes.is_match(b);
-        if text.contains(real)
+        if holds(list)
             && !drv.args.iter().any(|a| holds(a))
             && !drv.env.iter().any(|(k, v)| &k[..] != KEY && holds(v))
         {
-            text = text.replace(real, fake);
+            let fake = regex::bytes::NoExpand(fake.as_bytes());
+            let list = real_bytes.replace_all(list, fake).into_owned();
+            drv.env.insert(KEY.into(), list.into());
         }
     }
-    drv.env.insert(KEY.into(), text.into_bytes().into());
 }
 
 #[cfg(test)]
@@ -24813,9 +24813,8 @@ pub fn discover_c_includes(
                 }
                 continue;
             }
-            let full_path = AsRef::<Path>::as_ref(store_dir).join(hash_path);
-            let store_path: StorePath =
-                store_dir.parse(full_path.to_str().context("Path was not valid UTF-8")?)?;
+            let store_path = StorePath::from_bytes(hash_path.as_bytes())
+                .with_context(|| format!("the store object of {}", include.display()))?;
             // THE OUTER DERIVATION'S OWN OUTPUTS ARE NEVER INPUTS, on
             // this route as well as `extract_store_paths`. A package
             // that stages headers into its own output and compiles
