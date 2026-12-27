@@ -1,8 +1,29 @@
+use crate::c_include_parser::lexical_normalize;
+use crate::real_path::real_path;
 use anyhow::{anyhow, Result};
-use std::path::PathBuf;
+use rustc_hash::FxHashSet;
+use std::path::{Path, PathBuf};
+
+/// The directories a command line has its includes searched in, in the order
+/// gcc searches them, which is not the order they are written in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IncludeDirs {
+    /// Those of `-iquote`, `-I`, `-isystem` and `-idirafter`, in this order.
+    pub dirs: Vec<PathBuf>,
+    /// How many of them are of `-iquote`, where only a quoted name is
+    /// searched.
+    pub quoted_only: usize,
+}
+
+impl IncludeDirs {
+    /// Where a name is searched, after the includer's own directory.
+    pub fn searched(&self, quoted: bool) -> &[PathBuf] {
+        &self.dirs[if quoted { 0 } else { self.quoted_only }..]
+    }
+}
 
 /// Parse include directories from a gcc cmdline.
-pub fn parse_include_dirs(cmdline: &str) -> Result<Vec<PathBuf>> {
+pub fn parse_include_dirs(cmdline: &str) -> Result<IncludeDirs> {
     Ok(include_dirs_in(&words(cmdline)?))
 }
 
@@ -11,7 +32,7 @@ pub fn parse_include_dirs(cmdline: &str) -> Result<Vec<PathBuf>> {
 pub fn include_dirs_placed(
     cmdline: &str,
     place: impl Fn(PathBuf) -> PathBuf,
-) -> Result<Vec<PathBuf>> {
+) -> Result<IncludeDirs> {
     Ok(dirs_placed(&words(cmdline)?, place))
 }
 
@@ -21,11 +42,11 @@ pub(crate) fn words(cmdline: &str) -> Result<Vec<String>> {
 }
 
 /// `parse_include_dirs` of a command line already in words.
-pub(crate) fn include_dirs_in(args: &[String]) -> Vec<PathBuf> {
+pub fn include_dirs_in(args: &[String]) -> IncludeDirs {
     dirs_placed(args, |dir| dir)
 }
 
-fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> Vec<PathBuf> {
+fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> IncludeDirs {
     // THE ORDER IS THE CONTRACT, not just the set. This list is the
     // scanner's search order for resolving an include to ONE file, and
     // two gcc rules bit when it diverged from the compiler's own order
@@ -40,8 +61,12 @@ fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> Vec<PathB
     // resolved glibc's OLD obstack.h where gcc itself resolves the
     // project's, declared the wrong dependency, and the task compiled
     // against a header the real build never sees.
-    let mut i_dirs = Vec::<PathBuf>::new(); // -iquote, -I, -isystem, in order
-    let mut after_dirs = Vec::<PathBuf>::new(); // -idirafter, in order
+    //
+    // The kinds are searched one after the other, whatever order they are
+    // written in, and a directory of the first two that is of the last two as
+    // well has no place among the first: asked of gcc 16.2.0.
+    const KINDS: [&str; 4] = ["-iquote", "-I", "-isystem", "-idirafter"];
+    let mut of_kind: [Vec<PathBuf>; 4] = Default::default();
     let mut i = 0;
 
     while i < args.len() {
@@ -49,16 +74,16 @@ fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> Vec<PathB
 
         // Case 1: -Idir (no space)
         if arg.starts_with("-I") && arg.len() > 2 && !arg[2..].starts_with('=') {
-            i_dirs.push(place(arg[2..].into()));
+            of_kind[1].push(place(arg[2..].into()));
         }
         // Case 2: -I dir (with space)
         else if arg == "-I" && i + 1 < args.len() {
-            i_dirs.push(place(args[i + 1].as_str().into()));
+            of_kind[1].push(place(args[i + 1].as_str().into()));
             i += 1; // Skip the next argument as we've consumed it
         }
         // Case 3: -I=dir (with equals sign)
         else if let Some(stripped) = arg.strip_prefix("-I=") {
-            i_dirs.push(place(stripped.into()));
+            of_kind[1].push(place(stripped.into()));
         }
         // -iquote, -isystem, -idirafter: gcc's other include-dir flags,
         // attached or separate. -iquote is where skarnet builds put their
@@ -67,51 +92,87 @@ fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> Vec<PathB
         // not read is a directory the scanner cannot resolve through - the
         // header exists, gcc finds it, and the task never receives it
         // (eighth class, 2026-08-23).
-        else if let Some(rest) = ["-iquote", "-isystem", "-idirafter"]
+        else if let Some((kind, rest)) = [0, 2, 3]
             .iter()
-            .find_map(|f| arg.strip_prefix(f))
+            .find_map(|&k| Some((k, arg.strip_prefix(KINDS[k])?)))
         {
-            let dir: Option<PathBuf> = if rest.is_empty() {
-                if i + 1 < args.len() {
-                    i += 1;
-                    Some(place(args[i].as_str().into()))
-                } else {
-                    None
-                }
-            } else {
-                Some(place(rest.into()))
-            };
-            if let Some(d) = dir {
-                if arg.starts_with("-idirafter") {
-                    after_dirs.push(d);
-                } else {
-                    i_dirs.push(d);
-                }
+            if !rest.is_empty() {
+                of_kind[kind].push(place(rest.into()));
+            } else if i + 1 < args.len() {
+                i += 1;
+                of_kind[kind].push(place(args[i].as_str().into()));
             }
         }
 
         i += 1;
     }
 
-    // Demotion: a -I/-iquote entry that duplicates a system dir is
-    // ignored at its early position (it will be reached via after_dirs).
-    // Lexical comparison, which covers the cc-wrapper shape that bit -
-    // both spellings are the identical store-path string. An -isystem
-    // entry is its own system position and is NOT demoted by itself.
-    let mut include_dirs: Vec<PathBuf> = Vec::new();
-    for d in i_dirs {
-        if after_dirs.contains(&d) {
-            continue; // demoted: searched at its -idirafter position below
+    let [mut quote, mut plain, system, after] = of_kind;
+    if !(system.is_empty() && after.is_empty()) && !(quote.is_empty() && plain.is_empty()) {
+        let late: FxHashSet<PathBuf> = system
+            .iter()
+            .chain(&after)
+            .map(|d| where_it_is(d))
+            .collect();
+        for early in [&mut quote, &mut plain] {
+            early.retain(|d| !late.contains(&where_it_is(d)));
         }
-        include_dirs.push(d);
     }
-    include_dirs.extend(after_dirs);
-    include_dirs
+    IncludeDirs {
+        quoted_only: quote.len(),
+        dirs: [quote, plain, system, after].concat(),
+    }
+}
+
+/// What two names of one directory have in common, as gcc compares them by
+/// what is there. A store path is its own name.
+fn where_it_is(dir: &Path) -> PathBuf {
+    let in_store = dir.starts_with("/nix/store");
+    let real = (!in_store).then(|| real_path(dir).ok()).flatten();
+    real.unwrap_or_else(|| lexical_normalize(dir))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_include_dirs(cmdline: &str) -> Result<Vec<PathBuf>> {
+        super::parse_include_dirs(cmdline).map(|d| d.dirs)
+    }
+
+    /// Each answer is gcc 16.2.0's, which of `q`, `i`, `s` and `a` it takes
+    /// `x.h` from.
+    #[test]
+    fn the_kinds_are_searched_in_gccs_order() {
+        let d = std::env::temp_dir().join(format!("nn-dir-order-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("s")).unwrap();
+        std::os::unix::fs::symlink("s", d.join("ls")).unwrap();
+        let first = |flags: &str| {
+            let flags = flags.replace("@", &format!("{}/", d.display()));
+            let dirs = super::parse_include_dirs(&format!("gcc {flags} -c x.c")).unwrap();
+            let last = |dirs: &[PathBuf]| {
+                let name = dirs[0].file_name().unwrap();
+                name.to_str().unwrap().to_string()
+            };
+            [false, true].map(|quoted| last(dirs.searched(quoted)))
+        };
+        for (flags, angle, quoted) in [
+            ("-isystem @s -I @i", "i", "i"),
+            ("-idirafter @a -isystem @s", "s", "s"),
+            ("-iquote @q -isystem @s", "s", "q"),
+            ("-isystem @s -iquote @q", "s", "q"),
+            ("-I @s -I @i -isystem @s", "i", "i"),
+            ("-I @./s -I @i -isystem @s/", "i", "i"),
+            ("-I @ls -I @i -isystem @s", "i", "i"),
+            ("-iquote @s -I @i -isystem @s", "i", "i"),
+            ("-I @a -isystem @s -idirafter @a", "s", "s"),
+            ("-isystem @a -isystem @s -idirafter @a", "a", "a"),
+            ("-I @i -I @s -I @i", "i", "i"),
+        ] {
+            assert_eq!(first(flags), [angle, quoted], "{flags}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     // Helper function to convert string slices to PathBufs
     fn paths(dirs: &[&str]) -> Vec<PathBuf> {

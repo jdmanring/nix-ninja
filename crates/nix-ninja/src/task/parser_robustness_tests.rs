@@ -245,7 +245,7 @@ fn no_command_reader_panics_on_a_damaged_command() {
         include_dir_dotdots(b),
         include_dirs_as_given,
         include_dirs_named(b),
-        include_dirs_quote_order,
+        searched_dirs,
         is_noop_command,
         katehighlightingindexer_trees_checked(b),
         ki18n_tree(b),

@@ -11,7 +11,7 @@ use deps_infer::c_include_parser::{self, is_file_once, is_plain, meta_of, Files,
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
-use deps_infer::gcc_include_parser::include_dirs_placed;
+use deps_infer::gcc_include_parser::{include_dirs_in, include_dirs_placed, IncludeDirs};
 use deps_infer::last_name::{object_in, under, LastName};
 use deps_infer::listed_dirs::{holds_file, lacks};
 use deps_infer::real_path::{is_dir_kept, is_link, real_path};
@@ -8110,15 +8110,9 @@ pub fn assembler_file_names(text: &str) -> Vec<String> {
     out
 }
 
-/// The include directories in the order GCC searches them for a quoted name
-/// or a forced (`-include`) file after the working directory: every
-/// `-iquote`, then `-I`, then `-isystem`, then `-idirafter`, each kind in
-/// argv order, whatever order the kinds appear in. Measured with gcc 16.2.1
-/// (`gcc -E -I inc -iquote quote -include pre.h` reads `quote/pre.h`).
-fn include_dirs_quote_order(cmdline: &str) -> Vec<String> {
-    let mut flags = include_dir_flags(cmdline);
-    flags.sort_by_key(|(kind, _)| *kind);
-    flags.into_iter().map(|(_, d)| d).collect()
+/// The directories GCC searches an include of this command in, in its order.
+fn searched_dirs(cmdline: &str) -> IncludeDirs {
+    command_words(cmdline).map_or_else(|_| Default::default(), |words| include_dirs_in(&words))
 }
 
 /// Each include directory a command names with the rank of its flag kind
@@ -8160,10 +8154,9 @@ fn include_dir_flags(cmdline: &str) -> Vec<(usize, String)> {
 /// task's deepening guard read the climb past `/build` as a cwd error and
 /// lost the source tree (`freetype.c: No such file`).
 pub fn macro_arm_include_dirs(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
-    include_dirs_as_given(cmdline)
-        .into_iter()
-        .filter_map(|dir| {
-            let p = PathBuf::from(&dir);
+    let dirs = searched_dirs(cmdline).dirs;
+    dirs.into_iter()
+        .filter_map(|p| {
             if !p.is_absolute() {
                 Some(p)
             } else if same_project_tree(build_dir, &p) {
@@ -23479,7 +23472,9 @@ pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathB
     if names.is_empty() {
         return Vec::new();
     }
-    let dirs = include_dirs_quote_order(cmdline);
+    // As a quoted name, after the working directory: with gcc 16.2.1
+    // `gcc -E -I inc -iquote quote -include pre.h` reads `quote/pre.h`.
+    let dirs = searched_dirs(cmdline).dirs;
     let mut out: Vec<PathBuf> = Vec::new();
     for name in names {
         let cand = Path::new(name);
@@ -23488,7 +23483,6 @@ pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathB
         } else {
             std::iter::once(build_dir.join(cand))
                 .chain(dirs.iter().map(|d| {
-                    let d = Path::new(d);
                     if d.is_absolute() {
                         d.join(cand)
                     } else {
@@ -24221,9 +24215,9 @@ fn preprocessor_deps(
 /// the question the scanner would have asked of the files it opened: for
 /// each seed file, take its directives and ask, in the compiler's own
 /// search order, whether each spelling resolves anywhere. The quoted
-/// spelling walks the includer's own directory first, then the `-I`
-/// directories in argv order; the angle spelling walks the `-I`
-/// directories only. `Scan.incomplete` is NOT the miss signal: it is set
+/// spelling walks the includer's own directory first, then the command's
+/// directories; the angle spelling walks these only, and none of `-iquote`
+/// (`IncludeDirs::searched`). `Scan.incomplete` is NOT the miss signal: it is set
 /// only for computed and macro includes that need real expansion, and a
 /// plain spelling that walks to nothing is the miss even when the scan
 /// reports itself complete.
@@ -24236,7 +24230,7 @@ fn find_unresolved_miss(
     carried_trees: &[PathBuf],
 ) -> Vec<DeferMiss> {
     let mut out: Vec<DeferMiss> = Vec::new();
-    let dirs = include_dirs_as_given(cmdline);
+    let dirs = searched_dirs(cmdline);
     // EACH CANDIDATE IN THE COMPILER'S SEARCH ORDER, three questions in turn:
     //
     //   held      the task carries it: a virtual-map key (the inputs) or a
@@ -24279,7 +24273,7 @@ fn find_unresolved_miss(
             .quoted
             .then(|| file.parent().unwrap_or(file))
             .into_iter()
-            .chain(dirs.iter().map(Path::new));
+            .chain(dirs.searched(d.quoted).iter().map(PathBuf::as_path));
         for base in bases {
             let cand = base.join(name);
             let found = held(&cand)
@@ -24452,7 +24446,7 @@ pub(crate) fn tree_reached_headers(
         }
         Some(Hit::New(abs, canon))
     };
-    let dirs = include_dirs_as_given(cmdline);
+    let dirs = searched_dirs(cmdline);
     // (spelled, content, reached through a tree)
     let mut pending: Vec<(PathBuf, PathBuf, bool)> = carried
         .iter()
@@ -24489,7 +24483,7 @@ pub(crate) fn tree_reached_headers(
                 quoted
                     .then_some(includer_dir.as_path())
                     .into_iter()
-                    .chain(dirs.iter().map(Path::new))
+                    .chain(dirs.searched(quoted).iter().map(PathBuf::as_path))
             };
             let key = (quoted.then(|| includer_dir.clone()), name.clone());
             let found = memo

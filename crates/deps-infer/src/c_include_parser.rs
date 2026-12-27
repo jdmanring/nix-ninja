@@ -1,4 +1,4 @@
-use crate::gcc_include_parser;
+use crate::gcc_include_parser::{self, IncludeDirs};
 use crate::kept_scans;
 use crate::last_name::{under, LastName};
 use crate::real_path::{real_path, real_path_of_no_link};
@@ -231,18 +231,23 @@ fn bfs_parse_includes(
     virtual_paths: Option<&dyn Files>,
 ) -> Result<Scan> {
     let virtual_paths = virtual_paths.map(Made::from);
-    bfs_parse_includes_with_defines(files, include_dirs, virtual_paths, Vec::new())
+    let include_dirs = IncludeDirs {
+        dirs: include_dirs.to_vec(),
+        quoted_only: 0,
+    };
+    bfs_parse_includes_with_defines(files, &include_dirs, virtual_paths, Vec::new())
 }
 
 fn bfs_parse_includes_with_defines(
     files: impl IntoIterator<Item = impl AsRef<Path>>,
-    include_dirs: &[PathBuf],
+    include_dirs: &IncludeDirs,
     virtual_paths: Option<Made>,
     cmdline_defines: Vec<(String, String)>,
 ) -> Result<Scan> {
     // Set by any file carrying a directive this parser cannot expand.
     let mut incomplete = false;
-    let known = Dirs::of(include_dirs);
+    let known = Dirs::of(&include_dirs.dirs, include_dirs.quoted_only);
+    let include_dirs = &*include_dirs.dirs;
     let mut seen = Seen::begin();
     let mut dotdot_dirs: Vec<PathBuf> = Vec::new();
     // Every file come to, in order; those from `batch` on wait to be read.
@@ -2272,7 +2277,8 @@ fn resolve_includes<'k>(
                     continue;
                 }
             }
-            if let Some((i, p)) = resolve_first(include_dirs, known, &d.name, map) {
+            let from = if d.quoted { 0 } else { known.quoted_only };
+            if let Some((i, p)) = resolve_first(&include_dirs[from..], known, &d.name, map) {
                 push_both(i, &d.name, p);
             }
         }
@@ -2370,14 +2376,14 @@ pub fn seed_dotdot_dirs(
 
 /// `seed_dotdot_dirs` for each file by itself, in the order given.
 pub fn dotdot_dirs_of_each<P: AsRef<Path>>(
-    include_dirs: &[PathBuf],
+    IncludeDirs { dirs, quoted_only }: &IncludeDirs,
     files: &[P],
     virtual_paths: Option<&dyn Files>,
 ) -> Vec<Arc<[PathBuf]>> {
     let none = || Arc::from([]);
     let virtual_paths = virtual_paths.map(VirtualPaths::unscreened);
-    let dirs_climb = include_dirs.iter().any(|d| holds_dotdot(d));
-    let known = std::cell::LazyCell::new(|| Dirs::of(include_dirs));
+    let dirs_climb = dirs.iter().any(|d| holds_dotdot(d));
+    let known = std::cell::LazyCell::new(|| Dirs::of(dirs, *quoted_only));
     let climbs_of = |f: &Path| {
         // A climb is spelled in a directory or in the directive joined to it:
         // where neither has one there is nothing to resolve.
@@ -2387,15 +2393,8 @@ pub fn dotdot_dirs_of_each<P: AsRef<Path>>(
             return none();
         }
         let file = reached(f);
-        resolve_includes(
-            file,
-            file,
-            include_dirs,
-            &known,
-            virtual_paths.as_ref(),
-            true,
-        )
-        .map_or_else(|_| none(), |source| source.dotdot_dirs.clone())
+        resolve_includes(file, file, dirs, &known, virtual_paths.as_ref(), true)
+            .map_or_else(|_| none(), |source| source.dotdot_dirs.clone())
     };
     files.iter().map(|f| climbs_of(f.as_ref())).collect()
 }
@@ -2795,7 +2794,8 @@ fn try_resolve(head: &Path, tail: &Path, virtual_paths: Option<Made>) -> Option<
 /// the answer is unchanged: the virtual map first, then the memo, then the
 /// disk.
 ///
-/// `known` is `Dirs::of` the same `heads`, or `Dirs::none()`. A dir's id in
+/// `known` is `Dirs::of` the same `heads`, or of a list they are all but the
+/// first of, or `Dirs::none()`. A dir's id in
 /// the memo is then read from it: finding the id hashes the dir's whole
 /// path, and it was found again for every dir of every include. A block that
 /// has answered for this spelling is asked once and not dir by dir: a
@@ -2817,6 +2817,7 @@ fn resolve_first<'h, H: AsRef<Path>>(
         &[]
     };
     let split = heads.len() - blocks.len() * BLOCK;
+    let before = known.ids.len().saturating_sub(heads.len());
     let mut joined = PathBuf::new();
     let join = |buf: &mut PathBuf, head: &Path| {
         buf.clear();
@@ -2872,7 +2873,7 @@ fn resolve_first<'h, H: AsRef<Path>>(
             if t.is_none() {
                 t = c.id(tail);
             }
-            let h = known.ids.get(span.start + at).copied();
+            let h = known.ids.get(before + span.start + at).copied();
             if let (Some(h), Some(t)) = (h.or_else(|| c.id(head)), t) {
                 if let Some(&v) = c.pairs.get(&(h, t)) {
                     if v == PAIR_MISS {
@@ -2934,7 +2935,9 @@ const BLOCK: usize = 32;
 pub struct Dirs {
     ids: Vec<u32>,
     blocks: Vec<u32>,
-    /// The list's own number, by its dirs' ids in order: what a file's
+    /// `IncludeDirs::quoted_only`. No block holds one of these.
+    quoted_only: usize,
+    /// The list's own number, by its dirs' ids in order and `quoted_only`: what a file's
     /// resolved includes are kept under (`RESOLVED`).
     list: Option<u32>,
     /// The list's answers as they were when the walk began, and those it adds
@@ -2962,6 +2965,7 @@ impl Dirs {
         Dirs {
             ids: Vec::new(),
             blocks: Vec::new(),
+            quoted_only: 0,
             list: None,
             kept: Default::default(),
             found: Default::default(),
@@ -2969,7 +2973,7 @@ impl Dirs {
         }
     }
 
-    pub fn of(heads: &[PathBuf]) -> Dirs {
+    pub fn of(heads: &[PathBuf], quoted_only: usize) -> Dirs {
         let known: Option<Vec<u32>> = {
             let c = PAIR_CACHE.read().unwrap();
             heads.iter().map(|h| c.id(h)).collect()
@@ -2978,15 +2982,21 @@ impl Dirs {
             let mut w = PAIR_CACHE.write().unwrap();
             heads.iter().map(|h| w.intern(h)).collect()
         });
-        let known = PAIR_CACHE.read().unwrap().lists.get(&*ids).copied();
+        let mut key = Cow::Borrowed(&*ids);
+        if quoted_only != 0 {
+            // No dir has the first of these for its id.
+            key.to_mut().extend([u32::MAX, quoted_only as u32]);
+        }
+        let known = PAIR_CACHE.read().unwrap().lists.get(&*key).copied();
         let list = known.unwrap_or_else(|| {
             let mut w = PAIR_CACHE.write().unwrap();
             let next = u32::try_from(w.lists.len()).expect("fewer than 2^32 lists of dirs");
-            *w.lists.entry(ids.as_slice().into()).or_insert(next)
+            *w.lists.entry((&*key).into()).or_insert(next)
         });
         let of_list = RESOLVED.read().unwrap().get(&list).cloned();
         Dirs {
-            blocks: dir_blocks(&ids),
+            blocks: dir_blocks(&ids[quoted_only..]),
+            quoted_only,
             ids,
             list: Some(list),
             kept: of_list.map_or_else(Default::default, |l| l.read().unwrap().clone()),
@@ -3571,7 +3581,7 @@ pub(crate) mod tests {
             "the first eight do not hold it, and now say so from the memo"
         );
         assert_eq!(
-            super::resolve_first(&heads, &super::Dirs::of(&heads), name, None),
+            super::resolve_first(&heads, &super::Dirs::of(&heads, 0), name, None),
             Some((
                 &heads[11],
                 std::fs::canonicalize(heads[11].join("own.h")).unwrap()
@@ -3608,15 +3618,15 @@ pub(crate) mod tests {
         }
         std::fs::write(heads[38].join("walk.h"), "").unwrap();
         let canon = |at: usize, name: &str| std::fs::canonicalize(heads[at].join(name)).unwrap();
-        let blocks = super::dir_blocks(&super::Dirs::of(&heads).ids);
-        let known = super::Dirs::of(&heads);
+        let blocks = super::dir_blocks(&super::Dirs::of(&heads, 0).ids);
+        let known = super::Dirs::of(&heads, 0);
         assert_eq!(blocks.len(), 1, "one whole block ends forty dirs");
         assert_eq!(
-            super::dir_blocks(&super::Dirs::of(&heads).ids),
+            super::dir_blocks(&super::Dirs::of(&heads, 0).ids),
             blocks,
             "the same dirs are the same block"
         );
-        assert!(super::dir_blocks(&super::Dirs::of(&heads[..31]).ids).is_empty());
+        assert!(super::dir_blocks(&super::Dirs::of(&heads[..31], 0).ids).is_empty());
         let answers = || super::BLOCK_ANSWERS.load(Relaxed);
 
         let n = answers();
@@ -3660,7 +3670,7 @@ pub(crate) mod tests {
         // The same dirs with the block's order turned round.
         let mut turned = heads.clone();
         turned[8..].reverse();
-        let turned_blocks = super::dir_blocks(&super::Dirs::of(&turned).ids);
+        let turned_blocks = super::dir_blocks(&super::Dirs::of(&turned, 0).ids);
         assert_ne!(turned_blocks, blocks, "a block is its dirs in order");
         for _ in 0..2 {
             assert_eq!(
@@ -3670,7 +3680,7 @@ pub(crate) mod tests {
             assert_eq!(
                 super::resolve_first(
                     &turned,
-                    &super::Dirs::of(&turned),
+                    &super::Dirs::of(&turned, 0),
                     Path::new("twice.h"),
                     None
                 ),
@@ -4837,7 +4847,7 @@ pub(crate) mod tests {
         );
         let ask = |dirs: &[PathBuf], spelled: &Path, map: Option<&super::VirtualPaths>| {
             let before = super::RESOLVED_HITS.with(|n| n.get());
-            let known = super::Dirs::of(dirs);
+            let known = super::Dirs::of(dirs, 0);
             let got = super::extract_includes(&unit, spelled, dirs, &known, map).unwrap();
             let hit = super::RESOLVED_HITS.with(|n| n.get()) - before;
             let names: Vec<String> = got
