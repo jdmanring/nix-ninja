@@ -150,7 +150,7 @@ impl Manifest {
         let mut read = vec![(path, std::fs::metadata(build_filename).ok())];
         let (path, text) = read_manifest(build_filename)?;
         // A thread is worth its start where there is much to read.
-        let little = text.len() < 1 << 16 && !dyndep::includes_a_file(&text);
+        let little = text.len() < 1 << 16 && !dyndep::includes_a_file(text.as_bytes());
         std::thread::scope(|scope| {
             let bindings = || dyndep::scan_bindings(&path, &text);
             let bindings = match little {

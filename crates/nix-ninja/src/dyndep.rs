@@ -235,7 +235,7 @@ pub fn scan_bindings(root: &Path, text: &str) -> Result<HashMap<String, String>>
         // because the root of a GN build mentions neither and every real
         // build statement is in a subninja. A file that pulls in others
         // still has to be parsed even when it has no dyndep of its own.
-        if !mentions_dyndep(&buf) && !includes_a_file(&buf) {
+        if !mentions_dyndep(&buf) && !includes_a_file(buf.as_bytes()) {
             continue;
         }
 
@@ -289,10 +289,11 @@ pub fn scan_bindings(root: &Path, text: &str) -> Result<HashMap<String, String>>
 /// of its lines starts with the word. In a command the same word is a
 /// directory or a flag, and qemu 11.1.2's 77 MB manifest holds it 151,607 times
 /// without one statement.
-pub fn includes_a_file(text: &str) -> bool {
-    ["\ninclude", "\nsubninja"]
-        .iter()
-        .any(|line| text.starts_with(&line[1..]) || text.contains(line))
+pub fn includes_a_file(text: &[u8]) -> bool {
+    // From line to line: that manifest has 34,225, of 2 KB each.
+    std::iter::once(0)
+        .chain(memchr::memchr_iter(b'\n', text).map(|at| at + 1))
+        .any(|at| text[at..].starts_with(b"include") || text[at..].starts_with(b"subninja"))
 }
 
 /// Cheap pre-check so a project with no dyndep pays nothing for this
@@ -300,7 +301,7 @@ pub fn includes_a_file(text: &str) -> bool {
 /// at all, and it does not appear in the ninja files of any package this
 /// project builds today except the Fortran ones.
 pub fn mentions_dyndep(text: &str) -> bool {
-    text.contains("dyndep")
+    memchr::memmem::find(text.as_bytes(), b"dyndep").is_some()
 }
 
 /// Fold one dyndep entry into the loaded graph, as if the edge had
@@ -781,10 +782,10 @@ build a.o: cc a.c b.h || order.stamp
     #[test]
     fn only_a_statement_includes_a_file() {
         for text in ["include a.ninja\n", "x = 1\nsubninja a.ninja\n"] {
-            assert!(includes_a_file(text), "{text:?}");
+            assert!(includes_a_file(text.as_bytes()), "{text:?}");
         }
         for text in ["rule cc\n  command = cc -Iinclude $in\n", "  include a\n"] {
-            assert!(!includes_a_file(text), "{text:?}");
+            assert!(!includes_a_file(text.as_bytes()), "{text:?}");
         }
     }
 

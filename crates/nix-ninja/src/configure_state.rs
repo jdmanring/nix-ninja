@@ -1740,14 +1740,11 @@ fn header(build_dir: &Path) -> Option<String> {
         // The bytes by a fast hash of their own: qemu's manifest is 78 MB.
         text.as_deref().map(rapidhash).hash(&mut hasher);
         files.push(stamped.unwrap_or((p.clone(), 0, 0, 0)));
-        // Checked whole first, which is several times as fast as the lossy
-        // reading: qemu's manifest is 78 MB.
-        let text = String::from_utf8(text.unwrap_or_default())
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        let text = text.unwrap_or_default();
         if !crate::dyndep::includes_a_file(&text) {
             continue;
         }
-        for line in text.lines() {
+        for line in String::from_utf8_lossy(&text).lines() {
             if let Some(rest) = line
                 .strip_prefix("include ")
                 .or(line.strip_prefix("subninja "))
