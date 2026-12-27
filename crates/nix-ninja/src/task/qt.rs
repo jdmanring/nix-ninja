@@ -263,7 +263,7 @@ pub(super) fn moc_walk(
         &task.store_dir,
         &task.build_dir,
         scan,
-        seeds,
+        seeds.into(),
         Some(&map),
         None,
         None,

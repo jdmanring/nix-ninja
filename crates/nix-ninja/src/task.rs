@@ -9551,7 +9551,7 @@ fn build_task_derivation<'t>(
                 &task.store_dir,
                 &task.build_dir,
                 cmdline,
-                files,
+                files.into(),
                 Some(&virtual_paths),
                 task.depfile.as_deref().map(Path::new),
                 defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
@@ -11192,15 +11192,17 @@ fn handle_derivation_result(
             // locally (real work). Naming which dominates decides whether
             // anything is left to optimize here or whether it is the build.
             let t_realise = std::time::Instant::now();
-            let mut built_paths =
-                local::build_derived_files(rpc_client, &config.store_dir, &built_inputs)?;
+            static LAST: LazyLock<dynamic_task::LastMade> = LazyLock::new(Default::default);
+            let made = LAST.get(built_inputs, |files| {
+                local::build_derived_files(rpc_client, &config.store_dir, files)
+            })?;
             DYN_REALISE_US.fetch_add(
                 t_realise.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
 
             // The narrowing walk reads the realised view discovery reads,
-            // which discovery leaves in `built_paths`. Only a compile is
+            // the trees among the inputs opened. Only a compile is
             // narrowed: a link that writes a depfile is on this arm too
             // (CMake's `-Wl,--dependency-file`) and is no compile to walk or
             // to count as kept whole.
@@ -11223,7 +11225,7 @@ fn handle_derivation_result(
                 &config.build_dir,
                 &drv,
                 &lines,
-                &mut built_paths,
+                &made,
                 defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
                     .then_some(task.producer_index.as_deref())
                     .flatten(),
@@ -11293,11 +11295,7 @@ fn handle_derivation_result(
             // Restricted to header-shaped inputs: pruning object files or
             // generated sources is a different change with a different risk,
             // and folding them into one ratio would price neither.
-            for input in &built_inputs {
-                if header_like(&input.build_path) {
-                    DECLARED_HEADERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
+            DECLARED_HEADERS.fetch_add(made.headers, std::sync::atomic::Ordering::Relaxed);
 
             let discovered_bps: Vec<PathBuf> = if narrows {
                 discovered_deps
@@ -11326,7 +11324,7 @@ fn handle_derivation_result(
                     &mut lines,
                     cmd,
                     &config.build_dir,
-                    &built_paths,
+                    &made.paths,
                     &discovered_bps,
                     outer_output_paths(),
                 );
@@ -24221,7 +24219,7 @@ pub fn discover_c_includes(
     store_dir: &StoreDir,
     build_dir: &Path,
     cmdline: &str,
-    files: Vec<PathBuf>,
+    mut files: Cow<[PathBuf]>,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
     depfile: Option<&Path>,
     producer: Option<&ProducerIndex>,
@@ -24272,10 +24270,9 @@ pub fn discover_c_includes(
     // treated as DISCOVERED so they are uploaded like anything else the
     // walk found.
     let forced: Vec<PathBuf> = forced_include_seeds(cmdline, build_dir);
-    let mut files = files;
     for seed in &forced {
         if !files.contains(seed) {
-            files.push(seed.clone());
+            files.to_mut().push(seed.clone());
         }
     }
     let seed = files
@@ -24367,7 +24364,7 @@ pub fn discover_c_includes(
         None => {
             let t_scan = PhaseTimer::new(&DYN_SCAN_US);
             let scan =
-                c_include_parser::retrieve_c_includes_checked(cmdline, &files, virtual_paths)?;
+                c_include_parser::retrieve_c_includes_checked(cmdline, &*files, virtual_paths)?;
             walk_only =
                 (!scan.incomplete && scan.read_all()).then_some((scan.seeds, scan.dirs_climb));
             let c_include_parser::Scan {

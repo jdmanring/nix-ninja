@@ -4,7 +4,7 @@ use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_builder_rpc_client::BuilderRpcClient;
-use nix_ninja_task::derived_file::split_encoded_list;
+use nix_ninja_task::derived_file::{header_like, split_encoded_list};
 use rustc_hash::FxHashMap as HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     let rpc_client = Arc::new(BuilderRpcClient::connect_from_env_retaining(None, false)?);
 
     // Stage 1: Prepare build environment
-    let (build_dir, mut built_paths) = prepare_build_environment(store_dir)?;
+    let (build_dir, built_paths) = prepare_build_environment(store_dir)?;
     let mut lines = InputLines::of(&drv, store_dir)?;
 
     // Stage 2: Discover dynamic dependencies
@@ -42,7 +42,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
         &build_dir,
         &drv,
         &lines,
-        &mut built_paths,
+        &built_paths.into(),
         None,
         &[],
         &|| None,
@@ -288,6 +288,68 @@ pub fn through_tree_headers(
     )
 }
 
+/// The files a step is given by other steps, once those are made: where each
+/// is, by its build path, with what `scan_inputs` does to both.
+pub struct MadeInputs {
+    pub paths: HashMap<PathBuf, PathBuf>,
+    seeds: Vec<PathBuf>,
+    /// How many are named as a header is.
+    pub headers: u64,
+}
+
+impl From<HashMap<PathBuf, PathBuf>> for MadeInputs {
+    fn from(mut paths: HashMap<PathBuf, PathBuf>) -> Self {
+        let headers = paths.keys().filter(|p| header_like(p)).count() as u64;
+        let seeds = scan_inputs(&mut paths);
+        MadeInputs {
+            paths,
+            seeds,
+            headers,
+        }
+    }
+}
+
+impl MadeInputs {
+    /// Every one that is no directory is a seed.
+    fn hold_a_tree(&self) -> bool {
+        self.seeds.len() < self.paths.len()
+    }
+}
+
+/// `MadeInputs` for the last lists asked about: the compiles of a target are
+/// given the same files, and each found them and hashed every path anew. Few,
+/// since a list can hold thousands. The files keep their addresses while they
+/// are in a list here, so nearly every comparison is of those.
+#[derive(Default)]
+pub struct LastMade(std::sync::Mutex<std::collections::VecDeque<MadeOf>>);
+
+type MadeOf = (Vec<DerivedFile>, Arc<MadeInputs>);
+
+impl LastMade {
+    const KEPT: usize = 16;
+
+    pub fn get(
+        &self,
+        files: Vec<DerivedFile>,
+        make: impl FnOnce(&[DerivedFile]) -> Result<HashMap<PathBuf, PathBuf>>,
+    ) -> Result<Arc<MadeInputs>> {
+        let mut last = self.0.lock().unwrap();
+        if let Some(at) = last.iter().position(|(of, _)| *of == files) {
+            let found = last.remove(at).expect("a place in it");
+            let made = found.1.clone();
+            last.push_front(found);
+            return Ok(made);
+        }
+        // Not held over a build.
+        drop(last);
+        let made = Arc::new(MadeInputs::from(make(&files)?));
+        let mut last = self.0.lock().unwrap();
+        last.push_front((files, made.clone()));
+        last.truncate(Self::KEPT);
+        Ok(made)
+    }
+}
+
 /// Stage 2: Discover dynamic dependencies by analyzing built files for includes
 #[allow(clippy::too_many_arguments)]
 pub fn discover_dynamic_dependencies(
@@ -296,7 +358,7 @@ pub fn discover_dynamic_dependencies(
     build_dir: &Path,
     drv: &Derivation,
     lines: &InputLines,
-    built_paths: &mut HashMap<PathBuf, PathBuf>,
+    made: &MadeInputs,
     producer: Option<&crate::task::ProducerIndex>,
     carried_trees: &[PathBuf],
     task_view: &dyn Fn() -> Option<PathBuf>,
@@ -308,13 +370,8 @@ pub fn discover_dynamic_dependencies(
     let cmdline = std::str::from_utf8(cmdline_bytes)?;
     let drv_name = drv.name.clone();
 
-    let t_inputs = crate::task::PhaseTimer::new(&crate::task::DYN_SCAN_INPUTS_US);
-    let files = scan_inputs(built_paths);
-    let built_paths = &*built_paths;
-    // Every built input that is no directory is a seed.
-    let has_tree =
-        files.len() < built_paths.len() || lines.iter().any(|f| f.is_store_tree(store_dir));
-    t_inputs.report();
+    let built_paths = &made.paths;
+    let has_tree = made.hold_a_tree() || lines.iter().any(|f| f.is_store_tree(store_dir));
     let t_trees = crate::task::PhaseTimer::new(&crate::task::DYN_THROUGH_TREES_US);
     let through_trees = if has_tree {
         through_tree_headers(cmdline, build_dir, lines, built_paths)
@@ -328,7 +385,7 @@ pub fn discover_dynamic_dependencies(
         store_dir,
         build_dir,
         cmdline,
-        files,
+        (&made.seeds).into(),
         Some(built_paths),
         // The dynamic task reconstructs its build dir fresh inside the
         // sandbox, so no prior run's depfile can exist there; the scan is
@@ -916,6 +973,49 @@ mod tests {
             &builder[..],
             "the embedded plain derivation keeps the builder it was emitted with"
         );
+    }
+
+    /// A list asked about again is not built again, one that differs in a file
+    /// is, and only the last of them are kept. A failure keeps nothing.
+    #[test]
+    fn the_last_lists_are_made_once() {
+        let store_dir = StoreDir::new(Path::new("/nix/store")).unwrap();
+        let file = |name: &str| {
+            let path = "/nix/store/f6m77zjnky9zy1vsiwfz3d9886x4pn3b-x";
+            let path = SingleDerivedPath::Opaque(store_dir.parse(path).unwrap());
+            DerivedFile::new(path, name.into(), None)
+        };
+        let last = LastMade::default();
+        let asked = std::cell::Cell::new(0);
+        let ask = |names: &[&str]| {
+            let files: Vec<_> = names.iter().map(|n| file(n)).collect();
+            let made = last.get(files, |files| {
+                asked.set(asked.get() + 1);
+                let at = |f: &DerivedFile| (f.build_path.clone(), "/absent".into());
+                Ok(files.iter().map(at).collect())
+            });
+            let made = made.unwrap();
+            assert_eq!(made.paths.len(), names.len());
+            assert!(names.iter().all(|n| made.paths.contains_key(Path::new(n))));
+            (asked.get(), made.headers)
+        };
+        assert_eq!(ask(&["a.h", "b.c"]), (1, 1));
+        assert_eq!(ask(&["a.h", "b.c"]), (1, 1));
+        assert_eq!(ask(&["a.h"]), (2, 1));
+        assert_eq!(ask(&["a.h", "c.h"]), (3, 2));
+        for n in 0..LastMade::KEPT - 1 {
+            ask(&[&format!("{n}.h")]);
+        }
+        let so_far = asked.get();
+        assert_eq!(ask(&["a.h", "c.h"]).0, so_far);
+        assert_eq!(ask(&["a.h"]).0, so_far + 1);
+
+        let last = LastMade::default();
+        let fails = |_: &[DerivedFile]| Err(anyhow!("not built"));
+        assert!(last.get(vec![file("a.h")], fails).is_err());
+        assert!(last
+            .get(vec![file("a.h")], |_| Ok(HashMap::default()))
+            .is_ok());
     }
 
     fn automoc_scratch() -> PathBuf {
