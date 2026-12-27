@@ -249,8 +249,9 @@ impl DerivedFile {
             },
         ) = (&self.derived_path, &other.derived_path)
         {
-            if Arc::ptr_eq(a, b) && output != other_output {
-                return output.cmp(other_output);
+            let by_name = Arc::ptr_eq(a, b).then(|| output.cmp(other_output));
+            if let Some(order @ (Ordering::Less | Ordering::Greater)) = by_name {
+                return order;
             }
         }
         (**self).cmp(&**other)
@@ -265,7 +266,7 @@ pub fn sort_and_dedup(files: &mut Vec<DerivedFile>) {
     placed.sort_unstable_by(|(at, a), (other_at, b)| {
         at.cmp(other_at).then_with(|| a.cmp_in_place(b))
     });
-    placed.dedup_by(|(at, a), (other_at, b)| at == other_at && a == b);
+    placed.dedup_by(|(at, a), (other_at, b)| at == other_at && a.cmp_in_place(b).is_eq());
     files.extend(placed.into_iter().map(|(_, f)| f));
 }
 
