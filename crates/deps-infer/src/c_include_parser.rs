@@ -657,14 +657,48 @@ static INCLUDE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// What `INCLUDE_REGEX` matches in `line`: whether it is `#include_next`,
+/// whether the name is quoted, and the name. Compiling the expression took a
+/// sixth of the instructions of a process that builds one compile, so it is
+/// left to the line only it can answer: one with a comment that has to run on
+/// past its first end.
+fn include_directive(line: &str) -> Option<(bool, bool, &str)> {
+    let rest = line.trim_start().strip_prefix('#')?.trim_start();
+    let next = rest.starts_with("include_next");
+    let mut rest = ["include_next", "include", "embed", "import"]
+        .iter()
+        .find_map(|word| rest.strip_prefix(word))?
+        .trim_start();
+    let mut comment = false;
+    while let Some((_, after)) = rest.strip_prefix("/*").and_then(|c| c.split_once("*/")) {
+        comment = true;
+        rest = after.trim_start();
+    }
+    let name = rest.strip_prefix(['"', '<']);
+    match name.and_then(|name| Some(&name[..name.find(['"', '>'])?])) {
+        Some(name) if !comment => Some((next, rest.starts_with('"'), name)),
+        None if !comment => None,
+        _ => {
+            let c = INCLUDE_REGEX.captures(line)?;
+            let quoted = &c[2] == "\"";
+            Some((next, quoted, c.get(3)?.as_str()))
+        }
+    }
+}
+
 /// nasm/yasm spell an include `%include "name"` - always quoted, with any of
 /// nasm's three quote characters, and resolved through the includer's
 /// directory and then -I dirs, same as a quoted C include. The C regex is anchored on `#`, so .asm sources scanned as
 /// zero includes and their x86inc.asm-style helpers were never uploaded:
 /// libvmaf's cpuid.asm died `unable to open include file` with the file
 /// sitting in the source tree (tenth class, 2026-08-23).
-static NASM_INCLUDE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^\s*%\s*include\s+["'`]([^"'`]*)["'`]"#).unwrap());
+fn nasm_include(line: &str) -> Option<&str> {
+    const QUOTES: [char; 3] = ['"', '\'', '`'];
+    let rest = line.trim_start().strip_prefix('%')?.trim_start();
+    let rest = rest.strip_prefix("include")?;
+    let name = rest.trim_start().strip_prefix(QUOTES)?;
+    (rest.starts_with(char::is_whitespace)).then_some(&name[..name.find(QUOTES)?])
+}
 
 /// One `#include`/`#embed` directive as written, before resolution.
 /// `quoted` is true for `"name"`, false for `<name>`. `next` is
@@ -1507,19 +1541,19 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         let line = hash_spelled(String::from_utf8_lossy(&spliced));
         let line = line.as_ref();
         branches.read(line);
-        if let Some(captures) = INCLUDE_REGEX.captures(line) {
+        if let Some((next, quoted, name)) = include_directive(line) {
             directives.push(Directive {
-                quoted: &captures[2] == "\"",
-                next: &captures[1] == "include_next",
-                name: PathBuf::from(&captures[3]),
+                quoted,
+                next,
+                name: PathBuf::from(name),
             });
             continue;
         }
-        if let Some(captures) = NASM_INCLUDE_REGEX.captures(line) {
+        if let Some(name) = nasm_include(line) {
             directives.push(Directive {
                 quoted: true,
                 next: false,
-                name: PathBuf::from(captures.get(1).unwrap().as_str()),
+                name: PathBuf::from(name),
             });
             continue;
         }
@@ -4131,6 +4165,49 @@ pub(crate) mod tests {
         );
     }
 
+    /// Every line of up to five of these pieces after a directive's start, and
+    /// of up to four from the beginning, reads as the expressions read it.
+    #[test]
+    fn a_directive_reads_as_the_expressions_read_it() {
+        let nasm = Regex::new(r#"^\s*%\s*include\s+["'`]([^"'`]*)["'`]"#).unwrap();
+        fn lines(line: &mut String, pieces: &[&str], left: usize, ask: &mut impl FnMut(&str)) {
+            ask(line);
+            for piece in pieces.iter().filter(|_| left > 0) {
+                let len = line.len();
+                line.push_str(piece);
+                lines(line, pieces, left - 1, ask);
+                line.truncate(len);
+            }
+        }
+        let (mut asked, mut found) = (0, 0);
+        let mut ask = |line: &str| {
+            let want = INCLUDE_REGEX.captures(line);
+            let want = want.as_ref().map(|c| {
+                let name = c.get(3).unwrap().as_str();
+                (&c[1] == "include_next", &c[2] == "\"", name)
+            });
+            assert_eq!(include_directive(line), want, "{line:?}");
+            let want = nasm.captures(line).map(|c| c.get(1).unwrap().as_str());
+            assert_eq!(nasm_include(line), want, "{line:?}");
+            asked += 1;
+            found += usize::from(include_directive(line).is_some());
+        };
+        let gap = ["/*", "*/", " ", "\"", "<", ">", "a.h", "\n", "/"];
+        lines(&mut "#include".into(), &gap, 5, &mut ask);
+        lines(&mut "\u{a0}# include_next".into(), &gap, 4, &mut ask);
+        lines(
+            &mut "% include".into(),
+            &["\"", "'", "`", " ", "a", "\n"],
+            5,
+            &mut ask,
+        );
+        let start = [
+            "#", "%", " ", "\t", "include", "_next", "import", "embed", "\"", "a>", "<", "/**/",
+        ];
+        lines(&mut String::new(), &start, 4, &mut ask);
+        assert!(asked > 90_000 && found > 2_000, "{asked} {found}");
+    }
+
     // Upstream PR 56 ships the regex widening with no test. An inference rule
     // with no test is how the eight input classes this fork carries were each
     // found the expensive way - as a resolved-derivation failure thousands of
@@ -4144,9 +4221,12 @@ pub(crate) mod tests {
     #[test]
     fn include_regex_covers_embed_without_over_matching() {
         let captured = |line: &str| {
-            INCLUDE_REGEX
-                .captures(line)
-                .map(|c| (c[2].to_string(), c[3].to_string()))
+            include_directive(line).map(|(_, quoted, name)| {
+                (
+                    if quoted { "\"" } else { "<" }.to_string(),
+                    name.to_string(),
+                )
+            })
         };
 
         // C23 #embed, both spellings, and the whitespace forms the regex allows
