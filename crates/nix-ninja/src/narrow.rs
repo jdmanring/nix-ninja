@@ -642,6 +642,7 @@ pub fn include_dirs_in(flags: &str) -> WrapperDirs {
         flags: Vec::new(),
         dirs: Vec::new(),
     };
+    let mut seen: rustc_hash::FxHashSet<&Path> = Default::default();
     let mut words = flags.split_whitespace();
     while let Some(word) = words.next() {
         let Some((kind, glued)) = KINDS
@@ -657,13 +658,12 @@ pub fn include_dirs_in(flags: &str) -> WrapperDirs {
             d if d.starts_with('=') => None,
             d => Some(d),
         };
-        let Some(dir) = dir.map(PathBuf::from) else {
+        let Some(dir) = dir else {
             continue;
         };
-        if !out.dirs.contains(&dir) {
-            let word = dir.to_string_lossy().into_owned();
-            out.flags.extend([kind.to_string(), word]);
-            out.dirs.push(dir);
+        if seen.insert(Path::new(dir)) {
+            out.flags.extend([kind.to_string(), dir.to_string()]);
+            out.dirs.push(dir.into());
         }
     }
     out
