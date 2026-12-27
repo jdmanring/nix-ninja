@@ -42,8 +42,9 @@ struct Known {
     cwd: Option<Arc<Path>>,
     /// Those whose path, as it is here, goes through no link.
     real: FxHashSet<OsString>,
-    /// The files of which the same holds.
-    files: FxHashSet<OsString>,
+    /// What a path that goes through no link was answered with, and its real
+    /// path with itself.
+    answers: FxHashMap<OsString, PathBuf>,
 }
 
 static KNOWN: LazyLock<WhileStanding<Known>> = LazyLock::new(Default::default);
@@ -154,6 +155,11 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
     /// As many as the kernel follows.
     const LINKS: usize = 40;
     let period = standing();
+    if let Some(known) = KNOWN.read(period) {
+        if let Some(real) = known.1.answers.get(path.as_os_str()) {
+            return Some(Ok(real.clone()));
+        }
+    }
     let cwd = working_dir(period)?;
     let mut asked: Vec<PathBuf> = Vec::new();
     // Climbs from a directory whose path has no link leave it by name.
@@ -161,7 +167,7 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
     let mut at = from.to_path_buf();
     // What is left of the path, from `at` on.
     let mut left = Cow::Borrowed(below);
-    for _ in 0..=LINKS {
+    for followed in 0..=LINKS {
         if asks_for_a_dir(&left) {
             return None;
         }
@@ -193,8 +199,9 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
                         continue;
                     }
                     if parts.as_path().as_os_str().is_empty() {
-                        let known =
-                            |k: &RwLockReadGuard<(u64, Known)>| k.1.files.contains(at.as_os_str());
+                        let known = |k: &RwLockReadGuard<(u64, Known)>| {
+                            k.1.answers.get(at.as_os_str()) == Some(&at)
+                        };
                         if kept.as_ref().is_some_and(known) {
                             continue;
                         }
@@ -219,7 +226,9 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
         }
         let Some(target) = link else {
             drop(kept);
-            keep_real(asked, &at);
+            if let Some(period) = period {
+                keep_real(period, asked, &at, (followed == 0).then_some(path));
+            }
             return Some(Ok(at));
         };
         at.pop();
@@ -253,17 +262,23 @@ fn known_dir<'a>(
 
 /// Keeps `at` and the directories on the way to it, of the names that were
 /// `asked` about and are no links.
-fn keep_real(mut asked: Vec<PathBuf>, at: &Path) {
+/// So is that `path` leads there, which went through none.
+fn keep_real(period: u64, mut asked: Vec<PathBuf>, at: &Path, path: Option<&Path>) {
     asked.retain(|p| at.starts_with(p));
-    let Some(period) = asked.last().and_then(|deepest| spelled_outside(deepest)) else {
+    // The others were known in this period, and are in no place that is
+    // written to.
+    if (asked.last()).is_some_and(|deepest| spelled_outside(deepest) != Some(period)) {
         return;
-    };
+    }
     // Those a further name was found in are directories. The last may be one
     // too, and is only ever taken for itself.
     let file = asked.pop_if(|p| p == at).map(OsString::from);
     let dirs = asked.into_iter().map(OsString::from);
     KNOWN.keep(period, |known| {
-        known.files.extend(file);
+        if let Some(path) = path.filter(|path| *path != at) {
+            known.answers.insert(path.into(), at.into());
+        }
+        known.answers.extend(file.map(|file| (file, at.into())));
         known.real.extend(dirs);
     });
 }
