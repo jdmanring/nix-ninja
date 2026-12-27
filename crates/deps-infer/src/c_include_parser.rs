@@ -2828,6 +2828,7 @@ fn resolve_first<'h, H: AsRef<Path>>(
     let mut t = cache.as_ref().and_then(|c| c.id(tail));
     let mut probed: Vec<(&Path, Option<PathBuf>)> = Vec::new();
     let mut learned: Vec<(u32, Option<(u32, PathBuf)>)> = Vec::new();
+    let mut by_name: Vec<(&Path, PathBuf)> = Vec::new();
     let mut found = None;
     let spans = std::iter::once((None, 0..split)).chain(
         blocks
@@ -2889,11 +2890,21 @@ fn resolve_first<'h, H: AsRef<Path>>(
                 continue;
             }
             join(&mut joined, head);
-            let Ok(result) = probe_disk(&joined) else {
+            let Ok(result) = probe_there(&joined) else {
                 PROBE_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 sure = false;
                 continue;
             };
+            if result.is_none() {
+                match probe_by_name(&joined) {
+                    Ok(None) => {}
+                    Ok(Some(p)) => by_name.push((head, p)),
+                    Err(_) => {
+                        PROBE_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        sure = false;
+                    }
+                }
+            }
             let got = result.clone();
             probed.push((head, result));
             if let Some(p) = got {
@@ -2921,6 +2932,21 @@ fn resolve_first<'h, H: AsRef<Path>>(
         for (b, first) in learned {
             let v = first.map_or((PAIR_MISS, PAIR_MISS), |(at, p)| (at, w.intern(&p)));
             w.firsts.insert((b, t), v);
+        }
+        for (head, p) in by_name {
+            let (h, v) = (w.intern(head), w.intern(&p));
+            w.by_name.insert((h, t), v);
+        }
+    }
+    // Only where no directory has it: gcc goes on to the next one where a
+    // directory lacks what the name climbs out of.
+    if found.is_none() {
+        let c = PAIR_CACHE.read().unwrap();
+        if let Some(t) = c.id(tail).filter(|_| !c.by_name.is_empty()) {
+            found = heads.iter().find_map(|head| {
+                let v = c.by_name.get(&(c.id(head.as_ref())?, t))?;
+                Some((head, c.names[*v as usize].to_path_buf()))
+            });
         }
     }
     found
@@ -3251,6 +3277,9 @@ struct PairCache {
     ids: rustc_hash::FxHashMap<PathKey, u32>,
     names: Vec<Arc<Path>>,
     pairs: rustc_hash::FxHashMap<(u32, u32), u32>,
+    /// Those of the pairs with nothing there that have something where the
+    /// climbs are taken from the text (`probe_by_name`), which are few.
+    by_name: rustc_hash::FxHashMap<(u32, u32), u32>,
     /// Each block of include dirs a walk has searched, by its dirs' ids.
     blocks: rustc_hash::FxHashMap<Box<[u32]>, u32>,
     /// Each whole list a walk has searched, by its dirs' ids.
@@ -3425,6 +3454,14 @@ fn virtual_answer(key: &Path, virtual_paths: Option<Made>) -> Option<Option<Path
 
 /// The filesystem's answer for an include candidate, uncached.
 fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
+    match probe_there(path)? {
+        Some(found) => Ok(Some(found)),
+        None => probe_by_name(path),
+    }
+}
+
+/// The real path of the file at `path`, if one is there.
+fn probe_there(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
     // A DIRECTORY IS NOT A HEADER, AND `exists()` SAYS YES TO ONE. gcc
     // skips a directory found on the include path and keeps searching;
     // this returned it as the resolved include, the BFS queued it, and
@@ -3439,39 +3476,42 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
     // resolution point, lets the search fall through to the next include
     // dir exactly as the compiler does.
     // Asked where the walk will ask again before it reads the file.
-    let find = |path: &Path| {
-        let (md, real) = match path_bytes(path).starts_with(STORE_PREFIX.as_bytes()) {
-            true => (meta_under(path, STORE_PREFIX, &STORE_META)?, None),
-            false => find_outside(path)?,
-        };
-        (!md.is_dir).then(|| real.map_or_else(|| real_path(path), Ok))
+    let there = match path_bytes(path).starts_with(STORE_PREFIX.as_bytes()) {
+        true => meta_under(path, STORE_PREFIX, &STORE_META).map(|md| (md, None)),
+        false => find_outside(path),
     };
-    let mut result = find(path).transpose()?;
+    let real = |real: Option<PathBuf>| real.map_or_else(|| real_path(path), Ok);
+    there
+        .filter(|(md, _)| !md.is_dir)
+        .map(|(_, r)| real(r))
+        .transpose()
+}
 
-    // A `..` CLIMB THROUGH A DIRECTORY THAT IS NOT ON THIS DISK. The kernel
-    // resolves `..` physically, so every component before it must exist
-    // here; the compiler in the task sandbox walks real directories that the
-    // task materialized, where the climb lands at its LEXICAL target. qtbase
-    // 6.11.2, XcbQpaPrivate's mocs_compilation.cpp: AUTOMOC writes
-    // `#include "../../../../../../../src/.../qxcbglintegrationplugin.h"`
-    // into `XcbQpaPrivate_autogen/MVTLVZ3TR3/moc_*.cpp`, a directory that
-    // exists only inside the realised autogen output, so the physical probe
-    // missed, the header went undeclared, and the sandbox compile died on
-    // it. Asked only after the physical probe misses, so a symlinked
-    // component that the physical walk resolves keeps its answer.
-    if result.is_none() {
-        let key: &Path = path;
-        if key
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-        {
-            let lexical = lexical_normalize(key);
-            if lexical != key {
-                result = find(&lexical).transpose()?;
-            }
-        }
+/// `probe_there` where the climbs of `path` lead by its text.
+///
+/// A `..` CLIMB THROUGH A DIRECTORY THAT IS NOT ON THIS DISK. The kernel
+/// resolves `..` physically, so every component before it must exist
+/// here; the compiler in the task sandbox walks real directories that the
+/// task materialized, where the climb lands at its LEXICAL target. qtbase
+/// 6.11.2, XcbQpaPrivate's mocs_compilation.cpp: AUTOMOC writes
+/// `#include "../../../../../../../src/.../qxcbglintegrationplugin.h"`
+/// into `XcbQpaPrivate_autogen/MVTLVZ3TR3/moc_*.cpp`, a directory that
+/// exists only inside the realised autogen output, so the physical probe
+/// missed, the header went undeclared, and the sandbox compile died on
+/// it. Asked only after the physical probe misses, so a symlinked
+/// component that the physical walk resolves keeps its answer.
+///
+/// Not in a run of one step, which nothing is made for: what is not there
+/// is not there for the compiler.
+fn probe_by_name(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
+    if is_one_step() || !holds_dotdot(path) {
+        return Ok(None);
     }
-    Ok(result)
+    let lexical = lexical_normalize(path);
+    match lexical == path {
+        true => Ok(None),
+        false => probe_there(&lexical),
+    }
 }
 
 #[cfg(test)]
@@ -4601,6 +4641,37 @@ pub(crate) mod tests {
         assert_eq!(captured("embed \"logo.png\""), None);
         assert_eq!(captured("x.embed(\"logo.png\");"), None);
         assert_eq!(captured(r##"const char *s = "#embed \"a\"";"##), None);
+    }
+
+    /// gcc looks for `<sub/../x.h>` in the next directory where one has no
+    /// `sub`. Where none has it, a step may still make it.
+    #[test]
+    fn a_climb_out_of_what_is_not_there_is_no_answer_while_another_dir_has_one() {
+        let scratch = Scratch::new("nnclimb");
+        let dirs = ["first", "second"].map(|d| scratch.0.join(d));
+        for d in &dirs {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("x.h"), "").unwrap();
+            std::fs::write(d.join("y.h"), "").unwrap();
+        }
+        std::fs::create_dir(dirs[1].join("sub")).unwrap();
+        let real = std::fs::canonicalize(&scratch.0).unwrap();
+        let known = super::Dirs::of(&dirs, 0);
+        // The second time from what the first left.
+        for _ in 0..2 {
+            for (name, dir, file) in [
+                ("sub/../x.h", 1, "second/x.h"),
+                ("gone/../y.h", 0, "first/y.h"),
+            ] {
+                assert_eq!(
+                    super::resolve_first(&dirs, &known, Path::new(name), None),
+                    Some((&dirs[dir], real.join(file))),
+                    "{name}"
+                );
+            }
+            let none = super::resolve_first(&dirs, &known, Path::new("sub/../z.h"), None);
+            assert_eq!(none, None);
+        }
     }
 
     /// The scan cache must (a) actually hit across translation units, which
