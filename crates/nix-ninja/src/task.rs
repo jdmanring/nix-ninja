@@ -13754,11 +13754,44 @@ fn raw_input(
     Ok(Some((canonical, raw)))
 }
 
-/// The built files `carries_split_placeholder` found without a stand-in. Nothing
-/// in the store changes, so placement need not search them again: on qemu that
-/// is every object, each with compressed sections to unpack.
-pub static WITHOUT_STAND_IN: LazyLock<std::sync::Mutex<HashSet<PathBuf>>> =
-    LazyLock::new(Default::default);
+/// What `carries_split_placeholder` found in the built files it searched.
+/// Nothing in the store changes, so placement need not search them again: on
+/// qemu that is every object, each with compressed sections to unpack.
+pub static SEARCHED: LazyLock<std::sync::Mutex<Searched>> = LazyLock::new(Default::default);
+
+#[derive(Default)]
+pub struct Searched {
+    /// Each file with its bytes as `restore_placed` gave them, None where it
+    /// holds no stand-in.
+    files: rustc_hash::FxHashMap<PathBuf, Option<Vec<u8>>>,
+    /// How many bytes `files` holds.
+    held: usize,
+}
+
+impl Searched {
+    /// The most bytes held until placement, which a run of many steps comes to
+    /// at its end. A file past it is read and searched again there.
+    const MOST: usize = 64 << 20;
+
+    fn add(&mut self, file: &Path, restored: Option<Vec<u8>>) {
+        let len = restored.as_ref().map_or(0, Vec::len);
+        if self.held + len <= Self::MOST && !self.files.contains_key(file) {
+            self.held += len;
+            self.files.insert(file.to_path_buf(), restored);
+        }
+    }
+
+    /// What was found in `file`, None where that is not known. Its bytes are
+    /// given away.
+    pub fn take(&mut self, file: &Path) -> Option<Option<Vec<u8>>> {
+        if self.files.get(file)?.is_none() {
+            return Some(None);
+        }
+        let restored = self.files.remove(file)?;
+        self.held -= restored.as_ref().map_or(0, Vec::len);
+        Some(restored)
+    }
+}
 
 /// Whether one of these built files holds a placeholder in pieces, which
 /// placement would refuse (`restore_placed`).
@@ -13778,13 +13811,11 @@ pub fn carries_split_placeholder<'a>(
     for file in files.into_iter().filter(|f| f.is_file()) {
         let data = read_if_stand_in(file, restore)
             .with_context(|| format!("reading {}", file.display()))?;
-        match data.map(|data| restore_placed(&data, restore)) {
-            None | Some(Ok(None)) => {
-                WITHOUT_STAND_IN.lock().unwrap().insert(file.clone());
-            }
-            Some(Ok(Some(_))) => {}
-            Some(Err(_)) => return Ok(true),
-        }
+        let restored = data.map_or(Ok(None), |data| restore_placed(&data, restore));
+        let Ok(restored) = restored else {
+            return Ok(true);
+        };
+        SEARCHED.lock().unwrap().add(file, restored);
     }
     Ok(false)
 }

@@ -388,6 +388,29 @@ fn a_built_object_with_a_split_placeholder_is_found() {
     ];
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(answers, [true, false, false]);
+
+    // What was found is told to placement, and the bytes of a file once.
+    let take = |file| super::SEARCHED.lock().unwrap().take(file);
+    let restored = format!("a {}/bin b", restore()[0].1).into_bytes();
+    assert_eq!([take(&clean), take(&clean)], [Some(None), Some(None)]);
+    assert_eq!([take(&whole), take(&whole)], [Some(Some(restored)), None]);
+    assert_eq!([take(&split), take(&tree)], [None, None]);
+}
+
+/// Bytes past the most a run holds are left to be read again, and those given
+/// away make room.
+#[test]
+fn restored_bytes_are_held_up_to_a_limit() {
+    let mut searched = super::Searched::default();
+    let [a, b, c] = ["a", "b", "c"].map(std::path::Path::new);
+    let most = vec![0; super::Searched::MOST];
+    searched.add(a, Some(most));
+    searched.add(b, Some(vec![1]));
+    searched.add(c, None);
+    assert_eq!([searched.take(b), searched.take(c)], [None, Some(None)]);
+    assert!(searched.take(a).is_some());
+    searched.add(b, Some(vec![1]));
+    assert_eq!(searched.take(b), Some(Some(vec![1])));
 }
 
 /// A header tree a step wrote with the stand-in in it is copied with the real

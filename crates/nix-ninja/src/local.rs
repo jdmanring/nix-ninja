@@ -427,13 +427,14 @@ fn restored_output(target: &Path, restore: &[(String, String)]) -> Result<Restor
             Err(p) => return Ok(Restored::Residue(p)),
         }
     }
-    if restore.is_empty()
-        || crate::task::WITHOUT_STAND_IN
-            .lock()
-            .unwrap()
-            .contains(target)
-        || !target.is_file()
-    {
+    if restore.is_empty() {
+        return Ok(Restored::Unchanged);
+    }
+    let known = crate::task::SEARCHED.lock().unwrap().take(target);
+    if let Some(known) = known {
+        return Ok(known.map_or(Restored::Unchanged, Restored::File));
+    }
+    if !target.is_file() {
         return Ok(Restored::Unchanged);
     }
     let Some(data) = crate::task::read_if_stand_in(target, restore)? else {
