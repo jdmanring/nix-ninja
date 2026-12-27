@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use clap::Parser;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{
@@ -274,13 +274,16 @@ fn main() -> Result<()> {
         archive_copy.extend(inputs.iter().map(|i| i.build_path.clone()));
     }
     // Over a copied source tree an input replaces the configure-time file.
+    // Named from the build directory, which this process is in: the kernel looks
+    // up a full path from the root for each.
     let mut made = create_symlinks_with(
-        &build_dir,
+        Path::new(""),
         &cli.store_dir,
         &inputs,
         cli.source.is_some(),
         &archive_copy,
-    )?;
+    )
+    .with_context(|| format!("placing inputs in {}", build_dir.display()))?;
     for tree in &edit_in_place {
         let dst = build_dir.join(&tree.build_path);
         let src = tree.absolute_path(&cli.store_dir);
@@ -350,7 +353,7 @@ fn main() -> Result<()> {
             if !nix_ninja_task::derived_file::confined_relative_dir(&cwd, p) {
                 continue;
             }
-            let _ = made.dir(&build_dir.join(p));
+            let _ = made.dir(p);
         }
     }
     let aliases = optional_inline_or_pass_as_file("NIX_NINJA_ALIASES")?;
@@ -366,7 +369,7 @@ fn main() -> Result<()> {
                 continue;
             }
             if let Some(parent) = link.parent() {
-                let _ = made.dir(&build_dir.join(parent));
+                let _ = made.dir(parent);
             }
             match std::os::unix::fs::symlink(target, link) {
                 Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => println!(
@@ -501,7 +504,7 @@ fn main() -> Result<()> {
     // directory because if the output is a shared library the filename must
     // match the soname and it must be in a directory to add to the linking
     // binary's RUNPATH.
-    create_output_dirs(&build_dir, &outputs, &mut made)?;
+    create_output_dirs(&outputs, &mut made)?;
 
     // Ninja rspfile: the runner contract says this file exists before
     // the command runs. Content may arrive inline or via passAsFile
@@ -1156,10 +1159,10 @@ fn copy_outputs_to_placeholders(store_dir: &StoreDir, outputs: &[DerivedFile]) -
     Ok(())
 }
 
-fn create_output_dirs(build_dir: &Path, outputs: &[DerivedFile], made: &mut Made) -> Result<()> {
+fn create_output_dirs(outputs: &[DerivedFile], made: &mut Made) -> Result<()> {
     for output in outputs {
         if let Some(parent) = output.build_path.parent() {
-            made.dir(&build_dir.join(parent)).map_err(|e| {
+            made.dir(parent).map_err(|e| {
                 anyhow::anyhow!(
                     "create_dir_all({}) for output {}: {e}",
                     parent.display(),

@@ -6,7 +6,7 @@ use harmonia_store_path::StoreDir;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{Read as _, Seek as _};
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -229,8 +229,8 @@ pub fn is_elf_dynamic(path: &Path) -> Result<bool> {
 
 /// `is_elf_dynamic` for a path known to be no directory.
 fn file_is_elf_dynamic(path: &Path) -> Result<bool> {
-    let mut file = fs::File::open(path).map_err(|e| anyhow!("read({}): {e}", path.display()))?;
-    if !is_linked_elf(&mut file).map_err(|e| anyhow!("read({}): {e}", path.display()))? {
+    let file = fs::File::open(path).map_err(|e| anyhow!("read({}): {e}", path.display()))?;
+    if !is_linked_elf(&file).map_err(|e| anyhow!("read({}): {e}", path.display()))? {
         return Ok(false);
     }
     // Not a valid ELF file: no.
@@ -246,14 +246,13 @@ fn file_is_elf_dynamic(path: &Path) -> Result<bool> {
 /// Whether an open file is an ELF executable or shared library (`ET_EXEC`,
 /// `ET_DYN`), the only kinds a loader reads a run path from. Asked of every
 /// output and of every input a link places, most of which are objects, so it
-/// reads the 18 bytes that answer it and leaves the file at its start.
-fn is_linked_elf(file: &mut fs::File) -> std::io::Result<bool> {
+/// reads the 18 bytes that answer it, and they leave the file at its start.
+fn is_linked_elf(file: &fs::File) -> std::io::Result<bool> {
     let mut head = [0u8; 18];
-    match file.read_exact(&mut head) {
+    match file.read_exact_at(&mut head, 0) {
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
         r => r?,
     }
-    file.rewind()?;
     // EI_DATA: 2 is big-endian.
     let kind = [head[16], head[17]];
     let kind = match head[5] {
@@ -275,8 +274,8 @@ pub struct Dynamic {
 /// a file without them still has a run path the loader reads, so None says
 /// nothing about the file.
 pub fn read_dynamic(path: &Path) -> Option<Dynamic> {
-    let mut file = fs::File::open(path).ok()?;
-    if !is_linked_elf(&mut file).ok()? {
+    let file = fs::File::open(path).ok()?;
+    if !is_linked_elf(&file).ok()? {
         return None;
     }
     let mut elf = ElfStream::<AnyEndian, _>::open_stream(file).ok()?;

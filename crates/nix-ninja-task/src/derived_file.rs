@@ -24,12 +24,15 @@ use std::sync::{Arc, LazyLock, RwLock};
 /// store directory is no part of a placeholder's text, so one is kept for
 /// all of them.
 pub fn write_shown(out: &mut String, store_dir: &StoreDir, path: &SingleDerivedPath) {
-    use std::fmt::Write;
     type Kept = HashMap<SingleDerivedPath, Arc<str>, BuildHasherDefault<PathHash>>;
     static KEPT: LazyLock<RwLock<Kept>> = LazyLock::new(Default::default);
     let fresh = || StorePathOrPlaceholder::from(path);
     if let SingleDerivedPath::Opaque(path) = path {
-        write!(out, "{}/{path}", store_dir.to_str()).expect("a String takes any write");
+        out.push_str(store_dir.to_str());
+        out.push('/');
+        push_hash(out, path.hash().as_ref());
+        out.push('-');
+        out.push_str(path.name().as_ref());
         return;
     }
     if let Some(text) = KEPT.read().unwrap().get(path) {
@@ -39,6 +42,19 @@ pub fn write_shown(out: &mut String, store_dir: &StoreDir, path: &SingleDerivedP
     let text: Arc<str> = store_dir.display(&fresh()).to_string().into();
     out.push_str(&text);
     KEPT.write().unwrap().insert(path.clone(), text);
+}
+
+/// Appends a store path's hash in Nix's base 32: five bits a letter, the last
+/// ones first. Every file a step is given is written this way once.
+fn push_hash(out: &mut String, hash: &[u8; 20]) {
+    let mut text = [0; 32];
+    for (n, letter) in text.iter_mut().rev().enumerate() {
+        let (byte, bit) = (n * 5 / 8, n * 5 % 8);
+        let next = hash.get(byte + 1).copied().unwrap_or(0);
+        let bits = u16::from_le_bytes([hash[byte], next]) >> bit;
+        *letter = b"0123456789abcdfghijklmnpqrsvwxyz"[usize::from(bits & 31)];
+    }
+    out.push_str(std::str::from_utf8(&text).expect("letters and digits"));
 }
 
 /// Hashes a word at a time. What it is given holds a store path's own hash,
@@ -287,22 +303,8 @@ pub fn alias_link_target(build_path: &Path) -> Option<PathBuf> {
 /// generated precompiled header (`cmake_pch.hxx`). `.H`, `.tcc` and `.inl`
 /// are the other conventions in wide use; `.h++` and `.hp` complete the set.
 pub fn header_like(p: &Path) -> bool {
-    // Asked of every input of every step. `Path::extension` takes the path
-    // apart from its end; the bytes answer alone unless a `/` or a `.` ends it.
-    let bytes = p.as_os_str().as_bytes();
-    let ext = match bytes.last() {
-        None => return false,
-        Some(b'/' | b'.') => p.extension().map(|e| e.as_bytes()),
-        Some(_) => match bytes.iter().rposition(|b| matches!(b, b'/' | b'.')) {
-            // A name that begins with its only dot has no extension.
-            Some(at) if bytes[at] == b'.' && at > 0 && bytes[at - 1] != b'/' => {
-                Some(&bytes[at + 1..])
-            }
-            _ => None,
-        },
-    };
     matches!(
-        ext,
+        extension(p),
         Some(
             b"h" | b"H"
                 | b"hh"
@@ -316,6 +318,30 @@ pub fn header_like(p: &Path) -> bool {
                 | b"tcc"
         )
     )
+}
+
+/// `Path::extension`, which takes a path apart from its end, asked of every
+/// input of every step: the bytes answer alone unless a `/` or a `.` ends them.
+fn extension(p: &Path) -> Option<&[u8]> {
+    let bytes = p.as_os_str().as_bytes();
+    if let b'/' | b'.' = bytes.last()? {
+        return p.extension().map(|e| e.as_bytes());
+    }
+    let at = bytes.iter().rposition(|b| matches!(b, b'/' | b'.'))?;
+    // A name that begins with its only dot has no extension.
+    (bytes[at] == b'.' && at > 0 && bytes[at - 1] != b'/').then(|| &bytes[at + 1..])
+}
+
+/// `Path::parent` of a path, spelled as the path spells it: of `a//b` it is
+/// `a/`. For making directories, where both spellings name one.
+fn dir_of(p: &Path) -> Option<&Path> {
+    let bytes = p.as_os_str().as_bytes();
+    match bytes.iter().rposition(|b| *b == b'/') {
+        Some(at) if at > 0 && at + 1 < bytes.len() && !bytes.ends_with(b".") => {
+            Some(Path::new(std::ffi::OsStr::from_bytes(&bytes[..at])))
+        }
+        _ => p.parent(),
+    }
 }
 
 /// Whether an input is a BUILD-TREE EXECUTABLE whose loader search path is
@@ -382,11 +408,14 @@ pub fn placement_link_text(source_path: &Path) -> PathBuf {
     source_path.to_path_buf()
 }
 
-/// Whether the file is an object or an archive by name, which the loader never
-/// takes. Neither its mode nor its name says that it does take one: a prebuilt
-/// `addon.node` is stored without an execute bit.
+/// Whether the file is an object, an archive or a source by name, which the
+/// loader never takes. Neither its mode nor its name says that it does take
+/// one: a prebuilt `addon.node` is stored without an execute bit.
 fn never_loaded(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "o" || e == "a")
+    matches!(
+        extension(path),
+        Some(b"o" | b"a" | b"c" | b"cc" | b"cpp" | b"cxx" | b"C" | b"S" | b"s" | b"rs" | b"m")
+    )
 }
 
 /// Creates symlinks for derived files under the specified prefix.
@@ -680,7 +709,7 @@ pub fn create_symlinks_with<'a>(
 }
 
 fn make_parent(made: &mut Made, dest_path: &Path, input: &DerivedFile) -> Result<()> {
-    let Some(parent) = dest_path.parent() else {
+    let Some(parent) = dir_of(dest_path) else {
         return Ok(());
     };
     made.dir(parent).map_err(|e| {
@@ -696,21 +725,22 @@ fn make_parent(made: &mut Made, dest_path: &Path, input: &DerivedFile) -> Result
 /// each name is where `create_symlinks_with` asks.
 fn copied_by_name(build_path: &Path) -> bool {
     matches!(
-        build_path.extension().and_then(|e| e.to_str()),
+        extension(build_path),
         Some(
-            "py" | "mjs"
-                | "js"
-                | "cjs"
-                | "vert"
-                | "tesc"
-                | "tese"
-                | "geom"
-                | "frag"
-                | "comp"
-                | "glsl"
-                | "glsllib"
-                | "svg"
-                | "svgz"
+            b"py"
+                | b"mjs"
+                | b"js"
+                | b"cjs"
+                | b"vert"
+                | b"tesc"
+                | b"tese"
+                | b"geom"
+                | b"frag"
+                | b"comp"
+                | b"glsl"
+                | b"glsllib"
+                | b"svg"
+                | b"svgz"
         )
     ) || header_like(build_path)
         || build_path
@@ -766,9 +796,11 @@ fn copy_input(
         .open(dest_path)?;
     let len = source.len() as usize;
     if len <= COPY_IN_ONE {
-        bytes.resize(len, 0);
-        from.read_exact(bytes)?;
-        to.write_all(bytes)?;
+        if bytes.len() < len {
+            bytes.resize(len, 0);
+        }
+        from.read_exact(&mut bytes[..len])?;
+        to.write_all(&bytes[..len])?;
     } else {
         std::io::copy(&mut from, &mut to)?;
     }
@@ -1360,6 +1392,41 @@ mod link_tree_tests {
                 input.to_encoded(&store_dir),
                 format!("{object}:b/a.h:{rel}")
             );
+        }
+    }
+
+    /// Every bit of a hash lands in its own place: one at a time, and all.
+    #[test]
+    fn a_hash_is_written_as_the_store_writes_it() {
+        let mut hashes = vec![[0; 20], [255; 20]];
+        for bit in 0..160 {
+            let mut hash = [0; 20];
+            hash[bit / 8] = 1 << (bit % 8);
+            hashes.push(hash);
+        }
+        for hash in hashes {
+            let mut text = String::new();
+            super::push_hash(&mut text, &hash);
+            let want = harmonia_store_path::StorePathHash::new(hash).to_string();
+            assert_eq!(text, want);
+        }
+    }
+
+    /// The bytes answer as the components do, but for the spelling of a
+    /// directory, which names the same one.
+    #[test]
+    fn a_path_is_taken_apart_by_its_bytes_as_by_its_components() {
+        let parts = ["", "/", "//", ".", "..", "a", "a.h", ".h", "a.", "a.b.c"];
+        for first in parts {
+            for middle in ["", "/", "//", "/./", "/../"] {
+                for last in parts {
+                    let path = PathBuf::from(format!("{first}{middle}{last}"));
+                    let ext = path.extension().map(|e| e.as_encoded_bytes());
+                    assert_eq!(super::extension(&path), ext, "{path:?}");
+                    let dir = super::dir_of(&path);
+                    assert_eq!(dir, path.parent(), "{path:?}");
+                }
+            }
         }
     }
 
