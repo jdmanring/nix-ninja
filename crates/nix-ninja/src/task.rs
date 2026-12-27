@@ -24190,21 +24190,27 @@ fn find_unresolved_miss(
     // A candidate inside the build dir is asked in its relative form, how
     // the virtual map is keyed (an absolute `-I<build>/include` or a PCH
     // header's absolute spelling otherwise reads as absent).
-    let rel_of = |cand: &Path| -> PathBuf {
+    fn rel_of<'c>(cand: &'c Path, build_dir: &Path) -> Cow<'c, Path> {
+        if is_plain(cand) {
+            return Cow::Borrowed(cand.strip_prefix(build_dir).unwrap_or(cand));
+        }
         let cand = lexical_join(Path::new(""), cand);
-        cand.strip_prefix(build_dir)
-            .map(Path::to_path_buf)
-            .unwrap_or(cand)
-    };
+        let rel = cand.strip_prefix(build_dir).map(Path::to_path_buf);
+        Cow::Owned(rel.unwrap_or(cand))
+    }
     let held = |cand: &Path| -> bool {
-        let rel = rel_of(cand);
+        let rel = rel_of(cand, build_dir);
+        let other = || (rel.as_os_str() != cand.as_os_str()).then_some(cand);
         carried_trees.iter().any(|t| rel.starts_with(t))
-            || virtual_paths.is_some_and(|v| v.get(&rel).or_else(|| v.get(cand)).is_some())
+            || virtual_paths.is_some_and(|v| {
+                v.get(&rel).is_some() || other().is_some_and(|cand| v.get(cand).is_some())
+            })
     };
     let on_disk = |cand: &Path| -> bool {
         c_include_parser::canonicalize_cached(cand.to_path_buf(), None).is_ok_and(|o| o.is_some())
     };
     let scans: Vec<_> = files.iter().map(|(_, scan)| scan).collect();
+    let mut cand = PathBuf::new();
     for (file, place) in idx.may_hits_of(&scans) {
         let (file, scan) = &files[file];
         let d = &scan.directives[place];
@@ -24217,13 +24223,15 @@ fn find_unresolved_miss(
             .into_iter()
             .chain(dirs.searched(d.quoted).iter().map(PathBuf::as_path));
         for base in bases {
-            let cand = base.join(name);
+            // One text for every directory of every name.
+            cand.clear();
+            cand.extend([base, name]);
             let found = held(&cand)
                 || if let Some(fid) = idx.hit_at(base, name, build_dir) {
                     out.push(DeferMiss {
                         fids: vec![fid],
                         header: name.display().to_string(),
-                        at: rel_of(&cand),
+                        at: rel_of(&cand, build_dir).into_owned(),
                     });
                     true
                 } else {
