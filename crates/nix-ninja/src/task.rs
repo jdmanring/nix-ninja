@@ -13469,13 +13469,15 @@ fn known_upload(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<D
         let mut rewritten = rewritten_uploads().lock().unwrap();
         rewritten.insert(file.canonical_path.clone());
     }
-    remember_asked(
-        relative_path,
-        &file.path,
-        &file.canonical_path,
-        md,
-        file.now,
-    );
+    if !c_include_parser::is_one_step() {
+        remember_asked(
+            relative_path,
+            &file.path,
+            &file.canonical_path,
+            md,
+            file.now,
+        );
+    }
     Some(DerivedFile::new(
         SingleDerivedPath::Opaque(store_path),
         relative_path.to_path_buf(),

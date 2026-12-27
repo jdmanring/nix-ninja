@@ -575,7 +575,11 @@ impl Reached {
         if let Some(known) = self.disk.get() {
             return Ok(*known);
         }
-        let disk = probe_disk(&self.path)?.map(|p| reached(&p));
+        // Mostly it leads to itself.
+        let disk = probe_disk(&self.path)?.map(|p| match same_text(&p, &self.path) {
+            true => self,
+            false => reached(&p),
+        });
         Ok(*self.disk.get_or_init(|| disk))
     }
 }
@@ -973,6 +977,15 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
 /// theirs to order, as it is for the compiler itself.
 pub fn all_stands(build_dir: &Path, outputs: &[String]) {
     begin_period(Some(build_dir), outputs.iter().map(PathBuf::from));
+    ONE_STEP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+static ONE_STEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the driver has one step to build (`all_stands`). What is only kept
+/// for another step to ask for is of no use to it.
+pub fn is_one_step() -> bool {
+    ONE_STEP.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Begins a period with this working directory, or with none ends the last.

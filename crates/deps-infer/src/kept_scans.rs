@@ -264,14 +264,11 @@ impl Rest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::c_include_parser::{meta_of, scan_directives};
-
-    /// `KEPT` is one for the process.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    use crate::c_include_parser::{meta_of, scan_directives, tests::scan_lock};
 
     #[test]
     fn a_scan_takes_what_was_kept_and_keeps_what_it_finds() {
-        let _one = ONE_AT_A_TIME.lock().unwrap();
+        let _one = scan_lock();
         let dir = std::env::temp_dir().join(format!("nn-kept-scan-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(dir).unwrap();
@@ -307,7 +304,7 @@ mod tests {
 
     #[test]
     fn a_header_is_read_as_it_was_found_until_it_changes() {
-        let _one = ONE_AT_A_TIME.lock().unwrap();
+        let _one = scan_lock();
         let text = "#include <a.h>\n#include \"b/../c.h\"\n#include_next <d.h>\n\
             #define P \"p.h\"\n#include P\n#define Q <q.h>\n#ifdef N\n#include M\n#endif\n\
             #define M L\n#include CAT(x, y)\n#define F(x) x\n";
