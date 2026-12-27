@@ -1212,15 +1212,16 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
             .enumerate()
             .map(|(i, (p, h))| format!("{i:010}\t{p}\t{h}"))
             .collect();
+        // The steps name few files many times over.
+        let shown: Vec<String> = (0..files.len()).map(|i| format!(",{i}")).collect();
         let edge_lines: Vec<String> = edges
             .iter()
             .map(|(k, ix)| {
-                use std::fmt::Write as _;
                 let mut line = String::with_capacity(k.len() + 1 + ix.len() * 6);
-                let _ = write!(line, "{k}\t");
-                for (at, i) in ix.iter().enumerate() {
-                    let _ = write!(line, "{}{i}", if at == 0 { "" } else { "," });
-                }
+                line.push_str(k);
+                line.push('\t');
+                let first = ix.iter().take(1).map(|&i| &shown[i][1..]);
+                line.extend(first.chain(ix.iter().skip(1).map(|&i| shown[i].as_str())));
                 line
             })
             .collect();
