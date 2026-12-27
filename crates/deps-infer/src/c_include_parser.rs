@@ -102,26 +102,29 @@ pub fn retrieve_c_includes_checked(
     files: impl IntoIterator<Item = impl AsRef<Path>>,
     virtual_paths: Option<&dyn Files>,
 ) -> Result<Scan> {
-    retrieve_c_includes_in(cmdline, files, virtual_paths.map(Made::from))
+    retrieve_c_includes_in(cmdline, &[], files, virtual_paths.map(Made::from))
 }
 
-/// `retrieve_c_includes_checked` for a caller that says where the build is.
+/// `retrieve_c_includes_checked` for a caller that says where the build is, and
+/// what the compiler's wrapper adds after the command's own words.
 pub fn retrieve_c_includes_in(
     cmdline: &str,
+    added: &[String],
     files: impl IntoIterator<Item = impl AsRef<Path>>,
     virtual_paths: Option<Made>,
 ) -> Result<Scan> {
     // Split once: every question below is about the same words.
     let words = gcc_include_parser::words(cmdline)?;
-    let includes = gcc_include_parser::include_dirs_in(&words);
-    let defines = cmdline_path_defines(&words);
+    let words = || words.iter().chain(added);
+    let includes = gcc_include_parser::include_dirs_in(words());
+    let defines = cmdline_path_defines(words());
     let mut scan = bfs_parse_includes_with_defines(files, &includes, virtual_paths, defines)?;
     // A name the walk took for undefined may still be defined where it does
     // not look: in flags the compiler wrapper adds, in a response file, or in
     // a forced header that is not there yet and so was not among `files`.
     // Asked of whole words: qemu passes `-Wno-missing-include-dirs`.
     let reads_unseen = || {
-        words.iter().flat_map(|w| w.split(',')).any(|w| {
+        words().flat_map(|w| w.split(',')).any(|w| {
             ["@", "-include", "-imacros"]
                 .iter()
                 .any(|f| w.starts_with(f))
@@ -140,7 +143,7 @@ pub fn retrieve_c_includes_in(
     // `-DNAME="path"` (`-DNAME=<a.h>`, a bare body, `-UNAME`, a longer name)
     // may give it a value the walk did not read.
     let quoted_on_cmdline = |name: &str| {
-        words.iter().filter(|w| w.contains(name)).all(|w| {
+        words().filter(|w| w.contains(name)).all(|w| {
             w.strip_prefix("-D")
                 .and_then(|d| d.strip_prefix(name))
                 .and_then(|v| v.strip_prefix("=\""))
@@ -177,22 +180,19 @@ pub fn retrieve_c_includes_in(
 /// spellings the shell hands gcc are accepted, `-DX="a.h"` after shell
 /// quoting and `-D X=...` split across two arguments; a define whose body is
 /// not one quoted literal is not path shaped and is left to the preprocessor.
-fn cmdline_path_defines(args: &[String]) -> Vec<(String, String)> {
+fn cmdline_path_defines<'a>(args: impl IntoIterator<Item = &'a String>) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
         let body: Option<&str> = if let Some(rest) = a.strip_prefix("-D") {
             if rest.is_empty() {
-                i += 1;
-                args.get(i).map(|s| s.as_str())
+                args.next().map(|s| s.as_str())
             } else {
                 Some(rest)
             }
         } else {
             None
         };
-        i += 1;
         let Some(body) = body else { continue };
         let Some((name, val)) = body.split_once('=') else {
             continue;

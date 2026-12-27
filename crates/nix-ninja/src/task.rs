@@ -8114,7 +8114,7 @@ pub fn assembler_file_names(text: &str) -> Vec<String> {
 
 /// The directories GCC searches an include of this command in, in its order.
 fn searched_dirs(cmdline: &str) -> IncludeDirs {
-    command_words(cmdline).map_or_else(|_| Default::default(), |words| include_dirs_in(&words))
+    command_words(cmdline).map_or_else(|_| Default::default(), |words| include_dirs_in(&*words))
 }
 
 /// Each include directory a command names with the rank of its flag kind

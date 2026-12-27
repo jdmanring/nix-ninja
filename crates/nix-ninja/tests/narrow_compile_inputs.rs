@@ -1230,8 +1230,8 @@ fn the_wrappers_include_directories_are_read_from_its_flags() {
     let dirs: Vec<&str> = d.dirs.iter().map(|p| p.to_str().unwrap()).collect();
     assert_eq!(dirs, ["/s/a/include", "/s/b", "/s/c", "/s/d", "/s/e"]);
     assert_eq!(
-        d.flags,
-        " -isystem /s/a/include -I /s/b -idirafter /s/c -iquote /s/d -I /s/e"
+        d.flags.join(" "),
+        "-isystem /s/a/include -I /s/b -idirafter /s/c -iquote /s/d -I /s/e"
     );
 }
 

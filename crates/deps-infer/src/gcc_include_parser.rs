@@ -26,7 +26,7 @@ impl IncludeDirs {
 
 /// Parse include directories from a gcc cmdline.
 pub fn parse_include_dirs(cmdline: &str) -> Result<IncludeDirs> {
-    Ok(include_dirs_in(&words(cmdline)?))
+    Ok(include_dirs_in(&*words(cmdline)?))
 }
 
 /// `parse_include_dirs` with each directory as `place` has it, which is how
@@ -35,7 +35,7 @@ pub fn include_dirs_placed(
     cmdline: &str,
     place: impl Fn(PathBuf) -> PathBuf,
 ) -> Result<IncludeDirs> {
-    Ok(dirs_placed(&words(cmdline)?, place))
+    Ok(dirs_placed(&*words(cmdline)?, place))
 }
 
 /// Split the command line respecting quotes and escapes.
@@ -44,11 +44,14 @@ pub(crate) fn words(cmdline: &str) -> Result<Arc<Vec<String>>> {
 }
 
 /// `parse_include_dirs` of a command line already in words.
-pub fn include_dirs_in(args: &[String]) -> IncludeDirs {
+pub fn include_dirs_in<'a>(args: impl IntoIterator<Item = &'a String>) -> IncludeDirs {
     dirs_placed(args, |dir| dir)
 }
 
-fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> IncludeDirs {
+fn dirs_placed<'a>(
+    args: impl IntoIterator<Item = &'a String>,
+    place: impl Fn(PathBuf) -> PathBuf,
+) -> IncludeDirs {
     // THE ORDER IS THE CONTRACT, not just the set. This list is the
     // scanner's search order for resolving an include to ONE file, and
     // two gcc rules bit when it diverged from the compiler's own order
@@ -69,19 +72,16 @@ fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> IncludeDi
     // well has no place among the first: asked of gcc 16.2.0.
     const KINDS: [&str; 4] = ["-iquote", "-I", "-isystem", "-idirafter"];
     let mut of_kind: [Vec<PathBuf>; 4] = Default::default();
-    let mut i = 0;
+    let mut args = args.into_iter();
 
-    while i < args.len() {
-        let arg = &args[i];
-
+    while let Some(arg) = args.next() {
         // Case 1: -Idir (no space)
         if arg.starts_with("-I") && arg.len() > 2 && !arg[2..].starts_with('=') {
             of_kind[1].push(place(arg[2..].into()));
         }
         // Case 2: -I dir (with space)
-        else if arg == "-I" && i + 1 < args.len() {
-            of_kind[1].push(place(args[i + 1].as_str().into()));
-            i += 1; // Skip the next argument as we've consumed it
+        else if arg == "-I" {
+            of_kind[1].extend(args.next().map(|dir| place(dir.into())));
         }
         // Case 3: -I=dir (with equals sign)
         else if let Some(stripped) = arg.strip_prefix("-I=") {
@@ -100,13 +100,10 @@ fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> IncludeDi
         {
             if !rest.is_empty() {
                 of_kind[kind].push(place(rest.into()));
-            } else if i + 1 < args.len() {
-                i += 1;
-                of_kind[kind].push(place(args[i].as_str().into()));
+            } else {
+                of_kind[kind].extend(args.next().map(|dir| place(dir.into())));
             }
         }
-
-        i += 1;
     }
 
     let [mut quote, mut plain, system, after] = of_kind;

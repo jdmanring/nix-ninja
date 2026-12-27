@@ -536,7 +536,6 @@ fn narrow_compile_timed(
     // searched in or on which of the wrapper's variables this compiler
     // reads.
     let wrapper = wrapper_dirs();
-    let walk_cmd = format!("{cmdline}{}", wrapper.flags);
     let mut same_name: Vec<PathBuf> = Vec::new();
     let mut copies: Vec<PathBuf> = Vec::new();
     for _ in 0..SAME_NAME_ROUNDS {
@@ -546,7 +545,8 @@ fn narrow_compile_timed(
             .map(|p| unstaged(p, build_dir, view, outer))
             .collect();
         let scan = deps_infer::c_include_parser::retrieve_c_includes_in(
-            &walk_cmd,
+            cmdline,
+            &wrapper.flags,
             std::iter::once(&unit)
                 .chain(&roots)
                 .chain(&unstaged_names)
@@ -612,9 +612,9 @@ fn narrow_compile_timed(
 
 /// The include directories among the wrapper's flags.
 pub struct WrapperDirs {
-    /// As words to add to a command line, each directory once, in the
+    /// The words to add to a command's own, each directory once, in the
     /// order and under the flag of its first mention.
-    pub flags: String,
+    pub flags: Vec<String>,
     pub dirs: Vec<PathBuf>,
 }
 
@@ -628,7 +628,7 @@ fn wrapper_dirs() -> &'static WrapperDirs {
 pub fn include_dirs_in(flags: &str) -> WrapperDirs {
     const KINDS: [&str; 4] = ["-isystem", "-idirafter", "-iquote", "-I"];
     let mut out = WrapperDirs {
-        flags: String::new(),
+        flags: Vec::new(),
         dirs: Vec::new(),
     };
     let mut words = flags.split_whitespace();
@@ -650,10 +650,8 @@ pub fn include_dirs_in(flags: &str) -> WrapperDirs {
             continue;
         };
         if !out.dirs.contains(&dir) {
-            out.flags.push_str(&format!(
-                " {kind} {}",
-                shell_words::quote(&dir.to_string_lossy())
-            ));
+            let word = dir.to_string_lossy().into_owned();
+            out.flags.extend([kind.to_string(), word]);
             out.dirs.push(dir);
         }
     }
