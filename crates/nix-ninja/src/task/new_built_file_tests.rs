@@ -156,60 +156,28 @@ fn the_shims_object_suffix_is_still_a_compile() {
     )));
 }
 
-/// THE DOUBLE-NAMED STORE PATH, pinned at the line that mints it.
-///
-/// openblas' installPhase died on
-/// `add_to_store of "2j9lfgwk...-sgtts2.f.o"`, and the name in that
-/// message is the diagnosis: a materialized build product is a symlink
-/// into the store, so canonicalizing it yields the store FILE, whose
-/// basename already carries a hash.
-///
-/// The daemon-side half is why this matters beyond tidiness. Every
-/// DISTINCT path a builder-rpc client adds is bind-mounted into the
-/// derivation's mount namespace and deduped per goal, so a re-add under a
-/// fresh name takes a fresh mount, and the ENOSPC openblas reported was
-/// `move_mount(2)` hitting `fs/mount-max` rather than a full disk.
+/// openblas' installPhase died on `add_to_store of "2j9lfgwk...-sgtts2.f.o"`:
+/// a placed product leads to a store file whose name carries a hash already.
 #[test]
-fn an_upload_is_named_for_the_path_asked_about() {
-    let canonical = std::path::Path::new("/nix/store/syw437nmaaaaaaaaaaaaaaaaaaaaaaaa-sgtts2.f.o");
+fn an_upload_is_named_for_its_file_without_a_store_hash() {
+    let name = |p: &str| super::opaque_upload_name(std::path::Path::new(p));
+    let (a, b) = ("0123456789abcdfghijklmnpqrsvwxyz", "s".repeat(32));
+    assert_eq!(name("/build/source/src/util.c"), "util.c");
+    assert_eq!(name(&format!("/nix/store/{a}-sgtts2.f.o")), "sgtts2.f.o");
     assert_eq!(
-        super::opaque_upload_name("lapack-netlib/TESTING/sgtts2.f.o", canonical),
-        "sgtts2.f.o",
-        "naming from the canonical path is what nests a second hash"
+        name(&format!("/nix/store/{a}-{b}-sgtts2.f.o")),
+        "sgtts2.f.o"
     );
-}
-
-/// The fallback is not decorative: a spelling with no file name at all
-/// must still yield a legal store name rather than an empty one.
-///
-/// AND IT STILL CARRIES THE HASH, which is asserted rather than fixed.
-/// The fallback reaches for the canonical basename, so on a store file it
-/// reproduces exactly the double name this change exists to stop. That is
-/// acceptable only because it fires when the source spelling has NO file
-/// name - `..` or the empty string - which no caller produces for a
-/// materialized build product. Asserted so that if a caller ever does,
-/// this reads as the known ceiling rather than as the fix having failed.
-/// DEFER(a caller reaches this with a store path): strip a leading store
-/// hash in the fallback.
-#[test]
-fn a_nameless_spelling_falls_back_to_the_resolved_file() {
-    let canonical = std::path::Path::new("/nix/store/aaaa-libfoo.so.1");
     assert_eq!(
-        super::opaque_upload_name("..", canonical),
-        "aaaa-libfoo.so.1",
-        "the fallback keeps the resolved basename, hash and all"
+        name(&format!("/nix/store/{a}-x/lib/libfoo.so.1")),
+        "libfoo.so.1"
     );
-    assert_eq!(super::opaque_upload_name("", canonical), "aaaa-libfoo.so.1");
-}
-
-/// An ordinary source file is unaffected, which is the regression this
-/// widening could plausibly cause: the two spellings agree, so every
-/// upload that was already correct keeps the name it had and the banked
-/// objects that depend on it do not move.
-#[test]
-fn an_ordinary_file_keeps_the_name_it_had() {
-    let canonical = std::path::Path::new("/build/source/src/util.c");
-    assert_eq!(super::opaque_upload_name("src/util.c", canonical), "util.c");
+    // Letters that are no hash stay.
+    assert_eq!(
+        name(&format!("/b/{}-x.h", "e".repeat(32))),
+        format!("{}-x.h", "e".repeat(32))
+    );
+    assert_eq!(name("/"), "source");
 }
 
 #[test]

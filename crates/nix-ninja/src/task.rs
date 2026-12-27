@@ -13282,38 +13282,28 @@ pub(crate) fn in_order_by_workers<T: Sync, R: Send>(
         .collect()
 }
 
-/// The store name for an opaque upload, taken from the SOURCE SPELLING.
+/// The store name for an opaque upload: the name of the file itself, where its
+/// path leads through links, without the hash of a store object's.
 ///
-/// Naming from the CANONICAL path is what mints a double-named store object.
-/// A materialized build product is a symlink into the store, so canonicalizing
-/// it returns the store FILE, whose `file_name` already carries a hash, and
-/// uploading under that name mints a second hash over it:
+/// A FILE HAS ONE NAME, whichever path asked first. An upload is remembered by
+/// its real path, and was named after the path it was asked for by: a link and
+/// the file it leads to, under another name, are asked about by several
+/// threads at once, or by the compile before. One command had two derivations.
 ///
-/// ```text
-/// syw437nm...-2j9lfgwk...-sgtts2.f.o
-/// ```
-///
-/// Census over this store: 32,411 such paths, 30,444 of them objects, against
-/// 47,560 singly-named objects, and the nesting compounds past two.
-///
-/// MOST OF THEM SUCCEED, so the class is a MULTIPLIER rather than a failure.
-/// A builder-rpc client bind-mounts every DISTINCT path it adds into the
-/// derivation's mount namespace, deduped per goal, so a re-add under a fresh
-/// name takes a fresh mount. openblas accumulated an estimated ~99,000 of them
-/// against `fs/mount-max` and its install pass died on what reads as a disk
-/// error and is not one - `bind mount ... failed: No space left on device`,
-/// which is `move_mount(2)` reporting the per-namespace mount count, on a host
-/// with 876 G free and 26 mounts. The store add itself SUCCEEDED, so no count
-/// of failed adds could ever have found this.
-///
-/// Naming from the source spelling makes a re-add of the same file resolve to
-/// the same store path, so the daemon dedupes it and takes no second mount.
-fn opaque_upload_name(source_spelling: &str, canonical_path: &Path) -> String {
-    Path::new(source_spelling)
-        .last_name()
-        .or_else(|| canonical_path.last_name())
-        .map(|n| normalize_output(&n.to_string_lossy()))
-        .unwrap_or_else(|| "source".to_string())
+/// THE HASH GOES because a placed product is a link into the store. Uploaded
+/// as `<hash>-sgtts2.f.o` it is given a second one, and uploaded again a third.
+/// Each such name is another path, which a builder-rpc client's daemon mounts
+/// into the derivation's namespace: openblas ran into `fs/mount-max`, reported
+/// as `bind mount ... failed: No space left on device`.
+fn opaque_upload_name(canonical_path: &Path) -> String {
+    let Some(name) = canonical_path.last_name() else {
+        return "source".to_string();
+    };
+    let mut name = name.to_string_lossy().into_owned();
+    while let Ok(object) = name.parse::<StorePath>() {
+        name = object.name().to_string();
+    }
+    normalize_output(&name)
 }
 
 fn new_opaque_file(
@@ -13503,9 +13493,7 @@ fn new_opaque_file_first(
     // character outside the store-name grammar (e.g. `@`) is refused by
     // AddToStore. See normalize_output for the grammar and why the lossy
     // map is sound.
-    // See `opaque_upload_name`: the name comes from the path we were asked
-    // about, never from where a symlink resolved to.
-    let name = opaque_upload_name(&path, &canonical_path);
+    let name = opaque_upload_name(&canonical_path);
     // An executable whose shebang is `#!/usr/bin/env <prog>` cannot be
     // EXEC'd inside the task sandbox, which has no /usr/bin/env: protoc
     // execs protoc-gen-ts_proto.py as a plugin and reports "not found
@@ -13752,12 +13740,7 @@ fn new_opaque_file_raw(
     canon::canonicalize_path(&mut path);
     let canonical_path =
         real_path(Path::new(&path)).with_context(|| format!("canonicalize {path}"))?;
-    // THE SECOND MINTING SITE, and it was left behind when the first was
-    // fixed. This is the LTO raw re-upload path, so a rewritten input that is
-    // a placed symlink gets the same double name `opaque_upload_name` exists
-    // to prevent. Found by sweeping for siblings of a defect rather than by a
-    // failure, which is the only way a second site of one class is ever found.
-    let name = opaque_upload_name(&path, &canonical_path);
+    let name = opaque_upload_name(&canonical_path);
     let upload_src = patched_env_shebang(&canonical_path, &fs::metadata(&canonical_path)?)?;
     let store_path = rpc_client.add_to_store_nar_raw_cached(
         &name,
