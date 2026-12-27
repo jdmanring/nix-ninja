@@ -12394,9 +12394,12 @@ fn store_hash(path: &str) -> Option<&[u8]> {
 /// store object carries it and every whole occurrence is a placeholder.
 ///
 /// Beside it, the stand-in still inside a compressed section after the swaps.
+/// `inflated` is what `compressed_sections` answers of `data`, from a caller
+/// that has asked it.
 fn restore_outer_bytes(
     data: &[u8],
     restore: &[(String, String)],
+    inflated: Option<Inflated>,
 ) -> (Option<Vec<u8>>, Option<String>) {
     let hashes: Vec<(String, String)> = restore
         .iter()
@@ -12407,8 +12410,12 @@ fn restore_outer_bytes(
         .collect();
     let paths = rewrite_bytes(data, restore);
     let swapped = rewrite_bytes(paths.as_deref().unwrap_or(data), &hashes).or(paths);
-    let (sections, left) =
-        restore_compressed_sections(swapped.as_deref().unwrap_or(data), restore, &hashes);
+    let (sections, left) = restore_compressed_sections(
+        swapped.as_deref().unwrap_or(data),
+        restore,
+        &hashes,
+        inflated,
+    );
     (sections.or(swapped), left)
 }
 
@@ -12423,10 +12430,15 @@ pub fn restore_placed(
     data: &[u8],
     restore: &[(String, String)],
 ) -> std::result::Result<Option<Vec<u8>>, String> {
-    if placeholder_residue(data, restore).is_none() {
-        return Ok(None);
+    let mut inflated = None;
+    if placeholder_residue_plain(data, restore).is_none() {
+        let sections = compressed_sections(data);
+        if residue_in(&sections, restore).is_none() {
+            return Ok(None);
+        }
+        inflated = Some(sections);
     }
-    let (rewritten, in_sections) = restore_outer_bytes(data, restore);
+    let (rewritten, in_sections) = restore_outer_bytes(data, restore, inflated);
     let shown = rewritten.as_deref().unwrap_or(data);
     match placeholder_residue_plain(shown, restore).or(in_sections) {
         Some(p) => Err(p),
@@ -12450,6 +12462,7 @@ fn restore_compressed_sections(
     data: &[u8],
     restore: &[(String, String)],
     hashes: &[(String, String)],
+    inflated: Option<Inflated>,
 ) -> (Option<Vec<u8>>, Option<String>) {
     const SHF_ALLOC: u64 = 0x2;
     const SHF_COMPRESSED: u64 = 0x800;
@@ -12472,6 +12485,8 @@ fn restore_compressed_sections(
     let shoff = shoff as usize;
     let mut out: Option<Vec<u8>> = None;
     let mut left: Option<String> = None;
+    // The swaps before this found nothing where these were asked first.
+    let mut inflated = inflated.map(Vec::into_iter);
     for i in 0..shnum {
         let sh = shoff + i * shentsize;
         let cur = out.as_deref().unwrap_or(data);
@@ -12489,10 +12504,14 @@ fn restore_compressed_sections(
         {
             continue;
         }
-        let Some(stream) = cur.get(off + CHDR..off + size) else {
+        let Some(section) = cur.get(off..off + size) else {
             continue;
         };
-        let Ok(plain) = miniz_oxide::inflate::decompress_to_vec_zlib(stream) else {
+        let plain = match &mut inflated {
+            Some(sections) => sections.next().flatten(),
+            None => inflate(section),
+        };
+        let Some(plain) = plain else {
             left = left.or_else(|| restore.first().map(|(p, _)| p.clone()));
             continue;
         };
@@ -12587,13 +12606,11 @@ const RESIDUE_WINDOW: usize = 8;
 /// --decompress-debug-sections` and the placeholder stood out). Scan those
 /// sections INFLATED. Read-only: the scan answers "is a placeholder in
 /// here"; placement refuses a file it finds one in.
-pub fn placeholder_residue(data: &[u8], restore: &[(String, String)]) -> Option<String> {
-    if let Some(p) = placeholder_residue_plain(data, restore) {
-        return Some(p);
-    }
-    // A zlib section that does not inflate cannot be read for a
-    // placeholder: refused as if it held one.
-    compressed_sections(data).iter().find_map(|sec| match sec {
+///
+/// A zlib section that does not inflate cannot be read for a placeholder:
+/// refused as if it held one.
+fn residue_in(sections: &Inflated, restore: &[(String, String)]) -> Option<String> {
+    sections.iter().find_map(|sec| match sec {
         Some(sec) => placeholder_residue_plain(sec, restore),
         None => restore.first().map(|(p, _)| p.clone()),
     })
@@ -12753,7 +12770,7 @@ pub(crate) fn is_elf64_le(data: &[u8]) -> bool {
 /// DEFER(a package that ships an unstripped static archive): the members of
 /// an archive are not opened. stdenv's fixup strips them; none of the 6,653
 /// members in 85 packages built on B held a compressed section.
-pub(crate) fn compressed_sections(data: &[u8]) -> Vec<Option<Vec<u8>>> {
+pub(crate) fn compressed_sections(data: &[u8]) -> Inflated {
     let u16le = |o: usize| {
         data.get(o..o + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
@@ -12794,12 +12811,33 @@ pub(crate) fn compressed_sections(data: &[u8]) -> Vec<Option<Vec<u8>>> {
         if u32le(off) != Some(1) || size < CHDR {
             continue;
         }
-        let Some(stream) = data.get(off + CHDR..off + size) else {
+        let Some(section) = data.get(off..off + size) else {
             continue;
         };
-        out.push(miniz_oxide::inflate::decompress_to_vec_zlib(stream).ok());
+        out.push(inflate(section));
     }
     out
+}
+
+/// The text of each compressed section of a file, in their order.
+type Inflated = Vec<Option<Vec<u8>>>;
+
+/// The text of a section that begins with its `Elf64_Chdr`, whose `ch_size`
+/// is how long it is. One that is not so long, or says more than such a
+/// stream can hold, is inflated without that.
+fn inflate(section: &[u8]) -> Option<Vec<u8>> {
+    use miniz_oxide::inflate::{decompress_slice_iter_to_slice, decompress_to_vec_zlib};
+    let (head, stream) = section.split_at_checked(24)?;
+    let size = u64::from_le_bytes(head[8..16].try_into().unwrap());
+    let size = usize::try_from(size).ok();
+    if let Some(size) = size.filter(|size| size / 1032 <= stream.len()) {
+        let mut text = vec![0; size];
+        let done = decompress_slice_iter_to_slice(&mut text, std::iter::once(stream), true, false);
+        if done == Ok(size) {
+            return Some(text);
+        }
+    }
+    decompress_to_vec_zlib(stream).ok()
 }
 
 #[cfg(test)]

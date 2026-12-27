@@ -1,4 +1,10 @@
-use super::{placeholder_residue, placeholder_residue_plain, rewrite_bytes};
+use super::{placeholder_residue_plain, rewrite_bytes};
+
+/// The scan placement asks of a file: its bytes, then its sections inflated.
+fn placeholder_residue(data: &[u8], restore: &[(String, String)]) -> Option<String> {
+    placeholder_residue_plain(data, restore)
+        .or_else(|| super::residue_in(&super::compressed_sections(data), restore))
+}
 
 /// THE SHAPE pkg-config 0.29.2 SHIPPED (2026-10-09): a placeholder that
 /// exists only inside a zlib-compressed debug section. The fixture is
@@ -195,7 +201,10 @@ fn a_section_that_no_longer_fits_moves_to_the_end_of_the_file() {
 fn a_split_placeholder_survives_the_whole_hash_swap() {
     let mut data = b"\x48\xb8/nix/store/hjbdq8s5j5dkn2a110sy8".to_vec();
     data.extend_from_slice(b"\x48\x89\x44\x24\x08\x48\xb810sy8zlhfcs4lxsx-llvm-22.1.8/bin");
-    assert_eq!(super::restore_outer_bytes(&data, &restore()), (None, None));
+    assert_eq!(
+        super::restore_outer_bytes(&data, &restore(), None),
+        (None, None)
+    );
     assert_eq!(
         placeholder_residue(&data, &restore()).as_deref(),
         Some(FAKE)
@@ -531,7 +540,13 @@ fn the_swap_answers_for_the_sections_it_inflated() {
     };
     let (mut left, mut clean) = (0, 0);
     let mut check = |data: &[u8]| {
-        let (new, in_sections) = super::restore_outer_bytes(data, &map);
+        let (new, in_sections) = super::restore_outer_bytes(data, &map, None);
+        // Handed the sections already inflated, it answers the same.
+        if placeholder_residue_plain(data, &map).is_none() {
+            let sections = Some(super::compressed_sections(data));
+            let again = super::restore_outer_bytes(data, &map, sections);
+            assert_eq!(again, (new.clone(), in_sections.clone()));
+        }
         let shown = new.as_deref().unwrap_or(data);
         let want = super::compressed_sections(shown)
             .iter()
@@ -566,4 +581,35 @@ fn the_swap_answers_for_the_sections_it_inflated() {
         }
     }
     assert!(left > 0 && clean > 0, "{left} {clean}");
+}
+
+/// A section is read whole whatever its header says of its length, and one
+/// that is cut short or fails its checksum is not read.
+#[test]
+fn a_section_is_inflated_whatever_length_it_claims() {
+    let text = b"some text, some text, some text, some text".repeat(9);
+    let stream = miniz_oxide::deflate::compress_to_vec_zlib(&text, 6);
+    let section = |claims: u64, stream: &[u8]| {
+        let mut section = vec![1, 0, 0, 0, 0, 0, 0, 0];
+        section.extend(claims.to_le_bytes());
+        section.extend(1u64.to_le_bytes());
+        section.extend(stream);
+        section
+    };
+    let len = text.len() as u64;
+    for claims in [len, 0, 1, len - 1, len + 1, 1 << 40, u64::MAX] {
+        assert_eq!(
+            super::inflate(&section(claims, &stream)).as_ref(),
+            Some(&text),
+            "{claims}"
+        );
+        assert_eq!(
+            super::inflate(&section(claims, &stream[..stream.len() - 6])),
+            None
+        );
+        let mut wrong = stream.clone();
+        *wrong.last_mut().unwrap() ^= 1;
+        assert_eq!(super::inflate(&section(claims, &wrong)), None, "{claims}");
+    }
+    assert_eq!(super::inflate(&[1, 0, 0]), None);
 }
