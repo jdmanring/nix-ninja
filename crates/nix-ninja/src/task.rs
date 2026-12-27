@@ -1,4 +1,4 @@
-use crate::derived::{DerivedFile, InputSet, Kinds};
+use crate::derived::{DerivedFile, InputLines, InputSet, Kinds};
 use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
@@ -2732,7 +2732,7 @@ impl Runner {
                 (Some(b), _) if self.local_edges.contains_key(&b) => {
                     parts.push(self.local_edges[&b].clone())
                 }
-                (Some(_), Some(df)) => parts.push(df.to_encoded(&self.config.store_dir)),
+                (Some(_), Some(df)) => parts.push(df.line(&self.config.store_dir).to_string()),
                 // An output its task never wrote.
                 (Some(_), None) => {}
                 (None, _) => {
@@ -9438,11 +9438,7 @@ fn build_task_derivation(
         .collect();
     drv.inputs.append(&mut declared);
     // Encoded for nix-ninja-task.
-    let mut input_set: HashSet<String> = task
-        .inputs
-        .iter()
-        .map(|input| input.to_encoded(&task.store_dir))
-        .collect();
+    let mut input_set = InputLines::new(&task.inputs, &task.store_dir);
     // Whether a pass below has taken a store path out of `drv.inputs` again.
     let mut dropped_an_input = false;
 
@@ -9479,7 +9475,6 @@ fn build_task_derivation(
                 apply_moc_walk(
                     &mut drv,
                     &task.build_dir,
-                    &task.store_dir,
                     &mut input_set,
                     &mut discovered_inputs,
                     found,
@@ -9591,14 +9586,11 @@ fn build_task_derivation(
 
             // Add discovered deps to NIX_NINJA_INPUTS and derivation
             for derived_file in discovered_deps {
-                let encoded = derived_file.to_encoded(&task.store_dir);
-
                 // Skip if already in input_set
-                if input_set.contains(&encoded) {
+                if !input_set.insert(&derived_file) {
                     continue;
                 }
 
-                input_set.insert(encoded);
                 drv.inputs.insert(derived_file.derived_path.clone());
                 discovered_inputs.push(derived_file);
             }
@@ -9656,7 +9648,7 @@ fn build_task_derivation(
                     "nix-ninja: {} is produced by an edge and was also uploaded as a source; keeping the edge's output",
                     up.build_path.display(),
                 );
-                input_set.remove(&up.to_encoded(&task.store_dir));
+                input_set.remove(up);
                 drv.inputs.remove(&up.derived_path);
                 dropped_an_input = true;
             }
@@ -9711,11 +9703,11 @@ fn build_task_derivation(
             let abs = task.build_dir.join(&bp);
             let fresh = new_opaque_file(rpc_client, &task.build_dir, abs)?;
             for stale in &members {
-                input_set.remove(&stale.to_encoded(&task.store_dir));
+                input_set.remove(stale);
                 drv.inputs.remove(&stale.derived_path);
                 dropped_an_input = true;
             }
-            input_set.insert(fresh.to_encoded(&task.store_dir));
+            input_set.insert(&fresh);
             drv.inputs.insert(fresh.derived_path.clone());
         }
     }
@@ -9743,8 +9735,7 @@ fn build_task_derivation(
         for (file, build_path) in outer_stage_uploads(real, staged, &built) {
             let mut derived = new_opaque_file(rpc_client, &task.build_dir, file)?;
             derived.build_path = build_path;
-            let encoded = derived.to_encoded(&task.store_dir);
-            if input_set.insert(encoded) {
+            if input_set.insert(&derived) {
                 drv.inputs.insert(derived.derived_path.clone());
             }
         }
@@ -9760,10 +9751,10 @@ fn build_task_derivation(
             let Some((canonical, fresh)) = raw_input(rpc_client, &task.build_dir, i)? else {
                 continue;
             };
-            input_set.remove(&i.to_encoded(&task.store_dir));
+            input_set.remove(i);
             drv.inputs.remove(&i.derived_path);
             dropped_an_input = true;
-            input_set.insert(fresh.to_encoded(&task.store_dir));
+            input_set.insert(&fresh);
             drv.inputs.insert(fresh.derived_path.clone());
             real_paths.push(canonical.to_string_lossy().into_owned());
             swapped += 1;
@@ -9866,7 +9857,6 @@ fn build_task_derivation(
             &mut drv,
             &input_set,
             task.inputs.iter().chain(discovered_inputs.iter()),
-            &task.store_dir,
         )
     } else {
         0
@@ -9888,7 +9878,7 @@ fn build_task_derivation(
     // and content-addressed early cutoff never fires - the set was equal,
     // the bytes were not (qsvgutils.cpp.o re-ran on an edit to
     // qsvgrenderer.cpp, measured 2026-08-23). The build path is stable.
-    let inputs = join_encoded_inputs(input_set.iter().map(String::as_str).collect());
+    let inputs = input_set.joined();
 
     // THE ABI GENERATION IS IN THE KEY, and it is the only thing that is once
     // the builder path stops moving. Absent unless a stable builder is
@@ -10642,12 +10632,8 @@ fn build_dynamic_task_derivation(
     }
 
     // Encode built inputs for NIX_NINJA_INPUTS so dynamic task can process them
-    let inputs: Vec<String> = built_inputs
-        .iter()
-        .map(|input| input.to_encoded(store_dir))
-        .collect();
     // Same ordering rule as build_task_derivation, same reason.
-    let inputs = join_encoded_inputs(inputs.iter().map(String::as_str).collect());
+    let inputs = InputLines::new(&built_inputs, store_dir).joined();
     // THE GENERATION BELONGS HERE TOO, and leaving it on the plain derivation
     // alone closes half the class. A dynamic task derivation's OUTPUT is not
     // determined by the plain derivation it embeds: `-t dynamic-task` runs
@@ -15989,8 +15975,7 @@ pub(crate) fn cd_into(base: &Path, dir: &Path) -> PathBuf {
 pub fn apply_moc_walk(
     drv: &mut Derivation,
     build_dir: &Path,
-    store_dir: &StoreDir,
-    input_set: &mut HashSet<String>,
+    input_set: &mut InputLines,
     discovered: &mut Vec<DerivedFile>,
     found: Discovered,
     entered: &[PathBuf],
@@ -16001,7 +15986,7 @@ pub fn apply_moc_walk(
         drv.inputs.insert(SingleDerivedPath::Opaque(sp));
     }
     for df in found.deps {
-        if input_set.insert(df.to_encoded(store_dir)) {
+        if input_set.insert(&df) {
             drv.inputs.insert(df.derived_path.clone());
             discovered.push(df);
         }
@@ -16221,14 +16206,12 @@ pub fn rebind_produced_inputs(
 /// sandbox setup, "symlink source does not exist".
 pub fn reference_surviving_inputs<'a>(
     drv: &mut Derivation,
-    input_set: &HashSet<String>,
+    input_set: &InputLines,
     inputs: impl Iterator<Item = &'a DerivedFile>,
-    store_dir: &StoreDir,
 ) -> usize {
-    // Nearly every input is referenced: only one that is not is written out.
     let mut missing = 0;
     for i in inputs {
-        if !drv.inputs.contains(&i.derived_path) && input_set.contains(&i.to_encoded(store_dir)) {
+        if !drv.inputs.contains(&i.derived_path) && input_set.contains(i) {
             drv.inputs.insert(i.derived_path.clone());
             missing += 1;
         }
@@ -25194,16 +25177,11 @@ fn with_transitive_climbs(
     dirs
 }
 
-/// The build-path field of an encoded `store:build_path:rel` input.
-/// Orders encoded inputs by build path, then by the whole string: the
-/// emitted order. Each key is located ONCE: a comparator re-splitting both
-/// strings per comparison was a fifth of a qtwebengine task's resolve
-/// (thousands of inputs per devtools task).
-pub(crate) fn join_encoded_inputs(inputs: Vec<&str>) -> String {
-    let mut by_path: Vec<(&str, &str)> = inputs
-        .into_iter()
-        .map(|entry| (encoded_build_path(entry), entry))
-        .collect();
+/// Encoded inputs as one text, ordered by build path, then by the whole
+/// string: the emitted order. Each comes with its build path, which is located
+/// ONCE: a comparator re-splitting both strings per comparison was a fifth of a
+/// qtwebengine task's resolve (thousands of inputs per devtools task).
+pub(crate) fn join_encoded_inputs(mut by_path: Vec<(&str, &str)>) -> String {
     // The stable sort: it takes a list that is in order but for the entries
     // added at its end as it stands, and discovery adds to such a list.
     by_path.sort();
@@ -25217,8 +25195,13 @@ pub(crate) fn join_encoded_inputs(inputs: Vec<&str>) -> String {
     out
 }
 
+/// The build-path field of an encoded `store:build_path:rel` input.
 pub(crate) fn encoded_build_path(e: &str) -> &str {
-    e.split(':').nth(1).unwrap_or(e)
+    let colon = |from: usize| memchr::memchr(b':', &e.as_bytes()[from..]).map(|at| from + at);
+    let Some(start) = colon(0).map(|at| at + 1) else {
+        return e;
+    };
+    &e[start..colon(start).unwrap_or(e.len())]
 }
 
 /// Removes -frandom-seed flag from a string of CFLAGS.

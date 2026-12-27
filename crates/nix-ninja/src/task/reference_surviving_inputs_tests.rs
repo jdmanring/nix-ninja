@@ -1,9 +1,8 @@
 use super::reference_surviving_inputs;
-use crate::derived::DerivedFile;
+use crate::derived::{DerivedFile, InputLines};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
-use rustc_hash::FxHashSet as HashSet;
 use std::path::{Path, PathBuf};
 
 fn store() -> StoreDir {
@@ -45,23 +44,20 @@ fn a_dropped_entry_does_not_unreference_its_twin() {
         b"x86_64-linux".to_vec().into(),
         b"/b".to_vec().into(),
     );
-    let mut set: HashSet<String> = HashSet::default();
+    let mut set = InputLines::new([], &st);
     for i in [&shown, &staged, &gone] {
         drv.inputs.insert(i.derived_path.clone());
-        set.insert(i.to_encoded(&st));
+        set.insert(i);
     }
     // The drop, as the shadowed-upload pass does it.
     for i in [&shown, &gone] {
-        set.remove(&i.to_encoded(&st));
+        set.remove(i);
         drv.inputs.remove(&i.derived_path);
     }
     assert!(!drv.inputs.contains(&staged.derived_path), "the defect");
 
     let all = [shown.clone(), staged.clone(), gone.clone()];
-    assert_eq!(
-        reference_surviving_inputs(&mut drv, &set, all.iter(), &st),
-        1
-    );
+    assert_eq!(reference_surviving_inputs(&mut drv, &set, all.iter()), 1);
     assert!(drv.inputs.contains(&staged.derived_path));
     assert!(
         !drv.inputs.contains(&gone.derived_path),
@@ -69,9 +65,6 @@ fn a_dropped_entry_does_not_unreference_its_twin() {
     );
     // Complete references: nothing changes.
     let before = drv.inputs.clone();
-    assert_eq!(
-        reference_surviving_inputs(&mut drv, &set, all.iter(), &st),
-        0
-    );
+    assert_eq!(reference_surviving_inputs(&mut drv, &set, all.iter()), 0);
     assert_eq!(drv.inputs, before);
 }

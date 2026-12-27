@@ -1,4 +1,5 @@
-use super::{DerivedFile, InputSet, Kinds};
+use super::{DerivedFile, InputLines, InputSet, Kinds};
+use crate::task::{encoded_build_path, join_encoded_inputs};
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use std::path::{Path, PathBuf};
 
@@ -137,4 +138,55 @@ fn a_step_has_one_input_for_a_build_path() {
     assert!(set.remove(Path::new("x/a.h")) && !set.remove(Path::new("x/a.h")));
     assert_eq!(set.paths().collect::<Vec<_>>(), [Path::new("x/b.h")]);
     assert_eq!(set.into_files().len(), 1);
+}
+
+/// The lines of a step answer as a set of the texts does, and a changed file
+/// has a line of its own.
+#[test]
+fn kept_lines_are_the_texts_a_file_encodes_to() {
+    let store_dir = harmonia_store_path::StoreDir::default();
+    let built = |drv: &str| SingleDerivedPath::Built {
+        drv_path: std::sync::Arc::new(file(drv, "").derived_path.clone()),
+        output: "out".parse().unwrap(),
+    };
+    let mut files = vec![
+        file("a", "a.h"),
+        file("a", "./a.h"),
+        file("b", "a.h"),
+        file("a", "x:y.h"),
+        file("a", ""),
+        DerivedFile::new(built("p.drv"), "gen/a.h".into(), Some("sub/a.h".into())),
+        DerivedFile::new(built("q.drv"), "gen/a.h".into(), None),
+    ];
+    let mut moved = files[0].clone();
+    assert_eq!(moved.line(&store_dir), files[0].to_encoded(&store_dir));
+    moved.build_path = "moved.h".into();
+    files.extend([moved, file("a", "a.h")]);
+
+    for step in [1, 2, 4, 5, 7] {
+        let mut lines = InputLines::new([], &store_dir);
+        let mut texts = std::collections::BTreeSet::new();
+        for n in 0..files.len() * 3 {
+            let f = &files[n * step % files.len()];
+            let text = f.to_encoded(&store_dir);
+            assert_eq!(f.line(&store_dir), text);
+            assert_eq!(lines.contains(f), texts.contains(&text));
+            if n % 3 == 2 {
+                assert_eq!(lines.remove(f), texts.remove(&text));
+            } else {
+                assert_eq!(lines.insert(f), texts.insert(text));
+            }
+            let pairs = texts.iter().map(|t| (encoded_build_path(t), t.as_str()));
+            assert_eq!(lines.joined(), join_encoded_inputs(pairs.collect()));
+        }
+    }
+    for e in [
+        "", ":", "::", "a", "a:", "a:b", "a:b:", "a:b:c:d", ":b:c", "é:ü:",
+    ] {
+        assert_eq!(
+            encoded_build_path(e),
+            e.split(':').nth(1).unwrap_or(e),
+            "{e}"
+        );
+    }
 }

@@ -354,7 +354,7 @@ impl DiscoveryCache {
             deps: discovered
                 .deps
                 .iter()
-                .map(|f| f.to_encoded(&self.store_dir))
+                .map(|f| f.line(&self.store_dir).to_string())
                 .collect(),
             store_paths: discovered
                 .store_paths

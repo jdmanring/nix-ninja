@@ -364,14 +364,6 @@ pub fn update_derivation_with_discoveries(
         .find(|(k, _)| k.as_ref() == key)
         .map_or("", |(_, v)| std::str::from_utf8(v).unwrap());
 
-    // Borrowed from here on: the list names every input of the step, and the
-    // discovered ones are written out once, before anything borrows them.
-    let encoded: Vec<String> = discovered_deps
-        .iter()
-        .map(|dep| dep.to_encoded(store_dir))
-        .collect();
-    let mut entries: Vec<&str> = Vec::new();
-
     // ONE BUILD PATH, ONE CLAIMANT, ON THE MERGE PATH TOO. Telling whole
     // ENCODED entries apart is not enough: a second upload of one file under a
     // different store path would be added beside the first and the task die in
@@ -413,33 +405,41 @@ pub fn update_derivation_with_discoveries(
     // refused with exactly the message above. The bytes are the same file,
     // so keeping either is correct.
     //
-    // The first entry at each build path. An entry met again has its path
-    // claimed, so only then is the list searched for the entry itself.
-    let mut claimed: HashMap<&str, &str> = HashMap::default();
-    for entry in split_encoded_list(drv_inputs) {
-        let first = *claimed.entry(encoded_build_path(entry)).or_insert(entry);
-        if std::ptr::eq(first, entry) || (first != entry && !entries.contains(&entry)) {
-            entries.push(entry);
-        }
-    }
-
+    // The list is emitted in the order it is wanted in here, which the sort
+    // finds in one pass.
+    let mut entries: Vec<(&str, &str)> = Vec::with_capacity(drv_inputs.len() / 64);
+    entries.extend(split_encoded_list(drv_inputs).map(|e| (encoded_build_path(e), e)));
+    entries.sort();
+    entries.dedup();
+    let mut offered: rustc_hash::FxHashMap<&str, &str> = Default::default();
     let mut new_deps = Vec::new();
-    for (derived_file, encoded) in discovered_deps.into_iter().zip(&encoded) {
-        let encoded = encoded.as_str();
+    for derived_file in &discovered_deps {
+        let encoded = derived_file.line(store_dir);
         let bp = encoded_build_path(encoded);
-        if let Some(first) = claimed.get(bp) {
-            // Skip if already in input set
-            if *first != encoded && !entries.contains(&encoded) {
-                eprintln!(
-                    "nix-ninja: {bp} is already claimed by a declared input; keeping that one and dropping the discovered upload"
-                );
+        let from = entries.partition_point(|(path, _)| *path < bp);
+        let mut claimants = entries[from..]
+            .iter()
+            .take_while(|(path, _)| *path == bp)
+            .map(|(_, entry)| *entry)
+            .peekable();
+        let known = if claimants.peek().is_some() {
+            claimants.any(|entry| entry == encoded)
+        } else {
+            match offered.entry(bp) {
+                std::collections::hash_map::Entry::Occupied(first) => *first.get() == encoded,
+                std::collections::hash_map::Entry::Vacant(free) => {
+                    free.insert(encoded);
+                    drv.inputs.insert(derived_file.derived_path.clone());
+                    new_deps.push(derived_file.clone());
+                    continue;
+                }
             }
-            continue;
+        };
+        if !known {
+            eprintln!(
+                "nix-ninja: {bp} is already claimed by a declared input; keeping that one and dropping the discovered upload"
+            );
         }
-        claimed.insert(bp, encoded);
-        entries.push(encoded);
-        drv.inputs.insert(derived_file.derived_path.clone());
-        new_deps.push(derived_file);
     }
 
     if !new_deps.is_empty() {
@@ -450,6 +450,7 @@ pub fn update_derivation_with_discoveries(
         // the resolved derivation differs, and early cutoff never fires
         // (qtwebengine rounds 224742 and 070457: one 6,108-entry set, 585
         // entries moved).
+        entries.extend(offered);
         let merged = join_encoded_inputs(entries);
         drv.env
             .insert(b"NIX_NINJA_INPUTS"[..].into(), merged.into_bytes().into());

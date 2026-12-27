@@ -6,6 +6,7 @@
 //! copy. Changing one through the handle copies the record first if another
 //! holder has it, so a clone is still a value of its own.
 
+use crate::task::{encoded_build_path, join_encoded_inputs};
 use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
@@ -22,11 +23,34 @@ use std::sync::{Arc, OnceLock};
 #[derive(Clone)]
 pub struct DerivedFile(Arc<Kept>);
 
-/// The record, and what a set asks of its build path, once one has: every
-/// step that reads the file asks again.
+/// The record, and what a set asks of its build path and of its line, once one
+/// has: every step that reads the file asks again.
 struct Kept {
     record: Record,
     path: OnceLock<OfPath>,
+    line: OnceLock<Line>,
+}
+
+/// The file as `NIX_NINJA_INPUTS` spells it.
+struct Line {
+    text: Box<str>,
+    hash: u64,
+    /// Where in `text` the build path is.
+    path: std::ops::Range<usize>,
+}
+
+impl Line {
+    fn new(text: String) -> Self {
+        let mut fx = FxHasher::default();
+        text.hash(&mut fx);
+        let path = encoded_build_path(&text);
+        let start = path.as_ptr() as usize - text.as_ptr() as usize;
+        Line {
+            path: start..start + path.len(),
+            hash: fx.finish(),
+            text: text.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -79,7 +103,7 @@ impl std::ops::BitOr for Kinds {
 }
 
 impl Clone for Kept {
-    /// For a holder about to change it, so without the hash.
+    /// For a holder about to change it, so without what the record gave.
     fn clone(&self) -> Self {
         self.record.clone().into()
     }
@@ -90,6 +114,7 @@ impl From<Record> for Kept {
         Kept {
             record,
             path: OnceLock::new(),
+            line: OnceLock::new(),
         }
     }
 }
@@ -104,6 +129,18 @@ impl DerivedFile {
                 kinds: Kinds::of(&self.build_path),
             }
         })
+    }
+
+    fn kept_line(&self, store_dir: &StoreDir) -> &Line {
+        let line = (self.0.line).get_or_init(|| Line::new(self.to_encoded(store_dir)));
+        debug_assert_eq!(*line.text, self.to_encoded(store_dir));
+        line
+    }
+
+    /// What `to_encoded` answers, written once. A process has one store
+    /// directory.
+    pub fn line(&self, store_dir: &StoreDir) -> &str {
+        &self.kept_line(store_dir).text
     }
 
     pub fn is_of(&self, kinds: Kinds) -> bool {
@@ -170,6 +207,7 @@ impl DerefMut for DerivedFile {
     fn deref_mut(&mut self) -> &mut Record {
         let kept = Arc::make_mut(&mut self.0);
         kept.path = OnceLock::new();
+        kept.line = OnceLock::new();
         &mut kept.record
     }
 }
@@ -283,6 +321,76 @@ impl InputSet {
 
     pub fn into_files(self) -> Vec<DerivedFile> {
         self.files.into_iter().map(|f| f.0).collect()
+    }
+}
+
+/// The lines of a step's `NIX_NINJA_INPUTS`, each once.
+pub struct InputLines<'a> {
+    files: HashSet<ByLine, BuildHasherDefault<PathHasher>>,
+    store_dir: &'a StoreDir,
+}
+
+struct ByLine {
+    file: DerivedFile,
+    hash: u64,
+}
+
+impl ByLine {
+    fn line(&self) -> &Line {
+        self.file.0.line.get().expect("written when it was put in")
+    }
+}
+
+impl Hash for ByLine {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u128(self.hash.into());
+    }
+}
+
+impl PartialEq for ByLine {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.file.0, &other.file.0) || self.line().text == other.line().text
+    }
+}
+
+impl Eq for ByLine {}
+
+impl<'a> InputLines<'a> {
+    pub fn new<'f>(
+        files: impl IntoIterator<Item = &'f DerivedFile>,
+        store_dir: &'a StoreDir,
+    ) -> Self {
+        let by_line = |file| Self::by_line(file, store_dir);
+        InputLines {
+            files: files.into_iter().map(by_line).collect(),
+            store_dir,
+        }
+    }
+
+    fn by_line(file: &DerivedFile, store_dir: &StoreDir) -> ByLine {
+        ByLine {
+            hash: file.kept_line(store_dir).hash,
+            file: file.clone(),
+        }
+    }
+
+    /// Adds the line of `file`, and whether it was not there.
+    pub fn insert(&mut self, file: &DerivedFile) -> bool {
+        self.files.insert(Self::by_line(file, self.store_dir))
+    }
+
+    pub fn contains(&self, file: &DerivedFile) -> bool {
+        self.files.contains(&Self::by_line(file, self.store_dir))
+    }
+
+    pub fn remove(&mut self, file: &DerivedFile) -> bool {
+        self.files.remove(&Self::by_line(file, self.store_dir))
+    }
+
+    /// The lines as one text, in the order `join_encoded_inputs` gives them.
+    pub fn joined(&self) -> String {
+        let lines = self.files.iter().map(ByLine::line);
+        join_encoded_inputs(lines.map(|l| (&l.text[l.path.clone()], &*l.text)).collect())
     }
 }
 

@@ -1,9 +1,8 @@
 use super::{apply_moc_walk, moc_virtual_paths, Discovered};
-use crate::derived::DerivedFile;
+use crate::derived::{DerivedFile, InputLines};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
-use rustc_hash::FxHashSet as HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -85,7 +84,8 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
         .unwrap();
 
     let mut drv = fresh();
-    let mut set: HashSet<String> = HashSet::default();
+    let st = store();
+    let mut set = InputLines::new([], &st);
     let mut discovered: Vec<DerivedFile> = Vec::new();
     let found = Discovered {
         deps: vec![iface.clone(), iface.clone()],
@@ -96,7 +96,6 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
     apply_moc_walk(
         &mut drv,
         build_dir,
-        &store(),
         &mut set,
         &mut discovered,
         found,
@@ -114,22 +113,14 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
 
     // A file already among the inputs is not added again.
     let mut drv2 = fresh();
-    let mut set2: HashSet<String> = [iface.to_encoded(&store())].into_iter().collect();
+    let mut set2 = InputLines::new([&iface], &st);
     let mut d2: Vec<DerivedFile> = Vec::new();
     let found2 = Discovered {
         deps: vec![iface.clone()],
         store_paths: vec![],
         dotdot_dirs: vec![],
     };
-    apply_moc_walk(
-        &mut drv2,
-        build_dir,
-        &store(),
-        &mut set2,
-        &mut d2,
-        found2,
-        &[],
-    );
+    apply_moc_walk(&mut drv2, build_dir, &mut set2, &mut d2, found2, &[]);
     assert!(d2.is_empty());
     let empty = fresh();
     assert_eq!(drv2.env, empty.env);

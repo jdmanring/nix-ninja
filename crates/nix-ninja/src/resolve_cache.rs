@@ -471,10 +471,7 @@ pub fn record(kind: &str, key: &Path, files: &[DerivedFile], start: Option<Syste
     let Some(fp) = files_fingerprint(&cache.build_dir, key, &rels, start) else {
         return;
     };
-    let enc: Vec<String> = files
-        .iter()
-        .map(|f| f.to_encoded(&cache.store_dir))
-        .collect();
+    let enc: Vec<&str> = files.iter().map(|f| f.line(&cache.store_dir)).collect();
     let line = format!(
         "{kind}\t{}\t{}\t{}\t{}\t{}\t{}",
         key.display(),
