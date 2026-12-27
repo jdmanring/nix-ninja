@@ -604,8 +604,20 @@ pub fn run() -> Result<()> {
         cli.is_output_derivation,
     )?);
     rpc_client.connect_ahead();
-    // Before any input is read: ninja's records are stamped with it.
-    let start = crate::ninja_state::mark_start(&build_dir);
+    let default_manifest = cli
+        .build_filename
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect::<PathBuf>()
+        == Path::new("build.ninja");
+    // Before any input is read: ninja's records are stamped with it, and what
+    // is kept for a later run is measured against it. A run that leaves
+    // neither (one compile of a build) makes no file to ask the time by.
+    let start = (default_manifest
+        || crate::resolve_cache::earlier_runs_trusted()
+        || crate::discovery_cache::named().is_some())
+    .then(|| crate::ninja_state::mark_start(&build_dir))
+    .flatten();
     deps_infer::c_include_parser::outside_stands(
         Some(&build_dir),
         crate::task::outer_output_paths(),
@@ -684,12 +696,6 @@ pub fn run() -> Result<()> {
             }
             e
         })?;
-        let default_manifest = cli
-            .build_filename
-            .components()
-            .filter(|c| !matches!(c, std::path::Component::CurDir))
-            .collect::<PathBuf>()
-            == Path::new("build.ninja");
         let start = start.filter(|_| default_manifest);
         // Never journaled on the compiler route, where many drivers share
         // the tree.

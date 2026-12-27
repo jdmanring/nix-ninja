@@ -404,16 +404,18 @@ impl DiscoveryCache {
 
 static CACHE: OnceLock<Option<DiscoveryCache>> = OnceLock::new();
 
+/// Where this run's cache is to live, if anywhere.
+pub fn named() -> Option<PathBuf> {
+    std::env::var_os("NIX_NINJA_DISCOVERY_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Call once from Runner::new. The cache lives only where
 /// `NIX_NINJA_DISCOVERY_CACHE_DIR` names: unset, discovery always recomputes,
 /// including inside a sandbox.
 pub fn init(store_dir: StoreDir, build_dir: PathBuf) {
-    CACHE.get_or_init(|| {
-        let dir: PathBuf = std::env::var_os("NIX_NINJA_DISCOVERY_CACHE_DIR")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)?;
-        DiscoveryCache::new(store_dir, build_dir, dir)
-    });
+    CACHE.get_or_init(|| DiscoveryCache::new(store_dir, build_dir, named()?));
 }
 
 /// Whether there is a cache, which then is told of every answer.
