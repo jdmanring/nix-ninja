@@ -292,6 +292,21 @@ fn a_reached_header_climbing_through_an_empty_source_dir_adds_that_dir() {
         Vec::new(),
     );
     assert!(held.is_empty(), "{held:?}");
+    // Below an include dir of the build dir, which the step makes itself.
+    std::fs::create_dir_all(b.join("inc/sub")).unwrap();
+    std::fs::write(b.join("inc/x.h"), "").unwrap();
+    let text = "#include <sub/../x.h>\n#include <../inc/x.h>\n";
+    std::fs::write(b.join("a.h"), text).unwrap();
+    let below = with_transitive_climbs(
+        "g++ -Iinc -c gen.cpp",
+        &b,
+        Path::new("/nix/store"),
+        &[PathBuf::from("a.h")],
+        &[b.join("inc/x.h")],
+        None,
+        Vec::new(),
+    );
+    assert_eq!(below, vec![b.join("inc/sub")]);
     let _ = std::fs::remove_dir_all(&root);
 }
 

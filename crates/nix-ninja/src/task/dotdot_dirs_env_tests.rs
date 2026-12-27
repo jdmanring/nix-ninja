@@ -71,3 +71,15 @@ fn a_path_carrying_a_space_is_dropped() {
         ""
     );
 }
+
+/// `-Isrc` and `#include <sub/../x.h>` climb out of `src/sub`, which was left
+/// out for being relative already: with nothing else in it, the step had no
+/// such directory and the compiler found no `x.h`.
+#[test]
+fn a_relative_directory_is_one_of_the_build_directory() {
+    let dirs = ["src/sub", "./more", "../a"].map(PathBuf::from);
+    assert_eq!(
+        dotdot_dirs_env("", Path::new("/build/source/build"), &dirs),
+        "../a more src/sub"
+    );
+}

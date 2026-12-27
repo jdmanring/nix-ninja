@@ -23772,8 +23772,10 @@ fn dotdot_dirs_env(existing: &str, build_dir: &Path, dirs: &[PathBuf]) -> String
         // string only when the build directory is already under /build. A
         // host absolute path would be silently skipped by the task's
         // confinement check on any other route - the reassuring direction,
-        // since the build then fails exactly as it did before.
-        let Some(rel) = relative_from(d, build_dir) else {
+        // since the build then fails exactly as it did before. One that is
+        // relative, as `-Isrc` leaves it, is so from the build directory.
+        let d = normalize_build_path_lexical(&build_dir.join(d));
+        let Some(rel) = relative_from(&d, build_dir) else {
             continue;
         };
         if rel.is_absolute() {
@@ -25369,7 +25371,9 @@ fn may_climb(
 /// gy16q8l2). `seed_dotdot_dirs` reads only the seeds. Only a dir with no
 /// seed or include beneath it is added (an ordinary `"../x.h"` from a
 /// header climbs out of a dir that header already supplies), and never the
-/// build dir or above it, so a compile that builds today emits the same.
+/// build dir or above it, nor one above an include dir of the build dir, which
+/// is made as it is. A compile that builds without such a dir, since the header
+/// is found by another include dir or only asked about, is given it too.
 fn with_transitive_climbs(
     cmdline: &str,
     build_dir: &Path,
@@ -25455,17 +25459,19 @@ fn with_transitive_climbs(
         .filter(|(_, known)| known.is_none())
         .map(|(f, _)| *f)
         .collect();
-    if !new.is_empty() {
-        // THE INCLUDE DIRS ABSOLUTE AND NORMALIZED. The command spells a source
-        // dir relative to the build dir (`../src/lib`), and a raw join that
-        // begins with `..` has no prefix `dotdot_prefixes` will name; joined onto
-        // the build dir and normalized it is `<src>/src/lib`, whose climb is.
-        // From the words the key is made of, so one key has one answer.
-        let include_dirs = include_dirs_placed(cmdline, |d| match d.is_absolute() {
+    // THE INCLUDE DIRS ABSOLUTE AND NORMALIZED. The command spells a source
+    // dir relative to the build dir (`../src/lib`), and a raw join that
+    // begins with `..` has no prefix `dotdot_prefixes` will name; joined onto
+    // the build dir and normalized it is `<src>/src/lib`, whose climb is.
+    // From the words the key is made of, so one key has one answer.
+    let include_dirs = std::cell::LazyCell::new(|| {
+        include_dirs_placed(cmdline, |d| match d.is_absolute() {
             true => d,
             false => normalize_build_path_lexical(&build_dir.join(d)),
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+    });
+    if !new.is_empty() {
         let found = c_include_parser::dotdot_dirs_of_each(&include_dirs, &new, virtual_paths);
         for (slot, dirs) in got.iter_mut().filter(|s| s.is_none()).zip(&found) {
             *slot = Some(dirs.clone());
@@ -25491,12 +25497,14 @@ fn with_transitive_climbs(
     let have: rustc_hash::FxHashSet<PathBuf> = dirs.iter().map(|x| abs(x)).collect();
     for d in cands {
         let d = abs(d);
-        // Only a dir no task creates today: outside the build dir (whose
-        // include dirs ride NIX_NINJA_MAKE_DIRS), inside the project, not
-        // the store, and holding no input.
+        // PASSED OVER is one that is there without this: one named already,
+        // one at or above an include dir of the build dir (made by
+        // NIX_NINJA_MAKE_DIRS), one above the build dir, and one that holds an
+        // input; and one of the store or outside the project. Every other is
+        // named, below the build dir as beside it.
         if have.contains(&d)
             || dirs.contains(&d)
-            || d.starts_with(build_dir)
+            || d.starts_with(build_dir) && include_dirs.dirs.iter().any(|i| i.starts_with(&d))
             || build_dir.starts_with(&d)
             || d.starts_with(store_dir)
             || !same_project_tree(build_dir, &d)
