@@ -2,7 +2,8 @@
 //! that stands (`outside_stands`).
 
 use crate::c_include_parser::{
-    climbed, is_lexically_normal, past_climb, same_text, spelled_outside, standing, standing_for,
+    climbed, found_real, is_lexically_normal, is_plain, past_climb, same_text, spelled_outside,
+    standing, standing_for,
 };
 use crate::last_name::under;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -155,15 +156,21 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
     /// As many as the kernel follows.
     const LINKS: usize = 40;
     let period = standing();
-    if let Some(known) = KNOWN.read(period) {
-        if let Some(real) = known.1.answers.get(path.as_os_str()) {
-            return Some(Ok(real.clone()));
+    if !no_link {
+        if let Some(real) = kept_answer(path, period) {
+            return Some(Ok(real));
         }
     }
     let cwd = working_dir(period)?;
-    let mut asked: Vec<PathBuf> = Vec::new();
     // Climbs from a directory whose path has no link leave it by name.
     let (from, below) = climbed(&cwd, path);
+    if no_link && is_plain(below) {
+        let whole = from.join(below);
+        if is_in_real_dir(&whole, &cwd, period) {
+            return Some(Ok(whole));
+        }
+    }
+    let mut asked: Vec<PathBuf> = Vec::new();
     let mut at = from.to_path_buf();
     // What is left of the path, from `at` on.
     let mut left = Cow::Borrowed(below);
@@ -202,7 +209,8 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
                         let known = |k: &RwLockReadGuard<(u64, Known)>| {
                             (k.1.answers.get(at.as_os_str())).is_some_and(|a| same_text(a, &at))
                         };
-                        if kept.as_ref().is_some_and(known) {
+                        let found = || found_real(&at, period).is_some_and(|a| same_text(&a, &at));
+                        if kept.as_ref().is_some_and(known) || (period.is_some() && found()) {
                             continue;
                         }
                         if no_link {
@@ -239,6 +247,25 @@ fn resolve(path: &Path, no_link: bool) -> Option<std::io::Result<PathBuf>> {
         });
     }
     None
+}
+
+/// What `path` was answered with in `period`, if that runs.
+fn kept_answer(path: &Path, period: Option<u64>) -> Option<PathBuf> {
+    period?;
+    let answer = |k: RwLockReadGuard<(u64, Known)>| k.1.answers.get(path.as_os_str()).cloned();
+    (KNOWN.read(period).and_then(answer)).or_else(|| found_real(path, period))
+}
+
+/// Whether the directory that holds `file`, a plain absolute path, is known
+/// to be reached through no link.
+fn is_in_real_dir(file: &Path, cwd: &Path, period: Option<u64>) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let whole = file.as_os_str().as_bytes();
+    let Some(slash) = whole.iter().rposition(|b| *b == b'/').filter(|s| *s > 0) else {
+        return false;
+    };
+    let dir = OsStr::from_bytes(&whole[..slash]);
+    under(cwd, Path::new(dir)) || KNOWN.read(period).is_some_and(|k| k.1.real.contains(dir))
 }
 
 /// The directory of `at.join(left)`, if it is `known`, and the name in it.

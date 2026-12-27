@@ -907,7 +907,15 @@ struct Outside {
     /// Where the driver writes while steps run: the build directory and the
     /// package's own outputs.
     written: Vec<PathBuf>,
-    kept: rustc_hash::FxHashMap<PathKey, Meta>,
+    /// By each spelling that was asked for and by the real path.
+    kept: rustc_hash::FxHashMap<PathKey, Found>,
+}
+
+/// What is at a path, and its real path.
+#[derive(Clone)]
+struct Found {
+    meta: Meta,
+    real: Arc<Path>,
 }
 
 static OUTSIDE: LazyLock<RwLock<Outside>> = LazyLock::new(Default::default);
@@ -982,13 +990,13 @@ fn stands_as(
     path: &Path,
     real: impl Fn(&Path) -> std::io::Result<PathBuf>,
 ) -> Option<(u64, PathBuf)> {
-    let period = spelled_outside(path)?;
-    let real = match path.is_absolute() {
-        true => real(path),
-        false => real(&OUTSIDE.read().unwrap().build_dir.join(path)),
-    }
-    .ok()?;
-    let stands = same_text(&real, path) || spelled_outside(&real) == Some(period);
+    let at = match path.is_absolute() {
+        true => Cow::Borrowed(path),
+        false => Cow::Owned(OUTSIDE.read().unwrap().build_dir.join(path)),
+    };
+    let period = spelled_outside(&at)?;
+    let real = real(&at).ok()?;
+    let stands = same_text(&real, &at) || spelled_outside(&real) == Some(period);
     stands.then_some((period, real))
 }
 
@@ -1027,16 +1035,33 @@ pub(crate) fn same_text(a: &Path, b: &Path) -> bool {
 /// What the file at `path` is, by what a walk was told of it in the period
 /// that runs, or else by the disk.
 pub fn meta_standing(path: &Path) -> Option<Meta> {
-    let kept = || OUTSIDE.read().unwrap().kept.get(path_bytes(path)).copied();
-    standing().and_then(|_| kept()).or_else(|| read_meta(path))
+    let kept = |found: &Found| found.meta;
+    (standing().and_then(|_| was_found(path, kept))).or_else(|| read_meta(path))
+}
+
+fn was_found<T>(path: &Path, tell: impl Fn(&Found) -> T) -> Option<T> {
+    OUTSIDE.read().unwrap().kept.get(path_bytes(path)).map(tell)
+}
+
+/// The real path of a file that was found in `period`, which runs.
+pub(crate) fn found_real(path: &Path, period: Option<u64>) -> Option<PathBuf> {
+    let outside = OUTSIDE.read().unwrap();
+    let found = outside.kept.get(path_bytes(path))?;
+    (standing() == period).then(|| found.real.to_path_buf())
 }
 
 fn kept_outside(path: &Path) -> Option<Meta> {
+    find_outside(path).map(|(meta, _)| meta)
+}
+
+/// `kept_outside`, with the real path where it was looked for.
+fn find_outside(path: &Path) -> Option<(Meta, Option<PathBuf>)> {
     if standing().is_none() {
-        return read_meta(path);
+        return Some((read_meta(path)?, None));
     }
-    if let Some(m) = OUTSIDE.read().unwrap().kept.get(path_bytes(path)) {
-        return Some(*m);
+    let kept = |found: &Found| (found.meta, Some(found.real.to_path_buf()));
+    if let Some(found) = was_found(path, kept) {
+        return Some(found);
     }
     let began = standing();
     // One question says both what is there and that it is no link.
@@ -1050,13 +1075,19 @@ fn kept_outside(path: &Path) -> Option<Meta> {
         // One that ended while the file was read keeps nothing.
         if standing() == Some(period) && began == Some(period) {
             // Asked for by its own name too: a walk reads each file by it.
+            let found = Found {
+                meta: m,
+                real: Arc::from(real.as_path()),
+            };
             if !same_text(&real, path) {
-                outside.kept.insert(PathKey(Arc::from(real)), m);
+                let spelled = PathKey(Arc::from(path));
+                outside.kept.insert(spelled, found.clone());
             }
-            outside.kept.insert(PathKey(Arc::from(path)), m);
+            outside.kept.insert(PathKey(found.real.clone()), found);
         }
+        return Some((m, Some(real)));
     }
-    Some(m)
+    Some((m, None))
 }
 
 const STORE_PREFIX: &str = "/nix/store/";
@@ -3338,14 +3369,14 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
     // resolution point, lets the search fall through to the next include
     // dir exactly as the compiler does.
     // Asked where the walk will ask again before it reads the file.
-    let meta = |path: &Path| match path_bytes(path).starts_with(STORE_PREFIX.as_bytes()) {
-        true => meta_under(path, STORE_PREFIX, &STORE_META),
-        false => kept_outside(path),
+    let find = |path: &Path| {
+        let (md, real) = match path_bytes(path).starts_with(STORE_PREFIX.as_bytes()) {
+            true => (meta_under(path, STORE_PREFIX, &STORE_META)?, None),
+            false => find_outside(path)?,
+        };
+        (!md.is_dir).then(|| real.map_or_else(|| real_path(path), Ok))
     };
-    let mut result = match meta(path) {
-        Some(md) if !md.is_dir => Some(real_path(path)?),
-        _ => None,
-    };
+    let mut result = find(path).transpose()?;
 
     // A `..` CLIMB THROUGH A DIRECTORY THAT IS NOT ON THIS DISK. The kernel
     // resolves `..` physically, so every component before it must exist
@@ -3365,8 +3396,8 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
             .any(|c| c == std::path::Component::ParentDir)
         {
             let lexical = lexical_normalize(key);
-            if lexical != key && meta(&lexical).is_some_and(|md| !md.is_dir) {
-                result = Some(real_path(&lexical)?);
+            if lexical != key {
+                result = find(&lexical).transpose()?;
             }
         }
     }
