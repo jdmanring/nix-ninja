@@ -278,8 +278,19 @@ fn unmodelled_in(raw: &[u8], text: &[u8], asked: bool) -> Unmodelled {
         settle: Vec::new(),
         then: Some(kind),
     };
-    let spliced = || raw.split(|b| *b == b'\n').any(spliced_include);
-    if memchr::memchr(b'\\', raw).is_some() && spliced() {
+    // Only a line that ends in a backslash is one.
+    let ends = |at: &usize| {
+        matches!(
+            &raw[at + 1..],
+            [] | [b'\r'] | [b'\n', ..] | [b'\r', b'\n', ..]
+        )
+    };
+    let line = |at: usize| {
+        let start = memchr::memrchr(b'\n', &raw[..at]).map_or(0, |i| i + 1);
+        &raw[start..=at]
+    };
+    let mut spliced = memchr::memchr_iter(b'\\', raw).filter(ends).map(line);
+    if spliced.any(spliced_include) {
         return fixed("spliced include");
     }
     if !asked {
@@ -287,9 +298,11 @@ fn unmodelled_in(raw: &[u8], text: &[u8], asked: bool) -> Unmodelled {
     }
     // `??=` spells `#` and `??/` a backslash where the compiler reads
     // trigraphs. The walk reads neither.
-    if memchr::memmem::find_iter(text, b"??=").next().is_some()
-        || memchr::memmem::find_iter(text, b"??/").next().is_some()
-    {
+    let opens = |at| {
+        let after = text[at + 2..].iter().find(|b| **b != b'?');
+        after.is_some_and(|b| b"=/".contains(b))
+    };
+    if memchr::memmem::find_iter(text, b"??").any(opens) {
         return fixed("trigraph");
     }
     // What a module's declaration opens with stands behind no `#`.
@@ -319,10 +332,8 @@ fn unmodelled_line<'a>(lines: impl Iterator<Item = &'a [u8]>) -> Unmodelled {
 }
 
 fn line_kind(line: &[u8]) -> Option<Line<'_>> {
-    if line
-        .windows(2)
-        .enumerate()
-        .any(|(i, w)| w == b"*/" && after_hash(&line[i + 2..]).is_some())
+    if memchr::memchr_iter(b'/', line)
+        .any(|i| line[..i].ends_with(b"*") && after_hash(&line[i + 1..]).is_some())
     {
         return Some(Line::Kind("comment at #"));
     }
@@ -1407,6 +1418,7 @@ mod tests {
             b"%:",
             b"a",
             b" ",
+            b"?",
             b"??=",
             b"include <x.h>",
             b"import",
