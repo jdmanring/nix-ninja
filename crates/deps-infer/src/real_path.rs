@@ -126,7 +126,9 @@ pub fn is_link(path: &Path) -> Option<bool> {
 }
 
 /// `real_path` of a directory that is there, asked once while a run lasts, as
-/// `is_dir_kept` is. Each is kept for good: a build names few.
+/// `is_dir_kept` is. A step can put its own link in the place of a link, so
+/// one below the build directory is asked about again where a link leads
+/// there. Each is kept for good: a build names few.
 pub fn real_dir_kept(dir: &Path) -> Option<Cow<'static, Path>> {
     static REAL: LazyLock<WhileStanding<FxHashMap<OsString, &'static Path>>> =
         LazyLock::new(Default::default);
@@ -138,7 +140,11 @@ pub fn real_dir_kept(dir: &Path) -> Option<Cow<'static, Path>> {
         return Some(real.into());
     }
     let real = real_path(dir).ok()?;
-    let Some(period) = period else {
+    // The working directory and those above it are never links.
+    let above =
+        || (dir.components()).all(|c| matches!(c, Component::CurDir | Component::ParentDir));
+    let no_link = || same_text(dir, &real) || is_spelled_real(dir, &real) || above();
+    let Some(period) = period.filter(|p| no_link() || standing_for(dir) == Some(*p)) else {
         return Some(real.into());
     };
     let real: &'static Path = Box::leak(real.into_boxed_path());

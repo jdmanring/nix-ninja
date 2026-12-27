@@ -4,7 +4,7 @@
 
 use deps_infer::c_include_parser::outside_stands;
 use deps_infer::listed_dirs::{holds_file, lacks};
-use deps_infer::real_path::is_link;
+use deps_infer::real_path::{is_link, real_dir_kept};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -69,6 +69,15 @@ fn a_listed_directory_lacks_only_what_is_not_in_it() {
         }
         fs::remove_file(d.join("build/inc/a.h")).unwrap();
         fs::write(d.join("build/inc/a.h"), "").unwrap();
+
+        // A step's link takes the place of the one configure left there.
+        for to in ["inc", "src"] {
+            let link = d.join("build/link");
+            let _ = fs::remove_file(&link);
+            symlink(d.join(to), &link).unwrap();
+            assert_eq!(real_dir_kept(&link).unwrap(), d.join(to));
+            assert_eq!(real_dir_kept(&d.join("other")).unwrap(), d.join("inc"));
+        }
 
         // A step may write here, by either name, and these say nothing.
         for dir in ["build/inc", "made", "inc/../build/inc", "inc/a.h", "none"] {
