@@ -1,6 +1,8 @@
 use super::{DerivedFile, InputLines, InputSet, Kinds};
 use crate::task::{encoded_build_path, join_encoded_inputs};
+use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
+use harmonia_store_path::StoreDir;
 use std::path::{Path, PathBuf};
 
 fn file(store: &str, build: &str) -> DerivedFile {
@@ -165,6 +167,7 @@ fn kept_lines_are_the_texts_a_file_encodes_to() {
 
     for step in [1, 2, 4, 5, 7] {
         let mut lines = InputLines::new([], &store_dir);
+        let mut drv = derivation();
         let mut texts = std::collections::BTreeSet::new();
         for n in 0..files.len() * 3 {
             let f = &files[n * step % files.len()];
@@ -177,7 +180,9 @@ fn kept_lines_are_the_texts_a_file_encodes_to() {
                 assert_eq!(lines.insert(f), texts.insert(text));
             }
             let pairs = texts.iter().map(|t| (encoded_build_path(t), t.as_str()));
-            assert_eq!(lines.joined(), join_encoded_inputs(pairs.collect()));
+            let want = join_encoded_inputs(&mut pairs.collect::<Vec<_>>());
+            lines.write_to(&mut drv);
+            assert_eq!(drv.env[&b"NIX_NINJA_INPUTS"[..]], want.into_bytes());
         }
     }
     for e in [
@@ -189,4 +194,66 @@ fn kept_lines_are_the_texts_a_file_encodes_to() {
             "{e}"
         );
     }
+}
+
+fn derivation() -> Derivation {
+    Derivation::new(
+        "ninja-build".parse().unwrap(),
+        b"x86_64-linux"[..].into(),
+        b"/b"[..].into(),
+    )
+}
+
+/// A derivation read back holds the lines it was written with, each with the
+/// input it names, one a step makes among them. A line that names none of the
+/// derivation's inputs is an error.
+#[test]
+fn a_derivation_gives_back_the_lines_written_into_it() {
+    let store_dir = StoreDir::new(Path::new("/nix/store")).unwrap();
+    let source: SingleDerivedPath = SingleDerivedPath::Opaque(
+        store_dir
+            .parse("/nix/store/fixs6b76qaj5m5h3xbyjzkgwlqcd5480-a.h")
+            .unwrap(),
+    );
+    let made = SingleDerivedPath::Built {
+        drv_path: std::sync::Arc::new(source.clone()),
+        output: "out".parse().unwrap(),
+    };
+    let files = [
+        DerivedFile::new(source.clone(), "src/a.h".into(), None),
+        DerivedFile::new(source, "b.h".into(), None),
+        DerivedFile::new(made.clone(), "gen/a.h".into(), Some("gen/a.h".into())),
+    ];
+    let mut drv = derivation();
+    drv.inputs = files.iter().map(|f| f.derived_path.clone()).collect();
+    let paths = InputLines::new(&files, &store_dir);
+    assert_eq!(paths.write_to(&mut drv), ["b.h", "gen/a.h", "src/a.h"]);
+
+    let read = InputLines::of(&drv, &store_dir).unwrap();
+    assert_eq!(read.iter().count(), files.len());
+    for file in &files {
+        assert!(read.iter().any(|f| f == file));
+    }
+    drv.inputs.remove(&made);
+    assert!(InputLines::of(&drv, &store_dir).is_err());
+}
+
+/// What the store does not hold yet is asked again; what it holds is not.
+#[test]
+fn a_store_directory_is_known_once_it_is_there() {
+    let root = std::env::temp_dir().join(format!("nn-store-tree-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let store_dir = StoreDir::new(&root).unwrap();
+    let path = root.join("fixs6b76qaj5m5h3xbyjzkgwlqcd5480-a");
+    let input = SingleDerivedPath::Opaque(store_dir.parse(path.to_str().unwrap()).unwrap());
+    let file = DerivedFile::new(input.clone(), "a".into(), None);
+    assert!(!file.is_store_tree(&store_dir));
+    std::fs::create_dir(&path).unwrap();
+    assert!(file.is_store_tree(&store_dir));
+    std::fs::remove_dir(&path).unwrap();
+    assert!(file.is_store_tree(&store_dir));
+    std::fs::write(&path, "").unwrap();
+    let plain = DerivedFile::new(input, "a".into(), None);
+    assert!(!plain.is_store_tree(&store_dir));
+    std::fs::remove_dir_all(&root).unwrap();
 }

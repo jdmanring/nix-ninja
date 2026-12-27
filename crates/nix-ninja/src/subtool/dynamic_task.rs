@@ -1,4 +1,4 @@
-use crate::derived::DerivedFile;
+use crate::derived::{DerivedFile, InputLines};
 use anyhow::{anyhow, Context, Result};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -6,16 +6,14 @@ use harmonia_store_path::{StoreDir, StorePath};
 use nix_builder_rpc_client::BuilderRpcClient;
 use nix_ninja_task::derived_file::split_encoded_list;
 use rustc_hash::FxHashMap as HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
 
-use crate::task::{
-    discover_c_includes, encoded_build_path, join_encoded_inputs, new_opaque_files,
-    tree_reached_headers,
-};
+use crate::task::{discover_c_includes, new_opaque_files, tree_reached_headers};
 
 pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     let input_drv = targets
@@ -35,6 +33,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
 
     // Stage 1: Prepare build environment
     let (build_dir, mut built_paths) = prepare_build_environment(store_dir)?;
+    let mut lines = InputLines::of(&drv, store_dir)?;
 
     // Stage 2: Discover dynamic dependencies
     let discovered = discover_dynamic_dependencies(
@@ -42,6 +41,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
         store_dir,
         &build_dir,
         &drv,
+        &lines,
         &mut built_paths,
         None,
         &[],
@@ -57,10 +57,11 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     // Stage 3: Update derivation with discovered dependencies
     let new_deps = update_derivation_with_discoveries(
         &mut drv,
+        &mut lines,
         discovered.deps,
         discovered.store_paths,
-        store_dir,
-    )?;
+    );
+    lines.write_to(&mut drv);
 
     // Print discovery results
     if !new_deps.is_empty() {
@@ -253,33 +254,38 @@ pub fn expand_directory_outputs(built_paths: &mut HashMap<PathBuf, PathBuf>) {
 /// to the files inside directory outputs. A function so the order is tested.
 pub fn scan_inputs(built_paths: &mut HashMap<PathBuf, PathBuf>) -> Vec<PathBuf> {
     let files = scan_seeds(built_paths);
-    expand_directory_outputs(built_paths);
+    if files.len() < built_paths.len() {
+        expand_directory_outputs(built_paths);
+    }
     files
 }
 
 /// The headers `tree_reached_headers` finds for this task: its command, its
-/// carried inputs (`NIX_NINJA_INPUTS`, the static walk's results among them)
-/// and the realised map. The scan below seeds from the Built inputs alone,
-/// so a tree header that a carried source includes is read only here.
+/// carried inputs (the static walk's results among them) and the realised
+/// map. The scan below seeds from the Built inputs alone, so a tree header
+/// that a carried source includes is read only here.
 pub fn through_tree_headers(
-    drv: &Derivation,
+    cmdline: &str,
     build_dir: &Path,
-    store_dir: &Path,
+    lines: &InputLines,
     built_paths: &HashMap<PathBuf, PathBuf>,
 ) -> Vec<PathBuf> {
-    let text = |key: &[u8]| {
-        drv.env
-            .iter()
-            .find(|(k, _)| k.as_ref() == key)
-            .and_then(|(_, v)| std::str::from_utf8(v).ok())
+    let store_dir = lines.store_dir();
+    let made = |f: &DerivedFile| match f.derived_path {
+        SingleDerivedPath::Opaque(_) => Some(f.absolute_path(store_dir)),
+        SingleDerivedPath::Built { .. } => built_paths.get(&f.build_path).cloned(),
     };
-    let cmdline = drv.args.first().and_then(|a| std::str::from_utf8(a).ok());
-    match (cmdline, text(b"NIX_NINJA_INPUTS")) {
-        (Some(cmdline), Some(inputs)) => {
-            tree_reached_headers(cmdline, build_dir, store_dir, inputs, built_paths)
-        }
-        _ => Vec::new(),
-    }
+    let carried: Vec<(&Path, PathBuf)> = lines
+        .iter()
+        .filter_map(|f| Some((&*f.build_path, made(f)?)))
+        .collect();
+    tree_reached_headers(
+        cmdline,
+        build_dir,
+        store_dir.to_path(),
+        &carried,
+        built_paths,
+    )
 }
 
 /// Stage 2: Discover dynamic dependencies by analyzing built files for includes
@@ -289,6 +295,7 @@ pub fn discover_dynamic_dependencies(
     store_dir: &StoreDir,
     build_dir: &Path,
     drv: &Derivation,
+    lines: &InputLines,
     built_paths: &mut HashMap<PathBuf, PathBuf>,
     producer: Option<&crate::task::ProducerIndex>,
     carried_trees: &[PathBuf],
@@ -304,9 +311,16 @@ pub fn discover_dynamic_dependencies(
     let t_inputs = crate::task::PhaseTimer::new(&crate::task::DYN_SCAN_INPUTS_US);
     let files = scan_inputs(built_paths);
     let built_paths = &*built_paths;
+    // Every built input that is no directory is a seed.
+    let has_tree =
+        files.len() < built_paths.len() || lines.iter().any(|f| f.is_store_tree(store_dir));
     t_inputs.report();
     let t_trees = crate::task::PhaseTimer::new(&crate::task::DYN_THROUGH_TREES_US);
-    let through_trees = through_tree_headers(drv, build_dir, store_dir.to_path(), built_paths);
+    let through_trees = if has_tree {
+        through_tree_headers(cmdline, build_dir, lines, built_paths)
+    } else {
+        Vec::new()
+    };
     t_trees.report();
 
     let (mut found, defer) = discover_c_includes(
@@ -346,23 +360,15 @@ pub fn discover_dynamic_dependencies(
 /// Returns the list of new dependencies that were added
 pub fn update_derivation_with_discoveries(
     drv: &mut Derivation,
+    lines: &mut InputLines,
     discovered_deps: Vec<DerivedFile>,
     discovered_store_paths: Vec<StorePath>,
-    store_dir: &StoreDir,
-) -> Result<Vec<DerivedFile>> {
+) -> Vec<DerivedFile> {
+    let store_dir = lines.store_dir();
     for store_path in &discovered_store_paths {
         drv.inputs
             .insert(SingleDerivedPath::Opaque(store_path.clone()));
     }
-
-    // Get NIX_NINJA_INPUTS from derivation environment, these are the existing
-    // inputs of the derivation without the discovered inputs.
-    let key = b"NIX_NINJA_INPUTS";
-    let drv_inputs = drv
-        .env
-        .iter()
-        .find(|(k, _)| k.as_ref() == key)
-        .map_or("", |(_, v)| std::str::from_utf8(v).unwrap());
 
     // ONE BUILD PATH, ONE CLAIMANT, ON THE MERGE PATH TOO. Telling whole
     // ENCODED entries apart is not enough: a second upload of one file under a
@@ -404,36 +410,24 @@ pub fn update_derivation_with_discoveries(
     // comes from the path asked about, so before this guard such a task
     // refused with exactly the message above. The bytes are the same file,
     // so keeping either is correct.
-    //
-    // The list is emitted in the order it is wanted in here, which the sort
-    // finds in one pass.
-    let mut entries: Vec<(&str, &str)> = Vec::with_capacity(drv_inputs.len() / 64);
-    entries.extend(split_encoded_list(drv_inputs).map(|e| (encoded_build_path(e), e)));
-    entries.sort();
-    entries.dedup();
-    let mut offered: rustc_hash::FxHashMap<&str, &str> = Default::default();
+    let mut claimed: rustc_hash::FxHashMap<&str, Option<&str>> = Default::default();
+    if !discovered_deps.is_empty() {
+        claimed.extend(lines.iter().map(|f| (f.line_path(store_dir), None)));
+    }
     let mut new_deps = Vec::new();
-    for derived_file in &discovered_deps {
-        let encoded = derived_file.line(store_dir);
-        let bp = encoded_build_path(encoded);
-        let from = entries.partition_point(|(path, _)| *path < bp);
-        let mut claimants = entries[from..]
-            .iter()
-            .take_while(|(path, _)| *path == bp)
-            .map(|(_, entry)| *entry)
-            .peekable();
-        let known = if claimants.peek().is_some() {
-            claimants.any(|entry| entry == encoded)
-        } else {
-            match offered.entry(bp) {
-                std::collections::hash_map::Entry::Occupied(first) => *first.get() == encoded,
-                std::collections::hash_map::Entry::Vacant(free) => {
-                    free.insert(encoded);
-                    drv.inputs.insert(derived_file.derived_path.clone());
-                    new_deps.push(derived_file.clone());
-                    continue;
-                }
+    for file in &discovered_deps {
+        let (bp, line) = (file.line_path(store_dir), file.line(store_dir));
+        let known = match claimed.entry(bp) {
+            Entry::Vacant(free) => {
+                free.insert(Some(line));
+                drv.inputs.insert(file.derived_path.clone());
+                new_deps.push(file.clone());
+                continue;
             }
+            Entry::Occupied(first) => match first.get() {
+                Some(offered) => *offered == line,
+                None => lines.contains(file),
+            },
         };
         if !known {
             eprintln!(
@@ -441,22 +435,10 @@ pub fn update_derivation_with_discoveries(
             );
         }
     }
-
-    if !new_deps.is_empty() {
-        // BY BUILD PATH, as at both emission sites (`join_encoded_inputs`).
-        // A Built entry here still opens with its producer's placeholder, so
-        // a whole-string sort orders it by the producer's drv hash: a
-        // producer that re-keys with identical output reorders this list,
-        // the resolved derivation differs, and early cutoff never fires
-        // (qtwebengine rounds 224742 and 070457: one 6,108-entry set, 585
-        // entries moved).
-        entries.extend(offered);
-        let merged = join_encoded_inputs(entries);
-        drv.env
-            .insert(b"NIX_NINJA_INPUTS"[..].into(), merged.into_bytes().into());
+    for file in &new_deps {
+        lines.insert(file);
     }
-
-    Ok(new_deps)
+    new_deps
 }
 
 /// Recursively copies a directory and all its contents. Every step with a
@@ -503,6 +485,7 @@ fn copy_dir_all(src: PathBuf, dst: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task::encoded_build_path;
     use nix_ninja_task::derived_file::ENCODED_LIST_SEP;
 
     #[test]
@@ -670,11 +653,6 @@ mod tests {
         );
 
         let raw = "/nix/store/hz96sb8291vrix4ln92a6jbacypqh8qb-config.h";
-        drv.env.insert(
-            b"NIX_NINJA_INPUTS"[..].into(),
-            format!("{raw}:config.h:").into_bytes().into(),
-        );
-
         let offer = |path: &str, bp: &str| {
             DerivedFile::new(
                 SingleDerivedPath::Opaque(store_dir.parse(path).unwrap()),
@@ -690,14 +668,14 @@ mod tests {
             "/nix/store/fixs6b76qaj5m5h3xbyjzkgwlqcd5480-prog.h",
             "src/prog.h",
         );
+        let mut lines = InputLines::new([&offer(raw, "config.h")], &store_dir);
 
         let new_deps = update_derivation_with_discoveries(
             &mut drv,
+            &mut lines,
             vec![rewritten.clone(), fresh.clone()],
             Vec::new(),
-            &store_dir,
-        )
-        .unwrap();
+        );
 
         assert!(
             !drv.inputs.contains(&rewritten.derived_path),
@@ -710,23 +688,12 @@ mod tests {
         );
         assert_eq!(new_deps.len(), 1, "only the unclaimed offer is a new dep");
 
-        let emitted = std::str::from_utf8(
-            drv.env
-                .iter()
-                .find(|(k, _)| k.as_ref() == b"NIX_NINJA_INPUTS")
-                .map(|(_, v)| v.as_ref())
-                .expect("NIX_NINJA_INPUTS"),
-        )
-        .unwrap()
-        .to_owned();
-        let claimants = split_encoded_list(&emitted)
-            .filter(|e| encoded_build_path(e) == "config.h")
-            .count();
-        assert_eq!(claimants, 1, "one claimant of config.h survives: {emitted}");
-        assert!(
-            emitted.contains(raw),
-            "the declared claimant is the one kept: {emitted}"
-        );
+        let claimants: Vec<&str> = lines
+            .iter()
+            .filter(|f| f.build_path == Path::new("config.h"))
+            .map(|f| f.line(&store_dir))
+            .collect();
+        assert_eq!(claimants, [format!("{raw}:config.h:")]);
     }
 
     /// THE MERGE ORDERS BY BUILD PATH, NEVER BY PLACEHOLDER. The two Built
@@ -743,16 +710,31 @@ mod tests {
             b"x86_64-linux"[..].into(),
             b"/nn-task/bin/nix-ninja-task"[..].into(),
         );
-        drv.env.insert(
-            b"NIX_NINJA_INPUTS"[..].into(),
+        // The placeholders sort last, first.
+        let made = |drv: &str, build: &str| {
+            let drv = store_dir.parse(&format!("/nix/store/{drv}")).unwrap();
+            let derived_path = SingleDerivedPath::Built {
+                drv_path: Arc::new(SingleDerivedPath::Opaque(drv)),
+                output: "out".parse().unwrap(),
+            };
+            DerivedFile::new(derived_path, build.into(), None)
+        };
+        let made_by = |build: &str| {
             [
-                "/1zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz:gen/a/first.h:",
-                "/1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:gen/z/last.h:",
+                "f6m77zjnky9zy1vsiwfz3d9886x4pn3b",
+                "hz96sb8291vrix4ln92a6jbacypqh8qb",
             ]
-            .join(ENCODED_LIST_SEP)
-            .into_bytes()
-            .into(),
-        );
+            .map(|hash| made(&format!("{hash}-gen.drv"), build))
+        };
+        let [mut first, second] = made_by("gen/a/first.h");
+        let [mut last, other] = made_by("gen/z/last.h");
+        if first.line(&store_dir) < other.line(&store_dir) {
+            first = second;
+        } else {
+            last = other;
+        }
+        assert!(last.line(&store_dir) < first.line(&store_dir));
+        let mut lines = InputLines::new([&last, &first], &store_dir);
         let mid = DerivedFile::new(
             SingleDerivedPath::Opaque(
                 store_dir
@@ -763,28 +745,17 @@ mod tests {
             None,
         );
 
-        let new_deps =
-            update_derivation_with_discoveries(&mut drv, vec![mid], Vec::new(), &store_dir)
-                .unwrap();
+        let mid = vec![mid];
+        let new_deps = update_derivation_with_discoveries(&mut drv, &mut lines, mid, Vec::new());
         assert_eq!(new_deps.len(), 1, "the offer must reach the merge");
 
-        let emitted = std::str::from_utf8(
-            drv.env
-                .iter()
-                .find(|(k, _)| k.as_ref() == b"NIX_NINJA_INPUTS")
-                .map(|(_, v)| v.as_ref())
-                .expect("NIX_NINJA_INPUTS"),
-        )
-        .unwrap()
-        .to_owned();
-        let order: Vec<&str> = split_encoded_list(&emitted)
+        let order = lines.write_to(&mut drv);
+        assert_eq!(order, ["gen/a/first.h", "gen/m/mid.h", "gen/z/last.h"]);
+        let emitted = std::str::from_utf8(&drv.env[&b"NIX_NINJA_INPUTS"[..]]).unwrap();
+        let written: Vec<&str> = split_encoded_list(emitted)
             .map(encoded_build_path)
             .collect();
-        assert_eq!(
-            order,
-            vec!["gen/a/first.h", "gen/m/mid.h", "gen/z/last.h"],
-            "{emitted}"
-        );
+        assert_eq!(written, order, "{emitted}");
     }
 
     /// The merge over every list of up to three entries and every pair of
@@ -824,9 +795,7 @@ mod tests {
                 b"x86_64-linux"[..].into(),
                 b"/b"[..].into(),
             );
-            let key = b"NIX_NINJA_INPUTS";
-            drv.env
-                .insert(key[..].into(), old.clone().into_bytes().into());
+            let mut lines = InputLines::new(&listed, &store_dir);
 
             let mut set: HashSet<String> = split_encoded_list(&old).map(str::to_string).collect();
             let mut paths: HashSet<String> = set
@@ -846,18 +815,14 @@ mod tests {
                 let by_path = encoded_build_path(a).cmp(encoded_build_path(b));
                 by_path.then_with(|| a.cmp(b))
             });
-            let want = if new.is_empty() {
-                old.clone()
-            } else {
-                want.join(ENCODED_LIST_SEP)
-            };
 
-            let got = update_derivation_with_discoveries(&mut drv, offers, Vec::new(), &store_dir)
-                .unwrap();
+            let none = Vec::new();
+            let got = update_derivation_with_discoveries(&mut drv, &mut lines, offers, none);
             assert!(got == new, "{old}");
+            lines.write_to(&mut drv);
             assert_eq!(
-                std::str::from_utf8(&drv.env[&key[..]]).unwrap(),
-                want,
+                std::str::from_utf8(&drv.env[&b"NIX_NINJA_INPUTS"[..]]).unwrap(),
+                want.join(ENCODED_LIST_SEP),
                 "{old}"
             );
             let inputs = new.iter().map(|d| d.derived_path.clone()).collect();
@@ -890,11 +855,10 @@ mod tests {
 
         let new_deps = update_derivation_with_discoveries(
             &mut drv,
+            &mut InputLines::new([], &store_dir),
             vec![first.clone(), second.clone()],
             Vec::new(),
-            &store_dir,
-        )
-        .unwrap();
+        );
 
         assert_eq!(new_deps.len(), 1, "exactly one offer survives");
         assert!(
@@ -933,11 +897,10 @@ mod tests {
             .unwrap();
         let new_deps = update_derivation_with_discoveries(
             &mut drv,
+            &mut InputLines::new([], &store_dir),
             Vec::new(),
             vec![discovered.clone()],
-            &store_dir,
-        )
-        .unwrap();
+        );
 
         // THE CONTROL, and without it the builder assertion is satisfied by
         // a function that returned early and did nothing. The discovered
@@ -1075,8 +1038,16 @@ mod tests {
             .unwrap();
             fs::write(src.join("view_more.h"), "").unwrap();
             fs::write(src.join("loose.h"), "").unwrap();
-            fs::write(store.join("cccc-dialog.cpp"), "#include \"dialog_p.h\"\n").unwrap();
-            fs::write(store.join("dddd-dialog_p.h"), dialog_p_body).unwrap();
+            fs::write(
+                store.join("cccccccccccccccccccccccccccccccc-dialog.cpp"),
+                "#include \"dialog_p.h\"\n",
+            )
+            .unwrap();
+            fs::write(
+                store.join("dddddddddddddddddddddddddddddddd-dialog_p.h"),
+                dialog_p_body,
+            )
+            .unwrap();
             TreeFixture {
                 root,
                 store,
@@ -1096,37 +1067,67 @@ mod tests {
             )
         }
 
-        /// `NIX_NINJA_INPUTS` and the realised map; `with_tree` false drops
-        /// the tree from both, `extra` adds carried entries.
-        fn inputs(&self, with_tree: bool, extra: &[String]) -> (String, HashMap<PathBuf, PathBuf>) {
-            let mut lines = vec![
-                format!(
-                    "{}/cccc-dialog.cpp:../src/a/dialog.cpp:",
-                    self.store.display()
+        fn store_dir(&self) -> StoreDir {
+            StoreDir::new(&self.store).unwrap()
+        }
+
+        /// An input the store holds as `name`.
+        fn carried(&self, name: &str, build_path: &str) -> DerivedFile {
+            let path = format!("{}/{name}", self.store.display());
+            let path = SingleDerivedPath::Opaque(self.store_dir().parse(&path).unwrap());
+            DerivedFile::new(path, build_path.into(), None)
+        }
+
+        /// An input a step makes.
+        fn made(&self, build_path: &str) -> DerivedFile {
+            let mut file = self.carried("ffffffffffffffffffffffffffffffff-made.drv", build_path);
+            file.derived_path = SingleDerivedPath::Built {
+                drv_path: Arc::new(file.derived_path.clone()),
+                output: "out".parse().unwrap(),
+            };
+            file
+        }
+
+        /// The inputs and the realised map; `with_tree` false drops the tree
+        /// from both, `extra` adds carried entries.
+        fn inputs(
+            &self,
+            with_tree: bool,
+            extra: &[DerivedFile],
+        ) -> (Vec<DerivedFile>, HashMap<PathBuf, PathBuf>) {
+            let mut files = vec![
+                self.carried(
+                    "cccccccccccccccccccccccccccccccc-dialog.cpp",
+                    "../src/a/dialog.cpp",
                 ),
-                format!(
-                    "{}/dddd-dialog_p.h:../src/a/dialog_p.h:",
-                    self.store.display()
+                self.carried(
+                    "dddddddddddddddddddddddddddddddd-dialog_p.h",
+                    "../src/a/dialog_p.h",
                 ),
             ];
             let mut built = HashMap::default();
             if with_tree {
-                lines.push("/1fake9placeholder:gen/ag:gen/ag".to_string());
+                files.push(self.made("gen/ag"));
                 built.insert(PathBuf::from("gen/ag"), self.tree.clone());
             }
-            lines.extend(extra.iter().cloned());
-            (lines.join("\n"), built)
+            files.extend(extra.iter().cloned());
+            (files, built)
         }
 
-        fn run(&self, with_tree: bool, extra: &[String]) -> Vec<PathBuf> {
+        fn reached(
+            &self,
+            cmdline: &str,
+            files: &[DerivedFile],
+            built: &HashMap<PathBuf, PathBuf>,
+        ) -> Vec<PathBuf> {
+            let store_dir = self.store_dir();
+            let lines = InputLines::new(files, &store_dir);
+            through_tree_headers(cmdline, &self.build, &lines, built)
+        }
+
+        fn run(&self, with_tree: bool, extra: &[DerivedFile]) -> Vec<PathBuf> {
             let (inputs, built) = self.inputs(with_tree, extra);
-            crate::task::tree_reached_headers(
-                &self.cmdline(),
-                &self.build,
-                &self.store,
-                &inputs,
-                &built,
-            )
+            self.reached(&self.cmdline(), &inputs, &built)
         }
     }
 
@@ -1192,10 +1193,7 @@ mod tests {
         let f = TreeFixture::new(UI_REACHES_PROJECT, "#include \"ui_dialog.h\"\n");
         let (inputs, built) = f.inputs(true, &[]);
         let link = f.cmdline().replace(" -c ", " -o app ");
-        assert_eq!(
-            crate::task::tree_reached_headers(&link, &f.build, &f.store, &inputs, &built),
-            Vec::<PathBuf>::new()
-        );
+        assert_eq!(f.reached(&link, &inputs, &built), Vec::<PathBuf>::new());
     }
 
     /// CONTROL (iii): without a carried tree the answer is empty, the
@@ -1213,7 +1211,10 @@ mod tests {
     #[test]
     fn only_uncarried_headers_reached_through_a_tree_are_declared() {
         let f = TreeFixture::new(UI_REACHES_PROJECT, "#include \"ui_dialog.h\"\n");
-        let carried = format!("{}/eeee-view_p.h:../src/a/view_p.h:", f.store.display());
+        let carried = f.carried(
+            "gggggggggggggggggggggggggggggggg-view_p.h",
+            "../src/a/view_p.h",
+        );
         assert_eq!(f.run(true, &[carried]), Vec::<PathBuf>::new());
 
         let g = TreeFixture::new(
@@ -1230,31 +1231,11 @@ mod tests {
         let realised = h.store.join("ffff-view_p.h");
         fs::write(&realised, "").unwrap();
         let (mut inputs, mut built) = h.inputs(true, &[]);
-        inputs.push_str("\n/1fake2placeholder:gen/ag/include/view_p.h:");
+        inputs.push(h.made("gen/ag/include/view_p.h"));
         built.insert(PathBuf::from("gen/ag/include/view_p.h"), realised);
         assert_eq!(
-            crate::task::tree_reached_headers(&h.cmdline(), &h.build, &h.store, &inputs, &built),
+            h.reached(&h.cmdline(), &inputs, &built),
             Vec::<PathBuf>::new()
-        );
-    }
-
-    /// THE WIRING: `through_tree_headers` reads the command and the carried
-    /// inputs off the derivation `discover_dynamic_dependencies` is handed.
-    #[test]
-    fn the_derivation_carries_what_the_tree_walk_reads() {
-        let f = TreeFixture::new(UI_REACHES_PROJECT, "#include \"ui_dialog.h\"\n");
-        let (inputs, built) = f.inputs(true, &[]);
-        let mut drv = Derivation::new(
-            "ninja-build".parse().unwrap(),
-            b"x86_64-linux"[..].into(),
-            b"/nn-task/bin/nix-ninja-task"[..].into(),
-        );
-        drv.args.push(f.cmdline().into_bytes().into());
-        drv.env
-            .insert(b"NIX_NINJA_INPUTS"[..].into(), inputs.into_bytes().into());
-        assert_eq!(
-            through_tree_headers(&drv, &f.build, &f.store, &built),
-            vec![f.src.join("view_p.h"), f.src.join("view_more.h")]
         );
     }
 }

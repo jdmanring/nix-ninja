@@ -3392,7 +3392,7 @@ impl Runner {
                 )
             } else {
                 match build_task_derivation(tools.clone(), &rpc_client, &task) {
-                    Ok((drv, undeclared)) => {
+                    Ok((drv, lines, undeclared)) => {
                         derived_outputs = Some(undeclared);
                         let drv_name = drv.name.clone();
                         match handle_derivation_result(
@@ -3400,6 +3400,7 @@ impl Runner {
                             &rpc_client,
                             &task,
                             drv,
+                            lines,
                             &config,
                         ) {
                             Ok(final_derived_path) => (Some(final_derived_path), None),
@@ -9092,8 +9093,8 @@ fn compile_split_again(
     let mut task = task.clone();
     task.raw_outer = true;
     let raw = build_task_derivation(tools.clone(), rpc_client, &task)
-        .and_then(|(drv, _)| {
-            handle_derivation_result(tools.clone(), rpc_client, &task, drv, config)
+        .and_then(|(drv, lines, _)| {
+            handle_derivation_result(tools.clone(), rpc_client, &task, drv, lines, config)
         })
         .and_then(|raw| {
             for file in outputs.iter_mut() {
@@ -9128,11 +9129,14 @@ fn keeps_outer_paths(task: &Task, cmdline: &str) -> bool {
 /// command fails with a `refused command:` context and emits nothing. The
 /// runner's spawn site is the only caller; an edge an earlier pass recorded
 /// is reused there without coming here.
-fn build_task_derivation(
+///
+/// `NIX_NINJA_INPUTS` is not in it yet: its lines come beside it, and
+/// `handle_derivation_result` writes them once nothing more changes them.
+fn build_task_derivation<'t>(
     tools: Tools,
     rpc_client: &Arc<BuilderRpcClient>,
-    task: &Task,
-) -> Result<(Derivation, Vec<PathBuf>)> {
+    task: &'t Task,
+) -> Result<(Derivation, InputLines<'t>, Vec<PathBuf>)> {
     let cmdline = match &task.cmdline {
         Some(c) => c,
         None => {
@@ -9871,17 +9875,6 @@ fn build_task_derivation(
         );
     }
 
-    // Sort NIX_NINJA_INPUTS to ensure determinism - BY BUILD PATH, not by
-    // the encoded string. The string opens with the store path, and for a
-    // Built input that is a placeholder derived from the PRODUCER'S drv
-    // hash: when the producer re-keys (an autogen task after a source
-    // edit), its placeholder sorts elsewhere, the RESOLVED consumer
-    // derivation then carries the same input set in a different order,
-    // and content-addressed early cutoff never fires - the set was equal,
-    // the bytes were not (qsvgutils.cpp.o re-ran on an edit to
-    // qsvgrenderer.cpp, measured 2026-08-23). The build path is stable.
-    let inputs = input_set.joined();
-
     // THE ABI GENERATION IS IN THE KEY, and it is the only thing that is once
     // the builder path stops moving. Absent unless a stable builder is
     // configured, so a tree that does not use one emits exactly what it
@@ -9890,9 +9883,6 @@ fn build_task_derivation(
         drv.env
             .insert(b"NIX_NINJA_TASK_ABI"[..].into(), abi.into_bytes().into());
     }
-
-    drv.env
-        .insert(b"NIX_NINJA_INPUTS"[..].into(), inputs.into_bytes().into());
 
     // Configure-time alias symlinks (see Runner::alias_symlinks). Encoded
     // `link=target` space-separated; alias_symlink_entry already refused
@@ -10550,9 +10540,9 @@ fn build_task_derivation(
     // println!("Derivation:\n{json}");
 
     if !lto_raw && !task.alias_symlinks.is_empty() {
-        alias_names_take_the_placeholder(&mut drv, outer_rewrite_map());
+        alias_names_take_the_placeholder(&mut drv, &input_set, outer_rewrite_map());
     }
-    Ok((drv, undeclared))
+    Ok((drv, input_set, undeclared))
 }
 
 /// The outputs a step's derivation declares beside the edge's own, each once.
@@ -10635,7 +10625,7 @@ fn build_dynamic_task_derivation(
 
     // Encode built inputs for NIX_NINJA_INPUTS so dynamic task can process them
     // Same ordering rule as build_task_derivation, same reason.
-    let inputs = InputLines::new(&built_inputs, store_dir).joined();
+    InputLines::new(&built_inputs, store_dir).write_to(&mut drv);
     // THE GENERATION BELONGS HERE TOO, and leaving it on the plain derivation
     // alone closes half the class. A dynamic task derivation's OUTPUT is not
     // determined by the plain derivation it embeds: `-t dynamic-task` runs
@@ -10648,8 +10638,6 @@ fn build_dynamic_task_derivation(
             .insert(b"NIX_NINJA_TASK_ABI"[..].into(), abi.into_bytes().into());
     }
 
-    drv.env
-        .insert(b"NIX_NINJA_INPUTS"[..].into(), inputs.into_bytes().into());
     // Same E2BIG hazard as the task derivation: see the passAsFile
     // comment in build_task_derivation.
     drv.env
@@ -11027,6 +11015,7 @@ fn add_produced_qrc_members(
     cmdline: &str,
     inputs: &[DerivedFile],
     drv: &mut Derivation,
+    lines: &mut InputLines,
 ) -> Result<()> {
     let Ok(args) = command_words(cmdline) else {
         return Ok(());
@@ -11102,7 +11091,7 @@ fn add_produced_qrc_members(
     }
     let deps = new_opaque_files_because(rpc_client, build_dir, &members, "grd members")
         .context("uploading the files a produced qrc lists")?;
-    dynamic_task::update_derivation_with_discoveries(drv, deps, Vec::new(), store_dir)?;
+    dynamic_task::update_derivation_with_discoveries(drv, lines, deps, Vec::new());
     Ok(())
 }
 
@@ -11121,6 +11110,7 @@ fn handle_derivation_result(
     rpc_client: &Arc<BuilderRpcClient>,
     task: &Task,
     mut drv: Derivation,
+    mut lines: InputLines,
     config: &RunnerConfig,
 ) -> Result<SingleDerivedPath> {
     // This function sits OUTSIDE new_task and therefore outside RESOLVE_US,
@@ -11140,6 +11130,7 @@ fn handle_derivation_result(
                 c,
                 &task.inputs,
                 &mut drv,
+                &mut lines,
             )?;
         }
     }
@@ -11158,6 +11149,7 @@ fn handle_derivation_result(
         // If we're in Nix sandbox, create a dynamic derivation to handle
         // dynamic dependencies.
         if config.is_output_derivation {
+            lines.write_to(&mut drv);
             let dynamic_drv = build_dynamic_task_derivation(
                 tools.clone(),
                 rpc_client,
@@ -11229,6 +11221,7 @@ fn handle_derivation_result(
                 &config.store_dir,
                 &config.build_dir,
                 &drv,
+                &lines,
                 &mut built_paths,
                 defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
                     .then_some(task.producer_index.as_deref())
@@ -11316,10 +11309,10 @@ fn handle_derivation_result(
             let t_update = std::time::Instant::now();
             dynamic_task::update_derivation_with_discoveries(
                 &mut drv,
+                &mut lines,
                 discovered_deps,
                 discovered_store_paths,
-                &config.store_dir,
-            )?;
+            );
             DYN_UPDATE_US.fetch_add(
                 t_update.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
@@ -11329,9 +11322,9 @@ fn handle_derivation_result(
             if let (true, Some(cmd)) = (narrows, task.cmdline.as_deref()) {
                 crate::narrow::narrow_compile(
                     &mut drv,
+                    &mut lines,
                     cmd,
                     &config.build_dir,
-                    &config.store_dir,
                     &built_paths,
                     &discovered_bps,
                     outer_output_paths(),
@@ -11339,14 +11332,14 @@ fn handle_derivation_result(
             }
             drop(one_look);
 
+            let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
             name_built_inputs(rpc_client, config, task, &mut drv)?;
-            let trees = task_tree_inputs(&drv, &config.store_dir);
             let t_addrv = std::time::Instant::now();
             let drv_path = rpc_client.add_drv_to_store(&config.store_dir, drv)?;
             crate::configure_state::note_task(
                 &task.outputs,
                 &config.store_dir.display(&drv_path).to_string(),
-                trees,
+                &trees,
             );
             DYN_ADDDRV_US.fetch_add(
                 t_addrv.elapsed().as_micros() as u64,
@@ -11371,14 +11364,14 @@ fn handle_derivation_result(
         // measurement. This pair is what makes it a measurement, and it is
         // reported separately from DYN_ADDDRV_* on purpose - same call, two
         // populations, and pooling them would hide which one costs.
+        let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
         name_built_inputs(rpc_client, config, task, &mut drv)?;
-        let trees = task_tree_inputs(&drv, &config.store_dir);
         let t_add = std::time::Instant::now();
         let drv_path = rpc_client.add_drv_to_store(&config.store_dir, drv)?;
         crate::configure_state::note_task(
             &task.outputs,
             &config.store_dir.display(&drv_path).to_string(),
-            trees,
+            &trees,
         );
         DYN_PLAIN_ADDDRV_US.fetch_add(
             t_add.elapsed().as_micros() as u64,
@@ -11571,21 +11564,11 @@ fn with_built_paths(text: &[u8], names: &HashMap<Vec<u8>, Vec<u8>>) -> Option<Ve
 #[cfg(test)]
 mod built_input_tests;
 
-/// The tree files a task derivation reads (build paths), from its
-/// `NIX_NINJA_INPUTS`. Build paths in the store are not the tree's.
-fn task_tree_inputs(drv: &Derivation, store_dir: &StoreDir) -> Vec<String> {
-    let Some(encoded) = drv.env.get(&b"NIX_NINJA_INPUTS"[..]) else {
-        return Vec::new();
-    };
-    let store = store_dir.to_string();
-    // The driver wrote the list, from strings.
-    std::str::from_utf8(encoded)
-        .map_or_else(|_| String::from_utf8_lossy(encoded), Into::into)
-        .split(ENCODED_LIST_SEP)
-        .filter_map(|entry| entry.split(':').nth(1))
-        .filter(|build| !build.is_empty() && !build.starts_with(&store))
-        .map(str::to_string)
-        .collect()
+/// The tree files a task derivation reads, of its inputs' build paths. Those in
+/// the store are not the tree's.
+fn recorded_inputs<'a>(mut build_paths: Vec<&'a str>, store_dir: &StoreDir) -> Vec<&'a str> {
+    build_paths.retain(|path| !path.is_empty() && !path.starts_with(store_dir.to_str()));
+    build_paths
 }
 
 /// Copy an output the edge declared inside the outer derivation's own output
@@ -12208,7 +12191,11 @@ fn replace_occurrences_that_name_the_path(s: &str, from: &str, to: &str) -> Stri
 /// A step that does name the path (c-ares links libraries it built under
 /// `nix/store/<hash>-c-ares/lib`) depends on it already, and its links must
 /// keep the spelling its command uses.
-fn alias_names_take_the_placeholder(drv: &mut Derivation, map: &[(String, String)]) {
+fn alias_names_take_the_placeholder(
+    drv: &mut Derivation,
+    lines: &InputLines,
+    map: &[(String, String)],
+) {
     const KEY: &[u8] = b"NIX_NINJA_ALIASES";
     for (real, fake) in map {
         let Some(list) = drv.env.get(KEY) else {
@@ -12221,6 +12208,7 @@ fn alias_names_take_the_placeholder(drv: &mut Derivation, map: &[(String, String
         if holds(list)
             && !drv.args.iter().any(|a| holds(a))
             && !drv.env.iter().any(|(k, v)| &k[..] != KEY && holds(v))
+            && !lines.lines().any(|line| holds(line.as_bytes()))
         {
             let fake = regex::bytes::NoExpand(fake.as_bytes());
             let list = real_bytes.replace_all(list, fake).into_owned();
@@ -24040,8 +24028,8 @@ pub(crate) fn files_in_tree(dir: &Path) -> Arc<TreeFiles> {
 /// order as the include walk asks it: a quoted name tries the includer's
 /// directory, then the include directories in argv order.
 ///
-/// `inputs` is the task's `NIX_NINJA_INPUTS`; `built` maps a build path to
-/// its realised location, tree directories included.
+/// `carried` is the task's inputs, each with its content's path; `built` maps a
+/// build path to its realised location, tree directories included.
 ///
 /// Compiles only (`command_is_compile`): an install or link task carrying
 /// a tree would read every carried library in full for nothing, and the
@@ -24055,33 +24043,12 @@ pub(crate) fn tree_reached_headers(
     cmdline: &str,
     build_dir: &Path,
     store_dir: &Path,
-    inputs: &str,
+    carried: &[(&Path, PathBuf)],
     built: &HashMap<PathBuf, PathBuf>,
 ) -> Vec<PathBuf> {
     if !command_is_compile(Some(cmdline)) {
         return Vec::new();
     }
-    // Nearly every compile carries no tree and is done once that is known, so
-    // the paths are borrowed.
-    fn content_of<'a>(
-        e: &'a str,
-        store_dir: &Path,
-        built: &'a HashMap<PathBuf, PathBuf>,
-    ) -> Option<(&'a Path, Cow<'a, Path>)> {
-        let mut f = e.split(':').map(Path::new);
-        let (src, build, rel) = (f.next()?, f.next()?, f.next().unwrap_or(Path::new("")));
-        let content = if !under(src, store_dir) {
-            Cow::Borrowed(built.get(build)?.as_path())
-        } else if rel.as_os_str().is_empty() {
-            Cow::Borrowed(src)
-        } else {
-            Cow::Owned(src.join(rel))
-        };
-        Some((build, content))
-    }
-    let carried: Vec<(&Path, Cow<Path>)> = nix_ninja_task::derived_file::split_encoded_list(inputs)
-        .filter_map(|e| content_of(e, store_dir, built))
-        .collect();
     let trees: Vec<(PathBuf, &Path)> = carried
         .iter()
         .map(|(b, c)| (*b, &**c))
@@ -25179,13 +25146,22 @@ fn with_transitive_climbs(
 }
 
 /// Encoded inputs as one text, ordered by build path, then by the whole
-/// string: the emitted order. Each comes with its build path, which is located
-/// ONCE: a comparator re-splitting both strings per comparison was a fifth of a
-/// qtwebengine task's resolve (thousands of inputs per devtools task).
-pub(crate) fn join_encoded_inputs(mut by_path: Vec<(&str, &str)>) -> String {
-    // The stable sort: it takes a list that is in order but for the entries
-    // added at its end as it stands, and discovery adds to such a list.
-    by_path.sort();
+/// string: the emitted order, which they are left in. Each comes with its
+/// build path, which is located ONCE: a comparator re-splitting both strings
+/// per comparison was a fifth of a qtwebengine task's resolve (thousands of
+/// inputs per devtools task).
+///
+/// NEVER BY THE WHOLE STRING ALONE. It opens with the store path, and for a
+/// Built input that is a placeholder derived from the PRODUCER'S drv hash:
+/// when the producer re-keys (an autogen task after a source edit) its
+/// placeholder sorts elsewhere, the RESOLVED consumer derivation then carries
+/// the same input set in a different order, and content-addressed early cutoff
+/// never fires - the set was equal, the bytes were not (qsvgutils.cpp.o re-ran
+/// on an edit to qsvgrenderer.cpp, measured 2026-08-23; qtwebengine rounds
+/// 224742 and 070457, one 6,108-entry set, 585 entries moved). The build path
+/// is stable.
+pub(crate) fn join_encoded_inputs(by_path: &mut [(&str, &str)]) -> String {
+    by_path.sort_unstable();
     let mut out = String::with_capacity(by_path.iter().map(|(_, e)| e.len() + 1).sum());
     for (_, entry) in by_path {
         if !out.is_empty() {

@@ -814,24 +814,23 @@ fn managed_ancestors(managed: &rustc_hash::FxHashSet<String>) -> rustc_hash::FxH
 
 /// Notes the task derivation written for an edge with `outputs`, and the
 /// tree files (build paths) it read.
-pub fn note_task(outputs: &[PathBuf], drv: &str, inputs: Vec<String>) {
+pub fn note_task(outputs: &[PathBuf], drv: &str, inputs: &[&str]) {
     if let Some(key) = task_key(outputs) {
-        // Journal the edge for the retry before interning consumes the
-        // inputs: each input first, then the edge, so a torn tail always
+        // Journal the edge for the retry: each input first, then the edge, so a torn tail always
         // drops the edge with the inputs it lost.
-        journal_edge(&key, drv, &inputs);
+        journal_edge(&key, drv, inputs);
         let ix: Vec<u32> = {
             let mut g = INTERNED.lock().unwrap();
             let (names, index) = g.get_or_insert_with(Default::default);
-            inputs
-                .into_iter()
-                .map(|p| {
-                    *index.entry(p.clone()).or_insert_with(|| {
-                        names.push(p);
-                        (names.len() - 1) as u32
-                    })
+            let mut number = |path: &&str| {
+                index.get(*path).copied().unwrap_or_else(|| {
+                    let next = names.len() as u32;
+                    names.push(path.to_string());
+                    index.insert(path.to_string(), next);
+                    next
                 })
-                .collect()
+            };
+            inputs.iter().map(&mut number).collect()
         };
         EMITTED_INPUTS.lock().unwrap().insert(key.clone(), ix);
         EMITTED.lock().unwrap().insert(key, drv.to_string());
@@ -842,7 +841,7 @@ pub fn note_task(outputs: &[PathBuf], drv: &str, inputs: Vec<String>) {
 /// directory, one append per edge. Best effort: journaling must never fail a
 /// pass. One file open per edge is the cost of surviving the kill it exists
 /// for; batching would hold the tail the kill takes in memory.
-fn journal_edge(key: &str, drv: &str, inputs: &[String]) {
+fn journal_edge(key: &str, drv: &str, inputs: &[&str]) {
     let dir = ATTEMPT_DIR.lock().unwrap().clone();
     let Some(dir) = dir else { return };
     let build_dir = PASS.lock().unwrap().as_ref().map(|p| p.build_dir.clone());
@@ -3497,9 +3496,9 @@ mod tests {
             depfile: Some("a.o.d".into()),
         };
         let none = super::Left::default();
-        super::note_task(&out("a.o"), "/nix/store/aaa-a.drv", vec![]);
-        super::note_task(&out("b.o"), "/nix/store/bbb-b.drv", vec![]);
-        super::note_task(&out("c.o"), "/nix/store/ccc-c.drv", vec![]);
+        super::note_task(&out("a.o"), "/nix/store/aaa-a.drv", &[]);
+        super::note_task(&out("b.o"), "/nix/store/bbb-b.drv", &[]);
+        super::note_task(&out("c.o"), "/nix/store/ccc-c.drv", &[]);
         super::note_step_left(&out("a.o"), "/nix/store/aaa-a.drv", &left);
         super::note_step_left(&out("b.o"), "/nix/store/bbb-b.drv", &none);
         let unwritable = super::Left {
@@ -3636,8 +3635,8 @@ mod tests {
             None,
             "nothing to reuse"
         );
-        super::note_task(&out("a.o"), "/nix/store/aaa-a.drv", vec!["src/a.c".into()]);
-        super::note_task(&out("b.o"), "/nix/store/bbb-b.drv", Vec::new());
+        super::note_task(&out("a.o"), "/nix/store/aaa-a.drv", &["src/a.c"]);
+        super::note_task(&out("b.o"), "/nix/store/bbb-b.drv", &[]);
         assert_eq!(super::pass_report().unwrap(), None, "pass 1 says nothing");
         save_in(&state, &bd, &ConfigureState::default()).expect("saved");
         // Pass 2, after a hook edited a source an earlier edge read: the
@@ -3656,12 +3655,12 @@ mod tests {
             None,
             "gone: derived again"
         );
-        super::note_task(&out("b.o"), "/nix/store/bb2-b.drv", Vec::new());
-        super::note_task(&out("check"), "/nix/store/ccc-check.drv", Vec::new());
+        super::note_task(&out("b.o"), "/nix/store/bb2-b.drv", &[]);
+        super::note_task(&out("check"), "/nix/store/ccc-check.drv", &[]);
         // A second writer of an edge already recorded does not replace it.
-        super::note_task(&out("check"), "/nix/store/zzz-check.drv", Vec::new());
+        super::note_task(&out("check"), "/nix/store/zzz-check.drv", &[]);
         // The refused edge derives again, reading the edited source.
-        super::note_task(&out("a.o"), "/nix/store/aaa2-a.drv", vec!["src/a.c".into()]);
+        super::note_task(&out("a.o"), "/nix/store/aaa2-a.drv", &["src/a.c"]);
         let line = super::pass_report().unwrap().expect("a later pass reports");
         assert!(
             line.starts_with(
@@ -3721,7 +3720,7 @@ mod tests {
             "the invocation is this run's, not the killed one's"
         );
         assert_eq!(super::reuse(&out("a.o"), |_| true), None);
-        super::note_task(&out("a.o"), "/nix/store/aaa3-a.drv", vec!["src/a.c".into()]);
+        super::note_task(&out("a.o"), "/nix/store/aaa3-a.drv", &["src/a.c"]);
         assert_eq!(
             super::pass_report().unwrap(),
             None,
@@ -3780,8 +3779,8 @@ mod tests {
         reset();
         super::begin_pass(&bd, true, "v=false").unwrap();
         assert!(!super::later_pass(), "no local record yet");
-        super::note_task(&out("a.o"), "/nix/store/aaa-a.drv", vec!["src/a.c".into()]);
-        super::note_task(&out("b.o"), "/nix/store/bbb-b.drv", Vec::new());
+        super::note_task(&out("a.o"), "/nix/store/aaa-a.drv", &["src/a.c"]);
+        super::note_task(&out("b.o"), "/nix/store/bbb-b.drv", &[]);
         assert_eq!(super::pass_report().unwrap(), None, "pass 1 says nothing");
         // The merge landed where the retry finds it; the journal it
         // supersedes is gone.
@@ -3888,7 +3887,7 @@ mod tests {
             if super::reuse(&out, |d| missing.as_deref() != Some(d)).is_none()
                 && !NO_FRESH.load(std::sync::atomic::Ordering::Relaxed)
             {
-                super::note_task(&out, drv, inputs.iter().map(|s| s.to_string()).collect());
+                super::note_task(&out, drv, inputs);
             }
         }
         let placed: Vec<&Path> = place.iter().map(|(p, _)| Path::new(*p)).collect();

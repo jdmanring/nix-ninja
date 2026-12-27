@@ -7,10 +7,12 @@
 //! holder has it, so a clone is still a value of its own.
 
 use crate::task::{encoded_build_path, join_encoded_inputs};
+use anyhow::Context;
 use deps_infer::last_name::LastName;
+use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
-use nix_ninja_task::derived_file::DerivedFile as Record;
+use nix_ninja_task::derived_file::{split_encoded_list, write_shown, DerivedFile as Record};
 use rustc_hash::FxHasher;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -29,6 +31,8 @@ struct Kept {
     record: Record,
     path: OnceLock<OfPath>,
     line: OnceLock<Line>,
+    /// Whether it is a directory of the store, once it is there.
+    tree: OnceLock<bool>,
 }
 
 /// The file as `NIX_NINJA_INPUTS` spells it.
@@ -115,6 +119,7 @@ impl From<Record> for Kept {
             record,
             path: OnceLock::new(),
             line: OnceLock::new(),
+            tree: OnceLock::new(),
         }
     }
 }
@@ -141,6 +146,25 @@ impl DerivedFile {
     /// directory.
     pub fn line(&self, store_dir: &StoreDir) -> &str {
         &self.kept_line(store_dir).text
+    }
+
+    /// The build path as that line spells it.
+    pub fn line_path(&self, store_dir: &StoreDir) -> &str {
+        let line = self.kept_line(store_dir);
+        &line.text[line.path.clone()]
+    }
+
+    /// Whether this is a directory that is in the store by its own path. One a
+    /// step makes is not: where that is, the step's result says.
+    pub fn is_store_tree(&self, store_dir: &StoreDir) -> bool {
+        if let Some(known) = self.0.tree.get() {
+            return *known;
+        }
+        if !matches!(self.derived_path, SingleDerivedPath::Opaque(_)) {
+            return false;
+        }
+        let there = deps_infer::c_include_parser::is_dir_once(&self.absolute_path(store_dir));
+        there.is_some_and(|tree| *self.0.tree.get_or_init(|| tree))
     }
 
     pub fn is_of(&self, kinds: Kinds) -> bool {
@@ -208,6 +232,7 @@ impl DerefMut for DerivedFile {
         let kept = Arc::make_mut(&mut self.0);
         kept.path = OnceLock::new();
         kept.line = OnceLock::new();
+        kept.tree = OnceLock::new();
         &mut kept.record
     }
 }
@@ -324,12 +349,16 @@ impl InputSet {
     }
 }
 
-/// The lines of a step's `NIX_NINJA_INPUTS`, each once.
+/// The lines of a step's `NIX_NINJA_INPUTS`, each once. A step's inputs are
+/// held so until its derivation is whole: discovery adds to them and narrowing
+/// takes most away again, and only what is left is put in order and written.
+#[derive(Clone)]
 pub struct InputLines<'a> {
     files: HashSet<ByLine, BuildHasherDefault<PathHasher>>,
     store_dir: &'a StoreDir,
 }
 
+#[derive(Clone)]
 struct ByLine {
     file: DerivedFile,
     hash: u64,
@@ -387,12 +416,55 @@ impl<'a> InputLines<'a> {
         self.files.remove(&Self::by_line(file, self.store_dir))
     }
 
-    /// The lines as one text, in the order `join_encoded_inputs` gives them.
-    pub fn joined(&self) -> String {
+    pub fn store_dir(&self) -> &'a StoreDir {
+        self.store_dir
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &DerivedFile> {
+        self.files.iter().map(|l| &l.file)
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|l| &*l.line().text)
+    }
+
+    /// The lines a derivation that was written out holds, each with the input
+    /// it names.
+    pub fn of(drv: &Derivation, store_dir: &'a StoreDir) -> anyhow::Result<Self> {
+        let mut inputs: std::collections::HashMap<String, &SingleDerivedPath> = Default::default();
+        for input in &drv.inputs {
+            let mut shown = String::new();
+            write_shown(&mut shown, store_dir, input);
+            inputs.insert(shown, input);
+        }
+        let text = (drv.env.get(INPUTS)).map_or(Ok(""), |v| std::str::from_utf8(v))?;
+        let mut lines = InputLines::new([], store_dir);
+        for line in split_encoded_list(text) {
+            let mut fields = line.split(':');
+            let mut field = || fields.next().unwrap_or("");
+            let (path, build_path, rel_path) = (field(), field(), field());
+            let input = *(inputs.get(path))
+                .with_context(|| format!("{line} names no input of {}", drv.name))?;
+            let rel_path = (!rel_path.is_empty()).then(|| rel_path.into());
+            let file = DerivedFile::new(input.clone(), build_path.into(), rel_path);
+            anyhow::ensure!(file.line(store_dir) == line, "{line} reads as another line");
+            lines.insert(&file);
+        }
+        Ok(lines)
+    }
+
+    /// Writes the lines into `drv` in the order `join_encoded_inputs` gives
+    /// them, and answers their build paths in it.
+    pub fn write_to(&self, drv: &mut Derivation) -> Vec<&str> {
         let lines = self.files.iter().map(ByLine::line);
-        join_encoded_inputs(lines.map(|l| (&l.text[l.path.clone()], &*l.text)).collect())
+        let mut lines: Vec<_> = lines.map(|l| (&l.text[l.path.clone()], &*l.text)).collect();
+        let text = join_encoded_inputs(&mut lines);
+        drv.env.insert(INPUTS.into(), text.into_bytes().into());
+        lines.into_iter().map(|(path, _)| path).collect()
     }
 }
+
+const INPUTS: &[u8] = b"NIX_NINJA_INPUTS";
 
 #[cfg(test)]
 mod derived_tests;

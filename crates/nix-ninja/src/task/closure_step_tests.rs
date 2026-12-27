@@ -522,11 +522,9 @@ fn sorting_encoded_inputs_keeps_the_emitted_order() {
             .cmp(super::encoded_build_path(b))
             .then(a.cmp(b))
     });
-    let got = super::join_encoded_inputs(
-        v.iter()
-            .map(|e| (super::encoded_build_path(e), e.as_str()))
-            .collect(),
-    );
+    let by_path = |e| (super::encoded_build_path(e), e);
+    let mut lines: Vec<_> = v.iter().map(String::as_str).map(by_path).collect();
+    let got = super::join_encoded_inputs(&mut lines);
     assert_eq!(got, want.join(super::ENCODED_LIST_SEP));
 }
 

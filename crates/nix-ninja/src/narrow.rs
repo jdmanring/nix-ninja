@@ -20,14 +20,15 @@
 //! macro: every definition a quoted path, each file declared, or the line in
 //! a branch the compile cannot take.
 
-use crate::task::{encoded_build_path, normalize_build_path_lexical};
+use crate::derived::{DerivedFile, InputLines};
+use crate::task::normalize_build_path_lexical;
 pub use deps_infer::c_include_parser::is_wrapper_flag_variable;
 use deps_infer::c_include_parser::{after_hash, wrapper_flags, Made};
 use deps_infer::last_name::{under, LastName};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
-use harmonia_store_path::{StoreDir, StorePath};
-use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
+use harmonia_store_path::StoreDir;
+use nix_ninja_task::derived_file::header_like;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -387,20 +388,12 @@ fn line_kind(line: &[u8]) -> Option<Line<'_>> {
 /// name, and what it includes in turn has not been walked.
 pub fn narrow_to_reached(
     drv: &mut Derivation,
-    store_dir: &StoreDir,
+    lines: &mut InputLines,
     build_dir: &Path,
     reached: &[impl AsRef<Path>],
     spelled: &[impl AsRef<Path>],
 ) -> Result<usize, Vec<PathBuf>> {
-    let key: &[u8] = b"NIX_NINJA_INPUTS";
-    let Some(raw) = drv
-        .env
-        .get(key)
-        .and_then(|v| std::str::from_utf8(v).ok())
-        .map(str::to_owned)
-    else {
-        return Ok(0);
-    };
+    let store_dir = lines.store_dir();
     // ONE ABSOLUTE FORM FOR BOTH SIDES: a header outside the build dir is
     // carried as `../src/s.h` and a walk through an absolute `-I` reports
     // `/build/source/src/s.h`; joining onto the build dir names both alike.
@@ -416,8 +409,8 @@ pub fn narrow_to_reached(
     }));
     let plain_dir = build_dir.is_absolute() && crate::task::is_plain(build_dir);
     let mut joined = PathBuf::new();
-    let (kept, dropped): (Vec<&str>, Vec<&str>) = split_encoded_list(&raw).partition(|e| {
-        let bp = Path::new(encoded_build_path(e));
+    let mut stays = |file: &DerivedFile| {
+        let bp = Path::new(file.line_path(store_dir));
         if !header_like(bp) {
             return true;
         }
@@ -425,7 +418,8 @@ pub fn narrow_to_reached(
             return keep.contains(joined.as_os_str());
         }
         keep.contains(norm(bp).as_os_str())
-    });
+    };
+    let dropped: Vec<DerivedFile> = lines.iter().filter(|f| !stays(f)).cloned().collect();
     if dropped.is_empty() {
         return Ok(0);
     }
@@ -440,9 +434,9 @@ pub fn narrow_to_reached(
             None => no_last.push(sp),
         }
     }
-    let same_name: Vec<PathBuf> = dropped
+    let mut same_name: Vec<PathBuf> = dropped
         .iter()
-        .map(|e| PathBuf::from(encoded_build_path(e)))
+        .map(|f| Path::new(f.line_path(store_dir)))
         .filter(|bp| {
             bp.last_name()
                 .and_then(|last| by_last.get(last))
@@ -451,43 +445,21 @@ pub fn narrow_to_reached(
                 .chain(&no_last)
                 .any(|sp| bp.ends_with(sp))
         })
+        .map(Path::to_path_buf)
         .collect();
     if !same_name.is_empty() {
+        same_name.sort_unstable();
         return Err(same_name);
     }
-    fn path_of<'a>(e: &&'a str) -> &'a str {
-        e.split(':').next().unwrap_or("")
+    for file in &dropped {
+        lines.remove(file);
     }
-    let still_named: HashSet<&str> = kept.iter().map(path_of).collect();
-    // A store path is compared as one, so that only an input that is shown as
-    // a placeholder has to be written out.
-    let mut gone: HashSet<StorePath> = Default::default();
-    let mut gone_placeholders: HashSet<&str> = Default::default();
-    for p in dropped.iter().map(path_of) {
-        if still_named.contains(p) {
-            continue;
-        }
-        match store_dir.parse(p) {
-            Ok(path) => {
-                gone.insert(path);
-            }
-            Err(_) => {
-                gone_placeholders.insert(p);
-            }
-        }
+    let mut gone: rustc_hash::FxHashSet<&SingleDerivedPath> =
+        dropped.iter().map(|f| &f.derived_path).collect();
+    for file in lines.iter() {
+        gone.remove(&file.derived_path);
     }
-    let mut shown = String::new();
-    drv.inputs.retain(|dp| match dp {
-        SingleDerivedPath::Opaque(path) => !gone.contains(path),
-        _ if gone_placeholders.is_empty() => true,
-        _ => {
-            shown.clear();
-            nix_ninja_task::derived_file::write_shown(&mut shown, store_dir, dp);
-            !gone_placeholders.contains(shown.as_str())
-        }
-    });
-    drv.env
-        .insert(key.into(), kept.join(ENCODED_LIST_SEP).into_bytes().into());
+    drv.inputs.retain(|input| !gone.contains(input));
     Ok(dropped.len())
 }
 
@@ -499,27 +471,28 @@ pub fn narrow_to_reached(
 /// doubt keeps the derivation whole and counts it.
 pub fn narrow_compile(
     drv: &mut Derivation,
+    lines: &mut InputLines,
     cmdline: &str,
     build_dir: &Path,
-    store_dir: &StoreDir,
     view: &HashMap<PathBuf, PathBuf>,
     also_keep: &[PathBuf],
     outer: &[String],
 ) {
     let began = std::time::Instant::now();
-    narrow_compile_timed(drv, cmdline, build_dir, store_dir, view, also_keep, outer);
+    narrow_compile_timed(drv, lines, cmdline, build_dir, view, also_keep, outer);
     took(ALL, began);
 }
 
 fn narrow_compile_timed(
     drv: &mut Derivation,
+    lines: &mut InputLines,
     cmdline: &str,
     build_dir: &Path,
-    store_dir: &StoreDir,
     view: &HashMap<PathBuf, PathBuf>,
     also_keep: &[PathBuf],
     outer: &[String],
 ) {
+    let store_dir = lines.store_dir();
     let (unit, forced) = match compile_roots(cmdline) {
         Ok(r) => r,
         Err(why) => return keep_whole(why, cmdline, ""),
@@ -622,7 +595,7 @@ fn narrow_compile_timed(
             .chain(staged.iter().chain(also_keep).map(PathBuf::as_path))
             .collect();
         let began = std::time::Instant::now();
-        let narrowed = narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled);
+        let narrowed = narrow_to_reached(drv, lines, build_dir, &reached, &spelled);
         took(REWRITE, began);
         match narrowed {
             Ok(n) => {

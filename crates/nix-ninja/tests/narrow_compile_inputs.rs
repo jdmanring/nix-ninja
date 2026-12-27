@@ -7,7 +7,7 @@
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
-use nix_ninja::derived::DerivedFile;
+use nix_ninja::derived::{DerivedFile, InputLines};
 use nix_ninja::narrow::{
     compile_unit, include_dirs_in, include_spellings, narrow_compile, unmodelled_directive, Held,
     DROPPED_INPUTS, KEPT_WHOLE, NARROWED_TASKS, SAME_NAME_KEPT, WRAPPER_COPIES,
@@ -182,12 +182,7 @@ fn setup(
         b"x86_64-linux"[..].into(),
         b"/nn-task/bin/nix-ninja-task"[..].into(),
     );
-    let mut enc: Vec<String> = inputs.iter().map(|i| i.to_encoded(&sd)).collect();
-    enc.sort();
-    drv.env.insert(
-        b"NIX_NINJA_INPUTS"[..].into(),
-        enc.join("\n").into_bytes().into(),
-    );
+    InputLines::new(&inputs, &sd).write_to(&mut drv);
     for i in &inputs {
         drv.inputs.insert(i.derived_path.clone());
     }
@@ -276,17 +271,19 @@ fn run_at(
     let back = std::env::current_dir().unwrap();
     std::env::set_current_dir(&bd).unwrap();
     let sd = store_dir(&fx.root);
+    let mut lines = InputLines::new(&inputs, &sd);
     narrow_compile(
         &mut after,
+        &mut lines,
         &cmd.replace("{n}", name)
             .replace("{bd}", &bd.display().to_string())
             .replace("{st}", &sd.to_path().display().to_string()),
         &bd,
-        &sd,
         &view,
         &also,
         &[format!("{}/{OUTER}", sd.to_path().display())],
     );
+    lines.write_to(&mut after);
     std::env::set_current_dir(back).unwrap();
     if keep {
         std::mem::forget(fx);
@@ -428,25 +425,13 @@ fn a_header_outside_the_build_dir_matches_in_either_spelling() {
         "/nix/store/00000000000000000000000000000008-t.h",
         "../../src/t.h",
     );
-    drv.env.insert(
-        b"NIX_NINJA_INPUTS"[..].into(),
-        format!("{}\n{}", s.to_encoded(&sd), t.to_encoded(&sd))
-            .into_bytes()
-            .into(),
-    );
+    let mut lines = InputLines::new([&s, &t], &sd);
     drv.inputs.insert(s.derived_path.clone());
     drv.inputs.insert(t.derived_path.clone());
     let reached = vec![PathBuf::from("/build/source/src/s.h")];
-    let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &reached[..0]);
-    let raw = std::str::from_utf8(drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap()).unwrap();
-    assert!(
-        raw.contains(":../../src/s.h:"),
-        "the read header stays: {raw}"
-    );
-    assert!(
-        !raw.contains(":../../src/t.h:"),
-        "the unread one goes: {raw}"
-    );
+    let n = narrow_to_reached(&mut drv, &mut lines, bd, &reached, &reached[..0]);
+    assert!(lines.contains(&s), "the read header stays");
+    assert!(!lines.contains(&t), "the unread one goes");
     assert_eq!(n, Ok(1));
     assert!(
         drv.inputs.contains(&s.derived_path),
@@ -1155,11 +1140,7 @@ fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
         "/nix/store/00000000000000000000000000000008-t.h",
         "../../dist/t.h",
     );
-    let whole = format!("{}\n{}", s.to_encoded(&sd), t.to_encoded(&sd));
-    drv.env.insert(
-        b"NIX_NINJA_INPUTS"[..].into(),
-        whole.clone().into_bytes().into(),
-    );
+    let mut lines = InputLines::new([&s, &t], &sd);
     drv.inputs.insert(s.derived_path.clone());
     drv.inputs.insert(t.derived_path.clone());
     let reached = vec![PathBuf::from("/build/source/src/s.h")];
@@ -1171,16 +1152,16 @@ fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
         // of every path.
         vec![PathBuf::new()],
     ] {
-        let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &spelled);
+        let n = narrow_to_reached(&mut drv, &mut lines, bd, &reached, &spelled);
         assert_eq!(n, Err(vec![PathBuf::from("../../dist/t.h")]), "{spelled:?}");
     }
     // The last component alone is not the name.
     let mut other = drv.clone();
-    let n = narrow_to_reached(&mut other, &sd, bd, &reached, &[PathBuf::from("src/t.h")]);
+    let src = [PathBuf::from("src/t.h")];
+    let n = narrow_to_reached(&mut other, &mut lines.clone(), bd, &reached, &src);
     assert_eq!(n, Ok(1));
-    assert_eq!(
-        drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap().as_ref(),
-        whole.as_bytes(),
+    assert!(
+        lines.contains(&s) && lines.contains(&t),
         "nothing is dropped"
     );
     assert!(drv.inputs.contains(&t.derived_path));
