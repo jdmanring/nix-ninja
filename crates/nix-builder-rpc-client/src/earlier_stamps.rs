@@ -84,8 +84,8 @@ impl BuilderRpcClient {
 
     /// What was noted of the upload of `key`, whose metadata is `md`, by this
     /// run or by an earlier one whose stamp still holds.
-    pub fn upload_note(&self, key: &Path, md: &std::fs::Metadata) -> Option<String> {
-        self.adopt_earlier(key, || super::stamp_of(md));
+    pub fn upload_note(&self, key: &Path, stamp: Option<(u64, u128)>) -> Option<String> {
+        self.adopt_earlier(key, || stamp);
         self.earlier.lock().unwrap().notes.get(key).cloned()
     }
 
@@ -203,8 +203,16 @@ mod tests {
         std::fs::write(&c, "longer than it was").unwrap();
         let md = |key: &std::path::Path| std::fs::metadata(key).unwrap();
         let second = client(body.clone());
-        assert_eq!(second.upload_note(&a, &md(&a)).as_deref(), Some("plain"));
-        assert_eq!(second.upload_note(&other, &md(&other)), None);
+        assert_eq!(
+            second
+                .upload_note(&a, super::super::stamp_of(&md(&a)))
+                .as_deref(),
+            Some("plain")
+        );
+        assert_eq!(
+            second.upload_note(&other, super::super::stamp_of(&md(&other))),
+            None
+        );
         assert_eq!(second.nar_uploaded(&a), Some(kept.clone()));
         assert_eq!(second.nar_uploaded(&a), Some(kept.clone()));
         assert_eq!(second.nar_uploaded(&b), None);
@@ -243,7 +251,9 @@ mod tests {
         assert_eq!(third.nar_uploaded(&other), Some(kept.clone()));
         assert_eq!(third.nar_uploaded(&c), Some(kept.clone()));
         assert_eq!(
-            third.upload_note(&other, &md(&other)).as_deref(),
+            third
+                .upload_note(&other, super::super::stamp_of(&md(&other)))
+                .as_deref(),
             Some("late")
         );
         assert!(third.nar_stamps_to_save(&store_dir).is_none());

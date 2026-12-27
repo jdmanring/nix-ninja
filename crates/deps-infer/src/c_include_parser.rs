@@ -807,6 +807,8 @@ pub struct Meta {
     /// filesystem does not give: the file is there all the same, and a
     /// question about its kind must not read it as absent.
     pub mtime: Option<u128>,
+    /// The device and the inode.
+    pub file: (u64, u64),
 }
 
 /// `None` only where nothing is at `path`, links followed.
@@ -814,7 +816,8 @@ fn read_meta(path: &Path) -> Option<Meta> {
     Some(meta_of(&std::fs::metadata(path).ok()?))
 }
 
-fn meta_of(md: &std::fs::Metadata) -> Meta {
+pub fn meta_of(md: &std::fs::Metadata) -> Meta {
+    use std::os::unix::fs::MetadataExt as _;
     let mtime = md
         .modified()
         .ok()
@@ -824,6 +827,7 @@ fn meta_of(md: &std::fs::Metadata) -> Meta {
         is_dir: md.is_dir(),
         len: md.len(),
         mtime,
+        file: (md.dev(), md.ino()),
     }
 }
 
@@ -1006,6 +1010,13 @@ pub(crate) fn spelled_outside(path: &Path) -> Option<u64> {
 /// The period that runs now, if one does.
 pub fn standing() -> Option<u64> {
     Some(STANDING.load(std::sync::atomic::Ordering::SeqCst)).filter(|p| *p != 0)
+}
+
+/// What the file at `path` is, by what a walk was told of it in the period
+/// that runs, or else by the disk.
+pub fn meta_standing(path: &Path) -> Option<Meta> {
+    let kept = || OUTSIDE.read().unwrap().kept.get(path_bytes(path)).copied();
+    standing().and_then(|_| kept()).or_else(|| read_meta(path))
 }
 
 fn kept_outside(path: &Path) -> Option<Meta> {
@@ -1201,7 +1212,8 @@ pub fn never_changes(path: &Path) -> bool {
 }
 
 impl Meta {
-    fn key(self) -> Option<(u64, u128)> {
+    /// The size and the time, by which a file is known to be as it was.
+    pub fn key(self) -> Option<(u64, u128)> {
         Some((self.len, self.mtime?))
     }
 }
@@ -1517,6 +1529,23 @@ fn names_assembler_file(data: &[u8]) -> bool {
     })
 }
 
+/// `std::fs::read` of a file that was just `len` long: it is not asked how
+/// long it is, nor for more once that much came and no more.
+fn read_as_long_as(path: &Path, len: Option<u64>) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let Some(len) = len.and_then(|len| usize::try_from(len).ok()) else {
+        return std::fs::read(path);
+    };
+    let mut file = std::fs::File::open(path)?;
+    let mut text = vec![0; len + 1];
+    let read = file.read(&mut text)?;
+    text.truncate(read);
+    if read != len {
+        file.read_to_end(&mut text)?;
+    }
+    Ok(text)
+}
+
 /// `scan_directives` for a caller that has asked `file_key` already.
 fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse> {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1555,7 +1584,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     // compile died on <config.h> (2026-08-23, seventh class). Directives
     // are ASCII; a lossy per-line decode preserves every one of them and
     // mangles only the prose the scanner never reads.
-    let text = std::fs::read(path).map_err(|e| unread(path, e))?;
+    let text = read_as_long_as(path, key.map(|(len, _)| len)).map_err(|e| unread(path, e))?;
     // gcc passes over a byte order mark, so a directive may follow it on the
     // first line: qttools 6.11.2's litehtml opens `num_cvt.cpp` with one and
     // `#include "num_cvt.h"`, and undeclared it failed the compile.
@@ -4221,6 +4250,29 @@ pub(crate) mod tests {
         ] {
             assert!(!is_lexically_normal(Path::new(p)), "{p}");
         }
+    }
+
+    /// Also where the file is not as long as it was said to be.
+    #[test]
+    fn a_file_of_a_known_length_is_read_whole() {
+        let at = std::env::temp_dir().join(format!("nn-as-long-{}", std::process::id()));
+        for text in ["", "a", "0123456789"] {
+            std::fs::write(&at, text).unwrap();
+            for len in [
+                None,
+                Some(0),
+                Some(1),
+                Some(9),
+                Some(10),
+                Some(11),
+                Some(99),
+            ] {
+                let read = super::read_as_long_as(&at, len).unwrap();
+                assert_eq!(read, text.as_bytes(), "{len:?}");
+            }
+        }
+        std::fs::remove_file(&at).unwrap();
+        assert!(super::read_as_long_as(&at, Some(1)).is_err());
     }
 
     #[test]

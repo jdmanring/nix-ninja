@@ -3006,18 +3006,18 @@ impl BuilderRpcClient {
     /// counted as that call. None where it would upload.
     pub fn nar_uploaded(&self, key: &Path) -> Option<StorePath> {
         let t0 = std::time::Instant::now();
-        self.nar_uploaded_as(key, &std::fs::metadata(key).ok()?, t0)
+        self.nar_uploaded_as(key, stamp_of(&std::fs::metadata(key).ok()?), t0)
     }
 
     /// `nar_uploaded` for a file whose metadata the caller read after `t0`.
     pub fn nar_uploaded_as(
         &self,
         key: &Path,
-        md: &std::fs::Metadata,
+        stamp: Option<(u64, u128)>,
         t0: std::time::Instant,
     ) -> Option<StorePath> {
-        self.adopt_earlier(key, || stamp_of(md));
-        let sp = nar_stamp_hit(&self.nar_uploads, key, stamp_of(md))?;
+        self.adopt_earlier(key, || stamp);
+        let sp = nar_stamp_hit(&self.nar_uploads, key, stamp)?;
         count_nar_hit(t0);
         count_add(t0);
         Some(sp)

@@ -7,7 +7,7 @@ use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use bytes::Bytes;
-use deps_infer::c_include_parser::{self, is_file_once, is_plain, Files};
+use deps_infer::c_include_parser::{self, is_file_once, is_plain, meta_of, Files, Meta};
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
@@ -13281,11 +13281,9 @@ fn new_opaque_file(
     build_dir: &std::path::Path,
     path: PathBuf,
 ) -> Result<DerivedFile> {
-    let again = match relative_from(&path, build_dir) {
-        Some(relative) => asked_again(rpc_client, &relative),
-        None => asked_again(rpc_client, &path),
-    };
-    match again {
+    let relative = relative_from(&path, build_dir);
+    let declared = relative.as_deref().unwrap_or(&path);
+    match asked_again(rpc_client, declared).or_else(|| known_upload(rpc_client, declared)) {
         Some(file) => Ok(file),
         None => new_opaque_file_first(rpc_client, build_dir, path),
     }
@@ -13299,7 +13297,7 @@ struct Asked {
     file: (u64, u64),
     /// What was read of the file, where both names lie outside the build
     /// directory, and the period it stands for (`outside_stands`).
-    kept: Option<(u64, fs::Metadata)>,
+    kept: Option<(u64, Meta)>,
 }
 
 type AskedPaths = std::sync::RwLock<rustc_hash::FxHashMap<PathBuf, Arc<Asked>>>;
@@ -13315,7 +13313,7 @@ static ASKED: LazyLock<AskedPaths> = LazyLock::new(Default::default);
 fn asked_again(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
     let t0 = std::time::Instant::now();
     let (asked, md) = asked_file(relative_path, c_include_parser::standing())?;
-    let store_path = rpc_client.nar_uploaded_as(&asked.canonical, &md, t0)?;
+    let store_path = rpc_client.nar_uploaded_as(&asked.canonical, md.key(), t0)?;
     Some(DerivedFile::new(
         SingleDerivedPath::Opaque(store_path),
         relative_path.to_path_buf(),
@@ -13330,19 +13328,17 @@ fn asked_again(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<De
 /// aside and replaced.
 ///
 /// What was read in the period `now` is not read again.
-fn asked_file(relative_path: &Path, now: Option<u64>) -> Option<(Arc<Asked>, fs::Metadata)> {
-    use std::os::unix::fs::MetadataExt;
+fn asked_file(relative_path: &Path, now: Option<u64>) -> Option<(Arc<Asked>, Meta)> {
     let asked = ASKED.read().unwrap().get(relative_path)?.clone();
     if let Some((period, md)) = &asked.kept {
         if now == Some(*period) {
-            let md = md.clone();
+            let md = *md;
             return Some((asked, md));
         }
     }
-    let same = |md: &fs::Metadata| (md.dev(), md.ino()) == asked.file;
-    let md = fs::metadata(&asked.resolved_as).ok()?;
-    let named = fs::symlink_metadata(&asked.canonical).ok()?;
-    (same(&md) && same(&named)).then_some((asked, md))
+    let md = meta_of(&fs::metadata(&asked.resolved_as).ok()?);
+    let named = meta_of(&fs::symlink_metadata(&asked.canonical).ok()?);
+    (md.file == asked.file && named.file == asked.file).then_some((asked, md))
 }
 
 /// Records where `relative_path` led, once its file has been through
@@ -13352,14 +13348,13 @@ fn remember_asked(
     relative_path: &Path,
     resolved_as: &str,
     canonical: &Path,
-    md: fs::Metadata,
+    md: Meta,
     now: Option<u64>,
 ) {
-    use std::os::unix::fs::MetadataExt;
     let asked = Asked {
         resolved_as: resolved_as.to_string(),
         canonical: canonical.to_path_buf(),
-        file: (md.dev(), md.ino()),
+        file: md.file,
         kept: now.map(|period| (period, md)),
     };
     ASKED
@@ -13372,9 +13367,7 @@ fn remember_asked(
 struct ToUpload {
     path: String,
     canonical_path: PathBuf,
-    /// Read before anything reads the file, so that a file written meanwhile
-    /// is remembered as it was and asked about again.
-    md: fs::Metadata,
+    /// The period both names stand for.
     now: Option<u64>,
 }
 
@@ -13388,11 +13381,9 @@ fn to_upload(relative_path: &Path) -> Result<ToUpload> {
         real_path(Path::new(&path)).with_context(|| format!("canonicalize {path}"))?;
     let now = c_include_parser::standing_for(Path::new(&path))
         .and(c_include_parser::standing_for(&canonical_path));
-    let md = fs::metadata(&canonical_path)?;
     Ok(ToUpload {
         path,
         canonical_path,
-        md,
         now,
     })
 }
@@ -13403,15 +13394,16 @@ fn to_upload(relative_path: &Path) -> Result<ToUpload> {
 fn known_upload(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
     let t0 = std::time::Instant::now();
     let file = to_upload(relative_path).ok()?;
-    if !checked_before(rpc_client, &file.canonical_path, &file.md) {
+    let md = c_include_parser::meta_standing(&file.canonical_path)?;
+    if !checked_before(rpc_client, &file.canonical_path, &md) {
         return None;
     }
-    let store_path = rpc_client.nar_uploaded_as(&file.canonical_path, &file.md, t0)?;
+    let store_path = rpc_client.nar_uploaded_as(&file.canonical_path, md.key(), t0)?;
     remember_asked(
         relative_path,
         &file.path,
         &file.canonical_path,
-        file.md,
+        md,
         file.now,
     );
     Some(DerivedFile::new(
@@ -13421,22 +13413,22 @@ fn known_upload(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<D
     ))
 }
 
-/// `new_opaque_file` for a path `asked_again` has no answer for.
+/// `new_opaque_file` for a path that neither `asked_again` nor `known_upload`
+/// has an answer for.
 fn new_opaque_file_first(
     rpc_client: &Arc<BuilderRpcClient>,
     build_dir: &std::path::Path,
     path: PathBuf,
 ) -> Result<DerivedFile> {
     let relative_path = relative_from(&path, build_dir).unwrap_or(path);
-    if let Some(known) = known_upload(rpc_client, &relative_path) {
-        return Ok(known);
-    }
     let ToUpload {
         path,
         canonical_path,
-        md,
         now,
     } = to_upload(&relative_path)?;
+    // Read before anything reads the file, so that a file written meanwhile is
+    // remembered as it was and asked about again.
+    let md = fs::metadata(&canonical_path)?;
 
     // builder-rpc-v0 restricts the allowlist; `nix store add` issues
     // AddTempRoot which the daemon refuses. Upload as a NAR-hashed CA
@@ -13573,7 +13565,7 @@ fn new_opaque_file_first(
     );
     upload_temp_done(upload_src);
     let store_path = store_path?;
-    remember_asked(&relative_path, &path, &canonical_path, md, now);
+    remember_asked(&relative_path, &path, &canonical_path, meta_of(&md), now);
     let names_outer = if names_outer { NAMES_OUTER } else { "" };
     rpc_client.note_upload(&canonical_path, format!("{}{names_outer}", outer_note()));
     checked_uploads().lock().unwrap().insert(canonical_path);
@@ -13661,11 +13653,11 @@ fn is_cmake_depend_info(path: &Path) -> bool {
 /// outer output paths there are now: in this process, or by an earlier driver
 /// that noted beside the file's stamp what it found. A driver on the compiler
 /// route read every header of its compile for that and nothing else.
-fn checked_before(rpc_client: &BuilderRpcClient, canonical: &Path, md: &fs::Metadata) -> bool {
+fn checked_before(rpc_client: &BuilderRpcClient, canonical: &Path, md: &Meta) -> bool {
     if checked_uploads().lock().unwrap().contains(canonical) {
         return true;
     }
-    let note = rpc_client.upload_note(canonical, md);
+    let note = rpc_client.upload_note(canonical, md.key());
     let found = note.as_deref().and_then(|n| n.strip_prefix(outer_note()));
     if found == Some(NAMES_OUTER) {
         rewritten_uploads().lock().unwrap().insert(canonical.into());
