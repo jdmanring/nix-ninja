@@ -206,10 +206,49 @@ impl Ord for DerivedFile {
         if Arc::ptr_eq(&self.0, &other.0) {
             return Ordering::Equal;
         }
-        let place = |f: &Self| *f.0.place.get_or_init(|| place_of(&f.derived_path));
-        let by_place = place(self).cmp(&place(other));
-        by_place.then_with(|| (**self).cmp(&**other))
+        let by_place = self.place().cmp(&other.place());
+        by_place.then_with(|| self.cmp_in_place(other))
     }
+}
+
+impl DerivedFile {
+    fn place(&self) -> u64 {
+        *(self.0.place).get_or_init(|| place_of(&self.derived_path))
+    }
+
+    /// The order of two files of one place. Most are outputs of one step,
+    /// which share its path, and there their names decide.
+    fn cmp_in_place(&self, other: &Self) -> Ordering {
+        use SingleDerivedPath::Built;
+        if let (
+            Built {
+                drv_path: a,
+                output,
+            },
+            Built {
+                drv_path: b,
+                output: other_output,
+            },
+        ) = (&self.derived_path, &other.derived_path)
+        {
+            if Arc::ptr_eq(a, b) && output != other_output {
+                return output.cmp(other_output);
+            }
+        }
+        (**self).cmp(&**other)
+    }
+}
+
+/// Puts `files` in their order, each once. They are sorted with their places
+/// beside them, so that most of the files are not looked at.
+pub fn sort_and_dedup(files: &mut Vec<DerivedFile>) {
+    let placed = files.drain(..).map(|f| (f.place(), f));
+    let mut placed: Vec<(u64, DerivedFile)> = placed.collect();
+    placed.sort_unstable_by(|(at, a), (other_at, b)| {
+        at.cmp(other_at).then_with(|| a.cmp_in_place(b))
+    });
+    placed.dedup_by(|(at, a), (other_at, b)| at == other_at && a == b);
+    files.extend(placed.into_iter().map(|(_, f)| f));
 }
 
 /// A number that puts paths in the order they have, where it tells them apart:

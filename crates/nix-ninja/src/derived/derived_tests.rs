@@ -1,4 +1,4 @@
-use super::{paths_differ, place_of, DerivedFile, InputLines, InputSet, Kinds};
+use super::{paths_differ, place_of, sort_and_dedup, DerivedFile, InputLines, InputSet, Kinds};
 use crate::task::{encoded_build_path, join_encoded_inputs};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -298,6 +298,28 @@ fn files_are_ordered_as_their_records() {
     let mut moved = files[0].clone();
     moved.derived_path = files[9].derived_path.clone();
     assert!(moved.cmp(&files[8]) == paths[9].cmp(&paths[8]));
+
+    // Outputs that share their step's path or have a copy of it, at two build
+    // paths, each twice: once as the same record and once as another.
+    let mut mixed = Vec::new();
+    for path in paths.iter().rev().step_by(3) {
+        let step = std::sync::Arc::new(path.clone());
+        for output in ["out", "dev", "out-1", "lib"] {
+            for drv_path in [step.clone(), std::sync::Arc::new(path.clone())] {
+                let output = output.parse().unwrap();
+                let made = SingleDerivedPath::Built { drv_path, output };
+                let at = |place: &str| DerivedFile::new(made.clone(), place.into(), None);
+                mixed.extend([at("b/a"), at("a")]);
+                mixed.push(mixed[mixed.len() - 2].clone());
+            }
+        }
+    }
+    let mut want: Vec<_> = mixed.iter().map(|f| (**f).clone()).collect();
+    want.sort();
+    want.dedup();
+    assert_eq!(want.len(), mixed.len() / 3);
+    sort_and_dedup(&mut mixed);
+    assert!(mixed.iter().map(|f| &**f).eq(&want));
 }
 
 #[test]

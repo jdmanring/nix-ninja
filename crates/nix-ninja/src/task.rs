@@ -1,4 +1,4 @@
-use crate::derived::{paths_differ, DerivedFile, InputLines, InputSet, Kinds};
+use crate::derived::{paths_differ, sort_and_dedup, DerivedFile, InputLines, InputSet, Kinds};
 use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
@@ -7419,8 +7419,7 @@ impl Runner {
             );
             inputs.extend(left);
         }
-        inputs.sort();
-        inputs.dedup();
+        sort_and_dedup(&mut inputs);
         // A LINK CARRIED AS TEXT IS NOT ALSO CARRIED AS CONTENT. A command
         // that names the link (`cat ../icons/a-symbolic.svg`) uploads it again
         // through the argv scan, and the task places inputs before it makes
@@ -22907,9 +22906,10 @@ fn normalized_task_outputs(
     allow_stage: bool,
 ) -> Result<Vec<DerivedFile>> {
     let mut out = Vec::with_capacity(names.len());
+    let drv = Arc::new(final_derived_path.clone());
     for name in names {
         match staged_or_normalized_output(build_dir, name.clone().into(), allow_stage) {
-            Ok(p) => out.push(new_built_file(final_derived_path.clone(), p)),
+            Ok(p) => out.push(new_built_file(Arc::clone(&drv), p)),
             Err(e) => {
                 return Err(e.context(format!(
                     "task {label}: declared output {name} is not under the build directory {}; \
@@ -22922,12 +22922,15 @@ fn normalized_task_outputs(
     Ok(out)
 }
 
-fn new_built_file(derived_path: SingleDerivedPath, build_path: PathBuf) -> DerivedFile {
+fn new_built_file(
+    derived_path: impl Into<Arc<SingleDerivedPath>>,
+    build_path: PathBuf,
+) -> DerivedFile {
     let output_name = normalize_output(&build_path.to_string_lossy());
     let rel_path = store_rel_path(&build_path);
     DerivedFile::new(
         SingleDerivedPath::Built {
-            drv_path: Arc::new(derived_path),
+            drv_path: derived_path.into(),
             output: output_name.parse().expect("invalid output name"),
         },
         build_path,
