@@ -1,7 +1,6 @@
 #![cfg_attr(all(not(test), target_os = "linux", target_env = "gnu"), no_main)]
 
 use anyhow::{Context as _, Result};
-use clap::Parser;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::{
     copy_tree, copy_tree_keeping_links, create_symlinks_with, materialize_store_links,
@@ -10,64 +9,96 @@ use nix_ninja_task::derived_file::{
 use nix_ninja_task::patchelf;
 use nix_ninja_task::prelude;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-#[derive(Parser)]
-#[command(author, disable_version_flag = true)]
-pub struct Cli {
-    /// Specify the Nix store directory.
-    #[arg(long = "store-dir", env = "NIX_STORE", default_value = "/nix/store")]
-    pub store_dir: StoreDir,
+/// What a step is asked to do. The driver writes these arguments
+/// (`build_task_derivation`), and a step is started for each, so they are read
+/// here and by no library.
+#[derive(Debug, PartialEq)]
+struct Cli {
+    /// The Nix store directory: `--store-dir`, or `NIX_STORE`.
+    store_dir: StoreDir,
 
-    /// Directory prefix to recreate sources via symlinks [default:
-    /// $NIX_BUILD_TOP/source/build, or /build/source/build when
-    /// NIX_BUILD_TOP is not set]
-    #[arg(long = "build-dir")]
-    pub build_dir: Option<PathBuf>,
+    /// Directory prefix to recreate sources via symlinks. Without it
+    /// `$NIX_BUILD_TOP/source/build`, or `/build/source/build` when
+    /// `NIX_BUILD_TOP` is not set.
+    build_dir: Option<PathBuf>,
 
     /// Optional build target description.
-    #[arg(long)]
-    pub description: Option<String>,
-
-    // Encoded derived files to prepare the source directory. Optional
-    // because at scale the value arrives via nix's passAsFile as a
-    // NIX_NINJA_INPUTSPath file instead: a multi-megabyte env var dies
-    // at exec with "Argument list too long" (measured on Chromium's
-    // graph, where every task inherits the configure-generated set).
-    #[arg(long, env = "NIX_NINJA_INPUTS")]
-    pub inputs: Option<String>,
-
-    // Encoded derived files that build outputs should be copied to.
-    // Same passAsFile fallback as inputs.
-    #[arg(long, env = "NIX_NINJA_OUTPUTS")]
-    pub outputs: Option<String>,
+    description: Option<String>,
 
     /// A tree to copy, links kept and files writable, to the build
     /// directory's parent before the inputs are placed over it: the source
     /// tree as configuring left it, which an install command reads by
     /// absolute path. Inputs then replace what the copy holds.
-    #[arg(long)]
-    pub source: Option<PathBuf>,
+    source: Option<PathBuf>,
 
     /// After the command, replace each link under this directory that names
     /// a store path outside it with a copy of what it names. An install
     /// command copies a placed input as the link it is.
-    #[arg(long)]
-    pub materialize: Option<PathBuf>,
+    materialize: Option<PathBuf>,
 
-    // Command to run.
-    pub cmdline: String,
+    /// Command to run.
+    cmdline: String,
+}
+
+impl Cli {
+    /// Reads `--name value` and `--name=value`, and the command, which is the
+    /// one argument that is no option. `store` is what `NIX_STORE` holds.
+    fn read(args: impl Iterator<Item = OsString>, store: Option<String>) -> Result<Self> {
+        let mut args = args.map(|arg| {
+            let not_text = |arg| anyhow::anyhow!("argument {arg:?} is not UTF-8");
+            arg.into_string().map_err(not_text)
+        });
+        let mut store = store.unwrap_or_else(|| "/nix/store".to_string());
+        let (mut build_dir, mut description) = (None, None);
+        let (mut source, mut materialize, mut cmdline) = (None, None, None);
+        while let Some(arg) = args.next().transpose()? {
+            if !arg.starts_with('-') {
+                anyhow::ensure!(cmdline.is_none(), "a second command: {arg}");
+                cmdline = Some(arg);
+                continue;
+            }
+            let (name, given) = match arg.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_string())),
+                None => (arg.as_str(), None),
+            };
+            let value = || match given {
+                Some(value) => Ok(value),
+                None => {
+                    (args.next()).unwrap_or_else(|| Err(anyhow::anyhow!("{name} has no value")))
+                }
+            };
+            match name {
+                "--store-dir" => store = value()?,
+                "--build-dir" => build_dir = Some(value()?.into()),
+                "--description" => description = Some(value()?),
+                "--source" => source = Some(value()?.into()),
+                "--materialize" => materialize = Some(value()?.into()),
+                _ => anyhow::bail!("unexpected argument {arg}"),
+            }
+        }
+        Ok(Cli {
+            store_dir: (store.parse()).with_context(|| format!("store directory {store}"))?,
+            build_dir,
+            description,
+            source,
+            materialize,
+            cmdline: cmdline.context("no command to run")?,
+        })
+    }
 }
 
 /// Resolve an attr that may arrive inline or via passAsFile. Absence of
 /// BOTH is an error, not an empty list: a task with no inputs at all is
 /// a malformed derivation, and treating it as empty would let a plumbing
 /// regression read as a clean build.
-fn inline_or_pass_as_file(inline: Option<String>, name: &str) -> Result<String> {
-    if let Some(v) = inline {
+fn inline_or_pass_as_file(name: &str) -> Result<String> {
+    if let Ok(v) = env::var(name) {
         return Ok(v);
     }
     let path_var = format!("{name}Path");
@@ -88,7 +119,7 @@ fn optional_inline_or_pass_as_file(name: &str) -> Result<Option<String>> {
     if env::var_os(name).is_none() && env::var_os(format!("{name}Path")).is_none() {
         return Ok(None);
     }
-    inline_or_pass_as_file(env::var(name).ok(), name).map(Some)
+    inline_or_pass_as_file(name).map(Some)
 }
 
 fn leading_ups(p: &std::path::Path) -> usize {
@@ -107,10 +138,10 @@ nix_ninja_task::start!(|| {
 
 fn run() -> Result<()> {
     let started = std::time::Instant::now();
-    let cli = Cli::parse();
+    let cli = Cli::read(env::args_os().skip(1), env::var("NIX_STORE").ok())?;
 
-    let raw_inputs = inline_or_pass_as_file(cli.inputs.clone(), "NIX_NINJA_INPUTS")?;
-    let raw_outputs = inline_or_pass_as_file(cli.outputs.clone(), "NIX_NINJA_OUTPUTS")?;
+    let raw_inputs = inline_or_pass_as_file("NIX_NINJA_INPUTS")?;
+    let raw_outputs = inline_or_pass_as_file("NIX_NINJA_OUTPUTS")?;
 
     let mut inputs = Vec::new();
     for encoded in split_encoded_list(&raw_inputs) {
@@ -520,10 +551,7 @@ fn run() -> Result<()> {
     // the command runs. Content may arrive inline or via passAsFile
     // (rsp files exist because their content outgrows command lines).
     if let Ok(rsp_path) = env::var("NIX_NINJA_RSPFILE_PATH") {
-        let content = inline_or_pass_as_file(
-            env::var("NIX_NINJA_RSPFILE_CONTENT").ok(),
-            "NIX_NINJA_RSPFILE_CONTENT",
-        )?;
+        let content = inline_or_pass_as_file("NIX_NINJA_RSPFILE_CONTENT")?;
         let rsp = PathBuf::from(&rsp_path);
         if let Some(parent) = rsp.parent() {
             if !parent.as_os_str().is_empty() {
@@ -2156,6 +2184,64 @@ mod edit_in_place_tests {
             vec![source.to_string()],
             "a plain input must still be materialized as a symlink"
         );
+    }
+}
+
+#[cfg(test)]
+mod arguments_tests {
+    use super::Cli;
+
+    #[test]
+    fn the_arguments_the_driver_writes_are_read() {
+        let read = |args: &[&str], store: Option<&str>| {
+            Cli::read(args.iter().map(Into::into), store.map(String::from))
+        };
+        let plain = |cmdline: &str| Cli {
+            store_dir: "/nix/store".parse().unwrap(),
+            build_dir: None,
+            description: None,
+            source: None,
+            materialize: None,
+            cmdline: cmdline.into(),
+        };
+        assert_eq!(read(&["cc -c a.c"], None).unwrap(), plain("cc -c a.c"));
+        // As `build_task_derivation` and `collect` write them.
+        let args = [
+            "cc a=b",
+            "--description=CXX a=b.o",
+            "--build-dir",
+            "/build/s/b",
+        ];
+        let all = Cli {
+            build_dir: Some("/build/s/b".into()),
+            description: Some("CXX a=b.o".into()),
+            ..plain("cc a=b")
+        };
+        assert_eq!(read(&args, Some("/nix/store")).unwrap(), all);
+        let args = [
+            "--source",
+            "/nix/store/s",
+            "--materialize=/o ut",
+            "--store-dir",
+            "/s",
+            "c",
+        ];
+        let all = Cli {
+            store_dir: "/s".parse().unwrap(),
+            source: Some("/nix/store/s".into()),
+            materialize: Some("/o ut".into()),
+            ..plain("c")
+        };
+        assert_eq!(read(&args, Some("/nix/store")).unwrap(), all);
+        for bad in [
+            &["--build-dir"][..],
+            &[],
+            &["a", "b"],
+            &["a", "--inputs=x"],
+            &["-x"],
+        ] {
+            assert!(read(bad, None).is_err(), "{bad:?}");
+        }
     }
 }
 

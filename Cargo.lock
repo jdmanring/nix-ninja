@@ -1144,7 +1144,6 @@ name = "nix-ninja-task"
 version = "0.3.179"
 dependencies = [
  "anyhow",
- "clap",
  "elf",
  "harmonia-store-derivation",
  "harmonia-store-path",
