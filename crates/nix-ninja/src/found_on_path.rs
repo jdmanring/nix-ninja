@@ -11,6 +11,7 @@
 use harmonia_store_path::{StoreDir, StorePath};
 use rustc_hash::FxHashMap as HashMap;
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// Each name looked up: its store path, or None for one no directory has.
@@ -23,7 +24,8 @@ fn first_line(store_dir: &StoreDir, path: &str) -> String {
 /// The file for this PATH, and its first line. None outside a build, where
 /// nothing is to be kept, or for a PATH that is no single line of text.
 fn home(store_dir: &StoreDir, path: &OsStr, top: Option<&Path>) -> Option<(PathBuf, String)> {
-    let path = path.to_str().filter(|p| !p.contains(['\n', '\t']))?;
+    let one_line = memchr::memchr2(b'\n', b'\t', path.as_bytes()).is_none();
+    let path = path.to_str().filter(|_| one_line)?;
     let first = first_line(store_dir, path);
     let hash = crate::ninja_state::rapidhash(first.as_bytes());
     Some((top?.join(format!(".nix-ninja-path-{hash:016x}.v1")), first))

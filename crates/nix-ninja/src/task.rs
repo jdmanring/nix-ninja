@@ -11724,26 +11724,22 @@ fn which_store_path_opt(store_dir: &StoreDir, binary_name: &str) -> Result<Optio
     // Nearly every compile names one compiler, and looking it up asks every
     // directory before the one that has it. The answer stands where they are
     // all in the store, by the PATH it was found on.
-    static KEPT: LazyLock<Mutex<(Option<OsString>, Found)>> = LazyLock::new(Default::default);
-    let path = std::env::var_os("PATH");
-    let dirs = path.as_deref().unwrap_or_default();
+    static KEPT: std::sync::OnceLock<(OsString, Mutex<Found>)> = std::sync::OnceLock::new();
+    let (dirs, kept) = KEPT.get_or_init(|| {
+        let dirs = std::env::var_os("PATH").unwrap_or_default();
+        let found = found_on_path::read(store_dir, &dirs);
+        (dirs, Mutex::new(found))
+    });
     let not_found = |err| anyhow!("Failed to find {binary_name}: {err}");
-    let mut kept = KEPT.lock().unwrap();
-    if kept.0 != path {
-        *kept = (path.clone(), found_on_path::read(store_dir, dirs));
-    }
-    match kept.1.get(binary_name) {
+    match kept.lock().unwrap().get(binary_name) {
         Some(Some(known)) => return Ok(Some(known.clone())),
         Some(None) => return Err(not_found(which::Error::CannotFindBinaryPath)),
-        None => drop(kept),
+        None => {}
     }
     let store = store_dir.as_ref();
     let keep = |object: Option<&StorePath>| {
-        let mut kept = KEPT.lock().unwrap();
-        if kept.0 == path {
-            kept.1.insert(binary_name.to_string(), object.cloned());
-            found_on_path::keep(store_dir, dirs, binary_name, object);
-        }
+        (kept.lock().unwrap()).insert(binary_name.to_string(), object.cloned());
+        found_on_path::keep(store_dir, dirs, binary_name, object);
     };
     let at = match on_path(binary_name, dirs) {
         Ok(at) => at,
