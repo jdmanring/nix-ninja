@@ -284,8 +284,8 @@ struct Task {
     // what the task DOES with them rather than for where they came from: a
     // non-compile task gets the walk's empty build-tree directories
     // (Runner::empty_dirs), and a compile gets every include directory its
-    // command names that exists in the tree.
-    make_dirs: Vec<String>,
+    // command names that exists in the tree. As `NIX_NINJA_MAKE_DIRS` has them.
+    make_dirs: Option<Bytes>,
     /// The command reopens a link input by its resolved name, so the task
     /// places every input as a copy (`NIX_NINJA_COPY_INPUTS`); set by the
     /// xkb readers that see such a tool, for every `g-ir-scanner` run and for
@@ -2266,6 +2266,8 @@ pub struct Runner {
     /// carry them: the blanket's own gate, and a compile writes nothing
     /// beside its object.
     empty_dirs: Vec<String>,
+    /// `encoded_dirs` of them, which is all that most of those tasks carry.
+    empty_dirs_text: Option<Bytes>,
     /// The directories configure left, from the first pass's record; None
     /// on the first pass, which asks the disk (configure_state).
     configure_record: Option<crate::configure_state::ConfigureState>,
@@ -2443,6 +2445,7 @@ impl Runner {
             build_dir_inputs: HashMap::default(),
             alias_symlinks: Default::default(),
             empty_dirs: Vec::new(),
+            empty_dirs_text: None,
             configure_record: None,
             producer_index: None,
             no_defer: HashSet::default(),
@@ -2720,6 +2723,7 @@ impl Runner {
         aliases.dedup();
         self.empty_dirs.sort();
         self.empty_dirs.dedup();
+        self.empty_dirs_text = encoded_dirs(&self.empty_dirs);
         match recorded {
             Some(r) => {
                 self.configure_record = Some(r.clone());
@@ -4369,7 +4373,7 @@ impl Runner {
             outer_stage_outputs,
             verbose: self.config.verbose,
             alias_symlinks: Default::default(),
-            make_dirs: Vec::new(),
+            make_dirs: None,
             copy_inputs: false,
             read_outputs: Vec::new(),
             adopted_outputs: Vec::new(),
@@ -5223,7 +5227,7 @@ impl Runner {
             let schema_tool = cmdline.contains("json_schema_compiler/compiler.py");
             let transform_operands = transform_depfile_dir_operands(&args);
             let argc = args.len();
-            for (arg_i, arg) in args.iter().cloned().enumerate() {
+            for (arg_i, arg) in args.iter().enumerate() {
                 // The schema-dir rule must sit ABOVE the node dispatch: the
                 // schema file is a DECLARED input on these edges, so
                 // files.lookup succeeds and the else-branches below never
@@ -5247,7 +5251,7 @@ impl Runner {
                         }
                     }
                 }
-                let Some(fid) = files.lookup(&arg) else {
+                let Some(fid) = files.lookup(arg) else {
                     // A `@file` argument is a response file the tool reads
                     // itself (qtbase's syncqt), invisible to every branch
                     // below because of the prefix. Three needs at once:
@@ -5468,7 +5472,7 @@ impl Runner {
                     // and declares nothing - materializes nothing. Files
                     // only: an absolute DIR here is usually the project
                     // root itself.
-                    if let Some(abs) = absolute_file_candidate(&arg) {
+                    if let Some(abs) = absolute_file_candidate(arg) {
                         let p = Path::new(abs);
                         if !p.starts_with(&self.config.store_dir)
                             && same_project_tree(&self.config.build_dir, p)
@@ -5523,18 +5527,18 @@ impl Runner {
                     if !arg.starts_with('-')
                         && !arg.starts_with('/')
                         && arg.contains('/')
-                        && is_file_once(&self.config.build_dir.join(rebase_post_cd(&cd_dir, &arg)))
+                        && is_file_once(&self.config.build_dir.join(rebase_post_cd(&cd_dir, arg)))
                     {
                         for input in upload_referenced_file(
                             &self.rpc_client,
                             &self.config.build_dir,
-                            rebase_post_cd(&cd_dir, &arg),
+                            rebase_post_cd(&cd_dir, arg),
                         )? {
                             self.add_derived_file(files, input.clone());
                             input_set.put(input);
                         }
                     } else if let Some(dir) =
-                        source_dir_arg(&self.config.build_dir, &cd_dir, &arg, &search_roots)
+                        source_dir_arg(&self.config.build_dir, &cd_dir, arg, &search_roots)
                     {
                         // A relative arg naming a real SOURCE-TREE directory
                         // is the command asking for that directory's
@@ -7545,32 +7549,26 @@ impl Runner {
         // satisfy the diagnostic. Inventing one that is not in the tree at
         // all would turn a typo into a silent search miss.
         let make_dirs = if is_gcc_task {
-            cmdline
-                .as_deref()
-                .map(|c| {
-                    named_dirs_to_create(c, &self.config.build_dir, self.configure_record.as_ref())
-                })
-                .unwrap_or_default()
+            let dirs = cmdline.as_deref().map(|c| {
+                named_dirs_to_create(c, &self.config.build_dir, self.configure_record.as_ref())
+            });
+            encoded_dirs(&dirs.unwrap_or_default())
         } else {
-            let mut dirs = self.empty_dirs.clone();
-            for d in cmdline
+            let mut more: Vec<String> = cmdline
                 .as_deref()
                 .map(|c| gtkdoc_make_dirs(&self.config.build_dir, c))
-                .unwrap_or_default()
-            {
-                if !dirs.contains(&d) {
-                    dirs.push(d);
-                }
-            }
+                .unwrap_or_default();
             // The climb prefixes a `.qrc` entry traverses (qttools'
             // `src/designer/src/designer/../../../shared/...`): the kernel
             // needs each level to exist, and nothing else creates them.
-            for d in qrc_make_dirs {
-                if !dirs.contains(&d) {
-                    dirs.push(d);
-                }
+            more.extend(qrc_make_dirs);
+            let mut seen = HashSet::default();
+            more.retain(|d| !self.empty_dirs.contains(d) && seen.insert(d.clone()));
+            if more.is_empty() {
+                self.empty_dirs_text.clone()
+            } else {
+                encoded_dirs(&[&self.empty_dirs[..], &more].concat())
             }
-            dirs
         };
         // A command-scoped variable (and the store paths its value names)
         // reaches only a task whose command runs its consumer; every other
@@ -9849,11 +9847,9 @@ fn build_task_derivation<'t>(
     // Measured 2026-10-05 on q1lgaz3v8y6nxcbklns2kjgr3vs3r6x7-ninja-build.drv,
     // which had survived 11,485 tasks of the same package before this edge.
     // No sysctl raises the limit; it is a compile-time constant.
-    if !task.make_dirs.is_empty() {
-        drv.env.insert(
-            b"NIX_NINJA_MAKE_DIRS"[..].into(),
-            task.make_dirs.join(ENCODED_LIST_SEP).into_bytes().into(),
-        );
+    if let Some(dirs) = &task.make_dirs {
+        drv.env
+            .insert(b"NIX_NINJA_MAKE_DIRS"[..].into(), dirs.clone());
     }
     // Inserted only where set, so every other task keeps its hash.
     if task.copy_inputs {
@@ -10108,7 +10104,7 @@ fn build_task_derivation<'t>(
     // q1lgaz3v8y6nxcbklns2kjgr3vs3r6x7-ninja-build.drv, after 11,485 tasks
     // of the same package. No sysctl raises that limit.
     let mut pass_as_file = String::from("NIX_NINJA_INPUTS NIX_NINJA_OUTPUTS");
-    if !task.make_dirs.is_empty() {
+    if task.make_dirs.is_some() {
         pass_as_file.push_str(" NIX_NINJA_MAKE_DIRS");
     }
     // The alias list is the same shape (one entry per configure-time soname
@@ -12324,6 +12320,11 @@ fn in_tree(path: &str) -> &str {
 }
 
 const ALIASES: &[u8] = b"NIX_NINJA_ALIASES";
+
+/// `dirs` as `NIX_NINJA_MAKE_DIRS` has them, or None where there are none.
+fn encoded_dirs(dirs: &[String]) -> Option<Bytes> {
+    (!dirs.is_empty()).then(|| dirs.join(ENCODED_LIST_SEP).into())
+}
 
 /// The links steps are to make again (`Runner::alias_symlinks`), each by its
 /// name and what it points at. Every step that is no compile carries the list,
