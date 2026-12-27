@@ -59,6 +59,19 @@ fn grow_heaps_in_steps() {
         // refused leaves malloc as it was.
         unsafe { libc::mallopt(what, bytes) };
     }
+    // What the heap grows by next begins a little before a multiple of 2 MiB.
+    // A small compile then takes single pages, and one that goes past them is
+    // given 2 MiB at once, which takes as long as some hundred of those.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: moves the end of the heap up, which malloc allows for. Where it
+    // does not move, the heap goes on from where it is.
+    unsafe {
+        const HUGE: usize = 2 << 20;
+        const SINGLE: usize = 256 << 10;
+        let end = libc::sbrk(0) as usize;
+        let begin = (end + SINGLE).next_multiple_of(HUGE) - SINGLE;
+        libc::sbrk((begin - end) as libc::intptr_t);
+    }
 }
 
 /// Replaces this process with real ninja, arguments unchanged, when the build is a

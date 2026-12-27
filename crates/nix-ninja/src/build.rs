@@ -256,6 +256,13 @@ pub fn build(
     // The compiler route: one edge, whose file is placed after this returns.
     if !walk && loader.graph.builds.all_ids().count() == 1 {
         deps_infer::c_include_parser::all_stands(&config.build_dir, task::outer_output_paths());
+        // The step's thread allocates while this one waits for it: a heap of
+        // its own would be 2 MiB cleared for a few hundred KiB.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        // SAFETY: sets a number.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 1)
+        };
     }
 
     let tools = task::Tools::new(&config.store_dir)?;
