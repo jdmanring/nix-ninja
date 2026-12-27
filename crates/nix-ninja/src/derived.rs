@@ -39,6 +39,8 @@ struct Kept {
     outer: OnceLock<bool>,
     /// `place_of` its path.
     place: OnceLock<u64>,
+    /// The hash of its path from the root where it is a header.
+    header: OnceLock<Option<u64>>,
 }
 
 /// The file as `NIX_NINJA_INPUTS` spells it.
@@ -130,6 +132,7 @@ impl From<Record> for Kept {
             tree: OnceLock::new(),
             outer: OnceLock::new(),
             place: OnceLock::new(),
+            header: OnceLock::new(),
         }
     }
 }
@@ -169,6 +172,17 @@ impl DerivedFile {
     /// same question: whether an outer output is named there.
     pub fn names_outer(&self, store_dir: &StoreDir, named: impl FnOnce(&str) -> bool) -> bool {
         *(self.0.outer).get_or_init(|| named(self.line(store_dir)))
+    }
+
+    /// What `hash` answers of the build path. It is asked once, so always with
+    /// the same question: a header's path from the root as a hash, and nothing
+    /// for another file. A process has one build directory.
+    pub fn header_hash(
+        &self,
+        store_dir: &StoreDir,
+        hash: impl FnOnce(&Path) -> Option<u64>,
+    ) -> Option<u64> {
+        *(self.0.header).get_or_init(|| hash(Path::new(self.line_path(store_dir))))
     }
 
     /// Whether this is a directory that is in the store by its own path. One a
@@ -341,6 +355,7 @@ impl DerefMut for DerivedFile {
         kept.tree = OnceLock::new();
         kept.outer = OnceLock::new();
         kept.place = OnceLock::new();
+        kept.header = OnceLock::new();
         &mut kept.record
     }
 }

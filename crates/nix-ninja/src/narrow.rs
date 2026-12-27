@@ -406,24 +406,26 @@ pub fn narrow_to_reached(
         }
         joined.into_os_string()
     };
-    let mut keep: rustc_hash::FxHashSet<std::borrow::Cow<std::ffi::OsStr>> = Default::default();
-    keep.extend(reached.iter().map(AsRef::as_ref).map(|p| {
-        if p.is_absolute() && is_plain(p) {
-            p.as_os_str().into()
-        } else {
-            norm(p).into()
-        }
-    }));
-    let mut joined = PathBuf::new();
-    let mut stays = |file: &DerivedFile| {
-        let bp = Path::new(file.line_path(store_dir));
-        if !header_like(bp) {
-            return true;
-        }
-        if plain_dir && crate::task::joined_by_text(build_dir, bp, &mut joined) {
-            return keep.contains(joined.as_os_str());
-        }
-        keep.contains(norm(bp).as_os_str())
+    // By hash, which a carried file remembers: every step that carries it asks.
+    // Two paths of one hash would keep a header too many, never drop one.
+    let hash = |path: &std::ffi::OsStr| {
+        use std::hash::Hasher as _;
+        let mut fx = rustc_hash::FxHasher::default();
+        fx.write(path.as_encoded_bytes());
+        fx.finish()
+    };
+    let keep: rustc_hash::FxHashSet<u64> = (reached.iter().map(AsRef::as_ref))
+        .map(|p| {
+            if p.is_absolute() && is_plain(p) {
+                hash(p.as_os_str())
+            } else {
+                hash(&norm(p))
+            }
+        })
+        .collect();
+    let stays = |file: &DerivedFile| {
+        file.header_hash(store_dir, |bp| header_like(bp).then(|| hash(&norm(bp))))
+            .is_none_or(|header| keep.contains(&header))
     };
     let dropped: Vec<DerivedFile> = lines.iter().filter(|f| !stays(f)).cloned().collect();
     if dropped.is_empty() {
