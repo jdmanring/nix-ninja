@@ -11,6 +11,7 @@ pub mod cli;
 mod collect;
 mod configure_state;
 pub mod derived;
+mod dir_links;
 mod discovery_cache;
 mod dyndep;
 mod found_on_path;

@@ -163,7 +163,7 @@ fn a_walk_and_its_seeds_name_the_same_climbs() {
         (
             format!("-I{d}/lib/../inc"),
             vec![&climbs],
-            vec!["src/inner", "lib"],
+            vec!["src/inner", "lib", "inc/deep"],
         ),
         // Spelled in the directory alone, and in the seed's own path alone.
         (format!("-I{d}/lib/../inc"), vec![&flat], vec!["lib"]),

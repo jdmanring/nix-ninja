@@ -429,7 +429,7 @@ fn bfs_parse_includes_with_defines(
                 });
                 if let Some((head, p)) = hit {
                     resolved.insert(key);
-                    let spelled = lexical_normalize(&head.join(tail));
+                    let spelled = without_climbs(&head.join(tail), &p);
                     if spelled != p && spelled.is_relative() {
                         let spelled = reached(&spelled);
                         if seen.first(spelled.id) {
@@ -648,7 +648,7 @@ pub struct SourceWithIncludes {
     pub path: PathBuf,
     pub includes: Vec<PathBuf>,
     /// Directories a `..` SPELLING has to walk through, which is not the
-    /// same question as which files are inputs. See `dotdot_prefix`.
+    /// same question as which files are inputs. See `dotdot_prefixes`.
     pub dotdot_dirs: Arc<[PathBuf]>,
     /// None for a generated file that is not written yet.
     pub scan: Option<Parse>,
@@ -2226,12 +2226,12 @@ fn resolve_includes<'k>(
     {
         let mut push_both = |head: &Path, tail: &Path, canonical: PathBuf| {
             let raw = head.join(tail);
-            // THE DIRECTORY THE COMPILER WALKS THROUGH, which no input names.
-            // Recorded from the RAW join, before normalization collapses the
-            // `..` that makes it necessary.
-            if let Some(prefix) = dotdot_prefix(&raw) {
-                if !dotdot_dirs.contains(&prefix) {
-                    dotdot_dirs.push(prefix);
+            // THE DIRECTORIES THE COMPILER WALKS THROUGH, which no input
+            // names. Recorded from the RAW join, before normalization
+            // collapses the `..` that makes them necessary.
+            for dir in dotdot_prefixes(&raw) {
+                if !dotdot_dirs.contains(&dir) {
+                    dotdot_dirs.push(dir);
                 }
             }
             // Nearly every include joins to a path with nothing to remove
@@ -2241,7 +2241,7 @@ fn resolve_includes<'k>(
             let spelled = if is_lexically_normal(&raw) {
                 raw
             } else {
-                lexical_normalize(&raw)
+                without_climbs(&raw, &canonical)
             };
             if path_bytes(&spelled) != path_bytes(&canonical)
                 && (spelled.is_absolute() != canonical.is_absolute() || spelled != canonical)
@@ -2405,7 +2405,7 @@ pub fn holds_dotdot(p: &Path) -> bool {
     path_bytes(p).windows(2).any(|w| w == b"..")
 }
 
-/// The directory a `..` spelling has to ENTER, or `None` if it has no `..`.
+/// The directories a `..` spelling has to ENTER, none if it has no `..`.
 ///
 /// A path like `/build/source/kernel/x86_64/../generic/impl.c` is resolved by
 /// the kernel component by component, so `kernel/x86_64` must EXIST as a
@@ -2419,27 +2419,38 @@ pub fn holds_dotdot(p: &Path) -> bool {
 /// `.c` into the build tree whose only content is
 /// `#include "<src>/kernel/x86_64/../generic/imatcopy_ct.c"`.
 ///
-/// The prefix stops at the FIRST `..`, because that is the only directory the
-/// walk is guaranteed to enter; a later one is reached from a directory that
-/// by then exists. Returns `None` for a leading `..`, which has no prefix to
-/// create.
-pub fn dotdot_prefix(raw: &Path) -> Option<PathBuf> {
+/// `a/../b/../c.h` enters `a` and `b`. A climb out of a link goes on from
+/// where the link leads. A leading `..` enters nothing that could be missing,
+/// and a path that begins with one is not answered: its caller makes it
+/// absolute, or takes the climbs off.
+pub fn dotdot_prefixes(raw: &Path) -> Vec<PathBuf> {
+    use std::path::Component;
+    let mut entered = Vec::new();
     // Asked of every include of every compile, and nearly none holds a `..`.
-    if !holds_dotdot(raw) {
-        return None;
+    if !holds_dotdot(raw) || raw.starts_with("..") {
+        return entered;
     }
-    let mut prefix = PathBuf::new();
-    for c in raw.components() {
-        if c == std::path::Component::ParentDir {
-            return if prefix.components().next().is_some() {
-                Some(prefix)
-            } else {
-                None
-            };
+    let mut at = PathBuf::new();
+    let mut named = false;
+    for part in raw.components() {
+        if part != Component::ParentDir {
+            at.push(part);
+            named = true;
+            continue;
         }
-        prefix.push(c);
+        if std::mem::take(&mut named) && at.file_name().is_some() {
+            entered.push(at.clone());
+        }
+        if crate::real_path::is_link(&at) == Some(true) {
+            if let Ok(to) = real_path(&at) {
+                at = to;
+            }
+        }
+        if !at.pop() {
+            break;
+        }
     }
-    None
+    entered
 }
 
 #[cfg(test)]
@@ -2627,44 +2638,40 @@ mod virtual_lookup_agreement_tests {
 }
 
 #[cfg(test)]
-mod dotdot_prefix_tests {
-    use super::dotdot_prefix;
+mod dotdot_prefixes_tests {
+    use super::dotdot_prefixes;
     use std::path::{Path, PathBuf};
 
-    /// openblas's spelling. The compiler enters `kernel/x86_64` even though
-    /// it reads nothing from it.
     #[test]
-    fn the_prefix_before_the_first_parent_is_returned() {
-        assert_eq!(
-            dotdot_prefix(Path::new("/build/source/kernel/x86_64/../generic/impl.c")),
-            Some(PathBuf::from("/build/source/kernel/x86_64"))
-        );
+    fn each_directory_climbed_out_of_is_entered() {
+        for (raw, entered) in [
+            // openblas: nothing is read from `kernel/x86_64`.
+            (
+                "/b/src/kernel/x86_64/../generic/impl.c",
+                &["/b/src/kernel/x86_64"][..],
+            ),
+            ("/b/src/kernel/impl.c", &[]),
+            ("a/b/../c/../d.h", &["a/b", "a/c"]),
+            ("/a/b/../../c/../d.h", &["/a/b", "/c"]),
+            // The empty path would be the current directory.
+            ("../include/x.h", &[]),
+            ("a/../../x.h", &["a"]),
+        ] {
+            let entered: Vec<PathBuf> = entered.iter().map(PathBuf::from).collect();
+            assert_eq!(dotdot_prefixes(Path::new(raw)), entered, "{raw}");
+        }
     }
 
-    /// A path with no `..` needs nothing created.
     #[test]
-    fn a_path_without_a_parent_component_yields_nothing() {
-        assert_eq!(
-            dotdot_prefix(Path::new("/build/source/kernel/impl.c")),
-            None
-        );
-    }
-
-    /// STOPS AT THE FIRST. A later `..` is reached from a directory the walk
-    /// has already entered, so it needs nothing of its own.
-    #[test]
-    fn only_the_first_parent_component_counts() {
-        assert_eq!(
-            dotdot_prefix(Path::new("a/b/../c/../d.h")),
-            Some(PathBuf::from("a/b"))
-        );
-    }
-
-    /// A LEADING `..` HAS NO PREFIX TO CREATE, and returning the empty path
-    /// would ask the caller to create the current directory.
-    #[test]
-    fn a_leading_parent_component_yields_nothing() {
-        assert_eq!(dotdot_prefix(Path::new("../include/x.h")), None);
+    fn a_climb_out_of_a_link_goes_on_from_where_it_leads() {
+        let top = std::env::temp_dir().join(format!("nn-climb-link-{}", std::process::id()));
+        std::fs::create_dir_all(top.join("a")).unwrap();
+        std::fs::create_dir_all(top.join("far/inc")).unwrap();
+        let top = std::fs::canonicalize(top).unwrap();
+        std::os::unix::fs::symlink("../far/inc", top.join("a/linc")).unwrap();
+        let entered = dotdot_prefixes(&top.join("a/linc/../sub/../x.h"));
+        std::fs::remove_dir_all(&top).unwrap();
+        assert_eq!(entered, [top.join("a/linc"), top.join("far/sub")]);
     }
 }
 
@@ -2767,6 +2774,32 @@ pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// `raw`, which leads to the file `real`, without a climb in it. One out of a
+/// link goes to the directory above what the link names, which is not the one
+/// above the link.
+fn without_climbs(raw: &Path, real: &Path) -> PathBuf {
+    let lexical = lexical_normalize(raw);
+    if dotdot_after_a_name(&lexical, raw) && real_path(&lexical).ok().as_deref() != Some(real) {
+        if let (Some(dir), Some(name)) = (raw.parent(), raw.file_name()) {
+            if let Ok(dir) = real_path(dir) {
+                return dir.join(name);
+            }
+        }
+    }
+    lexical
+}
+
+/// Whether `raw`, spelled `lexical` without them, has a climb that takes a
+/// name away again.
+fn dotdot_after_a_name(lexical: &Path, raw: &Path) -> bool {
+    let climbs = |p: &Path| {
+        p.components()
+            .filter(|c| *c == std::path::Component::ParentDir)
+            .count()
+    };
+    holds_dotdot(raw) && climbs(raw) != climbs(lexical)
 }
 
 /// `head.join(tail)` resolved as `canonicalize_cached` resolves it, memoized

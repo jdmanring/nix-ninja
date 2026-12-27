@@ -11361,6 +11361,9 @@ fn handle_derivation_result(
                     outer_output_paths(),
                 );
             }
+            if task.is_gcc_task {
+                crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
+            }
             drop(one_look);
 
             let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
@@ -11395,6 +11398,9 @@ fn handle_derivation_result(
         // measurement. This pair is what makes it a measurement, and it is
         // reported separately from DYN_ADDDRV_* on purpose - same call, two
         // populations, and pooling them would hide which one costs.
+        if task.is_gcc_task {
+            crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
+        }
         let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
         name_built_inputs(rpc_client, config, task, &mut drv)?;
         let t_add = std::time::Instant::now();
@@ -16564,7 +16570,7 @@ pub fn reference_surviving_inputs<'a>(
 /// The directories a relative `-I` in `scan` has to ENTER, as absolute paths
 /// under `build_dir`: `-I../examples/../src` needs `../examples` to exist,
 /// though nothing is read from it, or the kernel cannot resolve the rest.
-/// `dotdot_prefix` answers `None` for a leading `..`, which every in-tree
+/// `dotdot_prefixes` does not answer for a leading `..`, which every in-tree
 /// source dir carries once rewritten root-relative, so the leading climbs
 /// are stepped over first.
 pub fn include_dir_dotdots(scan: &str, build_dir: &Path) -> Vec<PathBuf> {
@@ -16580,7 +16586,7 @@ pub fn include_dir_dotdots(scan: &str, build_dir: &Path) -> Vec<PathBuf> {
             .take_while(|c| *c == std::path::Component::ParentDir)
             .count();
         let rest: PathBuf = dir.components().skip(climbs).collect();
-        if let Some(prefix) = c_include_parser::dotdot_prefix(&rest) {
+        for prefix in c_include_parser::dotdot_prefixes(&rest) {
             let ups: PathBuf = std::iter::repeat_n("..", climbs).collect();
             let abs = lexical_join(build_dir, &ups.join(prefix));
             if !out.contains(&abs) {
@@ -25380,11 +25386,13 @@ fn with_transitive_climbs(
         .map(PathBuf::as_path)
         .chain(includes.iter().map(AsRef::as_ref))
         .filter(|p| !under(p, store_dir))
-        .map(|p| match virtual_paths.and_then(|v| v.get(p)) {
-            Some(copy) => std::borrow::Cow::Borrowed(copy),
-            None if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p),
-            None => std::borrow::Cow::Owned(abs(p)),
-        })
+        // An input that is no product is its own copy, by its relative name.
+        .map(
+            |p| match virtual_paths.and_then(|v| v.get(p)).unwrap_or(p) {
+                p if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p),
+                p => std::borrow::Cow::Owned(abs(p)),
+            },
+        )
         .collect();
     let mut seen: rustc_hash::FxHashSet<&std::ffi::OsStr> = Default::default();
     let scanned: Vec<&Path> = read
@@ -25435,7 +25443,7 @@ fn with_transitive_climbs(
     if !new.is_empty() {
         // THE INCLUDE DIRS ABSOLUTE AND NORMALIZED. The command spells a source
         // dir relative to the build dir (`../src/lib`), and a raw join that
-        // begins with `..` has no prefix `dotdot_prefix` will name; joined onto
+        // begins with `..` has no prefix `dotdot_prefixes` will name; joined onto
         // the build dir and normalized it is `<src>/src/lib`, whose climb is.
         // From the words the key is made of, so one key has one answer.
         let include_dirs = include_dirs_placed(cmdline, |d| match d.is_absolute() {
@@ -27357,7 +27365,7 @@ pub fn needs_no_chroot(allow: bool, store_dir: &StoreDir, build_dir: &Path, cmdl
 /// (`/etc/...` against `/build/...`) is outside the project tree and not
 /// ours to upload. The target is resolved lexically first, so a climb is
 /// judged where it lands: `/build/source/../../etc/passwd` is `/etc`.
-fn same_project_tree(base: &Path, target: &Path) -> bool {
+pub(crate) fn same_project_tree(base: &Path, target: &Path) -> bool {
     fn first(p: &Path) -> Option<&std::ffi::OsStr> {
         p.components().find_map(|c| match c {
             std::path::Component::Normal(n) => Some(n),
