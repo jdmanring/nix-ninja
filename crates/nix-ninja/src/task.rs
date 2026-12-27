@@ -270,7 +270,7 @@ struct Task {
     verbose: bool,
     // Configure-time relative symlinks to recreate in the sandbox; see
     // Runner::alias_symlinks.
-    alias_symlinks: Vec<(String, String)>,
+    alias_symlinks: Arc<Vec<(String, String)>>,
     // Directories to create in the sandbox after inputs are placed, as
     // relative paths. Two populations reach it, which is why it is named for
     // what the task DOES with them rather than for where they came from: a
@@ -2158,7 +2158,7 @@ pub struct Runner {
     /// after input setup, where the relative target resolves against
     /// whatever the task actually materialized (orc, thirteenth class,
     /// 2026-08-23).
-    alias_symlinks: Vec<(String, String)>,
+    alias_symlinks: Arc<Vec<(String, String)>>,
     /// A DIRECTORY THAT IS EMPTY AT CONFIGURE TIME UPLOADS NOTHING, and a
     /// generator that writes a side product into it dies with ENOENT in
     /// the sandbox: rdma-core's pandoc-prebuilt.py copies each man page
@@ -2346,7 +2346,7 @@ impl Runner {
             tree_siblings: HashMap::default(),
             tree_writer_outs: std::collections::BTreeMap::new(),
             build_dir_inputs: HashMap::default(),
-            alias_symlinks: Vec::new(),
+            alias_symlinks: Default::default(),
             empty_dirs: Vec::new(),
             configure_record: None,
             producer_index: None,
@@ -2616,13 +2616,14 @@ impl Runner {
             let fid = self.add_derived_file(files, derived_file.clone());
             self.build_dir_inputs.insert(fid, derived_file);
         }
-        self.alias_symlinks.extend(plan.aliases);
+        let aliases = Arc::make_mut(&mut self.alias_symlinks);
+        aliases.extend(plan.aliases);
         self.empty_dirs.extend(plan.empty_dirs);
         // Deterministic order: the encoded env value must be a function
         // of the SET, not of readdir order, or every run re-keys every
         // task derivation.
-        self.alias_symlinks.sort();
-        self.alias_symlinks.dedup();
+        aliases.sort();
+        aliases.dedup();
         self.empty_dirs.sort();
         self.empty_dirs.dedup();
         match recorded {
@@ -3040,12 +3041,14 @@ impl Runner {
         // argument as the stamp edges above.
         add_step_outputs(&mut self.co_outputs, build.outs());
 
-        // Record soname links BEFORE building the task, same ordering.
-        {
+        // Record soname links BEFORE building the task, same ordering. The
+        // names are gathered for a command that can be one.
+        let command = build.cmdline.as_deref().unwrap_or("");
+        if command.contains(SONAME_LINK_COMMAND) {
             let name = |f: &FileId| files.by_id[*f].name.as_str();
             let ins: Vec<&str> = build.explicit_ins().iter().map(name).collect();
             let outs: Vec<&str> = build.outs().iter().map(name).collect();
-            if soname_link_edge(build.cmdline.as_deref().unwrap_or(""), &ins, &outs) {
+            if soname_link_edge(command, &ins, &outs) {
                 self.soname_links
                     .insert(build.explicit_ins()[0], build.outs().to_vec());
             }
@@ -3079,10 +3082,9 @@ impl Runner {
             .collect();
             // An include named, not pathed, counts only where the graph
             // PRODUCES the gir: an installed one is already an input.
-            let named_argv = pickled
-                .or_else(|| command_words(cmd).ok().map(|w| w.to_vec()))
-                .unwrap_or_default();
-            for fid in gir_named_include_candidates(&named_argv)
+            let words = command_words(cmd).unwrap_or_default();
+            let named_argv = pickled.as_deref().unwrap_or(&words);
+            for fid in gir_named_include_candidates(named_argv)
                 .iter()
                 .filter_map(on_graph)
             {
@@ -4270,7 +4272,7 @@ impl Runner {
             outputs,
             outer_stage_outputs,
             verbose: self.config.verbose,
-            alias_symlinks: Vec::new(),
+            alias_symlinks: Default::default(),
             make_dirs: Vec::new(),
             copy_inputs: false,
             read_outputs: Vec::new(),
@@ -4495,7 +4497,7 @@ impl Runner {
             if build.ordering_ins().iter().any(names_shared_lib)
                 || build.outs().iter().any(names_shared_lib)
             {
-                for (link, target) in &self.alias_symlinks {
+                for (link, target) in self.alias_symlinks.iter() {
                     if !shared_library_spelling(link) {
                         continue;
                     }
@@ -7581,13 +7583,13 @@ impl Runner {
             // The walk's set is sorted and deduped already, so an edge with
             // no declared link carries it byte for byte.
             alias_symlinks: if source_aliases.is_empty() {
-                self.alias_symlinks.clone()
+                Arc::clone(&self.alias_symlinks)
             } else {
-                let mut all = self.alias_symlinks.clone();
+                let mut all = self.alias_symlinks.to_vec();
                 all.extend(source_aliases);
                 all.sort();
                 all.dedup();
-                all
+                all.into()
             },
             make_dirs,
             copy_inputs,
@@ -7849,8 +7851,11 @@ fn completed_counter_advances_and_stamps_time() {
     );
 }
 
+/// What CMake runs to link a library to its soname.
+const SONAME_LINK_COMMAND: &str = "cmake_symlink_library";
+
 pub fn soname_link_edge(cmdline: &str, ins: &[&str], outs: &[&str]) -> bool {
-    cmdline.contains("cmake_symlink_library")
+    cmdline.contains(SONAME_LINK_COMMAND)
         && ins.len() == 1
         && shared_library_spelling(ins[0])
         && !outs.is_empty()
@@ -8355,9 +8360,8 @@ pub fn wl_produced_output(
             .strip_prefix(build_dir)
             .ok()?
             .to_string_lossy()
-            .into_owned()
     } else {
-        cand.to_string()
+        cand.into()
     };
     let fid = files.lookup(&name)?;
     // A SOURCE FILE IS NOT A PRODUCED NODE. Without this the reader would
@@ -16386,7 +16390,6 @@ pub fn runs_gtest_discovery(cmdline: &str, script_text: Option<&str>) -> bool {
 mod runs_gtest_discovery_tests;
 
 fn path_defined_dirs(cmdline: &str, store_dir: &StoreDir, build_dir: &Path) -> Vec<PathBuf> {
-    let store = store_dir.to_string();
     let mut out = Vec::new();
     let words = command_words(cmdline).unwrap_or_default();
     let mut words = words.iter();
@@ -16402,7 +16405,7 @@ fn path_defined_dirs(cmdline: &str, store_dir: &StoreDir, build_dir: &Path) -> V
         };
         let value = value.trim_matches('"');
         let p = Path::new(value);
-        if !p.is_absolute() || p.starts_with(&store) || !same_project_tree(build_dir, p) {
+        if !p.is_absolute() || under(p, store_dir.to_path()) || !same_project_tree(build_dir, p) {
             continue;
         }
         if p.is_dir() {
@@ -25363,17 +25366,31 @@ const TOOLCHAIN_TOOLS: [&str; 26] = [
 ];
 
 fn command_names_toolchain(cmdline: &str) -> bool {
-    cmdline
-        .split(|c: char| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | '`' | '='
-                )
-        })
-        .filter(|t| !t.is_empty())
-        .map(|t| t.rsplit('/').next().unwrap_or(t))
-        .any(|base| TOOLCHAIN_TOOLS.contains(&base))
+    toolchain_words(cmdline).next().is_some()
+}
+
+/// The words of a command that name a toolchain program by their last
+/// component, as the command spells them.
+fn toolchain_words(cmdline: &str) -> impl Iterator<Item = &str> {
+    let ends_a_word = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | '`' | '='
+            )
+    };
+    const LONGEST: usize = "gcc-ranlib".len();
+    cmdline.split(ends_a_word).filter(|word| {
+        // Asked of every word of every step: most end in a name that is
+        // longer than any of the programs', which its last bytes show.
+        let tail = &word.as_bytes()[word.len().saturating_sub(LONGEST + 1)..];
+        let base = match tail.iter().rposition(|b| *b == b'/') {
+            Some(slash) => &tail[slash + 1..],
+            None if tail.len() <= LONGEST => tail,
+            None => return false,
+        };
+        TOOLCHAIN_TOOLS.iter().any(|tool| tool.as_bytes() == base)
+    })
 }
 
 /// True when the command names a toolchain program by ABSOLUTE PATH, which
@@ -25387,28 +25404,9 @@ fn command_names_toolchain(cmdline: &str) -> bool {
 /// breadth is right for choosing the closure. It is the REFUSAL that must not
 /// fire here, and only when nothing on the line needs resolving through PATH.
 fn names_only_absolute_toolchain(cmdline: &str) -> bool {
-    let mut any_tool = false;
-    for tok in cmdline.split(|c: char| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | '`' | '='
-            )
-    }) {
-        if tok.is_empty() {
-            continue;
-        }
-        let base = tok.rsplit('/').next().unwrap_or(tok);
-        if !TOOLCHAIN_TOOLS.contains(&base) {
-            continue;
-        }
-        any_tool = true;
-        // A tool named without a leading slash has to come from PATH.
-        if !tok.starts_with('/') {
-            return false;
-        }
-    }
-    any_tool
+    let mut words = toolchain_words(cmdline).peekable();
+    // A tool named without a leading slash has to come from PATH.
+    words.peek().is_some() && words.all(|word| word.starts_with('/'))
 }
 
 /// WHETHER THIS TASK WILL LOOK `cc` UP ON PATH, and so must be refused when the
