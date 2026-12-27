@@ -125,6 +125,29 @@ pub fn is_link(path: &Path) -> Option<bool> {
     Some(link)
 }
 
+/// `real_path` of a directory that is there, asked once while a run lasts, as
+/// `is_dir_kept` is. Each is kept for good: a build names few.
+pub(crate) fn real_dir_kept(dir: &Path) -> Option<Cow<'static, Path>> {
+    static REAL: LazyLock<WhileStanding<FxHashMap<OsString, &'static Path>>> =
+        LazyLock::new(Default::default);
+    let period = standing();
+    if let Some(real) = REAL
+        .read(period)
+        .and_then(|k| k.1.get(dir.as_os_str()).copied())
+    {
+        return Some(real.into());
+    }
+    let real = real_path(dir).ok()?;
+    let Some(period) = period else {
+        return Some(real.into());
+    };
+    let real: &'static Path = Box::leak(real.into_boxed_path());
+    REAL.keep(period, |known| {
+        known.insert(dir.into(), real);
+    });
+    Some(real.into())
+}
+
 /// Whether `path` is a directory. One that is there is asked about once while
 /// a run lasts: nothing in a run takes one away that a later step names.
 pub fn is_dir_kept(path: &Path) -> bool {

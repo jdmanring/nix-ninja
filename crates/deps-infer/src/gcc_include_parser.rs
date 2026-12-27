@@ -1,6 +1,6 @@
 use crate::c_include_parser::{is_lexically_normal, lexical_normalize};
 use crate::last_name::under;
-use crate::real_path::real_path;
+use crate::real_path::real_dir_kept;
 use anyhow::{anyhow, Result};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -138,8 +138,8 @@ fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> IncludeDi
 /// what is there. A store path is its own name.
 fn where_it_is(dir: &Path) -> Cow<'_, Path> {
     if !under(dir, Path::new("/nix/store")) {
-        if let Ok(real) = real_path(dir) {
-            return real.into();
+        if let Some(real) = real_dir_kept(dir) {
+            return real;
         }
     }
     match is_lexically_normal(dir) {
