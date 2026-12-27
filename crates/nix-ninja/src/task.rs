@@ -6640,12 +6640,14 @@ impl Runner {
         // install pass, "Unable to write header file alias:
         // .../QtWaylandGlobalVersion", 2026-10-17.
         let build_dir = &self.config.build_dir;
-        let configured = declares_syncqt_timestamp(&declared)
-            .then(|| std::fs::metadata(build_dir.join("build.ninja")))
-            .and_then(|m| m.ok()?.modified().ok());
+        let configured = || {
+            let manifest = std::fs::metadata(build_dir.join("build.ninja"));
+            manifest.and_then(|m| m.modified()).ok()
+        };
+        let syncqt = declares_syncqt_timestamp(&declared);
         let earlier = syncqt_earlier_products(
             &declared,
-            configured,
+            syncqt.then(configured).flatten(),
             input_set.paths(),
             |p| {
                 files
@@ -6679,7 +6681,7 @@ impl Runner {
         let configured_outputs = if is_gcc_task {
             Vec::new()
         } else {
-            configure_time_outputs(&declared, configured, |p| {
+            configure_time_outputs(&declared, configured(), |p| {
                 std::fs::symlink_metadata(build_dir.join(p)).ok()
             })
         };
