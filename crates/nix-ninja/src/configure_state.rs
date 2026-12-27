@@ -39,6 +39,7 @@
 //! a torn compacted file falls back to the journal underneath it.
 
 use crate::derived::DerivedFile;
+use crate::ninja_state::rapidhash;
 use deps_infer::last_name::LastName;
 use deps_infer::real_path::real_path;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -959,7 +960,7 @@ fn tree_hash(path: &Path) -> Option<String> {
         let meta = file.metadata().ok()?;
         let mut data = Vec::with_capacity(meta.len() as usize + 1);
         std::io::Read::read_to_end(&mut file, &mut data).ok()?;
-        data.hash(h);
+        rapidhash(&data).hash(h);
         (meta.mode() & 0o111 != 0).hash(h);
         Some(())
     };
@@ -1688,7 +1689,8 @@ fn header(build_dir: &Path) -> Option<String> {
             return None;
         }
         p.hash(&mut hasher);
-        text.hash(&mut hasher);
+        // The bytes by a fast hash of their own: qemu's manifest is 78 MB.
+        text.as_deref().map(rapidhash).hash(&mut hasher);
         files.push(stamped.unwrap_or((p.clone(), 0, 0, 0)));
         // Checked whole first, which is several times as fast as the lossy
         // reading: qemu's manifest is 78 MB.
