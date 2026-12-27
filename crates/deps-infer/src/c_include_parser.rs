@@ -311,9 +311,13 @@ fn bfs_parse_includes_with_defines(
             if failed.is_some() {
                 continue;
             }
-            // A unit is read for one compile, so what it resolves to is not
-            // worth keeping; a header is reached by many.
-            let keep = !(seeds && file.unit);
+            // Most units are read for one compile, and what they resolve to is
+            // not worth keeping; a header is reached by many. A generated one
+            // is an input of each compile that waits for it, and is kept from
+            // the second walk on: the 705 compiles of qemu-img resolved 37,133
+            // units.
+            let keep = !(seeds && file.unit)
+                || (file.given).swap(true, std::sync::atomic::Ordering::Relaxed);
             let source =
                 match resolve_includes(read, file, include_dirs, &known, virtual_paths, keep) {
                     Ok(source) => source,
@@ -514,6 +518,8 @@ struct Reached {
     name: u32,
     /// Whether it is named as a source and not as a header.
     unit: bool,
+    /// Whether a walk has been given it as such.
+    given: std::sync::atomic::AtomicBool,
     /// Whether it is named as CMake names preprocessed Fortran.
     preprocessed: bool,
     /// `canonicalize_cached` without a map, once asked.
@@ -541,6 +547,7 @@ fn reached(path: &Path) -> &'static Reached {
         path: path.into(),
         name,
         unit,
+        given: Default::default(),
         preprocessed: path
             .last_name()
             .and_then(|n| n.to_str())
@@ -2679,6 +2686,9 @@ impl<'a> Made<'a> {
 pub struct VirtualPaths<'a> {
     made: Made<'a>,
     names: Option<rustc_hash::FxHashMap<u32, Group<'a>>>,
+    /// A bit for each of `names`: a walk asks of every include of every file
+    /// it comes to, and nearly none names an entry.
+    held: Vec<u64>,
 }
 
 /// The entries of the map whose keys end in one name.
@@ -2700,8 +2710,14 @@ impl<'a> VirtualPaths<'a> {
         let map = made.map;
         let mut names: rustc_hash::FxHashMap<u32, Group> = Default::default();
         names.reserve(map.len());
+        let mut held: Vec<u64> = Vec::new();
         let mut add = |name: u32, entry| {
             use std::collections::hash_map::Entry;
+            let word = name as usize / 64;
+            if word >= held.len() {
+                held.resize(word + 1, 0);
+            }
+            held[word] |= 1 << (name % 64);
             match names.entry(name) {
                 Entry::Occupied(mut o) => o.get_mut().more.push(entry),
                 Entry::Vacant(v) => {
@@ -2730,12 +2746,17 @@ impl<'a> VirtualPaths<'a> {
         Self {
             made,
             names: Some(names),
+            held,
         }
     }
 
     pub fn unscreened(made: impl Into<Made<'a>>) -> Self {
         let made = made.into();
-        Self { made, names: None }
+        Self {
+            made,
+            names: None,
+            held: Vec::new(),
+        }
     }
 
     /// The map, or None when no key can equal any head joined with `tail`.
@@ -2746,10 +2767,13 @@ impl<'a> VirtualPaths<'a> {
 
     /// `for_tail` of a path whose `name_id` this is.
     fn for_name(&self, name: u32) -> Option<Made<'a>> {
-        match &self.names {
-            Some(names) if name != 0 && !names.contains_key(&name) => None,
-            _ => Some(self.made),
-        }
+        (self.names.is_none() || name == 0 || self.holds(name)).then_some(self.made)
+    }
+
+    /// Whether a key ends in the name.
+    fn holds(&self, name: u32) -> bool {
+        let word = self.held.get(name as usize / 64);
+        word.is_some_and(|w| w >> (name % 64) & 1 != 0)
     }
 
     /// The entries whose keys end in the name.
@@ -2764,9 +2788,10 @@ impl<'a> VirtualPaths<'a> {
     /// is empty, and None where it does not say what the map answers.
     fn group_of(&self, name: u32) -> Option<u32> {
         let names = self.names.as_ref().filter(|_| name != 0)?;
-        let Some(group) = names.get(&name) else {
+        if !self.holds(name) {
             return Some(0);
-        };
+        }
+        let group = &names[&name];
         if group.number.get() == 0 {
             let mut entries: Vec<_> = self.group(name).collect();
             entries.sort();
@@ -4186,6 +4211,41 @@ pub(crate) mod tests {
             *includes,
             [std::fs::canonicalize(d.join("inner.h")).unwrap()]
         );
+    }
+
+    /// A unit that a second walk is given is kept as a header is, and read again
+    /// once its text has changed.
+    #[test]
+    fn a_unit_many_walks_are_given_is_resolved_twice() {
+        let _g = scan_lock();
+        let scratch = Scratch::new("nn-given-unit");
+        let d = std::fs::canonicalize(&scratch.0).unwrap();
+        for f in ["a.h", "b.h"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let unit = d.join("made.c");
+        let write = |text: &str, secs: u64| {
+            std::fs::write(&unit, text).unwrap();
+            let then = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+            let file = std::fs::File::options().write(true).open(&unit).unwrap();
+            file.set_modified(then).unwrap();
+        };
+        let walk = || {
+            let before = super::RESOLVED_HITS.with(|n| n.get());
+            let dirs = std::slice::from_ref(&d);
+            let scan = super::bfs_parse_includes(vec![unit.clone()], dirs, None).unwrap();
+            let hits = super::RESOLVED_HITS.with(|n| n.get()) - before;
+            (scan.includes[1..].to_vec(), hits)
+        };
+        let (a, b) = (d.join("a.h"), d.join("b.h"));
+        write("#include \"a.h\"\n", 60);
+        // The header counts from the second walk on, the unit from the third.
+        for hits in [0, 1, 2, 2] {
+            assert_eq!(walk(), (vec![&*a], hits));
+        }
+        write("#include \"b.h\"\n", 30);
+        assert_eq!(walk(), (vec![&*b], 0));
+        assert_eq!(walk(), (vec![&*b], 2));
     }
 
     /// What a file's includes resolve to is kept by the list of dirs and the
