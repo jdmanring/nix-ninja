@@ -432,8 +432,19 @@ binding rule; the long form is the detail file's mechanism notes.
   `nix-ninja: still waiting on N edge(s) ...` every 300 s and fails loudly
   naming missing edges if every sender dies; `JobPermits` announces
   `nix-ninja: waiting for job permits (...)` after 30 s.
-- **BOM walk membership** (`scan_c_includes`): `includes_seen` `HashSet`,
-  never `Vec::contains`.
+- **What the include walk keeps** for the process (`c_include_parser.rs`):
+  a record of each path it reached (`Reached`, leaked, so passes compare its
+  number or its address) and what each file's directives resolve to, by its
+  list of include dirs (`RESOLVED`). An answer is given again only for the same
+  text (`Resolved::holds`) and the same files of the build under its names
+  (`made`). A path outside the store is asked about once in a discovery
+  (`OneLook`), and once in a period only where no step's writing can reach it
+  (`standing_for`). A new question about a header goes through these or a memo
+  keyed as fully.
+- **A held-back upload**: the client works out a file's store path and sends
+  the file only when a request names the path (`hold_back`, `send_held_back`).
+  Whatever gives the daemon a store path by another way (text with no
+  references, a saved answer) has to send what it names first.
 - **Macro arms** (`macro_arm_headers`): keep an arm only if it resolves to
   a REGULAR FILE through the command's own include dirs; a single quoted
   arm skipped, a single angle arm carried. `include_dirs_named` is for dirs
@@ -727,7 +738,7 @@ Stats `file adds N s/M calls (H s on cache hits)`: stamp-cache hits
 (`nar_stamp_hit`, ~97%) vs real uploads (the only part a change reaches);
 THREAD TIME under `new_opaque_files`; store-add calls must equal the NAR
 total (`counter_disagreement`). The cache persists across local drives
-(`nar_stamps_snapshot`, `seed_nar_stamps`), cold in a sandbox. Realise
+(`nar_stamps_to_save`, `seed_nar_stamps`), cold in a sandbox. Realise
 minutes are single-path BUILDS of first-time tasks (memo ~96%); releasing
 handles or depsets are refuted fixes.
 

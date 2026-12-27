@@ -46,6 +46,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `cmake-configure-cache-reads.sh` | mkCMakePackage's useConfigureCache, the three things it must do | Nix |
 | `cmake-p-include-module-repro.sh` | A `cmake -P` script that includes a sibling module by bare name, and (second edge, 2026-10-09) a `cmake -P` script no edge declares | Nix |
 | `cmake-rpath-padding-repro.sh` | CMake reserves space for its install-time rpath rewrite by padding the build-time rpath with empty entries - a run of trailing colons - sized to the install value | Nix |
+| `compile-answers-drv-repro.sh` | What a compile's own text and flags are asked reaches its derivation | Nix |
 | `cpack-config-blanket-repro.sh` | CMake's CPack configurations leave the input blanket; a step naming one still gets it | Nix |
 | `daemon-gap-cpu-probe.sh` | Is the daemon working or stuck during a watchdog gap? | Nix |
 | `declared-output-unwritten-repro.sh` | A declared output the command never writes | Nix |
