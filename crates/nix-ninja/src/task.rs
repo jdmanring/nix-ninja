@@ -1004,23 +1004,35 @@ fn memory_bounds_gib() -> (u64, u64) {
 }
 
 fn read_memory_bounds_gib() -> (u64, u64) {
-    let total = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("MemTotal:"))
-                .and_then(|l| l.split_whitespace().nth(1))
-                .and_then(|kb| kb.parse::<u64>().ok())
-        })
-        .map(|kb| kb / (1024 * 1024))
-        .unwrap_or(0);
+    let total = total_kib().map_or(0, |kib| kib / (1024 * 1024));
     (total / 5, total / 2)
+}
+
+/// A short file of /proc, in one read: the kernel writes it anew for each
+/// open, and a reader that sizes its buffer as it goes asks eight times.
+fn proc_text(path: &str) -> Option<String> {
+    use std::io::Read as _;
+    let mut text = [0; 4096];
+    let n = std::fs::File::open(path).ok()?.read(&mut text).ok()?;
+    Some(String::from_utf8_lossy(&text[..n]).into_owned())
+}
+
+/// `field` of /proc/meminfo's `text`, in KiB.
+fn meminfo_kib(text: &str, field: &str) -> Option<u64> {
+    let rest = text.lines().find_map(|l| l.strip_prefix(field))?;
+    rest.split_whitespace().next()?.parse().ok()
+}
+
+static TOTAL_KIB: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+
+/// The machine's memory, which any reading of what is available also tells.
+fn total_kib() -> Option<u64> {
+    *TOTAL_KIB.get_or_init(|| meminfo_kib(&proc_text("/proc/meminfo")?, "MemTotal:"))
 }
 
 /// One-minute load average, or 0.0 where /proc cannot be read.
 fn load_average() -> f64 {
-    std::fs::read_to_string("/proc/loadavg")
-        .ok()
+    proc_text("/proc/loadavg")
         .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
         .unwrap_or(0.0)
 }
@@ -1196,16 +1208,11 @@ fn linked_bytes(
 /// Available memory in GiB, or `u64::MAX` where /proc cannot be read - an
 /// unreadable meminfo must not silently serialize the whole round.
 pub(crate) fn available_gib() -> u64 {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("MemAvailable:"))
-                .and_then(|l| l.split_whitespace().nth(1))
-                .and_then(|kb| kb.parse::<u64>().ok())
-        })
-        .map(|kb| kb / (1024 * 1024))
-        .unwrap_or(u64::MAX)
+    let Some(text) = proc_text("/proc/meminfo") else {
+        return u64::MAX;
+    };
+    TOTAL_KIB.get_or_init(|| meminfo_kib(&text, "MemTotal:"));
+    meminfo_kib(&text, "MemAvailable:").map_or(u64::MAX, |kib| kib / (1024 * 1024))
 }
 
 /// The sandbox cgroup whose ceiling kills builders, from
@@ -1868,7 +1875,11 @@ impl JobPermits {
                     let r = Readings {
                         avail_gib: available_gib(),
                         cgroup_avail_gib: live_cgroup_avail_gib(),
-                        load: load_average(),
+                        // Read only by a run given `-l`.
+                        load: match self.load_limit > 0.0 {
+                            true => load_average(),
+                            false => 0.0,
+                        },
                         reserve_gib,
                         full_gib,
                     };
@@ -20556,8 +20567,7 @@ fn grd_reference_candidates_at(read_from: &Path, grd: &Path) -> Result<Vec<PathB
 /// progress line, and a driver that cannot read its own /proc must not die
 /// mid-round over a diagnostic.
 fn self_rss_mib() -> u64 {
-    std::fs::read_to_string("/proc/self/statm")
-        .ok()
+    proc_text("/proc/self/statm")
         .and_then(|s| {
             s.split_whitespace()
                 .nth(1)
@@ -20777,7 +20787,7 @@ pub(crate) fn record_heap_baseline() {
 pub(crate) fn heap_limit_mib() -> u64 {
     parse_heap_limit(
         std::env::var("NIX_NINJA_HEAP_LIMIT_MIB").ok().as_deref(),
-        phys_mem_mib(),
+        total_kib().map(|kib| kib / 1024),
     )
     .min(cgroup_max_mib().unwrap_or(u64::MAX))
 }
@@ -20791,20 +20801,6 @@ fn parse_heap_limit(var: Option<&str>, phys_mem_mib: Option<u64>) -> u64 {
         }
     }
     phys_mem_mib.map(|m| m / 2).unwrap_or(u64::MAX)
-}
-
-fn phys_mem_mib() -> Option<u64> {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()?
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("MemTotal:")?
-                .split_whitespace()
-                .next()?
-                .parse::<u64>()
-                .ok()
-        })
-        .map(|kb| kb / 1024)
 }
 
 /// Refuse a schedule whose resolve LIVE heap is past the limit. Called on
