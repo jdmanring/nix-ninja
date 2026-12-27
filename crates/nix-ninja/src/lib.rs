@@ -13,6 +13,7 @@ mod configure_state;
 pub mod derived;
 mod discovery_cache;
 mod dyndep;
+mod found_on_path;
 mod install_sources;
 pub mod local;
 pub(crate) mod local_edge;

@@ -244,6 +244,15 @@ pub fn earlier_runs_trusted() -> bool {
     )
 }
 
+/// Where one driver of a build leaves what the build's other drivers may use:
+/// `$NIX_BUILD_TOP`, and None outside a build or with the caches off.
+pub(crate) fn shared_home() -> Option<PathBuf> {
+    let setting = std::env::var("NIX_NINJA_RESOLVE_CACHE").ok();
+    let top = std::env::var_os("NIX_BUILD_TOP").map(PathBuf::from)?;
+    let (_, stamps) = cache_homes(setting.as_deref(), Some(&top), Path::new(""))?;
+    (stamps.parent() == Some(&top)).then_some(top)
+}
+
 fn persistence_enabled(setting: Option<&str>, in_nix_build: bool) -> bool {
     match setting {
         Some("0") => false,

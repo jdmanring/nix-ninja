@@ -1,6 +1,7 @@
 use crate::derived::{
     paths_differ, sort_and_dedup, DerivedFile, InPlace, InputLines, InputSet, Kinds,
 };
+use crate::found_on_path::{self, Found};
 use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
@@ -11722,43 +11723,67 @@ fn which_store_path_opt(store_dir: &StoreDir, binary_name: &str) -> Result<Optio
     // Nearly every compile names one compiler, and looking it up asks every
     // directory before the one that has it. The answer stands where they are
     // all in the store, by the PATH it was found on.
-    type Known = (Option<OsString>, HashMap<String, StorePath>);
-    static KEPT: LazyLock<Mutex<Known>> = LazyLock::new(Default::default);
+    static KEPT: LazyLock<Mutex<(Option<OsString>, Found)>> = LazyLock::new(Default::default);
     let path = std::env::var_os("PATH");
+    let dirs = path.as_deref().unwrap_or_default();
+    let not_found = |err| anyhow!("Failed to find {binary_name}: {err}");
     let mut kept = KEPT.lock().unwrap();
     if kept.0 != path {
-        *kept = (path.clone(), HashMap::default());
+        *kept = (path.clone(), found_on_path::read(store_dir, dirs));
     }
-    if let Some(known) = kept.1.get(binary_name) {
-        return Ok(Some(known.clone()));
+    match kept.1.get(binary_name) {
+        Some(Some(known)) => return Ok(Some(known.clone())),
+        Some(None) => return Err(not_found(which::Error::CannotFindBinaryPath)),
+        None => drop(kept),
     }
-    drop(kept);
-    let found = which_store_path_now(store_dir, binary_name)?;
-    let Some((at, object)) = found else {
-        return Ok(None);
-    };
-    let dirs = path.as_deref().unwrap_or_default();
-    if stays_on_path(store_dir.as_ref(), dirs, binary_name, &at) {
+    let store = store_dir.as_ref();
+    let keep = |object: Option<&StorePath>| {
         let mut kept = KEPT.lock().unwrap();
         if kept.0 == path {
-            kept.1.insert(binary_name.to_string(), object.clone());
+            kept.1.insert(binary_name.to_string(), object.cloned());
+            found_on_path::keep(store_dir, dirs, binary_name, object);
         }
+    };
+    let at = match on_path(binary_name, dirs) {
+        Ok(at) => at,
+        Err(err) => {
+            if err == which::Error::CannotFindBinaryPath
+                && !binary_name.contains('/')
+                && std::env::split_paths(dirs).all(|dir| never_written(&dir, store))
+            {
+                keep(None);
+            }
+            return Err(not_found(err));
+        }
+    };
+    let Some(object) = store_object_of(store_dir, binary_name, &at)? else {
+        return Ok(None);
+    };
+    if stays_on_path(store, dirs, binary_name, &at) {
+        keep(Some(&object));
     }
     Ok(Some(object))
+}
+
+/// Whether `dir` holds now what it will hold when the build ends: it is in
+/// the store and not in an output the build is writing.
+fn never_written(dir: &Path, store: &Path) -> bool {
+    let written = |out: &String| under(dir, Path::new(out));
+    under(dir, store) && !outer_output_paths().iter().any(written)
 }
 
 /// Whether `name`, found as `at`, is found there again while PATH is `dirs`:
 /// no directory that was searched can come to hold it.
 fn stays_on_path(store: &Path, dirs: &OsStr, name: &str, at: &Path) -> bool {
     if name.contains('/') {
-        return under(Path::new(name), store);
+        return never_written(Path::new(name), store);
     }
     let mut searched = std::env::split_paths(dirs);
     searched
         .by_ref()
         .take_while(|dir| !at.parent().is_some_and(|found| found == dir))
-        .all(|dir| under(&dir, store))
-        && under(at, store)
+        .all(|dir| never_written(&dir, store))
+        && never_written(at, store)
 }
 
 #[cfg(test)]
@@ -11796,26 +11821,21 @@ fn may_run(file: &Path) -> bool {
     unsafe { libc::access(file.as_ptr(), libc::X_OK) == 0 }
 }
 
-/// Where PATH has the binary, and the store path it lives in.
-fn which_store_path_now(
+/// The store path that `binary_path`, where PATH has the binary, lives in.
+fn store_object_of(
     store_dir: &StoreDir,
     binary_name: &str,
-) -> Result<Option<(PathBuf, StorePath)>> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let binary_path = on_path(binary_name, &path)
-        .map_err(|err| anyhow!("Failed to find {}: {}", binary_name, err))?;
-
+    binary_path: &Path,
+) -> Result<Option<StorePath>> {
     // Canonicalize will resolve all symlinks and return an absolute path
-    let canonical_path = real_path(&binary_path).with_context(|| {
+    let canonical_path = real_path(binary_path).with_context(|| {
         format!(
             "canonicalize {} (from PATH lookup of {})",
             binary_path.display(),
             binary_name
         )
     })?;
-
-    let object = store_path_of_binary(store_dir, binary_name, &canonical_path)?;
-    Ok(object.map(|object| (binary_path, object)))
+    store_path_of_binary(store_dir, binary_name, &canonical_path)
 }
 
 /// The store path holding CANONICAL, the fully resolved file a PATH lookup of
