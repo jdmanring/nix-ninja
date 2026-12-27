@@ -1,4 +1,4 @@
-use crate::derived::{DerivedFile, InputLines, InputSet, Kinds};
+use crate::derived::{paths_differ, DerivedFile, InputLines, InputSet, Kinds};
 use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
@@ -9630,7 +9630,8 @@ fn build_task_derivation<'t>(
     // Dropping the upload rather than the output is also the only order that
     // works: the output does not exist yet, so it cannot be re-read the way
     // the pass below re-reads a stale upload.
-    {
+    let every_path_differs = paths_differ(task.inputs.iter().chain(&discovered_inputs));
+    if !every_path_differs {
         let built_paths: HashSet<&PathBuf> = task
             .inputs
             .iter()
@@ -9690,7 +9691,7 @@ fn build_task_derivation<'t>(
     // One group per normalized build path; the emitted spelling is left as the
     // inputs carry it, since the grouper's job is to DETECT the collision, not
     // to rewrite what the task places.
-    {
+    if !every_path_differs {
         let all: Vec<&DerivedFile> = task
             .inputs
             .iter()
@@ -17479,7 +17480,7 @@ pub(crate) fn normalize_build_path_lexical(p: &Path) -> PathBuf {
 /// `normalize_build_path_lexical`, borrowed where `p` is spelled that way
 /// already: a plain path, or one that climbs first and is plain from there,
 /// as every source file of a build directory inside its source tree is.
-fn normal_spelling(p: &Path) -> Cow<'_, Path> {
+pub(crate) fn normal_spelling(p: &Path) -> Cow<'_, Path> {
     let mut below = p.as_os_str().as_encoded_bytes();
     while let Some(rest) = below.strip_prefix(b"../") {
         below = rest;

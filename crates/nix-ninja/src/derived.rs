@@ -6,15 +6,15 @@
 //! copy. Changing one through the handle copies the record first if another
 //! holder has it, so a clone is still a value of its own.
 
-use crate::task::{encoded_build_path, join_encoded_inputs};
+use crate::task::{encoded_build_path, join_encoded_inputs, normal_spelling};
 use anyhow::Context;
 use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
-use harmonia_store_path::StoreDir;
+use harmonia_store_path::{StoreDir, StorePath};
 use nix_ninja_task::derived_file::{split_encoded_list, write_shown, DerivedFile as Record};
 use rustc_hash::FxHasher;
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
@@ -33,6 +33,8 @@ struct Kept {
     line: OnceLock<Line>,
     /// Whether it is a directory of the store, once it is there.
     tree: OnceLock<bool>,
+    /// `place_of` its path.
+    place: OnceLock<u64>,
 }
 
 /// The file as `NIX_NINJA_INPUTS` spells it.
@@ -61,6 +63,8 @@ impl Line {
 struct OfPath {
     hash: u64,
     kinds: Kinds,
+    /// Whether `normal_spelling` leaves it as it is.
+    normal: bool,
 }
 
 /// What a path's name makes the file, for the readers that look for one kind
@@ -120,6 +124,7 @@ impl From<Record> for Kept {
             path: OnceLock::new(),
             line: OnceLock::new(),
             tree: OnceLock::new(),
+            place: OnceLock::new(),
         }
     }
 }
@@ -132,6 +137,7 @@ impl DerivedFile {
             OfPath {
                 hash: fx.finish(),
                 kinds: Kinds::of(&self.build_path),
+                normal: matches!(normal_spelling(&self.build_path), Cow::Borrowed(_)),
             }
         })
     }
@@ -191,8 +197,36 @@ impl Ord for DerivedFile {
         if Arc::ptr_eq(&self.0, &other.0) {
             return Ordering::Equal;
         }
-        (**self).cmp(&**other)
+        let place = |f: &Self| *f.0.place.get_or_init(|| place_of(&f.derived_path));
+        let by_place = place(self).cmp(&place(other));
+        by_place.then_with(|| (**self).cmp(&**other))
     }
+}
+
+/// A number that puts paths in the order they have, where it tells them apart:
+/// what a step makes before what the store holds, each by its store hash, which
+/// is compared from its last byte.
+fn place_of(path: &SingleDerivedPath) -> u64 {
+    let hash = |path: &StorePath| {
+        let hash: &[u8; 20] = path.hash().as_ref();
+        u64::from_le_bytes(hash[12..].try_into().expect("eight bytes")) >> 1
+    };
+    match path {
+        SingleDerivedPath::Opaque(path) => hash(path) | 1 << 63,
+        SingleDerivedPath::Built { drv_path, .. } => match &**drv_path {
+            SingleDerivedPath::Opaque(drv) => hash(drv),
+            SingleDerivedPath::Built { .. } => 0,
+        },
+    }
+}
+
+/// Whether it is certain that no two of `files` have one build path, however
+/// they are spelled.
+pub fn paths_differ<'f>(files: impl Iterator<Item = &'f DerivedFile>) -> bool {
+    let mut seen: rustc_hash::FxHashSet<u64> = Default::default();
+    seen.reserve(files.size_hint().0);
+    let mut files = files.map(DerivedFile::of_path);
+    files.all(|path| path.normal && seen.insert(path.hash))
 }
 
 impl DerivedFile {
@@ -233,6 +267,7 @@ impl DerefMut for DerivedFile {
         kept.path = OnceLock::new();
         kept.line = OnceLock::new();
         kept.tree = OnceLock::new();
+        kept.place = OnceLock::new();
         &mut kept.record
     }
 }

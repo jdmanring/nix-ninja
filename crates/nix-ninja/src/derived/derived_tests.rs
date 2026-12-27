@@ -1,4 +1,4 @@
-use super::{DerivedFile, InputLines, InputSet, Kinds};
+use super::{paths_differ, place_of, DerivedFile, InputLines, InputSet, Kinds};
 use crate::task::{encoded_build_path, join_encoded_inputs};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -256,4 +256,60 @@ fn a_store_directory_is_known_once_it_is_there() {
     let plain = DerivedFile::new(input, "a".into(), None);
     assert!(!plain.is_store_tree(&store_dir));
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Files are in the order of their records, whichever bytes of the hash tell
+/// them apart.
+#[test]
+fn files_are_ordered_as_their_records() {
+    let digits = b"0123456789abcdfghijklmnpqrsvwxyz";
+    let mut hashes = vec!["0".repeat(32), "z".repeat(32)];
+    for at in 0..32 {
+        for digit in [digits[1], digits[16], digits[31]] {
+            let mut hash = vec![b'0'; 32];
+            hash[at] = digit;
+            // The first letter holds two bits.
+            if at > 0 || digit == digits[1] {
+                hashes.push(String::from_utf8(hash).unwrap());
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    for hash in &hashes {
+        let source = SingleDerivedPath::Opaque(format!("{hash}-a.drv").parse().unwrap());
+        let made = |of: &SingleDerivedPath, output: &str| SingleDerivedPath::Built {
+            drv_path: std::sync::Arc::new(of.clone()),
+            output: output.parse().unwrap(),
+        };
+        let first = made(&source, "out");
+        paths.extend([made(&first, "out"), made(&source, "dev"), first, source]);
+    }
+    for a in &paths {
+        for b in &paths {
+            assert!(place_of(a).cmp(&place_of(b)).then(a.cmp(b)) == a.cmp(b));
+        }
+    }
+    let file = |path: &SingleDerivedPath| DerivedFile::new(path.clone(), "a".into(), None);
+    let mut files: Vec<_> = paths.iter().map(file).collect();
+    files.sort();
+    paths.sort();
+    assert!(files.iter().map(|f| &f.derived_path).eq(&paths));
+    // A file that is changed is put where it belongs then.
+    let mut moved = files[0].clone();
+    moved.derived_path = files[9].derived_path.clone();
+    assert!(moved.cmp(&files[8]) == paths[9].cmp(&paths[8]));
+}
+
+#[test]
+fn paths_differ_only_where_no_two_can_be_one() {
+    let differ = |paths: &[&str]| {
+        let files: Vec<_> = paths.iter().map(|p| file("a", p)).collect();
+        paths_differ(files.iter())
+    };
+    assert!(differ(&[]));
+    assert!(differ(&["a.h", "b/a.h", "../a.h", "../../a.h"]));
+    assert!(!differ(&["a.h", "b.h", "a.h"]));
+    for odd in ["./a.h", "b/../a.h", "b//a.h", "a.h/"] {
+        assert!(!differ(&["a.h", odd]), "{odd}");
+    }
 }
