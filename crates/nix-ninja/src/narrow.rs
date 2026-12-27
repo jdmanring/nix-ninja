@@ -28,6 +28,7 @@ use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::{StoreDir, StorePath};
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
@@ -276,7 +277,8 @@ fn unmodelled_in(raw: &[u8], text: &[u8], asked: bool) -> Unmodelled {
         settle: Vec::new(),
         then: Some(kind),
     };
-    if raw.split(|b| *b == b'\n').any(spliced_include) {
+    let spliced = || raw.split(|b| *b == b'\n').any(spliced_include);
+    if memchr::memchr(b'\\', raw).is_some() && spliced() {
         return fixed("spliced include");
     }
     if !asked {
@@ -284,11 +286,23 @@ fn unmodelled_in(raw: &[u8], text: &[u8], asked: bool) -> Unmodelled {
     }
     // `??=` spells `#` and `??/` a backslash where the compiler reads
     // trigraphs. The walk reads neither.
-    if text.windows(3).any(|w| w == b"??=" || w == b"??/") {
+    if memchr::memmem::find_iter(text, b"??=").next().is_some()
+        || memchr::memmem::find_iter(text, b"??/").next().is_some()
+    {
         return fixed("trigraph");
     }
+    // What a module's declaration opens with stands behind no `#`.
+    let declares = |word: &[u8]| memchr::memmem::find(text, word).is_some();
+    if declares(b"import") || declares(b"export") || declares(b"module") {
+        unmodelled_line(text.split(|b| *b == b'\n'))
+    } else {
+        unmodelled_line(lines_with_hash(text))
+    }
+}
+
+fn unmodelled_line<'a>(lines: impl Iterator<Item = &'a [u8]>) -> Unmodelled {
     let mut settle = Vec::new();
-    for line in text.split(|b| *b == b'\n') {
+    for line in lines {
         match line_kind(line) {
             None => {}
             Some(Line::IncludeOf(name)) => settle.push(name.to_vec()),
@@ -375,7 +389,7 @@ pub fn narrow_to_reached(
     store_dir: &StoreDir,
     build_dir: &Path,
     reached: &[impl AsRef<Path>],
-    spelled: &[PathBuf],
+    spelled: &[impl AsRef<Path>],
 ) -> Result<usize, Vec<PathBuf>> {
     let key: &[u8] = b"NIX_NINJA_INPUTS";
     let Some(raw) = drv
@@ -417,9 +431,9 @@ pub fn narrow_to_reached(
     // A path ends with a name only where their last components are the
     // same, so the names are looked up by it: every dropped entry against
     // every spelling was 3 ms a compile on qemu's `qemu-img`.
-    let mut by_last: HashMap<&std::ffi::OsStr, Vec<&PathBuf>> = HashMap::default();
-    let mut no_last: Vec<&PathBuf> = Vec::new();
-    for sp in spelled {
+    let mut by_last: HashMap<&std::ffi::OsStr, Vec<&Path>> = HashMap::default();
+    let mut no_last: Vec<&Path> = Vec::new();
+    for sp in spelled.iter().map(AsRef::as_ref) {
         match sp.last_name() {
             Some(last) => by_last.entry(last).or_default().push(sp),
             None => no_last.push(sp),
@@ -589,7 +603,7 @@ fn narrow_compile_timed(
         };
         // A macro's value is a spelling too: a carried header of that
         // name the walk did not reach is the same divergence.
-        spelled.extend(s.path_uses.iter().map(|(_, v)| plain_tail(v)));
+        spelled.extend(s.path_uses.iter().map(|(_, v)| plain_tail(v).into()));
         let more = wrapper_copies(&spelled, &s.includes, &copies, store_dir, outer);
         if !more.is_empty() {
             copies.extend(more);
@@ -732,7 +746,7 @@ impl Held {
     /// a store file, with its links resolved.
     pub fn copies(
         &self,
-        spelled: &[PathBuf],
+        spelled: &[impl AsRef<Path>],
         reached: &[impl AsRef<Path>],
         walked: &[PathBuf],
     ) -> Vec<PathBuf> {
@@ -740,7 +754,7 @@ impl Held {
         let read = reached.iter().map(AsRef::as_ref);
         let have: HashSet<&Path> = read.chain(walked.iter().map(PathBuf::as_path)).collect();
         let mut more: Vec<PathBuf> = Vec::new();
-        for name in spelled {
+        for name in spelled.iter().map(AsRef::as_ref) {
             let known = self.under.read().unwrap().get(name).cloned();
             let kept = known.unwrap_or_else(|| {
                 let first = name.components().next().map(|c| c.as_os_str().to_owned());
@@ -753,7 +767,7 @@ impl Held {
                 self.under
                     .write()
                     .unwrap()
-                    .insert(name.clone(), found.clone());
+                    .insert(name.to_path_buf(), found.clone());
                 found
             });
             let live = self.live.iter().filter_map(|d| file(d.join(name)));
@@ -770,7 +784,7 @@ impl Held {
 /// `Held::copies` over the wrapper's directories. The store and the outer
 /// outputs are those of the first call: they do not change in a process.
 fn wrapper_copies(
-    spelled: &[PathBuf],
+    spelled: &[Cow<Path>],
     reached: &[&Path],
     walked: &[PathBuf],
     store_dir: &StoreDir,
@@ -794,11 +808,7 @@ pub fn is_wrapper_flag_variable(name: &str) -> bool {
 fn names(text: &[u8], word: &[u8]) -> bool {
     let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let mut from = 0;
-    while let Some(at) = text[from..]
-        .windows(word.len())
-        .position(|w| w == word)
-        .map(|i| i + from)
-    {
+    while let Some(at) = memchr::memmem::find(&text[from..], word).map(|i| i + from) {
         let end = at + word.len();
         if !(at > 0 && ident(text[at - 1]) || text.get(end).is_some_and(|b| ident(*b))) {
             return true;
@@ -858,28 +868,26 @@ struct FileFacts {
 }
 
 /// A macro, what it does in a question, and what one file asks with it.
-type Use = (Vec<u8>, Asks, Arc<Asked>);
+type Use = (Vec<u8>, Asks, &'static Asked);
 
 impl FileFacts {
     /// What the file at `read` asks with `word`, read from it the first time.
-    fn uses(&self, read: &Path, word: &[u8], kind: Asks) -> std::io::Result<Arc<Asked>> {
+    fn uses(&self, read: &Path, word: &[u8], kind: Asks) -> std::io::Result<&'static Asked> {
         let known = |uses: &Vec<Use>| {
             uses.iter()
                 .find(|(w, k, _)| w == word && *k == kind)
-                .map(|(_, _, a)| a.clone())
+                .map(|(_, _, a)| *a)
         };
         if let Some(hit) = known(&self.uses.lock().unwrap()) {
             return Ok(hit);
         }
-        let asked = Arc::new(has_include_asked(
-            &phase2(&std::fs::read(read)?),
-            &[(word, kind)],
-        ));
+        let asked = has_include_asked(&phase2(&std::fs::read(read)?), &[(word, kind)]);
         let mut uses = self.uses.lock().unwrap();
         if let Some(hit) = known(&uses) {
             return Ok(hit);
         }
-        uses.push((word.to_vec(), kind, asked.clone()));
+        let asked = Box::leak(Box::new(asked));
+        uses.push((word.to_vec(), kind, asked));
         Ok(asked)
     }
 }
@@ -887,33 +895,75 @@ impl FileFacts {
 /// `FileFacts` of the file at `read`, from the record kept under its size
 /// and modification time where they still hold (`file_key`, the key the
 /// include scan keeps its own parse under, with the same limit: an edit of
-/// the same size within the filesystem's time step is not seen).
-fn facts_of(read: &Path) -> std::io::Result<Arc<FileFacts>> {
+/// the same size within the filesystem's time step is not seen). A record is
+/// kept for the life of the process, as the paths of a walk are.
+fn facts_of(read: &Path) -> std::io::Result<(FileKey, &'static FileFacts)> {
     // By the path's bytes: hashing each component costs several times more.
-    type Facts = RwLock<rustc_hash::FxHashMap<std::ffi::OsString, ((u64, u128), Arc<FileFacts>)>>;
+    type Facts =
+        RwLock<rustc_hash::FxHashMap<std::ffi::OsString, ((u64, u128), &'static FileFacts)>>;
     static FACTS: LazyLock<Facts> = LazyLock::new(Default::default);
     let key = deps_infer::c_include_parser::file_key(read);
     if let Some(key) = key {
         if let Some((k, f)) = FACTS.read().unwrap().get(read.as_os_str()) {
             if *k == key {
-                return Ok(f.clone());
+                return Ok((Some(key), f));
             }
         }
     }
     let raw = std::fs::read(read)?;
     let text = phase2(&raw);
     let asked = has_include_asked(&text, &[(HAS_INCLUDE, Asks::Word)]);
-    let f = Arc::new(FileFacts {
+    let f: &'static FileFacts = Box::leak(Box::new(FileFacts {
         unmodelled: unmodelled_in(&raw, &text, !asked.unread),
         spellings: directive_spellings(&text),
         asked,
         uses: Mutex::default(),
-    });
+    }));
     if let Some(key) = key {
-        FACTS.write().unwrap().insert(read.into(), (key, f.clone()));
+        FACTS.write().unwrap().insert(read.into(), (key, f));
     }
-    Ok(f)
+    Ok((key, f))
 }
+
+type FileKey = Option<(u64, u128)>;
+
+/// `facts_of` for the paths a walk returned, by where each is kept in memory:
+/// the walk keeps one copy of a path for the life of the process, so its
+/// address says which it is without its text being hashed and compared.
+#[derive(Default)]
+struct ByPlace(rustc_hash::FxHashMap<(usize, usize), Placed>);
+
+struct Placed {
+    key: (u64, u128),
+    /// Whether the file can no longer change, so its key is not asked for.
+    fixed: bool,
+    facts: &'static FileFacts,
+}
+
+impl ByPlace {
+    fn place(p: &'static Path) -> (usize, usize) {
+        let bytes = p.as_os_str().as_encoded_bytes();
+        (bytes.as_ptr() as usize, bytes.len())
+    }
+
+    fn get(&self, p: &'static Path) -> Option<&'static FileFacts> {
+        let known = self.0.get(&Self::place(p))?;
+        let stands = known.fixed || deps_infer::c_include_parser::file_key(p) == Some(known.key);
+        stands.then_some(known.facts)
+    }
+
+    fn read(p: &'static Path) -> std::io::Result<&'static FileFacts> {
+        let (key, facts) = facts_of(p)?;
+        if let Some(key) = key {
+            let fixed = deps_infer::c_include_parser::never_changes(p);
+            let placed = Placed { key, fixed, facts };
+            BY_PLACE.write().unwrap().0.insert(Self::place(p), placed);
+        }
+        Ok(facts)
+    }
+}
+
+static BY_PLACE: LazyLock<RwLock<ByPlace>> = LazyLock::new(Default::default);
 
 /// Asks every reached file (a generated one through the view, as the walk
 /// read it). `outside` is the text that defines macros outside them: the
@@ -927,26 +977,24 @@ fn facts_of(read: &Path) -> std::io::Result<Arc<FileFacts>> {
 /// Otherwise the include spellings those files write, each reduced to its
 /// trailing plain components.
 fn inspect_reached(
-    reached: &[&Path],
+    reached: &[&'static Path],
     view: Made,
     store_dir: &StoreDir,
     outer: &[String],
     settled: &[&str],
     outside: &[&str],
-) -> Result<Vec<PathBuf>, (&'static str, PathBuf)> {
-    // By bytes, and copied only when new: most headers spell the same names.
-    let mut spelled: rustc_hash::FxHashSet<std::ffi::OsString> = Default::default();
-    let mut spell = |names: &[PathBuf]| {
-        for name in names {
-            if !spelled.contains(name.as_os_str()) {
-                spelled.insert(name.clone().into_os_string());
-            }
-        }
-    };
+) -> Result<Vec<Cow<'static, Path>>, (&'static str, PathBuf)> {
+    // By bytes: most headers spell the same names.
+    let mut spelled: rustc_hash::FxHashSet<&'static std::ffi::OsStr> = Default::default();
+    let mut spell =
+        |names: &'static [PathBuf]| spelled.extend(names.iter().map(|name| name.as_os_str()));
     // The macros that ask, each with what its definitions make it: one
     // definition in any other form than the name alone makes it opaque.
     let mut macros: HashMap<Vec<u8>, Asks> = HashMap::default();
     let learn = |asked: &Asked, macros: &mut HashMap<Vec<u8>, Asks>| {
+        if asked.aliases.is_empty() && asked.opaque.is_empty() {
+            return false;
+        }
         let before = (
             macros.len(),
             macros.values().filter(|k| **k == Asks::Opaque).count(),
@@ -975,12 +1023,22 @@ fn inspect_reached(
     };
     // What each file holds is kept for the passes below, which nearly
     // every compile runs: the C library defines a macro that asks.
-    let mut facts: Vec<Arc<FileFacts>> = Vec::with_capacity(reached.len());
-    for &p in reached {
-        let read = view.get(p).map_or(p, PathBuf::as_path);
-        let f = facts_of(read).map_err(|_| ("unreadable", p.to_path_buf()))?;
-        if vetoes(p) {
-            if let Some(why) = f.unmodelled.kind(settled) {
+    let made: Vec<Option<&PathBuf>> = reached.iter().map(|p| view.get(p)).collect();
+    let known: Vec<Option<&'static FileFacts>> = {
+        let kept = BY_PLACE.read().unwrap();
+        let of = |(&p, made): (_, &Option<_>)| made.is_none().then(|| kept.get(p)).flatten();
+        reached.iter().zip(&made).map(of).collect()
+    };
+    let mut facts: Vec<&'static FileFacts> = Vec::with_capacity(reached.len());
+    for ((&p, made), known) in reached.iter().zip(&made).zip(known) {
+        let f = match (known, made) {
+            (Some(f), _) => Ok(f),
+            (None, Some(copy)) => facts_of(copy).map(|(_, f)| f),
+            (None, None) => ByPlace::read(p),
+        }
+        .map_err(|_| ("unreadable", p.to_path_buf()))?;
+        if let Some(why) = f.unmodelled.kind(settled) {
+            if vetoes(p) {
                 return Err((why, p.to_path_buf()));
             }
         }
@@ -1005,16 +1063,16 @@ fn inspect_reached(
         }
         grew = false;
         let known: Vec<(Vec<u8>, Asks)> = macros.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        for (&p, f) in reached.iter().zip(&facts) {
+        for ((&p, made), f) in reached.iter().zip(&made).zip(&facts) {
             for (word, kind) in &known {
-                let read = view.get(p).map_or(p, PathBuf::as_path);
+                let read = made.map_or(p, PathBuf::as_path);
                 let asked = f
                     .uses(read, word, *kind)
                     .map_err(|_| ("unreadable", p.to_path_buf()))?;
                 if asked.unread && vetoes(p) {
                     return Err(("__has_include", p.to_path_buf()));
                 }
-                grew |= learn(&asked, &mut macros);
+                grew |= learn(asked, &mut macros);
                 spell(&asked.names);
             }
         }
@@ -1028,7 +1086,7 @@ fn inspect_reached(
     {
         return Err(("__has_include", PathBuf::from("the command line")));
     }
-    Ok(spelled.into_iter().map(PathBuf::from).collect())
+    Ok(spelled.into_iter().map(|s| Path::new(s).into()).collect())
 }
 
 /// A raw directive line a backslash continues onto the next: `#\`, a keyword split (`#inc\`), or an include, embed or
@@ -1054,25 +1112,37 @@ fn spliced_include(line: &[u8]) -> bool {
 
 /// The text the preprocessor's line reader sees: a leading byte order mark
 /// removed and every backslash-newline splice joined.
-fn phase2(text: &[u8]) -> Vec<u8> {
+fn phase2(text: &[u8]) -> Cow<'_, [u8]> {
     let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
-    let mut out = Vec::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        if text[i] == b'\\' {
-            if text.get(i + 1) == Some(&b'\n') {
-                i += 2;
-                continue;
-            }
-            if text.get(i + 1) == Some(&b'\r') && text.get(i + 2) == Some(&b'\n') {
-                i += 3;
-                continue;
-            }
-        }
-        out.push(text[i]);
-        i += 1;
+    let mut out = Vec::new();
+    let mut from = 0;
+    for at in memchr::memchr_iter(b'\\', text) {
+        let splice = match &text[at + 1..] {
+            [b'\n', ..] => 2,
+            [b'\r', b'\n', ..] => 3,
+            _ => continue,
+        };
+        out.extend_from_slice(&text[from..at]);
+        from = at + splice;
     }
-    out
+    if from == 0 {
+        return text.into();
+    }
+    out.extend_from_slice(&text[from..]);
+    out.into()
+}
+
+/// The lines of `text` that hold a `#` or a `%`, one of which every directive
+/// has but a module's declaration. Most lines of a header have neither.
+fn lines_with_hash(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let at = from + memchr::memchr2(b'#', b'%', text.get(from..)?)?;
+        let start = memchr::memrchr(b'\n', &text[from..at]).map_or(from, |i| from + i + 1);
+        let end = memchr::memchr(b'\n', &text[at..]).map_or(text.len(), |i| at + i);
+        from = end + 1;
+        Some(&text[start..end])
+    })
 }
 
 const HAS_INCLUDE: &[u8] = b"__has_include";
@@ -1119,7 +1189,7 @@ struct Asked {
 ///
 /// Not seen at all: the word made by pasting tokens.
 fn has_include_asked(text: &[u8], words: &[(&[u8], Asks)]) -> Asked {
-    let found = |hay: &[u8], w: &[u8]| hay.windows(w.len()).position(|x| x == w);
+    let found = memchr::memmem::find;
     let mut out = Asked::default();
     if !words.iter().any(|(w, _)| found(text, w).is_some()) {
         return out;
@@ -1262,7 +1332,7 @@ pub fn include_spellings(text: &[u8]) -> Vec<PathBuf> {
 /// The operands of the include directives in `text`, already spliced.
 fn directive_spellings(text: &[u8]) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for line in text.split(|b| *b == b'\n') {
+    for line in lines_with_hash(text) {
         let Some(d) = after_hash(line) else {
             continue;
         };
@@ -1345,4 +1415,97 @@ pub fn stats_clause() -> String {
         s(READ),
         s(REWRITE)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Over every short text of the bytes that matter to them, the searches
+    /// answer as looking at each byte in turn does.
+    #[test]
+    fn the_searches_answer_as_reading_every_byte_does() {
+        fn joined(text: &[u8]) -> Vec<u8> {
+            let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+            let (mut out, mut i) = (Vec::new(), 0);
+            while i < text.len() {
+                if text[i..].starts_with(b"\\\n") {
+                    i += 2;
+                } else if text[i..].starts_with(b"\\\r\n") {
+                    i += 3;
+                } else {
+                    out.push(text[i]);
+                    i += 1;
+                }
+            }
+            out
+        }
+        let pieces = [
+            &b"\\"[..],
+            b"\n",
+            b"\r",
+            b"#",
+            b"%:",
+            b"a",
+            b" ",
+            b"??=",
+            b"include <x.h>",
+            b"import",
+            b"*/",
+            b"\xEF\xBB\xBF",
+        ];
+        let mut texts = vec![Vec::new()];
+        let (mut spliced, mut kinds) = (0, 0);
+        for _ in 0..5 {
+            texts = texts
+                .iter()
+                .flat_map(|t: &Vec<u8>| pieces.map(|p| [t, p].concat()))
+                .collect();
+            for t in &texts {
+                let want = joined(t);
+                assert_eq!(*phase2(t), *want, "{t:?}");
+                spliced += usize::from(want.len() < t.len());
+                let hash = |l: &&[u8]| l.contains(&b'#') || l.contains(&b'%');
+                let lines = || t.split(|b| *b == b'\n');
+                assert!(lines_with_hash(t).eq(lines().filter(hash)), "{t:?}");
+                assert!(lines()
+                    .filter(|l| !hash(l))
+                    .all(|l| after_hash(l).is_none()));
+                let kind = unmodelled_in(t, t, true).then;
+                let slow = if lines().any(spliced_include) {
+                    Some("spliced include")
+                } else if t.windows(3).any(|w| w == b"??=" || w == b"??/") {
+                    Some("trigraph")
+                } else {
+                    lines().find_map(|l| match line_kind(l) {
+                        Some(Line::Kind(k)) => Some(k),
+                        _ => None,
+                    })
+                };
+                assert_eq!(kind, slow, "{t:?}");
+                kinds += usize::from(kind.is_some());
+            }
+        }
+        assert!(spliced > 1000 && kinds > 1000, "{spliced} {kinds}");
+    }
+
+    /// A file's record is found again by where its path is kept, and one that
+    /// changed is read again.
+    #[test]
+    fn a_changed_file_is_read_again_by_its_place() {
+        let dir = crate::task::Scratch::new(format!("nn-place-{}", std::process::id()));
+        let at: &'static Path = Box::leak(dir.join("a.h").into_boxed_path());
+        let kept = || BY_PLACE.read().unwrap().get(at);
+        let names = |f: &FileFacts| f.spellings.clone();
+        std::fs::write(at, "#include \"one.h\"\n").unwrap();
+        assert!(kept().is_none());
+        let first = ByPlace::read(at).unwrap();
+        assert!(std::ptr::eq(kept().unwrap(), first));
+        assert_eq!(names(first), [PathBuf::from("one.h")]);
+        std::fs::write(at, "#include \"other.h\"\n").unwrap();
+        assert!(kept().is_none());
+        let second = ByPlace::read(at).unwrap();
+        assert_eq!(names(second), [PathBuf::from("other.h")]);
+        assert!(std::ptr::eq(kept().unwrap(), second));
+    }
 }

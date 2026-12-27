@@ -1061,6 +1061,17 @@ pub fn file_key(path: &Path) -> Option<(u64, u128)> {
     meta(path).and_then(Meta::key)
 }
 
+/// Whether the file at `path` was found to be a store object's, which the
+/// first `file_key` of it answers for from then on.
+pub fn never_changes(path: &Path) -> bool {
+    path_bytes(path).starts_with(STORE_PREFIX.as_bytes())
+        && STORE_META
+            .kept
+            .read()
+            .unwrap()
+            .contains_key(path_bytes(path))
+}
+
 impl Meta {
     fn key(self) -> Option<(u64, u128)> {
         Some((self.len, self.mtime?))

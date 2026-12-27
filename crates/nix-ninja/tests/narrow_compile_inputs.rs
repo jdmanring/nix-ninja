@@ -437,7 +437,7 @@ fn a_header_outside_the_build_dir_matches_in_either_spelling() {
     drv.inputs.insert(s.derived_path.clone());
     drv.inputs.insert(t.derived_path.clone());
     let reached = vec![PathBuf::from("/build/source/src/s.h")];
-    let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &[]);
+    let n = narrow_to_reached(&mut drv, &sd, bd, &reached, &reached[..0]);
     let raw = std::str::from_utf8(drv.env.get(&b"NIX_NINJA_INPUTS"[..]).unwrap()).unwrap();
     assert!(
         raw.contains(":../../src/s.h:"),
