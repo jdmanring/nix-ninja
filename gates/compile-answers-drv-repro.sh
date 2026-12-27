@@ -45,7 +45,7 @@ done
 
 D=$(mktemp -d -t nn-compile-answers-XXXXXX)
 [ "${KEEP:-}" = 1 ] || trap 'rm -rf "$D"' EXIT
-D=$(cd "$D" && pwd -P)
+D=$(realpath "$D")
 mkdir -p "$D/src" "$D/build/kern/x86" "$D/build/kern/generic"
 printf 'int impl(void){return 0;}\n' > "$D/build/kern/generic/impl.c"
 printf '#include "%s/build/kern/x86/../generic/impl.c"\n' "$D" > "$D/src/climb.c"

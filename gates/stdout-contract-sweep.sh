@@ -17,12 +17,12 @@
 # dynamic and correct, and it can only see the call sites its fixture reaches:
 # it drives one build and one `-t drv`, so a diagnostic on a path no fixture
 # takes is invisible to it. Measured here rather than argued: it is green while
-# thirty stdout diagnostics stand, twenty-six of them behind `syncqt` and
+# twenty-eight stdout diagnostics stand, twenty-four behind `syncqt` and
 # `-privateIncludeDir` conditions no fixture in this corpus meets. The two arms
 # answer different questions and neither replaces the other.
 #
 # THIS IS A RATCHET, NOT A REPAIR, and the distinction is the fileset. Twenty-
-# six of the thirty are in `nix-ninja-task`, which is inside the task binary's
+# four of the twenty-eight are in `nix-ninja-task`, which is inside the task binary's
 # allowlist, so moving them re-keys every banked compile in the consumer's
 # store. They are also HARMLESS TODAY, which is why they have survived: a
 # builder's stdout and stderr both land in the derivation log, and the `-v`
@@ -46,7 +46,7 @@ ROOT=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do 
 [ -f "$ROOT/Cargo.toml" ] || { echo "NO ANSWER: no Cargo.toml above $0"; exit 2; }
 cd "$ROOT" || exit 2
 DRIVER_BASELINE=4
-TASK_BASELINE=26
+TASK_BASELINE=24
 
 # THE DETECTOR. A `println!` and its format string are usually on separate
 # lines, so the macro is carried forward until a literal or a statement end
