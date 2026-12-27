@@ -82,7 +82,7 @@ fn working_dir(period: Option<u64>) -> Option<Arc<Path>> {
 /// Whether a relative `spelled`, with nothing to remove from it but climbs it
 /// begins with, goes to `real` from the working directory through no link.
 /// Only answered while a period runs, which knows that directory.
-pub(crate) fn is_spelled_real(spelled: &Path, real: &Path) -> bool {
+pub fn is_spelled_real(spelled: &Path, real: &Path) -> bool {
     let Some(known) = KNOWN.read(standing()) else {
         return false;
     };
@@ -127,7 +127,7 @@ pub fn is_link(path: &Path) -> Option<bool> {
 
 /// `real_path` of a directory that is there, asked once while a run lasts, as
 /// `is_dir_kept` is. Each is kept for good: a build names few.
-pub(crate) fn real_dir_kept(dir: &Path) -> Option<Cow<'static, Path>> {
+pub fn real_dir_kept(dir: &Path) -> Option<Cow<'static, Path>> {
     static REAL: LazyLock<WhileStanding<FxHashMap<OsString, &'static Path>>> =
         LazyLock::new(Default::default);
     let period = standing();

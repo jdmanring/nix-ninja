@@ -11,7 +11,8 @@
 use crate::derived::{DerivedFile, InputLines};
 use crate::relative_from::relative_from;
 use crate::task::same_project_tree;
-use deps_infer::real_path::{is_link, real_path};
+use deps_infer::last_name::under;
+use deps_infer::real_path::{is_link, is_spelled_real, real_dir_kept, real_path};
 use harmonia_store_derivation::derivation::Derivation;
 use nix_ninja_task::derived_file::{split_encoded_list, ENCODED_LIST_SEP};
 use rustc_hash::FxHashMap;
@@ -33,6 +34,9 @@ impl Links<'_> {
     fn place(&mut self, dir: &Path) -> Option<(PathBuf, bool)> {
         if dir.is_absolute() {
             return None;
+        }
+        if self.is_place(dir) {
+            return Some((dir.into(), false));
         }
         let ours =
             |p: &Path| same_project_tree(&self.build_dir, p) && !p.starts_with(self.store_dir);
@@ -59,6 +63,17 @@ impl Links<'_> {
             }
         }
         Some((self.relative(&at)?, linked))
+    }
+
+    /// Whether `dir` is known to be its own place, as nearly every one is: no
+    /// link leads there, and it climbs out of no directory it goes back into.
+    fn is_place(&self, dir: &Path) -> bool {
+        let climbs = dir.components().take_while(|c| *c == Component::ParentDir);
+        let back =
+            (climbs.count().checked_sub(1)).and_then(|above| self.build_dir.ancestors().nth(above));
+        real_dir_kept(dir).is_some_and(|real| {
+            is_spelled_real(dir, &real) && !back.is_some_and(|back| under(&real, back))
+        })
     }
 
     fn relative(&self, path: &Path) -> Option<PathBuf> {
