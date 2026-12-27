@@ -1108,28 +1108,32 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
                 .filter(|(k, _)| !edges.contains_key(*k) || pass.replaced.contains(*k))
                 .flat_map(|(_, inputs)| inputs.iter().map(|&n| names[n as usize].as_str())),
         );
+        let mut place = |p: &String| {
+            if p.contains(['\n', '\t']) {
+                return None;
+            }
+            // As the tree holds it at this pass's exit: hooks run between
+            // passes, not during one, and this is the file as the task
+            // was given it, whatever the driver rewrote in its upload.
+            let h = now_hash(&pass.build_dir, p).unwrap_or_else(|| UNKNOWN.to_string());
+            let next = files.len();
+            let i = *index.entry((p.clone(), h.clone())).or_insert(next);
+            if i == next {
+                files.push((p.clone(), h));
+            }
+            Some(i)
+        };
+        // Asked once for each file: the steps read few files many times over.
+        let mut places: Vec<Option<Option<usize>>> = vec![None; names.len()];
         for (k, inputs) in EMITTED_INPUTS.lock().unwrap().iter() {
             if edges.contains_key(k) && !pass.replaced.contains(k) {
                 continue;
             }
-            let mut ix = Vec::new();
-            for &n in inputs {
-                let p = &names[n as usize];
-                if p.contains(['\n', '\t']) {
-                    continue;
-                }
-                // As the tree holds it at this pass's exit: hooks run between
-                // passes, not during one, and this is the file as the task
-                // was given it, whatever the driver rewrote in its upload.
-                let h = now_hash(&pass.build_dir, p).unwrap_or_else(|| UNKNOWN.to_string());
-                let next = files.len();
-                let i = *index.entry((p.clone(), h.clone())).or_insert(next);
-                if i == next {
-                    files.push((p.clone(), h));
-                }
-                ix.push(i);
-            }
-            edges.insert(k.clone(), ix);
+            let ix = inputs.iter().filter_map(|&n| {
+                let n = n as usize;
+                *places[n].get_or_insert_with(|| place(&names[n]))
+            });
+            edges.insert(k.clone(), ix.collect());
         }
         // AN INPUT FILE ABSENT AT ITS WRITER'S EXIT (a generated header a
         // pass that placed only its targets left in the store) takes the
@@ -1211,8 +1215,13 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
         let edge_lines: Vec<String> = edges
             .iter()
             .map(|(k, ix)| {
-                let ix: Vec<String> = ix.iter().map(usize::to_string).collect();
-                format!("{k}\t{}", ix.join(","))
+                use std::fmt::Write as _;
+                let mut line = String::with_capacity(k.len() + 1 + ix.len() * 6);
+                let _ = write!(line, "{k}\t");
+                for (at, i) in ix.iter().enumerate() {
+                    let _ = write!(line, "{}{i}", if at == 0 { "" } else { "," });
+                }
+                line
             })
             .collect();
         write_lines(
@@ -1292,16 +1301,21 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
             .filter(|&&i| pass.files[i].1 != UNKNOWN)
             .map(|&i| pass.files[i].0.as_str()),
     );
+    // An unknown input has nothing to compare with the exit yet; an edit
+    // written over counts below, baseline or not.
+    let mut differs: Vec<Option<bool>> = vec![None; pass.files.len()];
+    let mut differs = |i: usize| {
+        *differs[i].get_or_insert_with(|| {
+            let (p, then) = &pass.files[i];
+            then != UNKNOWN && now_hash(&pass.build_dir, p).as_ref() != Some(then)
+        })
+    };
     let mut stale: std::collections::BTreeSet<String> = pass
         .reused_edges
         .iter()
         .filter(|(k, _)| {
-            pass.edge_inputs.get(k).into_iter().flatten().any(|&i| {
-                let (p, then) = &pass.files[i];
-                // An unknown input has nothing to compare with the exit
-                // yet; an edit written over counts below, baseline or not.
-                then != UNKNOWN && now_hash(&pass.build_dir, p).as_ref() != Some(then)
-            })
+            let inputs = pass.edge_inputs.get(k);
+            inputs.into_iter().flatten().any(|&i| differs(i))
         })
         .map(|(_, d)| d.clone())
         .collect();
