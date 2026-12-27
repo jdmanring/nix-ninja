@@ -1190,3 +1190,32 @@ fn a_tree_that_lacks_a_header_rules_nothing_out() {
     std::fs::write(d.join("gen/config.h"), "#define HAVE_NET\n").unwrap();
     assert_eq!(ask(), 1, "net.h is live and nobody has written it");
 }
+
+/// The questions of a compile are those its files ask, in order, each once: a
+/// spelling asked quoted and angled, or as `#include_next`, is another one, and
+/// `./gen.h` is not. Kept answers are the first ones.
+#[test]
+fn each_question_is_asked_of_the_first_file_that_asks_it() {
+    let dir = crate::task::Scratch::new(format!("nn-questions-{}", std::process::id()));
+    let scan = |name: &str, text: &str| {
+        let at = dir.join(name);
+        std::fs::write(&at, text).unwrap();
+        c_include_parser::scan_directives(&at).unwrap()
+    };
+    let a = scan(
+        "a.h",
+        "#include \"none.h\"\n#include \"gen.h\"\n#include <gen.h>\n",
+    );
+    let b = scan(
+        "b.h",
+        "#include \"./gen.h\"\n#include_next <gen.h>\n#include <sub/gen.h>\n",
+    );
+    let files = [("gen.h".to_string(), n2::graph::FileId::from(0))];
+    let idx = ProducerIndex::new(files.into_iter().collect(), Default::default());
+    let forward = [(0, 1), (0, 2), (1, 1), (1, 2)];
+    let back = [(0, 0), (0, 1), (0, 2), (1, 2)];
+    for _ in 0..2 {
+        assert_eq!(idx.may_hits_of(&[&a, &b]), forward);
+        assert_eq!(idx.may_hits_of(&[&b, &a]), back);
+    }
+}

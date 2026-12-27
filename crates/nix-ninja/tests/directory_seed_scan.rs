@@ -201,7 +201,7 @@ fn a_directory_that_is_both_seed_and_virtual_key_is_refused_at_the_hit() {
 
     let got = deps_infer::c_include_parser::retrieve_c_includes_checked(
         "gcc -c x.c -o x.o",
-        built_paths.keys().cloned().collect(),
+        built_paths.keys(),
         Some(&built_paths),
     );
     match got {

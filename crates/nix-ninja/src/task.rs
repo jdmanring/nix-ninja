@@ -364,11 +364,21 @@ pub struct ProducerIndex {
     may_hits: Arc<std::sync::RwLock<MayHits>>,
 }
 
+/// Places of directives in a file, each with the number of its question.
+type Places = Box<[(u32, u32)]>;
+
 /// For each parse of a file, by its address, the places of the directives
-/// `ProducerIndex::may_hit` holds for. The parse is kept beside them, so no
-/// other is given its address. Every compile asked it of every include of
-/// every header it reaches, and the answer is the header's alone.
-type MayHits = rustc_hash::FxHashMap<usize, (Arc<c_include_parser::ScanResult>, Arc<[u32]>)>;
+/// `ProducerIndex::may_hit` holds for, each with a number for its question. The
+/// parse is kept beside them, so no other is given its address. Every compile
+/// asked it of every include of every header it reaches, and the answer is the
+/// header's alone.
+#[derive(Default)]
+struct MayHits {
+    of: rustc_hash::FxHashMap<usize, (Arc<c_include_parser::ScanResult>, Places)>,
+    /// The number of each question: a name in its normal spelling, whether it
+    /// is quoted, and whether it is an `#include_next`.
+    questions: rustc_hash::FxHashMap<(bool, bool, String), u32>,
+}
 
 impl ProducerIndex {
     pub fn new(
@@ -390,28 +400,52 @@ impl ProducerIndex {
         }
     }
 
-    /// For each of `scans` the directives that `may_hit` holds for, by place.
-    /// The lock is taken once for them all and not held over the search.
-    fn may_hits_of(&self, scans: &[&Arc<c_include_parser::ScanResult>]) -> Vec<Arc<[u32]>> {
+    /// The directives of `scans` that `may_hit` holds for, in order, each as
+    /// the place of its scan and its own: the first to ask each question. The
+    /// lock is taken once for them all and not held over a search.
+    fn may_hits_of(&self, scans: &[&Arc<c_include_parser::ScanResult>]) -> Vec<(usize, usize)> {
         let at = |scan: &Arc<_>| Arc::as_ptr(scan) as usize;
-        let known: Vec<Option<Arc<[u32]>>> = {
-            let kept = self.may_hits.read().unwrap();
-            let places = |s: &&Arc<_>| kept.get(&at(s)).map(|(_, places)| places.clone());
-            scans.iter().map(places).collect()
-        };
-        let answers = known.into_iter().zip(scans).map(|(known, scan)| {
-            known.unwrap_or_else(|| {
-                let places: Arc<[u32]> = (0..)
+        loop {
+            let mut asked: rustc_hash::FxHashSet<u32> = Default::default();
+            let mut first = Vec::new();
+            let mut new = Vec::new();
+            {
+                let kept = self.may_hits.read().unwrap();
+                for (n, scan) in scans.iter().enumerate() {
+                    let Some((_, places)) = kept.of.get(&at(scan)) else {
+                        new.push(*scan);
+                        continue;
+                    };
+                    for &(place, question) in places {
+                        if asked.insert(question) {
+                            first.push((n, place as usize));
+                        }
+                    }
+                }
+            }
+            if new.is_empty() {
+                return first;
+            }
+            for scan in new {
+                let places: Vec<(u32, (bool, bool, String))> = (0..)
                     .zip(&scan.directives)
                     .filter(|(_, d)| self.may_hit(&d.name))
-                    .map(|(place, _)| place)
+                    .map(|(place, d)| {
+                        let name = normalize_build_path_lexical(&d.name);
+                        let name = name.to_string_lossy().into_owned();
+                        let name = n2::canon::to_owned_canon_path(name);
+                        (place, (d.quoted, d.next, name))
+                    })
                     .collect();
-                let entry = ((*scan).clone(), places.clone());
-                self.may_hits.write().unwrap().insert(at(scan), entry);
-                places
-            })
-        });
-        answers.collect()
+                let mut kept = self.may_hits.write().unwrap();
+                let numbered = places.into_iter().map(|(place, question)| {
+                    let next = kept.questions.len() as u32;
+                    (place, *kept.questions.entry(question).or_insert(next))
+                });
+                let places = numbered.collect();
+                kept.of.insert(at(scan), ((*scan).clone(), places));
+            }
+        }
     }
 
     /// Whether `hit_at` can answer for `name` from any directory. A compile
@@ -23264,8 +23298,14 @@ fn declared_skip_set<'a>(seeds: &'a [PathBuf], forced: &[PathBuf]) -> PathTexts<
 struct PathTexts<'a>(rustc_hash::FxHashSet<Cow<'a, std::ffi::OsStr>>);
 
 impl PathTexts<'_> {
+    fn get(&self, p: &Path) -> Option<&std::ffi::OsStr> {
+        let text = one_spelling(p);
+        self.0.get::<std::ffi::OsStr>(&text).map(|held| &**held)
+    }
+
+    #[cfg(test)]
     fn contains(&self, p: &Path) -> bool {
-        self.0.contains(&one_spelling(p))
+        self.get(p).is_some()
     }
 }
 
@@ -23864,7 +23904,6 @@ fn find_unresolved_miss(
 ) -> Vec<DeferMiss> {
     let mut out: Vec<DeferMiss> = Vec::new();
     let dirs = include_dirs_as_given(cmdline);
-    let mut seen: rustc_hash::FxHashSet<String> = Default::default();
     // EACH CANDIDATE IN THE COMPILER'S SEARCH ORDER, three questions in turn:
     //
     //   held      the task carries it: a virtual-map key (the inputs) or a
@@ -23897,44 +23936,34 @@ fn find_unresolved_miss(
         c_include_parser::canonicalize_cached(cand.to_path_buf(), None).is_ok_and(|o| o.is_some())
     };
     let scans: Vec<_> = files.iter().map(|(_, scan)| scan).collect();
-    for ((file, scan), places) in files.iter().zip(idx.may_hits_of(&scans)) {
-        let includer_dir = file.parent().unwrap_or(file);
-        for &place in places.iter() {
-            let d = &scan.directives[place as usize];
-            let name = &d.name;
-            let key = n2::canon::to_owned_canon_path(
-                normalize_build_path_lexical(name)
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-            if !seen.insert(format!("{}:{}:{key}", d.quoted, d.next)) {
-                continue;
-            }
-            // Quoted: the includer's own directory first, then the `-I`
-            // directories; angled: the `-I` directories only.
-            let bases = d
-                .quoted
-                .then_some(includer_dir)
-                .into_iter()
-                .chain(dirs.iter().map(Path::new));
-            for base in bases {
-                let cand = base.join(name);
-                let found = held(&cand)
-                    || if let Some(fid) = idx.hit_at(base, name, build_dir) {
-                        out.push(DeferMiss {
-                            fids: vec![fid],
-                            header: name.display().to_string(),
-                            at: rel_of(&cand),
-                        });
-                        true
-                    } else {
-                        on_disk(&cand)
-                    };
-                // `#include_next` goes on past the copy that asks, and the
-                // scan declares every directory's.
-                if found && !d.next {
-                    break;
-                }
+    for (file, place) in idx.may_hits_of(&scans) {
+        let (file, scan) = &files[file];
+        let d = &scan.directives[place];
+        let name = &d.name;
+        // Quoted: the includer's own directory first, then the `-I`
+        // directories; angled: the `-I` directories only.
+        let bases = d
+            .quoted
+            .then(|| file.parent().unwrap_or(file))
+            .into_iter()
+            .chain(dirs.iter().map(Path::new));
+        for base in bases {
+            let cand = base.join(name);
+            let found = held(&cand)
+                || if let Some(fid) = idx.hit_at(base, name, build_dir) {
+                    out.push(DeferMiss {
+                        fids: vec![fid],
+                        header: name.display().to_string(),
+                        at: rel_of(&cand),
+                    });
+                    true
+                } else {
+                    on_disk(&cand)
+                };
+            // `#include_next` goes on past the copy that asks, and the
+            // scan declares every directory's.
+            if found && !d.next {
+                break;
             }
         }
     }
@@ -24384,11 +24413,8 @@ pub fn discover_c_includes(
         }
         None => {
             let t_scan = PhaseTimer::new(&DYN_SCAN_US);
-            let scan = c_include_parser::retrieve_c_includes_checked(
-                cmdline,
-                files.clone(),
-                virtual_paths,
-            )?;
+            let scan =
+                c_include_parser::retrieve_c_includes_checked(cmdline, &files, virtual_paths)?;
             walk_only =
                 (!scan.incomplete && scan.read_all()).then_some((scan.seeds, scan.dirs_climb));
             let c_include_parser::Scan {
@@ -24771,7 +24797,8 @@ pub fn discover_c_includes(
     // Declared-and-opened, deduped: a header reached twice in one preprocess
     // is one input kept, and counting occurrences could push the numerator
     // past its denominator.
-    let mut used_declared: HashSet<PathBuf> = HashSet::default();
+    // Each is told by the one text the set holds it under.
+    let mut used_declared: rustc_hash::FxHashSet<*const std::ffi::OsStr> = Default::default();
 
     // The store objects met, each with the outer output it is, if it is one. A
     // compile reads hundreds of headers from a handful of them.
@@ -24785,11 +24812,11 @@ pub fn discover_c_includes(
     let t_classify = PhaseTimer::new(&DYN_CLASSIFY_US);
     for include in c_includes {
         // Skip input files - we only want to discover new dependencies
-        if input_files.contains(&include) {
+        if let Some(declared) = input_files.get(&include) {
             // THIS BRANCH IS THE MEASUREMENT: reaching it means the include
             // was declared and the preprocessor opened it. See DECLARED_HEADERS.
             if header_like(&include) {
-                used_declared.insert(include.into_owned());
+                used_declared.insert(declared);
             }
             continue;
         }

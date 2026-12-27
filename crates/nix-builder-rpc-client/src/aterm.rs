@@ -110,31 +110,30 @@ fn quoted(out: &mut Vec<u8>, bytes: &[u8]) {
     out.push(b'"');
 }
 
-/// Appends `bytes` with what an ATerm string escapes escaped. A block is
-/// tested as a whole, and what lies between two blocks that hold such a byte
-/// is copied at once.
+/// Appends `bytes` with what an ATerm string escapes escaped. What lies between
+/// two such bytes is copied at once: the longest texts are lists with a line for
+/// each input.
 fn escape(out: &mut Vec<u8>, bytes: &[u8]) {
-    const BLOCK: usize = 32;
     let mut copied = 0;
-    for (i, block) in bytes.chunks(BLOCK).enumerate() {
-        let special = block.iter().fold(false, |found, &b| {
-            found | (b == b'"') | (b == b'\\') | (b == b'\n') | (b == b'\t') | (b == b'\r')
-        });
-        if !special {
-            continue;
-        }
-        out.extend_from_slice(&bytes[copied..i * BLOCK]);
-        for &b in block {
-            match b {
-                b'"' => out.extend_from_slice(b"\\\""),
-                b'\\' => out.extend_from_slice(b"\\\\"),
-                b'\n' => out.extend_from_slice(b"\\n"),
-                b'\t' => out.extend_from_slice(b"\\t"),
-                b'\r' => out.extend_from_slice(b"\\r"),
-                _ => out.push(b),
-            }
-        }
-        copied = i * BLOCK + block.len();
+    let mut write = |at: usize| {
+        let spelled: &[u8] = match bytes[at] {
+            b'"' => b"\\\"",
+            b'\\' => b"\\\\",
+            b'\n' => b"\\n",
+            b'\t' => b"\\t",
+            _ => b"\\r",
+        };
+        out.extend_from_slice(&bytes[copied..at]);
+        out.extend_from_slice(spelled);
+        copied = at + 1;
+    };
+    // One search looks for three bytes, and two of the five are rare.
+    if memchr::memchr2(b'\t', b'\r', bytes).is_none() {
+        memchr::memchr3_iter(b'\n', b'"', b'\\', bytes).for_each(&mut write);
+    } else {
+        let special = |b: &u8| b"\n\"\\\t\r".contains(b);
+        let places = bytes.iter().enumerate().filter(|(_, b)| special(b));
+        places.for_each(|(at, _)| write(at));
     }
     out.extend_from_slice(&bytes[copied..]);
 }

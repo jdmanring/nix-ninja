@@ -22,6 +22,7 @@ pub fn under(p: &Path, dir: &Path) -> bool {
         .count();
     match p_bytes.get(same) {
         None => same == d_bytes.len(),
+        Some(b'/') if same == d_bytes.len() => true,
         Some(b'/' | b'.') => p.starts_with(dir),
         Some(_) => same == d_bytes.len() && d_bytes.ends_with(b"/"),
     }

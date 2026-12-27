@@ -3,12 +3,37 @@
 //! after the command line, so a macro an `#include` names may have a value
 //! there that no file of the walk and no word of the command shows.
 //!
-//! One test in a file of its own: it sets a variable of the whole process.
+//! The flags are read once for a process, so each value is asked in one of its
+//! own: this test runs itself again with the variable set.
 
 use deps_infer::c_include_parser::{retrieve_c_includes_checked, Scan};
 
+const EXPECTED: &str = "NN_TEST_NAME_IS_DEFINED";
+
 #[test]
 fn a_name_in_the_wrappers_flags_is_not_settled_by_the_walk() {
+    if let Ok(defined) = std::env::var(EXPECTED) {
+        return with_the_flags_of_this_process(defined == "yes");
+    }
+    let names_it = "-DCONFIG_H=<b.h> -DBODY_H=<b.h>";
+    for (var, flags, defined) in [
+        ("NIX_CFLAGS_COMPILE", "-isystem /somewhere/include", "no"),
+        ("NIX_CFLAGS_COMPILE", names_it, "yes"),
+        ("NIX_CFLAGS_COMPILE_x86_64_unknown", names_it, "yes"),
+    ] {
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .env_remove("NIX_CFLAGS_COMPILE")
+            .env(var, flags)
+            .env(EXPECTED, defined)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{var}={flags}: {said}");
+        assert!(said.contains("1 passed"), "{said}");
+    }
+}
+
+fn with_the_flags_of_this_process(defined: bool) {
     let dir = std::env::temp_dir().join(format!("nn-wrapper-flags-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = |name: &str, text: &str| {
@@ -21,20 +46,11 @@ fn a_name_in_the_wrappers_flags_is_not_settled_by_the_walk() {
     let set = file("set.c", "#define BODY_H \"a.h\"\n#include BODY_H\n");
     let scan = |source: &std::path::Path| -> Scan {
         let cmd = format!("cc -c {}", source.display());
-        retrieve_c_includes_checked(&cmd, vec![source.to_path_buf()], None).unwrap()
+        retrieve_c_includes_checked(&cmd, [source], None).unwrap()
     };
-    let used = [("BODY_H".to_string(), "a.h".to_string())];
-
-    std::env::set_var("NIX_CFLAGS_COMPILE", "-isystem /somewhere/include");
-    assert!(!scan(&dead).incomplete, "nothing defines the name");
-    assert_eq!(scan(&set).path_uses, used);
-
-    for var in ["NIX_CFLAGS_COMPILE", "NIX_CFLAGS_COMPILE_x86_64_unknown"] {
-        std::env::remove_var("NIX_CFLAGS_COMPILE");
-        std::env::set_var(var, "-DCONFIG_H=<b.h> -DBODY_H=<b.h>");
-        assert!(scan(&dead).incomplete, "{var} defines the name");
-        assert!(scan(&set).path_uses.is_empty(), "{var} may turn the name");
-        std::env::remove_var(var);
-    }
+    let (dead, set) = (scan(&dead), scan(&set));
     std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(dead.incomplete, defined);
+    let used = [("BODY_H".to_string(), "a.h".to_string())];
+    assert_eq!(set.path_uses, if defined { &used[..0] } else { &used });
 }

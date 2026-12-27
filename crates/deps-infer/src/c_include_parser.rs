@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 
 pub fn retrieve_c_includes(
     cmdline: &str,
-    files: Vec<PathBuf>,
+    files: impl IntoIterator<Item = impl AsRef<Path>>,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Vec<PathBuf>> {
     let scan = retrieve_c_includes_checked(cmdline, files, virtual_paths)?;
@@ -66,6 +66,25 @@ impl Scan {
     }
 }
 
+/// The flags the compiler wrapper adds to every compile. Read once: the
+/// wrapper's variables do not change while a build is driven, and each reading
+/// copies the whole environment.
+pub fn wrapper_flags() -> &'static str {
+    static FLAGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FLAGS.get_or_init(|| {
+        std::env::vars_os()
+            .filter(|(k, _)| is_wrapper_flag_variable(&k.to_string_lossy()))
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// Whether the compiler wrapper reads compile flags from this variable.
+pub fn is_wrapper_flag_variable(name: &str) -> bool {
+    name.starts_with("NIX_CFLAGS_COMPILE")
+}
+
 /// The same walk, plus whether the scan KNOWS it is incomplete.
 ///
 /// The bool is true when some translation unit carries an `#include` this
@@ -76,7 +95,7 @@ impl Scan {
 /// overwhelming majority of translation units, where the scan is exact.
 pub fn retrieve_c_includes_checked(
     cmdline: &str,
-    files: Vec<PathBuf>,
+    files: impl IntoIterator<Item = impl AsRef<Path>>,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Scan> {
     retrieve_c_includes_in(cmdline, files, virtual_paths.map(Made::from))
@@ -85,7 +104,7 @@ pub fn retrieve_c_includes_checked(
 /// `retrieve_c_includes_checked` for a caller that says where the build is.
 pub fn retrieve_c_includes_in(
     cmdline: &str,
-    files: Vec<PathBuf>,
+    files: impl IntoIterator<Item = impl AsRef<Path>>,
     virtual_paths: Option<Made>,
 ) -> Result<Scan> {
     // Split once: every question below is about the same words.
@@ -104,15 +123,7 @@ pub fn retrieve_c_includes_in(
                 .any(|f| w.starts_with(f))
         })
     };
-    // Read once, where a name is asked about: each reading copies the whole
-    // environment.
-    let wrapper_flags = std::cell::LazyCell::new(|| -> Vec<String> {
-        std::env::vars_os()
-            .filter(|(k, _)| k.to_string_lossy().starts_with("NIX_CFLAGS_COMPILE"))
-            .map(|(_, v)| v.to_string_lossy().into_owned())
-            .collect()
-    });
-    let in_wrapper_flags = |name: &str| wrapper_flags.iter().any(|v| v.contains(name));
+    let in_wrapper_flags = |name: &str| wrapper_flags().contains(name);
     if scan
         .dead_uses
         .iter()
@@ -223,7 +234,7 @@ fn bfs_parse_includes(
 }
 
 fn bfs_parse_includes_with_defines(
-    files: Vec<PathBuf>,
+    files: impl IntoIterator<Item = impl AsRef<Path>>,
     include_dirs: &[PathBuf],
     virtual_paths: Option<Made>,
     cmdline_defines: Vec<(String, String)>,
@@ -266,7 +277,7 @@ fn bfs_parse_includes_with_defines(
     let virtual_paths = virtual_paths.as_ref();
 
     for file in files {
-        let file = reached(&file);
+        let file = reached(file.as_ref());
         if seen.first(file.id) {
             batch.push(file);
             result.push(file);

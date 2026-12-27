@@ -21,7 +21,8 @@
 //! a branch the compile cannot take.
 
 use crate::task::{encoded_build_path, normalize_build_path_lexical};
-use deps_infer::c_include_parser::{after_hash, Made};
+pub use deps_infer::c_include_parser::is_wrapper_flag_variable;
+use deps_infer::c_include_parser::{after_hash, wrapper_flags, Made};
 use deps_infer::last_name::{under, LastName};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -569,17 +570,16 @@ fn narrow_compile_timed(
     let mut copies: Vec<PathBuf> = Vec::new();
     for _ in 0..SAME_NAME_ROUNDS {
         let began = std::time::Instant::now();
+        let unstaged_names: Vec<PathBuf> = same_name
+            .iter()
+            .map(|p| unstaged(p, build_dir, view, outer))
+            .collect();
         let scan = deps_infer::c_include_parser::retrieve_c_includes_in(
             &walk_cmd,
-            std::iter::once(unit.clone())
-                .chain(roots.iter().cloned())
-                .chain(
-                    same_name
-                        .iter()
-                        .map(|p| unstaged(p, build_dir, view, outer)),
-                )
-                .chain(copies.iter().cloned())
-                .collect(),
+            std::iter::once(&unit)
+                .chain(&roots)
+                .chain(&unstaged_names)
+                .chain(&copies),
             Some(view),
         );
         took(WALK, began);
@@ -637,19 +637,6 @@ fn narrow_compile_timed(
     }
     let first = same_name.first().map(|p| format!(", {}", p.display()));
     keep_whole("divergence", cmdline, first.as_deref().unwrap_or(""))
-}
-
-/// The flags the compiler wrapper adds to every compile. Read once: the
-/// wrapper's variables do not change while a build is driven.
-fn wrapper_flags() -> &'static str {
-    static FLAGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FLAGS.get_or_init(|| {
-        std::env::vars_os()
-            .filter(|(k, _)| is_wrapper_flag_variable(&k.to_string_lossy()))
-            .map(|(_, v)| v.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join(" ")
-    })
 }
 
 /// The include directories among the wrapper's flags.
@@ -797,11 +784,6 @@ fn wrapper_copies(
     }
     HELD.get_or_init(|| Held::new(dirs, store_dir, outer))
         .copies(spelled, reached, walked)
-}
-
-/// Whether the compiler wrapper reads compile flags from this variable.
-pub fn is_wrapper_flag_variable(name: &str) -> bool {
-    name.starts_with("NIX_CFLAGS_COMPILE")
 }
 
 /// Whether `text` holds `word` as an identifier of its own.

@@ -147,11 +147,8 @@ fn run_scan_mode(target: Target) -> Result<()> {
     }
 
     // Benchmark c_include_parser method
-    let c_includes = c_include_parser::retrieve_c_includes(
-        &target.cmdline,
-        vec![target.filename.clone().into()],
-        None,
-    )?;
+    let c_includes =
+        c_include_parser::retrieve_c_includes(&target.cmdline, [&target.filename], None)?;
     println!("C include parser method:");
     for include in c_includes {
         println!("{}", include.display());
@@ -175,11 +172,7 @@ fn run_benchmark_mode(targets: Vec<Target>) -> Result<()> {
     // Benchmark c_include_parser method
     let c_start = Instant::now();
     for target in &targets {
-        c_include_parser::retrieve_c_includes(
-            &target.cmdline,
-            vec![target.filename.clone().into()],
-            None,
-        )?;
+        c_include_parser::retrieve_c_includes(&target.cmdline, [&target.filename], None)?;
     }
     let c_duration = c_start.elapsed();
     println!(
@@ -206,11 +199,8 @@ fn run_benchmark_mode(targets: Vec<Target>) -> Result<()> {
 fn run_correctness_mode(targets: Vec<Target>) -> Result<()> {
     let current_dir = std::env::current_dir()?;
     for target in targets {
-        let mut c_includes = c_include_parser::retrieve_c_includes(
-            &target.cmdline,
-            vec![target.filename.clone().into()],
-            None,
-        )?;
+        let mut c_includes =
+            c_include_parser::retrieve_c_includes(&target.cmdline, [&target.filename], None)?;
         c_includes = normalize_paths(c_includes, &current_dir);
 
         let mut gcc_includes = gcc_depfile::retrieve_c_includes(&target.cmdline)?;

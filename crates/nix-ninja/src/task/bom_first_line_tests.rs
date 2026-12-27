@@ -29,7 +29,7 @@ fn reached(
     unit: &Path,
     virtual_paths: Option<&rustc_hash::FxHashMap<PathBuf, PathBuf>>,
 ) -> Vec<PathBuf> {
-    retrieve_c_includes(cmd, vec![unit.into()], virtual_paths).unwrap()
+    retrieve_c_includes(cmd, [unit], virtual_paths).unwrap()
 }
 
 #[test]
