@@ -499,10 +499,7 @@ fn bfs_parse_includes_with_defines(
     }
 
     let made = virtual_paths.map(|v| {
-        let of = |(i, r): (usize, &&'static Reached)| {
-            let at = v.for_name(r.name)?.get(&r.path)?;
-            Some((i, at.to_path_buf()))
-        };
+        let of = |(i, r): (usize, &&'static Reached)| Some((i, v.made_at(r)?.path.to_path_buf()));
         result.iter().enumerate().filter_map(of).collect()
     });
     Ok(Scan {
@@ -541,6 +538,10 @@ struct Reached {
     preprocessed: bool,
     /// `canonicalize_cached` without a map, once asked.
     disk: std::sync::OnceLock<Option<&'static Reached>>,
+    /// Where the map last asked reads it from, with that map's
+    /// `VirtualPaths::group_of` its name. One compile's map mostly answers as
+    /// the one before.
+    made: std::sync::Mutex<(u64, Option<&'static Reached>)>,
 }
 
 static REACHED: LazyLock<RwLock<rustc_hash::FxHashMap<&'static [u8], &'static Reached>>> =
@@ -573,6 +574,7 @@ fn reached(path: &Path) -> &'static Reached {
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.contains("-pp.")),
         disk: Default::default(),
+        made: Default::default(),
     }));
     all.insert(path_bytes(&new.path), new);
     new
@@ -584,9 +586,14 @@ impl Reached {
         &'static self,
         virtual_paths: Option<&VirtualPaths>,
     ) -> Result<Option<&'static Reached>, std::io::Error> {
-        let map = virtual_paths.and_then(|v| v.for_name(self.name));
-        if let Some(answer) = virtual_answer(&self.path, map) {
-            return Ok(answer.map(|p| reached(&p)));
+        if let Some(v) = virtual_paths {
+            if let Some(made) = v.made_at(self) {
+                return Ok(virtual_hit(&made.path).then_some(made));
+            }
+            let map = v.for_name(self.name);
+            if let Some(answer) = map.and_then(|map| normalized_answer(&self.path, map)) {
+                return Ok(answer.map(|p| reached(&p)));
+            }
         }
         if let Some(known) = self.disk.get() {
             return Ok(*known);
@@ -2546,6 +2553,23 @@ mod virtual_lookup_agreement_tests {
             assert_eq!(held, ours.map(Path::new));
             assert_eq!(v.group_of(super::name_id(Path::new("y.h"))), Some(0));
         }
+
+        // What a path remembers of one map is not told of another.
+        let one = |at: &str| HashMap::from_iter([(PathBuf::from("g/x.h"), PathBuf::from(at))]);
+        let (first, second) = (one("/s/1/x.h"), one("/s/2/x.h"));
+        let ways = [
+            super::Made::within(&first, dir),
+            super::Made::within(&second, dir),
+            super::Made::within(&first, Path::new("/e")),
+            super::Made::from(&second),
+        ];
+        for made in ways.iter().chain(ways.iter().rev()) {
+            let v = super::VirtualPaths::new(*made);
+            for path in ["g/x.h", "/b/d/g/x.h", "/e/g/x.h", "h/x.h", "g/y.h"].map(Path::new) {
+                let at = v.made_at(super::reached(path)).map(|r| &*r.path);
+                assert_eq!(at, made.get(path), "{path:?}");
+            }
+        }
     }
 
     /// THE TWO LOOKUPS DISAGREE ON WHAT THEY ARE ASKED AND AGREE ON WHAT IS
@@ -3373,6 +3397,23 @@ impl<'a> VirtualPaths<'a> {
         });
         Some(self.dir | u64::from(*number))
     }
+
+    /// `Made::get` of the path. The map is asked again only where the entries
+    /// of the path's name are not those of the last map asked.
+    fn made_at(&self, of: &'static Reached) -> Option<&'static Reached> {
+        let ask = || self.made.get(&of.path).map(reached);
+        match self.group_of(of.name) {
+            None => ask(),
+            Some(0) => None,
+            Some(group) => {
+                let mut last = of.made.lock().unwrap();
+                if last.0 != group {
+                    *last = (group, ask());
+                }
+                last.1
+            }
+        }
+    }
 }
 
 /// Value of a cached pair that resolved to nothing.
@@ -3495,68 +3536,73 @@ where
 /// The virtual map's answer for `key`, or None when the map has none and the
 /// disk must be asked. `Some(None)` is an answer: a declared directory.
 fn virtual_answer(key: &Path, virtual_paths: Option<Made>) -> Option<Option<PathBuf>> {
-    // A VIRTUAL HIT BYPASSES THE DIRECTORY GUARD BELOW, AND BOTH PROBES DO
-    // IT. The guard at the filesystem lookup refuses a directory so the
-    // include search falls through as the compiler's does; a path answered
-    // from the virtual map never reaches it. A materialized store output
-    // whose interior is a directory therefore resolved, and the walk read
-    // it: `Is a directory (os error 21)`, 189 task failures over rdma-core
-    // and llvm-tblgen in one round. Filtering the seed set in the driver
-    // covers the route where the directory is also a seed; a source naming
-    // the directory in an include still arrives here, which is why the
-    // refusal belongs at the resolution point rather than only at the seed.
-    fn virtual_hit(actual_path: &Path) -> Option<PathBuf> {
-        (!meta(actual_path).is_some_and(|m| m.is_dir)).then(|| actual_path.to_path_buf())
-    }
-
     // Check virtual paths first if provided. Keyed lookup, not a pairwise
     // scan: PathBuf's Hash agrees with the Eq the scan used, and the map
     // grows with every materialized output, so the scan made each include
     // lookup O(V) - measured 25% of driver CPU in Components::next_back at
     // task 10,500 of the qtwebengine graph, the superlinear resolve climb.
-    if let Some(virtual_paths) = virtual_paths {
-        if let Some(actual_path) = virtual_paths.get(key) {
-            return Some(virtual_hit(actual_path));
-        }
-        // THE KEY IS A SPELLING AND THE MAP HOLDS GRAPH PATHS, so probing it
-        // verbatim asks a question the map cannot answer. `#include
-        // "../config.h"` from a compile edge in `coregrind` arrives here as
-        // `<dir>/coregrind/../config.h` while the graph declares
-        // `<dir>/config.h`; the lookup misses and the header is then scanned
-        // off a disk the build has not written it to yet. `./x` against a
-        // declared `x` misses the same way, which is what made the
-        // generated-header example resolve nothing while still passing.
-        //
-        // Lexical rather than `canonicalize`: the header does not exist yet,
-        // so the filesystem cannot normalize it, and this is a map key rather
-        // than a path anything opens.
-        //
-        // Second probe, not first: the verbatim hit is the common case and
-        // already keyed, so a normalized path is built only when it misses.
-        // Path's Eq and Hash compare components, which already drop interior
-        // `.` and repeated `/`, so normalizing changes the key only when a
-        // `.` or `..` component survives; otherwise this would allocate to
-        // ask the map the question it just answered. Either component starts
-        // the path or follows a `/`, so a key with neither byte pair is
-        // passed over without walking its components.
-        let bytes = path_bytes(key);
-        let may_change = (bytes.starts_with(b".") || bytes.windows(2).any(|w| w == b"/."))
-            && key.components().any(|c| {
-                matches!(
-                    c,
-                    std::path::Component::CurDir | std::path::Component::ParentDir
-                )
-            });
-        if may_change {
-            let normalized = lexical_normalize(key);
-            if normalized != key {
-                if let Some(actual_path) = virtual_paths.get(&normalized) {
-                    return Some(virtual_hit(actual_path));
-                }
-            }
-        }
+    let virtual_paths = virtual_paths?;
+    if let Some(actual_path) = virtual_paths.get(key) {
+        return Some(virtual_hit(actual_path).then(|| actual_path.to_path_buf()));
     }
-    None
+    normalized_answer(key, virtual_paths)
+}
+
+/// A VIRTUAL HIT BYPASSES THE DIRECTORY GUARD OF `probe_there`, so it is asked
+/// of each. The guard at the filesystem lookup refuses a directory so the
+/// include search falls through as the compiler's does; a path answered
+/// from the virtual map never reaches it. A materialized store output
+/// whose interior is a directory therefore resolved, and the walk read
+/// it: `Is a directory (os error 21)`, 189 task failures over rdma-core
+/// and llvm-tblgen in one round. Filtering the seed set in the driver
+/// covers the route where the directory is also a seed; a source naming
+/// the directory in an include still arrives here, which is why the
+/// refusal belongs at the resolution point rather than only at the seed.
+fn virtual_hit(actual_path: &Path) -> bool {
+    !meta(actual_path).is_some_and(|m| m.is_dir)
+}
+
+/// `virtual_answer` for a key the map does not have as it is spelled.
+fn normalized_answer(key: &Path, virtual_paths: Made) -> Option<Option<PathBuf>> {
+    // THE KEY IS A SPELLING AND THE MAP HOLDS GRAPH PATHS, so probing it
+    // verbatim asks a question the map cannot answer. `#include
+    // "../config.h"` from a compile edge in `coregrind` arrives here as
+    // `<dir>/coregrind/../config.h` while the graph declares
+    // `<dir>/config.h`; the lookup misses and the header is then scanned
+    // off a disk the build has not written it to yet. `./x` against a
+    // declared `x` misses the same way, which is what made the
+    // generated-header example resolve nothing while still passing.
+    //
+    // Lexical rather than `canonicalize`: the header does not exist yet,
+    // so the filesystem cannot normalize it, and this is a map key rather
+    // than a path anything opens.
+    //
+    // Second probe, not first: the verbatim hit is the common case and
+    // already keyed, so a normalized path is built only when it misses.
+    // Path's Eq and Hash compare components, which already drop interior
+    // `.` and repeated `/`, so normalizing changes the key only when a
+    // `.` or `..` component survives; otherwise this would allocate to
+    // ask the map the question it just answered. Either component starts
+    // the path or follows a `/`, so a key with neither byte pair is
+    // passed over without walking its components. The climbs a path begins
+    // with stay as they are.
+    let mut bytes = path_bytes(key);
+    while let Some(rest) = bytes.strip_prefix(b"../") {
+        bytes = rest;
+    }
+    let may_change = (bytes.starts_with(b".") || memchr::memmem::find(bytes, b"/.").is_some())
+        && key.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            )
+        });
+    let normalized = may_change.then(|| lexical_normalize(key))?;
+    if normalized == key {
+        return None;
+    }
+    let actual_path = virtual_paths.get(&normalized)?;
+    Some(virtual_hit(actual_path).then(|| actual_path.to_path_buf()))
 }
 
 /// The filesystem's answer for an include candidate, uncached.
