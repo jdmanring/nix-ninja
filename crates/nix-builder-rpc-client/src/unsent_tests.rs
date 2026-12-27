@@ -154,3 +154,59 @@ fn a_request_that_names_a_held_file_sends_it() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A derivation an earlier run added is given the path the daemon gave it,
+/// with and without references, and a new one is added.
+#[test]
+fn a_derivation_already_there_is_not_sent_again() {
+    let socket = Path::new(super::DEFAULT_DAEMON_SOCKET);
+    if !socket.exists() {
+        eprintln!("SKIP: no daemon socket");
+        return;
+    }
+    let store_dir = StoreDir::default();
+    let started = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let connect = |in_drv| BuilderRpcClient::connect_unix_sized(socket, in_drv, 2).unwrap();
+    // The one that always sends says what the daemon names it.
+    let (sends, asks) = (connect(true), connect(false));
+    let refs: Vec<StorePath> = match (0..3)
+        .map(|n| sends.add_to_store_text(&format!("nn-ref-{n}"), started.to_string().as_bytes()))
+        .collect()
+    {
+        Ok(refs) => refs,
+        Err(e) => {
+            eprintln!("SKIP: daemon not answering ({e})");
+            return;
+        }
+    };
+    for given in 0..=refs.len() {
+        let mut drv = Derivation::new(
+            "nn-again".parse().unwrap(),
+            b"x86_64-linux"[..].into(),
+            b"/bin/sh"[..].into(),
+        );
+        let out = DerivationOutput::CAFloating(ContentAddressMethodAlgorithm::Text);
+        drv.outputs.insert("out".parse().unwrap(), out);
+        drv.args.push(started.to_string().into_bytes().into());
+        let inputs = refs[..given].iter().cloned();
+        drv.inputs.extend(inputs.map(SingleDerivedPath::Opaque));
+        let (text, all) = super::printed(&store_dir, drv.clone());
+        assert_eq!(all.len(), given);
+        let named = super::text_path(&store_dir, "nn-again.drv".parse().unwrap(), &text, &all);
+        let there = named.to_absolute_path(&store_dir);
+        assert!(!there.exists());
+        assert!(!asks.hold_valid(&named).unwrap());
+        assert_eq!(
+            asks.add_drv_to_store(&store_dir, drv.clone()).unwrap(),
+            named
+        );
+        assert_eq!(std::fs::read(&there).unwrap(), text);
+        assert!(asks.hold_valid(&named).unwrap());
+        for client in [&asks, &sends] {
+            assert_eq!(
+                client.add_drv_to_store(&store_dir, drv.clone()).unwrap(),
+                named
+            );
+        }
+    }
+}

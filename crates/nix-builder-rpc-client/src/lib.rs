@@ -28,8 +28,9 @@ use harmonia_store_derivation::derivation::{Derivation, DerivationInputs, Deriva
 use harmonia_store_derivation::derived_path::{
     DerivedPath, OutputName, OutputSpec, SingleDerivedPath,
 };
-use harmonia_store_path::{StorePath, StorePathHash, StorePathSet};
+use harmonia_store_path::{StorePath, StorePathHash, StorePathName, StorePathSet};
 use harmonia_store_remote::{ConnectionPool, PoolConfig, PooledConnectionGuard};
+use harmonia_utils_hash::Sha256;
 use tokio::io::BufReader;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 use tokio_util::either::Either;
@@ -2235,6 +2236,30 @@ impl Drop for RealiseTimer {
     }
 }
 
+/// Where the store has `text`, added under `name` with the references `refs`:
+/// the path a daemon answers `add_ca_to_store` with for a text.
+fn text_path(
+    store_dir: &StoreDir,
+    name: StorePathName,
+    text: &[u8],
+    refs: &StorePathSet,
+) -> StorePath {
+    use std::fmt::Write;
+    let dir: &str = store_dir.as_ref();
+    let mut print = String::with_capacity(160 + refs.len() * 100);
+    print.push_str("text");
+    for path in refs {
+        let _ = write!(print, ":{dir}/{path}");
+    }
+    let hash = Sha256::digest(text);
+    print.push_str(":sha256:");
+    for byte in hash.digest_bytes() {
+        let _ = write!(print, "{byte:02x}");
+    }
+    let _ = write!(print, ":{dir}:{name}");
+    StorePath::from_hash(&Sha256::digest(print), name)
+}
+
 /// The text of a derivation and the store paths it refers to.
 ///
 /// Harmonia's printer takes the inputs split into sources and derivations. A
@@ -2633,6 +2658,17 @@ impl BuilderRpcClient {
     pub fn add_drv_to_store(&self, store_dir: &StoreDir, drv: Derivation) -> Result<StorePath> {
         let name = format!("{}.drv", drv.name);
         let (bytes, refs) = printed(store_dir, drv);
+        // On a host the store shows whether an earlier run wrote it. Then the
+        // daemon is not sent the text to hash, nor asked for the references it
+        // would answer with, which take longer to read than all of this.
+        if !self.in_drv {
+            if let Ok(name) = name.parse() {
+                let named = text_path(store_dir, name, &bytes, &refs);
+                if named.to_absolute_path(store_dir).exists() && self.hold_valid(&named)? {
+                    return Ok(named);
+                }
+            }
+        }
         self.send_held_back(refs.iter())?;
         let what = format_args!("add_drv_to_store {name}");
         let info = self.runtime.block_on(async {
@@ -2725,6 +2761,30 @@ impl BuilderRpcClient {
             &StorePathSet::new(),
             "flat",
         )
+    }
+
+    /// Whether `path` is valid, keeping it from being collected if it is, as
+    /// adding it again would.
+    fn hold_valid(&self, path: &StorePath) -> Result<bool> {
+        let what = format_args!("add_temp_root {path}");
+        self.runtime.block_on(async {
+            let mut guard = self
+                .pool
+                .acquire_retrying(&what, upload_allowance())
+                .await?;
+            bounded(
+                &what,
+                upload_allowance(),
+                guard.execute(|client| client.add_temp_root(path)),
+            )
+            .await?;
+            bounded(
+                &what,
+                upload_allowance(),
+                guard.execute(|client| client.is_valid_path(path)),
+            )
+            .await
+        })
     }
 
     /// Whether `path` is a valid store path, asked of the daemon rather
