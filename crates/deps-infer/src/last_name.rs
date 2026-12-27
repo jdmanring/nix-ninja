@@ -27,6 +27,28 @@ pub fn under(p: &Path, dir: &Path) -> bool {
     }
 }
 
+/// The name of the object `p` is or lies in, for a `store` that is absolute
+/// and normalized: the first component below it.
+pub fn object_in<'a>(p: &'a Path, store: &Path) -> Option<&'a OsStr> {
+    if !under(p, store) {
+        return None;
+    }
+    let below = p
+        .as_os_str()
+        .as_bytes()
+        .strip_prefix(store.as_os_str().as_bytes())
+        .and_then(|b| b.strip_prefix(b"/"));
+    let name = below.and_then(|b| b.split(|c| *c == b'/').next());
+    match name {
+        // A doubled `/` and a `.` are no component.
+        None | Some(b"" | b".") => {
+            let below = p.strip_prefix(store).ok()?;
+            below.components().next().map(|c| c.as_os_str())
+        }
+        Some(name) => Some(OsStr::from_bytes(name)),
+    }
+}
+
 pub trait LastName {
     /// `Path::file_name`.
     fn last_name(&self) -> Option<&OsStr>;
@@ -57,7 +79,7 @@ impl LastName for Path {
 
 #[cfg(test)]
 mod tests {
-    use super::{under, LastName};
+    use super::{object_in, under, LastName};
     use std::path::Path;
 
     /// Every path of up to seven characters over the ones that decide.
@@ -77,6 +99,13 @@ mod tests {
             assert_eq!(p.last_ext(), p.extension(), "{text:?}");
             for dir in ["/", "/a", "/a/a"].map(Path::new) {
                 assert_eq!(under(p, dir), p.starts_with(dir), "{text:?} {dir:?}");
+                let below = p.strip_prefix(dir).ok();
+                let first = below.and_then(|b| b.components().next());
+                assert_eq!(
+                    object_in(p, dir),
+                    first.map(|c| c.as_os_str()),
+                    "{text:?} {dir:?}"
+                );
             }
         }
     }

@@ -8,7 +8,7 @@ use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
 use deps_infer::gcc_include_parser::include_dirs_placed;
-use deps_infer::last_name::{under, LastName};
+use deps_infer::last_name::{object_in, under, LastName};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -9390,14 +9390,23 @@ fn build_task_derivation(
     }
 
     // Add all ninja build inputs.
-    let mut input_set: HashSet<String> = HashSet::default();
-    for input in &task.inputs {
-        // Declare input for derivation.
-        drv.inputs.insert(input.derived_path.clone());
-
-        // Encode input for nix-ninja-task.
-        input_set.insert(input.to_encoded(&task.store_dir));
-    }
+    //
+    // Sorted together and merged: each put in by itself is a search of the
+    // set, and a step has hundreds.
+    let mut declared = task
+        .inputs
+        .iter()
+        .map(|input| input.derived_path.clone())
+        .collect();
+    drv.inputs.append(&mut declared);
+    // Encoded for nix-ninja-task.
+    let mut input_set: HashSet<String> = task
+        .inputs
+        .iter()
+        .map(|input| input.to_encoded(&task.store_dir))
+        .collect();
+    // Whether a pass below has taken a store path out of `drv.inputs` again.
+    let mut dropped_an_input = false;
 
     // Handle when rule's dep = gcc, which means we need to find all the
     // implicit header dependencies normally handled by gcc's depfiles.
@@ -9611,6 +9620,7 @@ fn build_task_derivation(
                 );
                 input_set.remove(&up.to_encoded(&task.store_dir));
                 drv.inputs.remove(&up.derived_path);
+                dropped_an_input = true;
             }
             if !shadowed.is_empty() {
                 let dropped: rustc_hash::FxHashSet<PathBuf> =
@@ -9665,6 +9675,7 @@ fn build_task_derivation(
             for stale in &members {
                 input_set.remove(&stale.to_encoded(&task.store_dir));
                 drv.inputs.remove(&stale.derived_path);
+                dropped_an_input = true;
             }
             input_set.insert(fresh.to_encoded(&task.store_dir));
             drv.inputs.insert(fresh.derived_path.clone());
@@ -9713,6 +9724,7 @@ fn build_task_derivation(
             };
             input_set.remove(&i.to_encoded(&task.store_dir));
             drv.inputs.remove(&i.derived_path);
+            dropped_an_input = true;
             input_set.insert(fresh.to_encoded(&task.store_dir));
             drv.inputs.insert(fresh.derived_path.clone());
             real_paths.push(canonical.to_string_lossy().into_owned());
@@ -9809,13 +9821,19 @@ fn build_task_derivation(
     }
 
     // EVERY ENTRY THAT SURVIVED KEEPS ITS REFERENCE; see
-    // reference_surviving_inputs.
-    let rereferenced = reference_surviving_inputs(
-        &mut drv,
-        &input_set,
-        task.inputs.iter().chain(discovered_inputs.iter()),
-        &task.store_dir,
-    );
+    // reference_surviving_inputs. Where nothing was dropped each still has it,
+    // which a debug build goes on asking.
+    let rereferenced = if dropped_an_input || cfg!(debug_assertions) {
+        reference_surviving_inputs(
+            &mut drv,
+            &input_set,
+            task.inputs.iter().chain(discovered_inputs.iter()),
+            &task.store_dir,
+        )
+    } else {
+        0
+    };
+    debug_assert!(dropped_an_input || rereferenced == 0);
     if rereferenced > 0 {
         eprintln!(
             "nix-ninja: {rereferenced} input(s) shared a store path with a dropped entry; \
@@ -24657,6 +24675,12 @@ pub fn discover_c_includes(
     // The store objects met, each with the outer output it is, if it is one. A
     // compile reads hundreds of headers from a handful of them.
     let mut objects: HashMap<std::ffi::OsString, Option<&Path>> = HashMap::default();
+    let outer_objects: Vec<(&std::ffi::OsStr, &Path)> = outer_paths
+        .iter()
+        .map(Path::new)
+        .filter(|o| o.parent() == Some(store_dir.to_path()))
+        .filter_map(|o| Some((o.last_name()?, o)))
+        .collect();
     let t_classify = PhaseTimer::new(&DYN_CLASSIFY_US);
     for include in c_includes {
         // Skip input files - we only want to discover new dependencies
@@ -24670,56 +24694,56 @@ pub fn discover_c_includes(
         }
 
         // Check if include is from Nix store or a regular file
-        let in_store = under(&include, store_dir.to_path());
-        if let (true, Ok(relative)) = (in_store, include.strip_prefix(store_dir.to_path())) {
-            if let Some(hash_path) = relative.components().next().map(|c| c.as_os_str()) {
-                if let Some(outer) = objects.get(hash_path) {
-                    if let Some(rest) = outer.and_then(|root| include.strip_prefix(root).ok()) {
-                        let staged = Path::new(OUTER_STAGE_DIR).join(rest);
-                        outer_files.push((include, staged));
-                    }
-                    continue;
+        if let Some(hash_path) = object_in(&include, store_dir.to_path()) {
+            if let Some(outer) = objects.get(hash_path) {
+                if let Some(rest) = outer.and_then(|root| include.strip_prefix(root).ok()) {
+                    let staged = Path::new(OUTER_STAGE_DIR).join(rest);
+                    outer_files.push((include, staged));
                 }
-                let full_path = AsRef::<Path>::as_ref(store_dir).join(hash_path);
-                let store_path: StorePath =
-                    store_dir.parse(full_path.to_str().context("Path was not valid UTF-8")?)?;
-                // THE OUTER DERIVATION'S OWN OUTPUTS ARE NEVER INPUTS, on
-                // this route as well as `extract_store_paths`. A package
-                // that stages headers into its own output and compiles
-                // against them puts the outer output here the moment a
-                // source actually opens one, and the task then tries to
-                // declare a path the daemon has not registered:
-                // "AddToStore: path '...-nss-3.112.5' is not valid".
-                // nss carries `-I$out/private/nss` on every compile and
-                // only the libpkix objects fail, which are the ones that
-                // include a header resident there.
-                //
-                // THIS IS NOT THE WHOLE FIX FOR THAT PACKAGE. Excluding
-                // the path leaves the header unreachable, so the daemon
-                // rejection becomes an ordinary missing-include error.
-                //
-                // Queuing the file for an opaque upload instead is NOT the
-                // other half, though it reads like a one-line change. An
-                // upload is staged at its path relative to the build
-                // directory, and a file under the outer output is not
-                // below it, so `relative_from` yields a `..` spelling and
-                // the header lands where nothing looks: the command's
-                // `-I` names the outer output absolutely, and no path the
-                // sandbox can offer answers to that name. Carrying it
-                // needs the include path rewritten to wherever the task
-                // stages it, which is a larger change than this guard.
-                // Recorded in local/pending/next-rekey-batch.md.
-                let outer = outer_paths.iter().map(Path::new).find(|o| full_path == *o);
-                objects.insert(hash_path.to_owned(), outer);
-                if let Some(root) = outer {
-                    if let Ok(rest) = include.strip_prefix(root) {
-                        outer_files.push((include.clone(), Path::new(OUTER_STAGE_DIR).join(rest)));
-                    }
-                    continue;
-                }
-                discovered_store_paths.push(store_path);
                 continue;
             }
+            let full_path = AsRef::<Path>::as_ref(store_dir).join(hash_path);
+            let store_path: StorePath =
+                store_dir.parse(full_path.to_str().context("Path was not valid UTF-8")?)?;
+            // THE OUTER DERIVATION'S OWN OUTPUTS ARE NEVER INPUTS, on
+            // this route as well as `extract_store_paths`. A package
+            // that stages headers into its own output and compiles
+            // against them puts the outer output here the moment a
+            // source actually opens one, and the task then tries to
+            // declare a path the daemon has not registered:
+            // "AddToStore: path '...-nss-3.112.5' is not valid".
+            // nss carries `-I$out/private/nss` on every compile and
+            // only the libpkix objects fail, which are the ones that
+            // include a header resident there.
+            //
+            // THIS IS NOT THE WHOLE FIX FOR THAT PACKAGE. Excluding
+            // the path leaves the header unreachable, so the daemon
+            // rejection becomes an ordinary missing-include error.
+            //
+            // Queuing the file for an opaque upload instead is NOT the
+            // other half, though it reads like a one-line change. An
+            // upload is staged at its path relative to the build
+            // directory, and a file under the outer output is not
+            // below it, so `relative_from` yields a `..` spelling and
+            // the header lands where nothing looks: the command's
+            // `-I` names the outer output absolutely, and no path the
+            // sandbox can offer answers to that name. Carrying it
+            // needs the include path rewritten to wherever the task
+            // stages it, which is a larger change than this guard.
+            // Recorded in local/pending/next-rekey-batch.md.
+            let outer = outer_objects
+                .iter()
+                .find(|(name, _)| *name == hash_path)
+                .map(|(_, root)| *root);
+            objects.insert(hash_path.to_owned(), outer);
+            if let Some(root) = outer {
+                if let Ok(rest) = include.strip_prefix(root) {
+                    outer_files.push((include.clone(), Path::new(OUTER_STAGE_DIR).join(rest)));
+                }
+                continue;
+            }
+            discovered_store_paths.push(store_path);
+            continue;
         }
 
         // A GENERATED HEADER HAS NO BYTES TO UPLOAD YET, AND UPLOADING IT
@@ -26906,16 +26930,18 @@ pub fn needs_no_chroot(allow: bool, store_dir: &StoreDir, build_dir: &Path, cmdl
 /// ours to upload. The target is resolved lexically first, so a climb is
 /// judged where it lands: `/build/source/../../etc/passwd` is `/etc`.
 fn same_project_tree(base: &Path, target: &Path) -> bool {
-    let first = |p: &Path| {
+    fn first(p: &Path) -> Option<&std::ffi::OsStr> {
         p.components().find_map(|c| match c {
-            std::path::Component::Normal(n) => Some(n.to_owned()),
+            std::path::Component::Normal(n) => Some(n),
             _ => None,
         })
-    };
-    match (first(base), first(&normalize_build_path_lexical(target))) {
-        (Some(a), Some(b)) => a == b,
-        _ => false,
     }
+    let target = if is_plain(target) {
+        Cow::Borrowed(target)
+    } else {
+        Cow::Owned(normalize_build_path_lexical(target))
+    };
+    first(base).is_some_and(|a| first(&target) == Some(a))
 }
 
 /// Whether a task's unresolved includes defer on the producer index: every

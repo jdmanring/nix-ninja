@@ -569,3 +569,31 @@ fn a_path_under_a_directory_begins_with_its_name() {
     }
     assert!(climbs > 100 && under > 100, "{climbs} {under}");
 }
+
+/// A target is of the project where its first component, once resolved, is the
+/// base's: every absolute and relative path of up to seven characters.
+#[test]
+fn a_target_is_judged_where_it_lands() {
+    use std::path::Component::Normal;
+    let base = Path::new("/a/b");
+    let (mut within, mut outside) = (0, 0);
+    let mut level = vec![String::new()];
+    for _ in 0..7 {
+        level = level
+            .iter()
+            .flat_map(|s| ["a", "b", ".", "/"].map(|c| format!("{s}{c}")))
+            .collect();
+        for s in &level {
+            let resolved = super::lexical_join(Path::new(""), Path::new(s));
+            let first = resolved.components().find_map(|c| match c {
+                Normal(n) => Some(n.to_owned()),
+                _ => None,
+            });
+            let want = first.is_some_and(|n| n == "a");
+            assert_eq!(super::same_project_tree(base, Path::new(s)), want, "{s}");
+            within += usize::from(want);
+            outside += usize::from(!want);
+        }
+    }
+    assert!(within > 100 && outside > 100, "{within} {outside}");
+}

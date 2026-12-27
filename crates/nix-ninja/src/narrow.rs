@@ -972,8 +972,9 @@ fn inspect_reached(
     // derivation's own output is the exception: its headers are the
     // package's, carried one by one and dropped like tree headers, so
     // what one of them reaches has to be known.
-    let vetoes =
-        |p: &Path| !under(p, store_dir.to_path()) || outer.iter().any(|root| p.starts_with(root));
+    let vetoes = |p: &Path| {
+        !under(p, store_dir.to_path()) || outer.iter().any(|root| under(p, Path::new(root)))
+    };
     // What each file holds is kept for the passes below, which nearly
     // every compile runs: the C library defines a macro that asks.
     let mut facts: Vec<Arc<FileFacts>> = Vec::with_capacity(reached.len());

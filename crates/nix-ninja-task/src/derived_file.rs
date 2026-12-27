@@ -9,6 +9,7 @@ use harmonia_store_path::StorePath;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -24,8 +25,8 @@ use std::sync::{Arc, LazyLock, RwLock};
 /// all of them.
 pub fn write_shown(out: &mut String, store_dir: &StoreDir, path: &SingleDerivedPath) {
     use std::fmt::Write;
-    static KEPT: LazyLock<RwLock<HashMap<SingleDerivedPath, Arc<str>>>> =
-        LazyLock::new(Default::default);
+    type Kept = HashMap<SingleDerivedPath, Arc<str>, BuildHasherDefault<PathHash>>;
+    static KEPT: LazyLock<RwLock<Kept>> = LazyLock::new(Default::default);
     let fresh = || StorePathOrPlaceholder::from(path);
     if let SingleDerivedPath::Opaque(path) = path {
         write!(out, "{}/{path}", store_dir.to_str()).expect("a String takes any write");
@@ -38,6 +39,28 @@ pub fn write_shown(out: &mut String, store_dir: &StoreDir, path: &SingleDerivedP
     let text: Arc<str> = store_dir.display(&fresh()).to_string().into();
     out.push_str(&text);
     KEPT.write().unwrap().insert(path.clone(), text);
+}
+
+/// Hashes a word at a time. What it is given holds a store path's own hash,
+/// so nothing has to guard against keys chosen to collide.
+#[derive(Default)]
+struct PathHash(u64);
+
+impl Hasher for PathHash {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            let mixed = self.0.rotate_left(5) ^ u64::from_le_bytes(word);
+            self.0 = mixed.wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        // The product's high bits are the mixed ones, and a table takes its
+        // place from the low.
+        self.0.rotate_left(26)
+    }
 }
 
 /// Represents a file input or output for nix-ninja-task builds.
@@ -264,9 +287,34 @@ pub fn alias_link_target(build_path: &Path) -> Option<PathBuf> {
 /// generated precompiled header (`cmake_pch.hxx`). `.H`, `.tcc` and `.inl`
 /// are the other conventions in wide use; `.h++` and `.hp` complete the set.
 pub fn header_like(p: &Path) -> bool {
+    // Asked of every input of every step. `Path::extension` takes the path
+    // apart from its end; the bytes answer alone unless a `/` or a `.` ends it.
+    let bytes = p.as_os_str().as_bytes();
+    let ext = match bytes.last() {
+        None => return false,
+        Some(b'/' | b'.') => p.extension().map(|e| e.as_bytes()),
+        Some(_) => match bytes.iter().rposition(|b| matches!(b, b'/' | b'.')) {
+            // A name that begins with its only dot has no extension.
+            Some(at) if bytes[at] == b'.' && at > 0 && bytes[at - 1] != b'/' => {
+                Some(&bytes[at + 1..])
+            }
+            _ => None,
+        },
+    };
     matches!(
-        p.extension().and_then(|e| e.to_str()),
-        Some("h" | "H" | "hh" | "hp" | "hpp" | "hxx" | "h++" | "inc" | "ipp" | "inl" | "tcc")
+        ext,
+        Some(
+            b"h" | b"H"
+                | b"hh"
+                | b"hp"
+                | b"hpp"
+                | b"hxx"
+                | b"h++"
+                | b"inc"
+                | b"ipp"
+                | b"inl"
+                | b"tcc"
+        )
     )
 }
 
