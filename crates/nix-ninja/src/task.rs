@@ -12553,6 +12553,7 @@ fn restore_compressed_sections(
         };
         let plain = match &mut inflated {
             Some(sections) => sections.next().flatten(),
+            None if holds_numbers(data, sh) => continue,
             None => inflate(section),
         };
         let Some(plain) = plain else {
@@ -12806,8 +12807,8 @@ pub(crate) fn is_elf64_le(data: &[u8]) -> bool {
 }
 
 /// The data of every `SHF_COMPRESSED` zlib section of a 64-bit little-endian
-/// ELF file, inflated (None for one that does not inflate); empty for
-/// anything else, which the caller has already scanned raw. Parsed by hand:
+/// ELF file, inflated (None for one that does not inflate, and nothing for one
+/// that `holds_numbers`); empty for anything else, which the caller has already scanned raw. Parsed by hand:
 /// the ELF header, one section-header walk and the `Elf64_Chdr` are all it
 /// needs, and the file is already in memory.
 ///
@@ -12858,9 +12859,37 @@ pub(crate) fn compressed_sections(data: &[u8]) -> Inflated {
         let Some(section) = data.get(off..off + size) else {
             continue;
         };
-        out.push(inflate(section));
+        out.push(match holds_numbers(data, sh) {
+            true => Some(Vec::new()),
+            false => inflate(section),
+        });
     }
     out
+}
+
+/// Whether the section whose header is at `sh` is one of the four that DWARF
+/// fills with codes, lengths and addresses alone, so that no path is in it. An
+/// object has three of them in eight. `.debug_loclists` and `.debug_info` are
+/// not of these: both can hold the bytes of a constant.
+fn holds_numbers(data: &[u8], sh: usize) -> bool {
+    const NUMBERS: [&[u8]; 4] = [
+        b".debug_abbrev\0",
+        b".debug_aranges\0",
+        b".debug_ranges\0",
+        b".debug_rnglists\0",
+    ];
+    let number = |at: usize, len: usize| {
+        let bytes = data.get(at..at.checked_add(len)?)?;
+        let n = bytes.iter().rev().fold(0, |n, b| n << 8 | u64::from(*b));
+        usize::try_from(n).ok()
+    };
+    let name = || {
+        let names = number(0x28, 8)?.checked_add(number(0x3e, 2)? * number(0x3a, 2)?)?;
+        let names = number(names.checked_add(0x18)?, 8)?;
+        let name = data.get(names.checked_add(number(sh, 4)?)?..)?;
+        Some(name.strip_prefix(b".gnu.debuglto_").unwrap_or(name))
+    };
+    name().is_some_and(|name| NUMBERS.iter().any(|n| name.starts_with(n)))
 }
 
 /// The text of each compressed section of a file, in their order.

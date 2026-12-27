@@ -636,3 +636,31 @@ fn a_section_is_inflated_whatever_length_it_claims() {
     }
     assert_eq!(super::inflate(&[1, 0, 0]), None);
 }
+
+/// Every compressed section of the object has a text but `.debug_aranges`, and
+/// so has that one under a name that only begins or ends like it.
+#[test]
+fn only_a_section_of_numbers_is_passed_over() {
+    let obj = &crate::tests::zlib_debug_placeholder::object()[..];
+    let numbers = |obj: &[u8]| {
+        let sections = super::compressed_sections(obj);
+        let empty = sections.iter().filter(|s| s.as_deref() == Some(&[]));
+        (empty.count(), sections.len())
+    };
+    let renamed = |from: &[u8], to: &[u8]| {
+        assert_eq!(from.len(), to.len());
+        let at = memchr::memmem::rfind(obj, from).expect("the object has the section");
+        let mut obj = obj.to_vec();
+        obj[at..at + to.len()].copy_from_slice(to);
+        obj
+    };
+    assert_eq!(numbers(obj), (1, 6));
+    let aranges = &b".debug_aranges\0"[..];
+    let others: [&[u8]; 3] = [b".debug_arangex\0", b".debug_arangess", b"xdebug_aranges\0"];
+    for other in others {
+        assert_eq!(numbers(&renamed(aranges, other)), (0, 6));
+    }
+    let info = &b".debug_info\0"[..];
+    assert_eq!(numbers(&renamed(info, b".debug_loc\0\0")), (1, 6));
+    assert!(!super::holds_numbers(&obj[..64], 0));
+}
