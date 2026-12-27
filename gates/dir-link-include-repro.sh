@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A compile reads its tree through links to directories and through climbs.
 #
-# A step holds files, each at the place it is declared for. Three ways in which
+# A step holds files, each at the place it is declared for. Five ways in which
 # that was another tree than the one real gcc reads, each compiled here and
 # each stopping the compile where the tree is not the same:
 #
@@ -14,11 +14,16 @@
 #           refused: `Required file not found ../a/deep/y.h`.
 #   twice   `"../one/../two/../z.h"`: both `one` and `two` have to be there, and
 #           nothing is read from either. Only the first was made.
+#   inside  `-Inest`, `<sub/../w.h>`: `nest/sub` has to be there, and a directory
+#           inside the build directory was not made.
+#   back    a step makes the source, and a header it includes comes back by the
+#           build directory's name, `"../src/own.h"`. The step ran in a
+#           directory of another name.
 #
 #   gates/dir-link-include-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.179 driver fails all three (exit 1, `failed: next climb
-# twice`). gcc itself compiles each in the tree first, or this is NO ANSWER.
+# CONTROL: the 0.3.179 driver fails four (exit 1, `failed: next climb twice
+# inside`), and 0.3.180 two (`failed: inside back`). gcc itself compiles each in the tree first, or this is NO ANSWER.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -35,7 +40,7 @@ NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inp
 
 TOP=$(mktemp -d -t nn-dirlink-XXXXXX); trap 'chmod -R u+w "$TOP" 2>/dev/null; rm -rf "$TOP"' EXIT
 cd "$TOP"
-mkdir -p src a gen one two far/inc far/deep .nn-cc
+mkdir -p src/nest/sub a gen one two far/inc far/deep .nn-cc
 ln -s far/inc inc
 ln -s ../far/inc a/linc
 printf '#ifdef SEEN\n#error the same header twice\n#endif\n#define SEEN\n#include_next <n.h>\n' > inc/n.h
@@ -45,14 +50,26 @@ echo 'int top_z;' > z.h
 printf '#include <n.h>\nint *p = &gen_n;\n' > src/next.c
 printf '#include "../a/linc/../deep/y.h"\nint *p = &far_y;\n' > src/climb.c
 printf '#include "../one/../two/../z.h"\nint *p = &top_z;\n' > src/twice.c
+echo 'int nest_w;' > src/nest/w.h
+printf '#include <sub/../w.h>\nint *p = &nest_w;\n' > src/inside.c
+echo 'int src_own;' > src/own.h
+echo '#include "../src/own.h"' > gen/back.h
+printf '#include <back.h>\nint *p = &src_own;\n' > src/back.txt
 
 failed=
 cd src
-for u in next climb twice; do
-  cmd="$CC/bin/gcc -I../inc -I../a/linc -I../gen -c $u.c -o $u.o"
+for u in next climb twice inside back; do
+  cmd="$CC/bin/gcc -I../inc -I../a/linc -I../gen -Inest -c $u.c -o $u.o"
+  made=
+  if [ "$u" = back ]; then
+    cp back.txt back.c
+    made='rule copy\n  command = cp $in $out\nbuild back.c: copy back.txt\n'
+  fi
   ( PATH="$BU/bin:$CU/bin:$PATH" $cmd ) || { echo "NO ANSWER: gcc itself does not compile $u.c"; exit 2; }
   rm "$u.o"
+  [ -z "$made" ] || rm back.c
   printf 'rule cc\n  command = %s\n  deps = gcc\nbuild %s.o: cc %s.c\n' "$cmd" "$u" "$u" > "$TOP/.nn-cc/$u.ninja"
+  printf "$made" >> "$TOP/.nn-cc/$u.ninja"
   if out=$(env -i HOME="$HOME" \
     PATH="$(dirname "$NN"):$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin:$SED/bin:$GREP/bin" \
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
