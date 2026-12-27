@@ -425,7 +425,7 @@ binding rule; the long form is the detail file's mechanism notes.
   costs one resolve, logs `deferral on ... added nothing`, cannot loop
   (`suppress_defer`); a deferral refuses to emit, so nothing re-keys.
 - **Liveness lines**: the pre-resolve watchdog (`resolve_watch`,
-  `ResolveWatch`, `RESOLVE_SECTION`; atomics under `RESOLVE_LOCK`) is the
+  `ResolveWatch`, `RESOLVE_SECTION`; a step thread with no step looks, `resolve_tick`) is the
   only heartbeat printing while a resolve still runs
   (`nix-ninja: resolve still running for <edge> ...`, once past
   `RESOLVE_STALL_MS`, naming the section); `Runner::wait` prints
@@ -441,6 +441,17 @@ binding rule; the long form is the detail file's mechanism notes.
   (`OneLook`), and once in a period only where no step's writing can reach it
   (`standing_for`). A new question about a header goes through these or a memo
   keyed as fully.
+- **A run of one step** (the compiler route; `all_stands`, `is_one_step`):
+  the build directory stands too, since the driver writes there only after its
+  last question, and one malloc heap serves both threads. The drivers of a
+  build share three files in `$NIX_BUILD_TOP`: upload stamps
+  (`.nix-ninja-nar-stamps.v1`), where PATH has its tools
+  (`.nix-ninja-path-*.v1`, `found_on_path.rs`) and what a header's scan found
+  (`.nix-ninja-scans-*.v1`, `kept_scans.rs`). Each ADDS its lines in one
+  write, the last line for a file counts, and an entry is believed only while
+  the file has its size and time; the stamps are replaced whole only once more
+  of them is outdated than not. Measure this route with `one-compile.sh`, and inside a build
+  with `one-compile-b.sh` (`local/tools/qemu-host`).
 - **A held-back upload**: the client works out a file's store path and sends
   the file only when a request names the path (`hold_back`, `send_held_back`).
   Whatever gives the daemon a store path by another way (text with no
@@ -480,7 +491,7 @@ binding rule; the long form is the detail file's mechanism notes.
   unconditional name re-keys every task).
 - **Placeholders**: restore happens at PLACEMENT (`symlink_derived_files`)
   or the outer-stage copy, never in the task; audit residue only where a
-  path is FINAL. `placeholder_residue` scans `RESIDUE_WINDOW` (8 chars),
+  path is FINAL. `residue_in` scans `RESIDUE_WINDOW` (8 chars),
   inflating `SHF_COMPRESSED` sections; placement refuses residue after the
   whole-path swap (a piece repair was withdrawn). In local mode a compile's
   object is asked first, once it is built (`carries_split_placeholder`), and
