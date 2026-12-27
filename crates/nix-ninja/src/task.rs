@@ -17484,6 +17484,35 @@ fn normal_spelling(p: &Path) -> Cow<'_, Path> {
     Cow::Owned(lexical_join(Path::new(""), p))
 }
 
+/// `p` seen from `dir`, an absolute plain path, as
+/// `normalize_build_path_lexical` of the two joined: written to `to` where that
+/// is a matter of cutting text, as it is for a plain path and for one that
+/// climbs first and is plain from there.
+pub(crate) fn joined_by_text(dir: &Path, p: &Path, to: &mut PathBuf) -> bool {
+    let (mut dir, mut below) = (dir.as_os_str().as_bytes(), p.as_os_str().as_bytes());
+    if below.starts_with(b"/") {
+        dir = b"";
+    }
+    while let Some(rest) = below.strip_prefix(b"../") {
+        let Some(slash) = dir.iter().rposition(|b| *b == b'/') else {
+            return false;
+        };
+        (dir, below) = (&dir[..slash], rest);
+    }
+    let from_root = dir.is_empty() && below.starts_with(b"/");
+    if !is_plain(Path::new(OsStr::from_bytes(below))) || below.starts_with(b"/") && !from_root {
+        return false;
+    }
+    let to = to.as_mut_os_string();
+    to.clear();
+    to.push(OsStr::from_bytes(dir));
+    if !from_root {
+        to.push("/");
+    }
+    to.push(OsStr::from_bytes(below));
+    true
+}
+
 /// The file an absolute spelling reaches, read lexically: as
 /// `normalize_build_path_lexical`, with a `..` at the root dropped as the
 /// kernel drops it, so `/build/../../x` is `/x`, never `/../x`. A key built
@@ -18396,6 +18425,7 @@ pub fn autogen_reached_under(
         .includes
         .into_iter()
         .filter(|p| unders.iter().any(|u| p.starts_with(u)) && p.is_file())
+        .map(Path::to_path_buf)
         .collect();
     out.sort();
     out.dedup();
@@ -23180,15 +23210,16 @@ mod precompiled_header_tests;
 
 /// Union of the textual scan and the preprocessor's depfile, scan order
 /// first, deduped. See the call site for why neither alone is sufficient.
-fn merge_scan_and_preprocessor(scanned: Vec<PathBuf>, preprocessed: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut seen: HashSet<PathBuf> = scanned.iter().cloned().collect();
-    let mut out = scanned;
-    for p in preprocessed {
-        if seen.insert(p.clone()) {
-            out.push(p);
-        }
-    }
-    out
+fn merge_scan_and_preprocessor<'a>(
+    mut scanned: Vec<Cow<'a, Path>>,
+    mut preprocessed: Vec<PathBuf>,
+) -> Vec<Cow<'a, Path>> {
+    let mut seen: HashSet<&Path> = scanned.iter().map(AsRef::as_ref).collect();
+    let first: Vec<bool> = preprocessed.iter().map(|p| seen.insert(p)).collect();
+    let mut first = first.into_iter();
+    preprocessed.retain(|_| first.next() == Some(true));
+    scanned.extend(preprocessed.into_iter().map(Cow::from));
+    scanned
 }
 
 /// The listed paths that exist, and how many do not. The preprocessor names a
@@ -24161,13 +24192,13 @@ pub(crate) fn tree_reached_headers(
 /// miss deferral names first - are unchanged.
 fn defer_walk<'a>(
     files: &'a [PathBuf],
-    c_includes: &'a [PathBuf],
+    c_includes: &'a [impl AsRef<Path>],
     store_dir: &Path,
 ) -> Vec<&'a Path> {
     let mut walk: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
     let mut known: rustc_hash::FxHashSet<&Path> = files.iter().map(PathBuf::as_path).collect();
-    for p in c_includes {
-        if !under(p, store_dir) && known.insert(p.as_path()) {
+    for p in c_includes.iter().map(AsRef::as_ref) {
+        if !under(p, store_dir) && known.insert(p) {
             walk.push(p);
         }
     }
@@ -24349,7 +24380,7 @@ pub fn discover_c_includes(
                     depfile.map(|d| d.display().to_string()).unwrap_or_default(),
                 );
             }
-            deps
+            deps.into_iter().map(Cow::from).collect()
         }
         None => {
             let t_scan = PhaseTimer::new(&DYN_SCAN_US);
@@ -24370,6 +24401,9 @@ pub fn discover_c_includes(
             t_scan.report();
             walk_scans = scans;
             dotdot_dirs = climbs;
+            // The walk's paths are kept for the process: copied where one is
+            // uploaded, and nowhere else.
+            let scanned: Vec<Cow<'static, Path>> = scanned.into_iter().map(Cow::from).collect();
             // THE SCAN NOW SAYS WHEN IT CANNOT ANSWER, AND THIS IS WHAT
             // ACTS ON IT. A computed include through a function-like macro
             // needs real expansion against the command line's -D set, which
@@ -24574,8 +24608,8 @@ pub fn discover_c_includes(
         } else {
             let mut seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
             v.iter()
-                .chain(files.iter())
-                .map(PathBuf::as_path)
+                .map(AsRef::as_ref)
+                .chain(files.iter().map(PathBuf::as_path))
                 .filter(|p| seen.insert(p))
                 .collect()
         };
@@ -24607,8 +24641,8 @@ pub fn discover_c_includes(
             let dirs = macro_arm_include_dirs(cmdline, build_dir);
             let t_macro = PhaseTimer::new(&DYN_MACRO_ARM_US);
             for extra in macro_arm_headers(build_dir, &dirs, &declaring) {
-                if !v.contains(&extra) {
-                    v.push(extra);
+                if !v.iter().any(|p| **p == *extra) {
+                    v.push(extra.into());
                 }
             }
             t_macro.report();
@@ -24751,11 +24785,11 @@ pub fn discover_c_includes(
     let t_classify = PhaseTimer::new(&DYN_CLASSIFY_US);
     for include in c_includes {
         // Skip input files - we only want to discover new dependencies
-        if input_files.contains(include.as_path()) {
+        if input_files.contains(&include) {
             // THIS BRANCH IS THE MEASUREMENT: reaching it means the include
             // was declared and the preprocessor opened it. See DECLARED_HEADERS.
             if header_like(&include) {
-                used_declared.insert(include);
+                used_declared.insert(include.into_owned());
             }
             continue;
         }
@@ -24765,7 +24799,7 @@ pub fn discover_c_includes(
             if let Some(outer) = objects.get(hash_path) {
                 if let Some(rest) = outer.and_then(|root| include.strip_prefix(root).ok()) {
                     let staged = Path::new(OUTER_STAGE_DIR).join(rest);
-                    outer_files.push((include, staged));
+                    outer_files.push((include.into_owned(), staged));
                 }
                 continue;
             }
@@ -24805,7 +24839,8 @@ pub fn discover_c_includes(
             objects.insert(hash_path.to_owned(), outer);
             if let Some(root) = outer {
                 if let Ok(rest) = include.strip_prefix(root) {
-                    outer_files.push((include.clone(), Path::new(OUTER_STAGE_DIR).join(rest)));
+                    let staged = Path::new(OUTER_STAGE_DIR).join(rest);
+                    outer_files.push((include.into_owned(), staged));
                 }
                 continue;
             }
@@ -24867,7 +24902,7 @@ pub fn discover_c_includes(
         }
 
         // Regular file: queued for a batched store add below.
-        to_upload.push(include);
+        to_upload.push(include.into_owned());
     }
     // THE PROVENANCE TRAVELS WITH THE FAILURE, because a debug flag cannot
     // be turned on where this fails. The driver runs inside the package's own
@@ -25000,7 +25035,7 @@ fn with_transitive_climbs(
     build_dir: &Path,
     store_dir: &Path,
     seeds: &[PathBuf],
-    includes: &[PathBuf],
+    includes: &[impl AsRef<Path>],
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
     mut dirs: Vec<PathBuf>,
 ) -> Vec<PathBuf> {
@@ -25023,11 +25058,12 @@ fn with_transitive_climbs(
     // (qtwebengine's core graph resolved at one task in ~1 s, driver-bound).
     let read: Vec<std::borrow::Cow<Path>> = seeds
         .iter()
-        .chain(includes)
+        .map(PathBuf::as_path)
+        .chain(includes.iter().map(AsRef::as_ref))
         .filter(|p| !under(p, store_dir))
         .map(|p| match virtual_paths.and_then(|v| v.get(p)) {
             Some(copy) => std::borrow::Cow::Borrowed(copy.as_path()),
-            None if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p.as_path()),
+            None if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p),
             None => std::borrow::Cow::Owned(abs(p)),
         })
         .collect();
@@ -25107,7 +25143,9 @@ fn with_transitive_climbs(
     if cands.is_empty() {
         return dirs;
     }
-    let held: Vec<PathBuf> = seeds.iter().chain(includes).map(|p| abs(p)).collect();
+    let included = includes.iter().map(AsRef::as_ref);
+    let carried = seeds.iter().map(PathBuf::as_path).chain(included);
+    let held: Vec<PathBuf> = carried.map(abs).collect();
     let have: rustc_hash::FxHashSet<PathBuf> = dirs.iter().map(|x| abs(x)).collect();
     for d in cands {
         let d = abs(d);

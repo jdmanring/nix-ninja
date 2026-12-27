@@ -342,18 +342,19 @@ fn preprocessor_fallback_adds_to_the_scan_rather_than_replacing_it() {
         PathBuf::from("quotearg.c"),
         PathBuf::from("cmsys/Directory.hxx"),
     ];
+    let scanned = scanned.into_iter().map(Cow::from).collect();
     let got = merge_scan_and_preprocessor(scanned, preprocessed);
     assert!(
-        got.contains(&PathBuf::from("wchar.h")),
+        got.contains(&PathBuf::from("wchar.h").into()),
         "the scan's pragma-marked build-dir header was dropped: {got:?}"
     );
     assert!(
-        got.contains(&PathBuf::from("cmsys/Directory.hxx")),
+        got.contains(&PathBuf::from("cmsys/Directory.hxx").into()),
         "the preprocessor's computed include was dropped: {got:?}"
     );
     assert_eq!(
         got.iter()
-            .filter(|p| *p == &PathBuf::from("quotearg.c"))
+            .filter(|p| ***p == *Path::new("quotearg.c"))
             .count(),
         1,
         "the overlap was declared twice: {got:?}"

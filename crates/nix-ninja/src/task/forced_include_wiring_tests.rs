@@ -44,7 +44,7 @@ fn a_forced_include_seeds_the_scan() {
     let uploaded: Vec<_> = scan
         .includes
         .iter()
-        .filter(|p| !declared.contains(p.as_path()))
+        .filter(|p| !declared.contains(p))
         .collect();
     assert!(
         uploaded.iter().any(|p| p.ends_with("forced.h")),

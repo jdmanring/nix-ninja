@@ -374,7 +374,7 @@ pub fn narrow_to_reached(
     drv: &mut Derivation,
     store_dir: &StoreDir,
     build_dir: &Path,
-    reached: &[PathBuf],
+    reached: &[impl AsRef<Path>],
     spelled: &[PathBuf],
 ) -> Result<usize, Vec<PathBuf>> {
     let key: &[u8] = b"NIX_NINJA_INPUTS";
@@ -392,16 +392,24 @@ pub fn narrow_to_reached(
     // Compared by bytes, which is the same question once both are normal.
     let norm = |p: &Path| normalize_build_path_lexical(&build_dir.join(p)).into_os_string();
     let mut keep: rustc_hash::FxHashSet<std::borrow::Cow<std::ffi::OsStr>> = Default::default();
-    keep.extend(reached.iter().map(|p| {
+    keep.extend(reached.iter().map(AsRef::as_ref).map(|p| {
         if p.is_absolute() && crate::task::is_plain(p) {
             p.as_os_str().into()
         } else {
             norm(p).into()
         }
     }));
+    let plain_dir = build_dir.is_absolute() && crate::task::is_plain(build_dir);
+    let mut joined = PathBuf::new();
     let (kept, dropped): (Vec<&str>, Vec<&str>) = split_encoded_list(&raw).partition(|e| {
-        let bp = PathBuf::from(encoded_build_path(e));
-        !header_like(&bp) || keep.contains(norm(&bp).as_os_str())
+        let bp = Path::new(encoded_build_path(e));
+        if !header_like(bp) {
+            return true;
+        }
+        if plain_dir && crate::task::joined_by_text(build_dir, bp, &mut joined) {
+            return keep.contains(joined.as_os_str());
+        }
+        keep.contains(norm(bp).as_os_str())
     });
     if dropped.is_empty() {
         return Ok(0);
@@ -594,11 +602,10 @@ fn narrow_compile_timed(
             .iter()
             .filter_map(|p| crate::task::outer_stage_output_path_in(p, outer))
             .collect();
-        let reached: Vec<PathBuf> = s
+        let reached: Vec<&Path> = s
             .includes
             .into_iter()
-            .chain(staged)
-            .chain(also_keep.iter().cloned())
+            .chain(staged.iter().chain(also_keep).map(PathBuf::as_path))
             .collect();
         let began = std::time::Instant::now();
         let narrowed = narrow_to_reached(drv, store_dir, build_dir, &reached, &spelled);
@@ -726,11 +733,12 @@ impl Held {
     pub fn copies(
         &self,
         spelled: &[PathBuf],
-        reached: &[PathBuf],
+        reached: &[impl AsRef<Path>],
         walked: &[PathBuf],
     ) -> Vec<PathBuf> {
         let file = |p: PathBuf| p.is_file().then(|| std::fs::canonicalize(p).ok()).flatten();
-        let have: HashSet<&Path> = reached.iter().chain(walked).map(PathBuf::as_path).collect();
+        let read = reached.iter().map(AsRef::as_ref);
+        let have: HashSet<&Path> = read.chain(walked.iter().map(PathBuf::as_path)).collect();
         let mut more: Vec<PathBuf> = Vec::new();
         for name in spelled {
             let known = self.under.read().unwrap().get(name).cloned();
@@ -763,7 +771,7 @@ impl Held {
 /// outputs are those of the first call: they do not change in a process.
 fn wrapper_copies(
     spelled: &[PathBuf],
-    reached: &[PathBuf],
+    reached: &[&Path],
     walked: &[PathBuf],
     store_dir: &StoreDir,
     outer: &[String],
@@ -919,7 +927,7 @@ fn facts_of(read: &Path) -> std::io::Result<Arc<FileFacts>> {
 /// Otherwise the include spellings those files write, each reduced to its
 /// trailing plain components.
 fn inspect_reached(
-    reached: &[PathBuf],
+    reached: &[&Path],
     view: Made,
     store_dir: &StoreDir,
     outer: &[String],
@@ -968,12 +976,12 @@ fn inspect_reached(
     // What each file holds is kept for the passes below, which nearly
     // every compile runs: the C library defines a macro that asks.
     let mut facts: Vec<Arc<FileFacts>> = Vec::with_capacity(reached.len());
-    for p in reached {
-        let read = view.get(p).unwrap_or(p);
-        let f = facts_of(read).map_err(|_| ("unreadable", p.clone()))?;
+    for &p in reached {
+        let read = view.get(p).map_or(p, PathBuf::as_path);
+        let f = facts_of(read).map_err(|_| ("unreadable", p.to_path_buf()))?;
         if vetoes(p) {
             if let Some(why) = f.unmodelled.kind(settled) {
-                return Err((why, p.clone()));
+                return Err((why, p.to_path_buf()));
             }
         }
         learn(&f.asked, &mut macros);
@@ -997,14 +1005,14 @@ fn inspect_reached(
         }
         grew = false;
         let known: Vec<(Vec<u8>, Asks)> = macros.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        for (p, f) in reached.iter().zip(&facts) {
+        for (&p, f) in reached.iter().zip(&facts) {
             for (word, kind) in &known {
-                let read = view.get(p).unwrap_or(p);
+                let read = view.get(p).map_or(p, PathBuf::as_path);
                 let asked = f
                     .uses(read, word, *kind)
-                    .map_err(|_| ("unreadable", p.clone()))?;
+                    .map_err(|_| ("unreadable", p.to_path_buf()))?;
                 if asked.unread && vetoes(p) {
-                    return Err(("__has_include", p.clone()));
+                    return Err(("__has_include", p.to_path_buf()));
                 }
                 grew |= learn(&asked, &mut macros);
                 spell(&asked.names);

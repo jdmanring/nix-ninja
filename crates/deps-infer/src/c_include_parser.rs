@@ -15,7 +15,8 @@ pub fn retrieve_c_includes(
     files: Vec<PathBuf>,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Vec<PathBuf>> {
-    Ok(retrieve_c_includes_checked(cmdline, files, virtual_paths)?.includes)
+    let scan = retrieve_c_includes_checked(cmdline, files, virtual_paths)?;
+    Ok(scan.includes.iter().map(|p| p.to_path_buf()).collect())
 }
 
 /// What one walk of a translation unit's include graph found.
@@ -24,7 +25,7 @@ pub fn retrieve_c_includes(
 /// names directories the compiler WALKS THROUGH to reach an input, which a
 /// sandbox materializing only declared files does not otherwise have.
 pub struct Scan {
-    pub includes: Vec<PathBuf>,
+    pub includes: Vec<&'static Path>,
     /// The answer of `seed_dotdot_dirs` for the files the walk began at.
     pub dotdot_dirs: Vec<PathBuf>,
     /// The scan knows it could not expand something, so its answer is a
@@ -474,7 +475,7 @@ fn bfs_parse_includes_with_defines(
     }
 
     Ok(Scan {
-        includes: result.iter().map(|r| r.path.to_path_buf()).collect(),
+        includes: result.iter().map(|r| &*r.path).collect(),
         dotdot_dirs,
         incomplete,
         dead_uses,
@@ -3215,7 +3216,7 @@ pub(crate) mod tests {
         let n = answers();
         let scan = super::bfs_parse_includes(vec![d.join("a.c")], &heads, None).unwrap();
         assert!(
-            scan.includes.contains(&canon(38, "walk.h")),
+            scan.includes.contains(&&*canon(38, "walk.h")),
             "{:?}",
             scan.includes
         );
@@ -3327,7 +3328,7 @@ pub(crate) mod tests {
             ..
         } = retrieve_c_includes_checked(&cmd, vec![d.join("cpu.c")], Some(&vp)).unwrap();
         assert!(
-            includes.contains(&gen),
+            includes.contains(&&*gen),
             "the -D-named generated header must be declared: {includes:?}"
         );
         assert!(
@@ -3343,7 +3344,7 @@ pub(crate) mod tests {
         let mut vp2 = HashMap::default();
         vp2.insert(gen.clone(), gen.clone());
         let got2 = retrieve_c_includes_checked(&cmd2, vec![d.join("cpu.c")], Some(&vp2)).unwrap();
-        assert!(got2.includes.contains(&gen), "{:?}", got2.includes);
+        assert!(got2.includes.contains(&&*gen), "{:?}", got2.includes);
 
         // NEGATIVE CONTROL: with no -D the use is undefined and the scan
         // must still say so, or the fallback that covers every other
@@ -3352,7 +3353,7 @@ pub(crate) mod tests {
         let mut vp3 = HashMap::default();
         vp3.insert(gen.clone(), gen.clone());
         let got3 = retrieve_c_includes_checked(&cmd3, vec![d.join("cpu.c")], Some(&vp3)).unwrap();
-        assert!(!got3.includes.contains(&gen));
+        assert!(!got3.includes.contains(&&*gen));
         assert!(
             got3.incomplete,
             "an undefined macro use is still incomplete"
@@ -3411,8 +3412,8 @@ pub(crate) mod tests {
             incomplete,
             ..
         } = retrieve_c_includes_checked(&cmd, vec![d.join("apic.c")], Some(&vp)).unwrap();
-        assert!(includes.contains(&gen), "{includes:?}");
-        assert!(includes.contains(&local), "{includes:?}");
+        assert!(includes.contains(&&*gen), "{includes:?}");
+        assert!(includes.contains(&&*local), "{includes:?}");
         assert!(!incomplete, "a commented macro include is a resolvable one");
 
         // What is not a comment stays: a `//` inside a string literal, and
@@ -3773,7 +3774,7 @@ pub(crate) mod tests {
             .unwrap()
             .includes;
         assert!(
-            got.contains(&d.join("build/include/ccan/str.h")),
+            got.contains(&&*d.join("build/include/ccan/str.h")),
             "absolute spelled path missing: {got:?}"
         );
     }
@@ -4332,7 +4333,7 @@ pub(crate) mod tests {
         };
         let named = scan("#define POINTS_FILE \"points.h\"\n#include \"events.h\"\n");
         assert!(!named.incomplete);
-        assert!(named.includes.contains(&points.canonicalize().unwrap()));
+        assert!(named.includes.contains(&&*points.canonicalize().unwrap()));
         assert!(scan("#include \"events.h\"\n/* POINTS_FILE left out */\n").incomplete);
         std::fs::remove_dir_all(&d).ok();
     }

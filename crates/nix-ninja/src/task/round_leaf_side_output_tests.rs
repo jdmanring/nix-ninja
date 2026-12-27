@@ -340,7 +340,8 @@ fn what_cannot_climb_adds_no_directory() {
             let scan = scan.unwrap();
             let store = Path::new("/nix/store");
             let may = super::may_climb(scan.dirs_climb, &b, store, &scan.scans);
-            let got = with_transitive_climbs(&cmd, &b, store, &seeds, &[], None, Vec::new());
+            let got =
+                with_transitive_climbs(&cmd, &b, store, &seeds, &seeds[..0], None, Vec::new());
             assert!(may || got.is_empty(), "{name} {dir}: {got:?}");
             skipped += usize::from(!may);
             added += usize::from(!got.is_empty());

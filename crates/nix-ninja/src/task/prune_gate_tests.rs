@@ -56,7 +56,7 @@ fn a_zero_numerator_suppresses_the_ratio_instead_of_reporting_it() {
 fn the_numerator_is_counted_inside_the_filters_taken_branch() {
     let src = include_str!("../task.rs");
     // Built at runtime so this test cannot match its own text.
-    let filter = concat!("input_files.", "contains(include.as_path())");
+    let filter = concat!("input_files.", "contains(&include)");
     let counter = concat!("used_", "declared.insert");
     let feed = concat!("USED_", "HEADERS.fetch_add");
 

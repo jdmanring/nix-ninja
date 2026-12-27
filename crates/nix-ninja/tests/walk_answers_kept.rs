@@ -25,7 +25,7 @@ fn a_kept_answer_is_given_again_only_while_it_holds() {
     let walk = |map: Option<&FxHashMap<PathBuf, PathBuf>>| -> String {
         let scan = retrieve_c_includes_checked(&cmd, vec![d.join("src/u.c")], map).unwrap();
         assert_eq!(scan.scans.len(), scan.includes.len());
-        let name = |p: &PathBuf| p.strip_prefix(&d).unwrap().display().to_string();
+        let name = |p: &&Path| p.strip_prefix(&d).unwrap().display().to_string();
         scan.includes.iter().map(name).collect::<Vec<_>>().join(" ")
     };
 

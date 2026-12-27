@@ -10,7 +10,7 @@
 //! `crates/nix-ninja` because `crates/deps-infer` is in the task binary's
 //! fileset.
 
-use deps_infer::c_include_parser::{include_search_cache_stats, retrieve_c_includes_checked};
+use deps_infer::c_include_parser::{include_search_cache_stats, retrieve_c_includes};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,9 +37,7 @@ fn scan(root: &Path, miss: &[&str]) -> Vec<PathBuf> {
         root.join("src").display(),
         root.join("tu.cc").display()
     ));
-    let mut got = retrieve_c_includes_checked(&cmd, vec![root.join("tu.cc")], None)
-        .expect("scan")
-        .includes;
+    let mut got = retrieve_c_includes(&cmd, vec![root.join("tu.cc")], None).expect("scan");
     got.sort();
     got
 }

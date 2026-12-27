@@ -725,7 +725,7 @@ pub fn gir_header_closure(
     };
     let mut out = Vec::new();
     for inc in scan.includes {
-        let abs = lexical_join(build_dir, &inc);
+        let abs = lexical_join(build_dir, inc);
         if seeds.contains(&abs) {
             continue;
         }

@@ -65,9 +65,7 @@ impl Drop for Scratch {
 }
 
 fn scan(cmd: &str, file: PathBuf, vp: HashMap<PathBuf, PathBuf>) -> Vec<PathBuf> {
-    deps_infer::c_include_parser::retrieve_c_includes_checked(cmd, vec![file], Some(&vp))
-        .expect("scan")
-        .includes
+    deps_infer::c_include_parser::retrieve_c_includes(cmd, vec![file], Some(&vp)).expect("scan")
 }
 
 /// THE MESA SHAPE. Three arms, one file on disk, the requested arm

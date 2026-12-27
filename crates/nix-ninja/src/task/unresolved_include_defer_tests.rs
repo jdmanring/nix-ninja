@@ -242,7 +242,11 @@ fn first_miss(
     vp: Option<&HashMap<PathBuf, PathBuf>>,
     carried: &[PathBuf],
 ) -> Option<DeferMiss> {
-    let files = super::with_scans(defer_walk(files, &[], Path::new("/nix/store")), &[], vp);
+    let files = super::with_scans(
+        defer_walk(files, &files[..0], Path::new("/nix/store")),
+        &[],
+        vp,
+    );
     find_unresolved_miss(idx, &files, cmdline, build_dir, vp, carried)
         .into_iter()
         .next()

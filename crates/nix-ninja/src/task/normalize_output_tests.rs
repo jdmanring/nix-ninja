@@ -597,3 +597,37 @@ fn a_target_is_judged_where_it_lands() {
     }
     assert!(within > 100 && outside > 100, "{within} {outside}");
 }
+
+/// Cutting text gives what taking the joined path apart does, wherever it
+/// answers, and it answers for a climb and for a path in the directory.
+#[test]
+fn a_join_by_text_is_the_join_taken_apart() {
+    use std::path::{Path, PathBuf};
+    let pieces = ["../", "..", ".", "/", "a", "b.h", ".c"];
+    let mut to = PathBuf::from("left over");
+    let mut answered = 0;
+    let mut paths = vec![String::new()];
+    for _ in 0..6 {
+        paths = paths
+            .iter()
+            .flat_map(|p| pieces.map(|piece| format!("{p}{piece}")))
+            .collect();
+        for p in &paths {
+            for dir in ["/", "/b", "/b/d", "/b/d/e.f"].map(Path::new) {
+                if !(super::is_plain(dir) && super::joined_by_text(dir, Path::new(p), &mut to)) {
+                    continue;
+                }
+                let want = super::normalize_build_path_lexical(&dir.join(p));
+                assert_eq!(to.as_os_str(), want.as_os_str(), "{dir:?} {p:?}");
+                answered += 1;
+            }
+        }
+    }
+    assert!(answered > 1000, "{answered}");
+    for p in ["../src/a.h", "g/a.h", "/s/a.h"] {
+        assert!(
+            super::joined_by_text(Path::new("/b/d"), Path::new(p), &mut to),
+            "{p}"
+        );
+    }
+}

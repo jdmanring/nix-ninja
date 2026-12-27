@@ -1,7 +1,7 @@
 //! A unit opening with a byte order mark declares the header its first line
 //! names and that header's own includes, as one without the mark does.
 use super::Scratch;
-use deps_infer::c_include_parser::retrieve_c_includes_checked;
+use deps_infer::c_include_parser::retrieve_c_includes;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -29,9 +29,7 @@ fn reached(
     unit: &Path,
     virtual_paths: Option<&rustc_hash::FxHashMap<PathBuf, PathBuf>>,
 ) -> Vec<PathBuf> {
-    retrieve_c_includes_checked(cmd, vec![unit.into()], virtual_paths)
-        .unwrap()
-        .includes
+    retrieve_c_includes(cmd, vec![unit.into()], virtual_paths).unwrap()
 }
 
 #[test]

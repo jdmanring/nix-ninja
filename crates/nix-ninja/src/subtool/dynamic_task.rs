@@ -1023,7 +1023,7 @@ mod tests {
         let _ = fs::remove_dir_all(&t);
 
         assert!(
-            scan.includes.contains(&src.join("plugin.h")),
+            scan.includes.contains(&&*src.join("plugin.h")),
             "the moc file's source header was not declared; includes: {:?}",
             scan.includes
         );
