@@ -2778,13 +2778,16 @@ pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
 
 /// `raw`, which leads to the file `real`, without a climb in it. One out of a
 /// link goes to the directory above what the link names, which is not the one
-/// above the link.
+/// above the link. That place is given only where the file is found there: one
+/// the build has yet to make is known by its lexical path alone.
 fn without_climbs(raw: &Path, real: &Path) -> PathBuf {
     let lexical = lexical_normalize(raw);
-    if dotdot_after_a_name(&lexical, raw) && real_path(&lexical).ok().as_deref() != Some(real) {
+    let leads = |p: &Path| real_path(p).is_ok_and(|p| p == real);
+    if dotdot_after_a_name(&lexical, raw) && !leads(&lexical) {
         if let (Some(dir), Some(name)) = (raw.parent(), raw.file_name()) {
-            if let Ok(dir) = real_path(dir) {
-                return dir.join(name);
+            let there = real_path(dir).map(|dir| dir.join(name));
+            if let Some(there) = there.ok().filter(|there| leads(there)) {
+                return there;
             }
         }
     }

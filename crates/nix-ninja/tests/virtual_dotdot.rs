@@ -41,6 +41,34 @@ fn a_dotdot_spelling_resolves_to_its_declared_generated_header() {
     );
 }
 
+/// qemu's generated `tests/include/test-qapi-types-sub-module.h` includes
+/// `"../test-qapi-types-sub-sub-module.h"`, which is generated too, and its
+/// compiles are given relative paths. The header is not at its place yet, so
+/// it must be listed as the graph names it: by its place from the root no step
+/// makes it, and the walk stops with "Required file not found".
+#[test]
+fn a_climb_to_a_header_still_to_be_made_is_listed_as_it_is_declared() {
+    let top = std::env::temp_dir().join(format!("nn-climb-made-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    std::fs::create_dir_all(top.join("gen/sub")).unwrap();
+    std::fs::create_dir_all(top.join("store")).unwrap();
+    std::fs::write(top.join("gen/sub/u.c"), "#include \"../made.h\"\n").unwrap();
+    std::fs::write(top.join("store/made.h"), "").unwrap();
+    // The same place from the working directory.
+    let here = std::env::current_dir().unwrap();
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let rel = up.join(top.strip_prefix("/").unwrap());
+
+    let mut vp = HashMap::default();
+    vp.insert(rel.join("gen/made.h"), top.join("store/made.h"));
+    let unit = rel.join("gen/sub/u.c");
+    let cmd = format!("gcc -c {}", unit.display());
+    let got = deps_infer::c_include_parser::retrieve_c_includes(&cmd, vec![unit], Some(&vp));
+    std::fs::remove_dir_all(&top).unwrap();
+    let got = got.expect("the walk refused a header the build is still to make");
+    assert!(got.contains(&rel.join("gen/made.h")), "{got:?}");
+}
+
 #[test]
 fn a_dot_spelling_resolves_to_its_declared_generated_header() {
     let declared = PathBuf::from("gen/version.h");
