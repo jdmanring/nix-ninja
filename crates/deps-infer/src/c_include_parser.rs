@@ -1,6 +1,6 @@
 use crate::gcc_include_parser;
 use crate::last_name::{under, LastName};
-use crate::real_path::real_path;
+use crate::real_path::{real_path, real_path_of_no_link};
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use rustc_hash::FxHashMap as HashMap;
@@ -811,17 +811,20 @@ pub struct Meta {
 
 /// `None` only where nothing is at `path`, links followed.
 fn read_meta(path: &Path) -> Option<Meta> {
-    let md = std::fs::metadata(path).ok()?;
+    Some(meta_of(&std::fs::metadata(path).ok()?))
+}
+
+fn meta_of(md: &std::fs::Metadata) -> Meta {
     let mtime = md
         .modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos());
-    Some(Meta {
+    Meta {
         is_dir: md.is_dir(),
         len: md.len(),
         mtime,
-    })
+    }
 }
 
 /// A path's bytes to what the filesystem said of it.
@@ -916,6 +919,25 @@ static STANDING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 /// as begun before the edit, and no memo kept for a later run holds a file
 /// that changed since (`resolve_cache::settled`), so the next builds it again.
 pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
+    let outputs = outputs.iter().map(PathBuf::from);
+    begin_period(
+        build_dir,
+        build_dir.map(Path::to_path_buf).into_iter().chain(outputs),
+    );
+}
+
+/// `outside_stands`, and the build directory stands too, for a driver that
+/// has one step to build and so writes there only after the last question: it
+/// ends the period before it places the step's file. On the compiler route
+/// the whole source tree is in the build directory, and each header was asked
+/// about twenty times. What other processes of the build write meanwhile is
+/// theirs to order, as it is for the compiler itself.
+pub fn all_stands(build_dir: &Path, outputs: &[String]) {
+    begin_period(Some(build_dir), outputs.iter().map(PathBuf::from));
+}
+
+/// Begins a period with this working directory, or with none ends the last.
+fn begin_period(build_dir: Option<&Path>, written: impl Iterator<Item = PathBuf>) {
     use std::sync::atomic::{AtomicU64, Ordering};
     static PERIODS: AtomicU64 = AtomicU64::new(0);
     let mut outside = OUTSIDE.write().unwrap();
@@ -923,8 +945,6 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
     let period = match build_dir {
         Some(b) => {
             outside.build_dir = b.to_path_buf();
-            let outputs = outputs.iter().map(PathBuf::from);
-            let written = std::iter::once(b.to_path_buf()).chain(outputs);
             // As spelled, and where that leads.
             outside.written = written
                 .flat_map(|dir| {
@@ -946,16 +966,22 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
 /// of it: see `outside_stands`. Not where a link leads from outside to a file
 /// the build makes, nor where nothing is there.
 pub fn standing_for(path: &Path) -> Option<u64> {
+    stands_as(path, real_path).map(|(period, _)| period)
+}
+
+/// `standing_for`, with the real path, which `real` finds.
+fn stands_as(
+    path: &Path,
+    real: impl Fn(&Path) -> std::io::Result<PathBuf>,
+) -> Option<(u64, PathBuf)> {
     let period = spelled_outside(path)?;
     let real = match path.is_absolute() {
-        true => real_path(path),
-        false => real_path(&OUTSIDE.read().unwrap().build_dir.join(path)),
+        true => real(path),
+        false => real(&OUTSIDE.read().unwrap().build_dir.join(path)),
     }
     .ok()?;
-    if real == path {
-        return Some(period);
-    }
-    spelled_outside(&real).filter(|p| *p == period)
+    let stands = real == path || spelled_outside(&real) == Some(period);
+    stands.then_some((period, real))
 }
 
 /// Whether what the file at `path` was found to be stands for the period that
@@ -989,12 +1015,21 @@ fn kept_outside(path: &Path) -> Option<Meta> {
     if let Some(m) = OUTSIDE.read().unwrap().kept.get(path_bytes(path)) {
         return Some(*m);
     }
-    let period = standing_for(path);
-    let m = read_meta(path)?;
-    if period.is_some() {
+    let began = standing();
+    // One question says both what is there and that it is no link.
+    let md = std::fs::symlink_metadata(path).ok()?;
+    let (m, stands) = match md.is_symlink() {
+        true => (read_meta(path)?, stands_as(path, real_path)),
+        false => (meta_of(&md), stands_as(path, real_path_of_no_link)),
+    };
+    if let Some((period, real)) = stands {
         let mut outside = OUTSIDE.write().unwrap();
         // One that ended while the file was read keeps nothing.
-        if standing() == period {
+        if standing() == Some(period) && began == Some(period) {
+            // Asked for by its own name too: a walk reads each file by it.
+            if real != path {
+                outside.kept.insert(PathKey(Arc::from(real)), m);
+            }
             outside.kept.insert(PathKey(Arc::from(path)), m);
         }
     }
@@ -3176,8 +3211,13 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
     // patchelf.rs, and the same remedy - refusing here, at the single
     // resolution point, lets the search fall through to the next include
     // dir exactly as the compiler does.
-    let mut result = match std::fs::metadata(path) {
-        Ok(md) if !md.is_dir() => Some(real_path(path)?),
+    // Asked where the walk will ask again before it reads the file.
+    let meta = |path: &Path| match path_bytes(path).starts_with(STORE_PREFIX.as_bytes()) {
+        true => meta_under(path, STORE_PREFIX, &STORE_META),
+        false => kept_outside(path),
+    };
+    let mut result = match meta(path) {
+        Some(md) if !md.is_dir => Some(real_path(path)?),
         _ => None,
     };
 
@@ -3199,12 +3239,8 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
             .any(|c| c == std::path::Component::ParentDir)
         {
             let lexical = lexical_normalize(key);
-            if lexical != key {
-                if let Ok(md) = std::fs::metadata(&lexical) {
-                    if !md.is_dir() {
-                        result = Some(real_path(&lexical)?);
-                    }
-                }
+            if lexical != key && meta(&lexical).is_some_and(|md| !md.is_dir) {
+                result = Some(real_path(&lexical)?);
             }
         }
     }

@@ -247,6 +247,11 @@ pub fn build(
         return Ok((Vec::new(), HashMap::default(), HashMap::default(), 0));
     };
 
+    // The compiler route: one edge, whose file is placed after this returns.
+    if !walk && loader.graph.builds.all_ids().count() == 1 {
+        deps_infer::c_include_parser::all_stands(&config.build_dir, task::outer_output_paths());
+    }
+
     let tools = task::Tools::new(&config.store_dir)?;
     // Kept because `config.store_dir` is moved into the runner below and
     // the dyndep pass still needs it to realise the dyndep files.

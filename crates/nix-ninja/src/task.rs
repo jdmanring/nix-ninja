@@ -13156,19 +13156,34 @@ pub(crate) fn new_opaque_files_because(
     }
     // A file asked about before is answered on this thread; workers start
     // only for the rest, and a compile's headers are nearly all repeats.
-    let mut files: Vec<Option<DerivedFile>> = paths
+    let as_declared = |p: &PathBuf| relative_from(p, build_dir).unwrap_or_else(|| p.clone());
+    let declared: Vec<PathBuf> = paths.iter().map(as_declared).collect();
+    let mut files: Vec<Option<DerivedFile>> = declared
         .iter()
-        .map(|p| match relative_from(p, build_dir) {
-            Some(relative) => asked_again(rpc_client, &relative),
-            None => asked_again(rpc_client, p),
-        })
+        .map(|p| asked_again(rpc_client, p))
         .collect();
-    let rest: Vec<usize> = (0..paths.len()).filter(|&i| files[i].is_none()).collect();
+    // A header is named as it is spelled and by its real path, which is mostly
+    // the same declaration: uploaded once.
+    let mut first: HashMap<&Path, usize> = HashMap::default();
+    let mut rest: Vec<usize> = Vec::new();
+    let mut repeats: Vec<(usize, usize)> = Vec::new();
+    for i in (0..paths.len()).filter(|&i| files[i].is_none()) {
+        match first.entry(&declared[i]) {
+            std::collections::hash_map::Entry::Occupied(at) => repeats.push((i, *at.get())),
+            std::collections::hash_map::Entry::Vacant(at) => {
+                at.insert(i);
+                rest.push(i);
+            }
+        }
+    }
     let added = in_order_by_workers(&rest, PER_TASK_ADDS, |&i| {
         new_opaque_file_first(rpc_client, build_dir, paths[i].clone())
     })?;
     for (i, file) in rest.into_iter().zip(added) {
         files[i] = Some(file);
+    }
+    for (i, at) in repeats {
+        files[i] = files[at].clone();
     }
     Ok(files.into_iter().flatten().collect())
 }
