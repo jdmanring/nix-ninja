@@ -491,10 +491,12 @@ fn narrow_compile_timed(
     // THE VIEW UNDER BOTH SPELLINGS: it is keyed by relative build path, and
     // a walk through an absolute `-I` onto the build dir (CMake's form) asks
     // for `/build/.../gen/g.h`, missed it, and reported itself complete.
-    let view: HashMap<PathBuf, PathBuf> = view
-        .into_iter()
-        .flat_map(|(k, v)| [(build_dir.join(&k), v.clone()), (k, v)])
-        .collect();
+    let mut both = HashMap::with_capacity_and_hasher(2 * view.len(), Default::default());
+    for (k, v) in view {
+        both.insert(build_dir.join(&k), v.clone());
+        both.insert(k, v);
+    }
+    let view: HashMap<PathBuf, PathBuf> = both;
     // GCC'S RESOLUTION, as discovery does it: the working directory, then
     // the `-I` chain (`forced_include_seeds`). A name it resolves nowhere,
     // or a duplicate, keeps the task whole: a root the walk lacks would let
@@ -870,11 +872,12 @@ impl FileFacts {
 /// include scan keeps its own parse under, with the same limit: an edit of
 /// the same size within the filesystem's time step is not seen).
 fn facts_of(read: &Path) -> std::io::Result<Arc<FileFacts>> {
-    type Facts = RwLock<rustc_hash::FxHashMap<PathBuf, ((u64, u128), Arc<FileFacts>)>>;
+    // By the path's bytes: hashing each component costs several times more.
+    type Facts = RwLock<rustc_hash::FxHashMap<std::ffi::OsString, ((u64, u128), Arc<FileFacts>)>>;
     static FACTS: LazyLock<Facts> = LazyLock::new(Default::default);
     let key = deps_infer::c_include_parser::file_key(read);
     if let Some(key) = key {
-        if let Some((k, f)) = FACTS.read().unwrap().get(read) {
+        if let Some((k, f)) = FACTS.read().unwrap().get(read.as_os_str()) {
             if *k == key {
                 return Ok(f.clone());
             }
@@ -890,10 +893,7 @@ fn facts_of(read: &Path) -> std::io::Result<Arc<FileFacts>> {
         uses: Mutex::default(),
     });
     if let Some(key) = key {
-        FACTS
-            .write()
-            .unwrap()
-            .insert(read.to_path_buf(), (key, f.clone()));
+        FACTS.write().unwrap().insert(read.into(), (key, f.clone()));
     }
     Ok(f)
 }
