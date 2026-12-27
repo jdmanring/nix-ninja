@@ -1,7 +1,8 @@
-use crate::c_include_parser::lexical_normalize;
+use crate::c_include_parser::{is_lexically_normal, lexical_normalize};
+use crate::last_name::under;
 use crate::real_path::real_path;
 use anyhow::{anyhow, Result};
-use rustc_hash::FxHashSet;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// The directories a command line has its includes searched in, in the order
@@ -108,28 +109,43 @@ fn dirs_placed(args: &[String], place: impl Fn(PathBuf) -> PathBuf) -> IncludeDi
     }
 
     let [mut quote, mut plain, system, after] = of_kind;
-    if !(system.is_empty() && after.is_empty()) && !(quote.is_empty() && plain.is_empty()) {
-        let late: FxHashSet<PathBuf> = system
+    if !(quote.is_empty() && plain.is_empty()) {
+        // The few of the last two kinds, each compared as its bytes: every
+        // compile asks this, of dozens of directories.
+        let late: Vec<_> = system
             .iter()
             .chain(&after)
             .map(|d| where_it_is(d))
             .collect();
-        for early in [&mut quote, &mut plain] {
-            early.retain(|d| !late.contains(&where_it_is(d)));
+        if !late.is_empty() {
+            let is_early = |d: &PathBuf| {
+                let at = where_it_is(d);
+                !late.iter().any(|l| l.as_os_str() == at.as_os_str())
+            };
+            quote.retain(is_early);
+            plain.retain(is_early);
         }
     }
-    IncludeDirs {
-        quoted_only: quote.len(),
-        dirs: [quote, plain, system, after].concat(),
+    let quoted_only = quote.len();
+    let mut dirs = quote;
+    for kind in [plain, system, after] {
+        dirs.extend(kind);
     }
+    IncludeDirs { dirs, quoted_only }
 }
 
 /// What two names of one directory have in common, as gcc compares them by
 /// what is there. A store path is its own name.
-fn where_it_is(dir: &Path) -> PathBuf {
-    let in_store = dir.starts_with("/nix/store");
-    let real = (!in_store).then(|| real_path(dir).ok()).flatten();
-    real.unwrap_or_else(|| lexical_normalize(dir))
+fn where_it_is(dir: &Path) -> Cow<'_, Path> {
+    if !under(dir, Path::new("/nix/store")) {
+        if let Ok(real) = real_path(dir) {
+            return real.into();
+        }
+    }
+    match is_lexically_normal(dir) {
+        true => dir.into(),
+        false => lexical_normalize(dir).into(),
+    }
 }
 
 #[cfg(test)]
