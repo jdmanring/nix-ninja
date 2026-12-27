@@ -1,5 +1,5 @@
 use crate::gcc_include_parser;
-use crate::last_name::LastName;
+use crate::last_name::{under, LastName};
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use rustc_hash::FxHashMap as HashMap;
@@ -77,6 +77,15 @@ pub fn retrieve_c_includes_checked(
     cmdline: &str,
     files: Vec<PathBuf>,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+) -> Result<Scan> {
+    retrieve_c_includes_in(cmdline, files, virtual_paths.map(Made::from))
+}
+
+/// `retrieve_c_includes_checked` for a caller that says where the build is.
+pub fn retrieve_c_includes_in(
+    cmdline: &str,
+    files: Vec<PathBuf>,
+    virtual_paths: Option<Made>,
 ) -> Result<Scan> {
     // Split once: every question below is about the same words.
     let words = gcc_include_parser::words(cmdline)?;
@@ -208,13 +217,14 @@ fn bfs_parse_includes(
     include_dirs: &[PathBuf],
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
 ) -> Result<Scan> {
+    let virtual_paths = virtual_paths.map(Made::from);
     bfs_parse_includes_with_defines(files, include_dirs, virtual_paths, Vec::new())
 }
 
 fn bfs_parse_includes_with_defines(
     files: Vec<PathBuf>,
     include_dirs: &[PathBuf],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<Made>,
     cmdline_defines: Vec<(String, String)>,
 ) -> Result<Scan> {
     // Set by any file carrying a directive this parser cannot expand.
@@ -305,7 +315,7 @@ fn bfs_parse_includes_with_defines(
             // one's climbs apart, and adds only what no input supplies.
             if seeds
                 && !source.dotdot_dirs.is_empty()
-                && !(is_declared_virtual(&file.path, virtual_paths.map(|v| v.map))
+                && !(is_declared_virtual(&file.path, virtual_paths.map(|v| v.made))
                     && meta(&file.path).is_none())
             {
                 for dir in source.dotdot_dirs.iter() {
@@ -1520,8 +1530,8 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
 /// assuming the identity mapping, which is the caller's choice and not this
 /// module's contract. Linear over the values only on a read failure, which
 /// is rare by construction.
-pub fn is_declared_virtual(path: &Path, virtual_paths: Option<&HashMap<PathBuf, PathBuf>>) -> bool {
-    let Some(vp) = virtual_paths else {
+pub fn is_declared_virtual<'a>(path: &Path, virtual_paths: Option<impl Into<Made<'a>>>) -> bool {
+    let Some(vp) = virtual_paths.map(Into::into) else {
         return false;
     };
     // KEY LOOKUP ONLY. The caller builds this map as build_path -> build_path
@@ -1530,7 +1540,7 @@ pub fn is_declared_virtual(path: &Path, virtual_paths: Option<&HashMap<PathBuf, 
     // looked defensive and was an O(V) scan over the same map whose pairwise
     // scanning was once measured at 25% of driver CPU - see
     // canonicalize_cached. Defensive code on a hot map is not free.
-    vp.contains_key(path)
+    vp.get(path).is_some()
 }
 
 /// The original source a preprocessed Fortran file was made from.
@@ -1828,7 +1838,7 @@ fn resolve_includes<'k>(
     // One question for both: the file's key, and whether anything is there.
     let there = meta(path);
     let key = there.and_then(Meta::key);
-    if there.is_none() && is_declared_virtual(path, virtual_paths.map(|v| v.map)) {
+    if there.is_none() && is_declared_virtual(path, virtual_paths.map(|v| v.made)) {
         return Ok(Source::New(Arc::new(Resolved {
             read,
             key,
@@ -2093,6 +2103,51 @@ mod virtual_lookup_agreement_tests {
     use rustc_hash::FxHashMap as HashMap;
     use std::path::{Path, PathBuf};
 
+    /// One map asked with the build directory answers every path as a map
+    /// holding each entry under both names would, and tells its groups from
+    /// those of the same map asked without one.
+    #[test]
+    fn a_path_in_the_build_directory_finds_its_relative_name() {
+        let dir = Path::new("/b/d");
+        let keys = ["x.h", "g/x.h", "../x.h", "/s/x.h", "/b/d/abs/x.h", "g/.h"];
+        let map: HashMap<PathBuf, PathBuf> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (PathBuf::from(k), PathBuf::from(format!("/made/{i}"))))
+            .collect();
+        let both: HashMap<PathBuf, PathBuf> = map
+            .iter()
+            .flat_map(|(k, v)| [(dir.join(k), v.clone()), (k.clone(), v.clone())])
+            .collect();
+        let made = super::Made::within(&map, dir);
+        let pieces = [
+            "/b/d", "/b", "/s", "/", "//", "/./", "..", ".", "g", "abs", "x.h", ".h",
+        ];
+        let mut asked = vec![String::new()];
+        let mut hits = 0;
+        for _ in 0..5 {
+            asked = asked
+                .iter()
+                .flat_map(|a| pieces.map(|p| format!("{a}{p}")))
+                .collect();
+            for p in asked.iter().map(Path::new) {
+                assert_eq!(made.get(p), both.get(p), "{p:?}");
+                hits += usize::from(made.get(p).is_some());
+            }
+        }
+        assert!(hits > 100, "{hits}");
+        let name = super::name_id(Path::new("x.h"));
+        let group = |v: super::VirtualPaths| v.group_of(name).unwrap();
+        let elsewhere = super::Made::within(&map, Path::new("/e"));
+        let groups = [
+            group(super::VirtualPaths::new(&map)),
+            group(super::VirtualPaths::new(made)),
+            group(super::VirtualPaths::new(elsewhere)),
+        ];
+        assert!(groups[0] != groups[1] && groups[1] != groups[2] && groups[0] != groups[2]);
+        assert_eq!(groups[1], group(super::VirtualPaths::new(made)));
+    }
+
     /// THE TWO LOOKUPS DISAGREE ON WHAT THEY ARE ASKED AND AGREE ON WHAT IS
     /// RETURNED, and only the second is load-bearing.
     ///
@@ -2309,11 +2364,7 @@ pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
 /// dirs x spellings. Interning both halves stores each path once and each
 /// pair as twelve bytes. Answers are the same function of the same probe;
 /// only a probe that fails with an I/O error is left uncached, as before.
-fn try_resolve(
-    head: &Path,
-    tail: &Path,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
-) -> Option<PathBuf> {
+fn try_resolve(head: &Path, tail: &Path, virtual_paths: Option<Made>) -> Option<PathBuf> {
     resolve_first(&[head], &Dirs::none(), tail, virtual_paths).map(|(_, p)| p)
 }
 
@@ -2342,7 +2393,7 @@ fn resolve_first<'h, H: AsRef<Path>>(
     heads: &'h [H],
     known: &Dirs,
     tail: &Path,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<Made>,
 ) -> Option<(&'h H, PathBuf)> {
     let blocks: &[u32] = if virtual_paths.is_none() {
         &known.blocks
@@ -2556,6 +2607,38 @@ fn dir_blocks(heads: &[u32]) -> Vec<u32> {
         .collect()
 }
 
+/// The files a build makes, by the path each is declared under, with where it
+/// is read from. Given the build directory, one declared by a relative path is
+/// found by its absolute name in there too.
+#[derive(Clone, Copy)]
+pub struct Made<'a> {
+    map: &'a HashMap<PathBuf, PathBuf>,
+    build_dir: Option<&'a Path>,
+}
+
+impl<'a> From<&'a HashMap<PathBuf, PathBuf>> for Made<'a> {
+    fn from(map: &'a HashMap<PathBuf, PathBuf>) -> Self {
+        let build_dir = None;
+        Made { map, build_dir }
+    }
+}
+
+impl<'a> Made<'a> {
+    /// A key that starts with `.` answers for its relative spelling alone: a
+    /// graph's paths do not.
+    pub fn within(map: &'a HashMap<PathBuf, PathBuf>, build_dir: &'a Path) -> Self {
+        let build_dir = Some(build_dir);
+        Made { map, build_dir }
+    }
+
+    pub fn get(&self, path: &Path) -> Option<&'a PathBuf> {
+        self.map.get(path).or_else(|| {
+            let dir = self.build_dir.filter(|dir| under(path, dir))?;
+            self.map.get(path.strip_prefix(dir).ok()?)
+        })
+    }
+}
+
 /// The caller's virtual map with the file names its keys end in.
 ///
 /// The include search asks the map about every include dir for every
@@ -2571,7 +2654,7 @@ fn dir_blocks(heads: &[u32]) -> Vec<u32> {
 /// the task's whole input map, and a set per call cost more than every
 /// lookup it saved.
 pub struct VirtualPaths<'a> {
-    map: &'a HashMap<PathBuf, PathBuf>,
+    made: Made<'a>,
     names: Option<rustc_hash::FxHashMap<u32, Group<'a>>>,
 }
 
@@ -2589,7 +2672,9 @@ static GROUPS: LazyLock<RwLock<rustc_hash::FxHashMap<Box<[u8]>, u32>>> =
     LazyLock::new(Default::default);
 
 impl<'a> VirtualPaths<'a> {
-    pub fn new(map: &'a HashMap<PathBuf, PathBuf>) -> Self {
+    pub fn new(made: impl Into<Made<'a>>) -> Self {
+        let made = made.into();
+        let map = made.map;
         let mut names: rustc_hash::FxHashMap<u32, Group> = Default::default();
         names.reserve(map.len());
         let mut add = |name: u32, entry| {
@@ -2620,26 +2705,27 @@ impl<'a> VirtualPaths<'a> {
             add(name_id(entry.0), entry);
         }
         Self {
-            map,
+            made,
             names: Some(names),
         }
     }
 
-    pub fn unscreened(map: &'a HashMap<PathBuf, PathBuf>) -> Self {
-        Self { map, names: None }
+    pub fn unscreened(made: impl Into<Made<'a>>) -> Self {
+        let made = made.into();
+        Self { made, names: None }
     }
 
     /// The map, or None when no key can equal any head joined with `tail`.
     /// A spelling with no file name (`..`, `.`) always asks the map.
-    fn for_tail(&self, tail: &Path) -> Option<&'a HashMap<PathBuf, PathBuf>> {
+    fn for_tail(&self, tail: &Path) -> Option<Made<'a>> {
         self.for_name(name_id(tail))
     }
 
     /// `for_tail` of a path whose `name_id` this is.
-    fn for_name(&self, name: u32) -> Option<&'a HashMap<PathBuf, PathBuf>> {
+    fn for_name(&self, name: u32) -> Option<Made<'a>> {
         match &self.names {
             Some(names) if name != 0 && !names.contains_key(&name) => None,
-            _ => Some(self.map),
+            _ => Some(self.made),
         }
     }
 
@@ -2662,6 +2748,12 @@ impl<'a> VirtualPaths<'a> {
             let mut entries: Vec<_> = self.group(name).collect();
             entries.sort();
             let mut bytes = Vec::new();
+            // Which of a file's names the entries answer for is part of it.
+            if let Some(dir) = self.made.build_dir {
+                bytes.push(0);
+                bytes.extend_from_slice(path_bytes(dir));
+                bytes.push(0);
+            }
             for (key, made) in entries {
                 for p in [key, made] {
                     bytes.extend_from_slice(path_bytes(p));
@@ -2778,7 +2870,7 @@ where
     PathBuf: Borrow<P>,
     P: Hash + Eq,
 {
-    if let Some(answer) = virtual_answer(path.as_ref(), virtual_paths) {
+    if let Some(answer) = virtual_answer(path.as_ref(), virtual_paths.map(Made::from)) {
         return Ok(answer);
     }
     {
@@ -2795,10 +2887,7 @@ where
 
 /// The virtual map's answer for `key`, or None when the map has none and the
 /// disk must be asked. `Some(None)` is an answer: a declared directory.
-fn virtual_answer(
-    key: &Path,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
-) -> Option<Option<PathBuf>> {
+fn virtual_answer(key: &Path, virtual_paths: Option<Made>) -> Option<Option<PathBuf>> {
     // A VIRTUAL HIT BYPASSES THE DIRECTORY GUARD BELOW, AND BOTH PROBES DO
     // IT. The guard at the filesystem lookup refuses a directory so the
     // include search falls through as the compiler's does; a path answered
@@ -2819,7 +2908,7 @@ fn virtual_answer(
     // lookup O(V) - measured 25% of driver CPU in Components::next_back at
     // task 10,500 of the qtwebengine graph, the superlinear resolve climb.
     if let Some(virtual_paths) = virtual_paths {
-        if let Some(actual_path) = virtual_paths.get::<Path>(key) {
+        if let Some(actual_path) = virtual_paths.get(key) {
             return Some(virtual_hit(actual_path));
         }
         // THE KEY IS A SPELLING AND THE MAP HOLDS GRAPH PATHS, so probing it
@@ -2854,7 +2943,7 @@ fn virtual_answer(
         if may_change {
             let normalized = lexical_normalize(key);
             if normalized != key {
-                if let Some(actual_path) = virtual_paths.get::<Path>(normalized.as_path()) {
+                if let Some(actual_path) = virtual_paths.get(&normalized) {
                     return Some(virtual_hit(actual_path));
                 }
             }

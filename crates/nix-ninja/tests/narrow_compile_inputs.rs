@@ -283,7 +283,7 @@ fn run_at(
             .replace("{st}", &sd.to_path().display().to_string()),
         &bd,
         &sd,
-        view,
+        &view,
         &also,
         &[format!("{}/{OUTER}", sd.to_path().display())],
     );

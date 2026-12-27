@@ -21,7 +21,7 @@
 //! a branch the compile cannot take.
 
 use crate::task::{encoded_build_path, normalize_build_path_lexical};
-use deps_infer::c_include_parser::after_hash;
+use deps_infer::c_include_parser::{after_hash, Made};
 use deps_infer::last_name::{under, LastName};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -479,7 +479,7 @@ pub fn narrow_compile(
     cmdline: &str,
     build_dir: &Path,
     store_dir: &StoreDir,
-    view: HashMap<PathBuf, PathBuf>,
+    view: &HashMap<PathBuf, PathBuf>,
     also_keep: &[PathBuf],
     outer: &[String],
 ) {
@@ -493,7 +493,7 @@ fn narrow_compile_timed(
     cmdline: &str,
     build_dir: &Path,
     store_dir: &StoreDir,
-    view: HashMap<PathBuf, PathBuf>,
+    view: &HashMap<PathBuf, PathBuf>,
     also_keep: &[PathBuf],
     outer: &[String],
 ) {
@@ -510,12 +510,7 @@ fn narrow_compile_timed(
     // THE VIEW UNDER BOTH SPELLINGS: it is keyed by relative build path, and
     // a walk through an absolute `-I` onto the build dir (CMake's form) asks
     // for `/build/.../gen/g.h`, missed it, and reported itself complete.
-    let mut both = HashMap::with_capacity_and_hasher(2 * view.len(), Default::default());
-    for (k, v) in view {
-        both.insert(build_dir.join(&k), v.clone());
-        both.insert(k, v);
-    }
-    let view: HashMap<PathBuf, PathBuf> = both;
+    let view = Made::within(view, build_dir);
     // GCC'S RESOLUTION, as discovery does it: the working directory, then
     // the `-I` chain (`forced_include_seeds`). A name it resolves nowhere,
     // or a duplicate, keeps the task whole: a root the walk lacks would let
@@ -552,18 +547,18 @@ fn narrow_compile_timed(
     let mut copies: Vec<PathBuf> = Vec::new();
     for _ in 0..SAME_NAME_ROUNDS {
         let began = std::time::Instant::now();
-        let scan = deps_infer::c_include_parser::retrieve_c_includes_checked(
+        let scan = deps_infer::c_include_parser::retrieve_c_includes_in(
             &walk_cmd,
             std::iter::once(unit.clone())
                 .chain(roots.iter().cloned())
                 .chain(
                     same_name
                         .iter()
-                        .map(|p| unstaged(p, build_dir, &view, outer)),
+                        .map(|p| unstaged(p, build_dir, view, outer)),
                 )
                 .chain(copies.iter().cloned())
                 .collect(),
-            Some(&view),
+            Some(view),
         );
         took(WALK, began);
         let s = match scan {
@@ -578,7 +573,7 @@ fn narrow_compile_timed(
             .chain(s.dead_uses.iter().map(String::as_str))
             .collect();
         let began = std::time::Instant::now();
-        let inspected = inspect_reached(&s.includes, &view, store_dir, outer, &settled, &outside);
+        let inspected = inspect_reached(&s.includes, view, store_dir, outer, &settled, &outside);
         took(READ, began);
         let mut spelled = match inspected {
             Ok(sp) => sp,
@@ -818,19 +813,14 @@ const MACRO_ROUNDS: usize = 4;
 /// file it was uploaded from, in the outer derivation's own output. Any
 /// other path, and a staged one a producer makes (the view has it), is
 /// read where it is carried.
-fn unstaged(
-    carried: &Path,
-    build_dir: &Path,
-    view: &HashMap<PathBuf, PathBuf>,
-    outer: &[String],
-) -> PathBuf {
+fn unstaged(carried: &Path, build_dir: &Path, view: Made, outer: &[String]) -> PathBuf {
     let rest = match carried.strip_prefix(crate::task::OUTER_STAGE_DIR) {
         // A climb is no staged path: it would name a file outside the output.
         Ok(rest)
             if rest
                 .components()
                 .all(|c| matches!(c, std::path::Component::Normal(_)))
-                && !view.contains_key(carried)
+                && view.get(carried).is_none()
                 && !build_dir.join(carried).exists() =>
         {
             rest
@@ -930,7 +920,7 @@ fn facts_of(read: &Path) -> std::io::Result<Arc<FileFacts>> {
 /// trailing plain components.
 fn inspect_reached(
     reached: &[PathBuf],
-    view: &HashMap<PathBuf, PathBuf>,
+    view: Made,
     store_dir: &StoreDir,
     outer: &[String],
     settled: &[&str],

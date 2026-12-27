@@ -11310,7 +11310,7 @@ fn handle_derivation_result(
                     cmd,
                     &config.build_dir,
                     &config.store_dir,
-                    built_paths,
+                    &built_paths,
                     &discovered_bps,
                     outer_output_paths(),
                 );
