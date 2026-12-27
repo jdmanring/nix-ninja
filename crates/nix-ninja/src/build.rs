@@ -115,7 +115,7 @@ pub fn nix_system_for(arch: &str, os: &str) -> String {
 }
 
 /// What a run hands the placement step: the requested outputs, every task
-/// output by build path, every edge output's graph depth
+/// output by build path, the graph depth of each it places
 /// (`placement_depths`), and how many tasks failed under keep-going: the
 /// caller places what was built and then fails (`failed_tasks`).
 pub type Built = (
@@ -520,7 +520,7 @@ pub fn build(
     let depths = if config.is_output_derivation {
         HashMap::default()
     } else {
-        placement_depths(&loader.graph)
+        placement_depths(&loader.graph, &placed)
     };
     // The process ends soon and gives all of it back at once. To take the
     // graph, the steps and the client's stamps and connections apart first
@@ -548,16 +548,17 @@ fn phony_members(graph: &Graph, target: FileId) -> Vec<FileId> {
     out
 }
 
-/// Every edge output's depth in the graph: 1 + the deepest producer among
-/// the edge's ordering and discovered inputs; a phony edge adds nothing. Placement
-/// realises shallowest first (`local::realise_in_waves`), so a request goes
+/// The depth in the graph of each edge output in `placed`: 1 + the deepest
+/// producer among the edge's ordering and discovered inputs; a phony edge adds
+/// nothing. Placement realises shallowest first (`local::realise_in_waves`), so a request goes
 /// in over inputs that are already valid: a request over an UNBUILT
 /// closure peaks the daemon worker at about twice the valid one's memory
 /// (fan-in fixture, 2026-12-03: 5,654 against 2,631 MiB). A cycle member's
 /// back edge is ignored rather than followed.
-pub fn placement_depths(graph: &Graph) -> HashMap<PathBuf, u32> {
-    let mut memo: HashMap<BuildId, u32> = HashMap::default();
-    let mut on_path: HashSet<BuildId> = HashSet::default();
+pub fn placement_depths(graph: &Graph, placed: &HashSet<&Path>) -> HashMap<PathBuf, u32> {
+    // 0 for an edge not come to, 1 for one its own inputs are asked for, else
+    // two more than its depth.
+    let mut known: DenseMap<BuildId, u32> = DenseMap::new_sized(graph.builds.next_id(), 0);
     let producers = |id: BuildId| {
         let d = &graph.builds[id].dependencies;
         d.ordering_ins()
@@ -566,34 +567,29 @@ pub fn placement_depths(graph: &Graph) -> HashMap<PathBuf, u32> {
             .filter_map(|f| graph.file(*f).input)
     };
     let mut out = HashMap::default();
+    let mut stack = Vec::new();
     for root in graph.builds.all_ids() {
-        let mut stack = vec![(root, false)];
+        let outs = graph.builds[root].dependencies.outs().iter();
+        let mut outs = outs
+            .map(|f| graph.file(*f).path())
+            .filter(|path| placed.contains(path))
+            .peekable();
+        if outs.peek().is_none() {
+            continue;
+        }
+        stack.push((root, false));
         while let Some((id, expanded)) = stack.pop() {
-            if memo.contains_key(&id) || (!expanded && on_path.contains(&id)) {
-                continue;
-            }
-            if !expanded {
-                on_path.insert(id);
-                stack.push((id, true));
-                for p in producers(id) {
-                    if !memo.contains_key(&p) && !on_path.contains(&p) {
-                        stack.push((p, false));
-                    }
-                }
-            } else {
-                on_path.remove(&id);
-                let below = producers(id)
-                    .filter_map(|p| memo.get(&p))
-                    .max()
-                    .copied()
-                    .unwrap_or(0);
+            if expanded {
+                let below = producers(id).map(|p| known[p].saturating_sub(2));
                 let own = u32::from(graph.builds[id].cmdline.is_some());
-                memo.insert(id, below + own);
+                known[id] = below.max().unwrap_or(0) + own + 2;
+            } else if known[id] == 0 {
+                known[id] = 1;
+                stack.push((id, true));
+                stack.extend(producers(id).filter(|p| known[*p] == 0).map(|p| (p, false)));
             }
         }
-        for f in graph.builds[root].dependencies.outs() {
-            out.insert(graph.file(*f).path().to_path_buf(), memo[&root]);
-        }
+        out.extend(outs.map(|path| (path.to_path_buf(), known[root] - 2)));
     }
     out
 }
@@ -1678,7 +1674,16 @@ mod placement_depth_tests {
         let mut l = Loader::new();
         let bytes = format!("{ninja}\0");
         l.parse(PathBuf::from("build.ninja"), &bytes).unwrap();
-        placement_depths(&l.graph)
+        let all = l.graph.builds.all_ids();
+        let outs = all.flat_map(|b| l.graph.builds[b].dependencies.outs());
+        let outs: Vec<_> = outs.map(|f| l.graph.file(*f).path()).collect();
+        let every = placement_depths(&l.graph, &outs.iter().copied().collect());
+        // One asked for alone is as deep, and no other is answered for.
+        for (path, depth) in &every {
+            let one = placement_depths(&l.graph, &[path.as_path()].into_iter().collect());
+            assert_eq!(one, [(path.clone(), *depth)].into_iter().collect());
+        }
+        every
     }
 
     /// An archive over objects over a generated header: each edge sits one
