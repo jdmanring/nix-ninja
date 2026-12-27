@@ -1296,3 +1296,25 @@ fn a_stamp_only_copy_target_declares_what_it_copies() {
     )
     .is_empty());
 }
+
+/// A loop's variable hides one of its name for the block and no longer, and
+/// one it does not hide is gone after it.
+#[test]
+fn a_loop_puts_back_what_its_variable_hid() {
+    let vars = |pairs: &[(&str, &str)]| {
+        let own = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        own.collect::<rustc_hash::FxHashMap<_, _>>()
+    };
+    let text = "foreach(D IN LISTS A)\nset(X /in/${D})\nendforeach()\n\
+        foreach(E IN LISTS B)\nset(X /after/${D}/${E})\nendforeach()\n";
+    let hides = vars(&[("A", "a;b"), ("B", "c"), ("D", "own")]);
+    assert_eq!(
+        super::cmake_script_foreach_paths(text, &hides),
+        ["/in/a", "/in/b", "/after/own/c"]
+    );
+    let alone = vars(&[("A", "a;b"), ("B", "c")]);
+    assert_eq!(
+        super::cmake_script_foreach_paths(text, &alone),
+        ["/in/a", "/in/b"]
+    );
+}

@@ -61,7 +61,7 @@ fn computed_paths_follow_names_from_the_file() {
 
     let ts = Path::new("d/src/scripts/build/typescript/ts_library.py");
     let body = "from os import path\n_CURRENT_DIR = path.join(path.dirname(__file__))\nROOT_DIRECTORY_OF_REPOSITORY = path.join(_CURRENT_DIR, '..', '..', '..')\nNODE_MODULES_DIRECTORY = path.join(ROOT_DIRECTORY_OF_REPOSITORY,\n                                  'node_modules')\nTSC_LOCATION = path.join(NODE_MODULES_DIRECTORY, 'typescript', 'bin', 'tsc')\nRESOURCES_INSPECTOR_PATH = path.join(os.getcwd(), 'resources', 'inspector')\ndef f():\n    X = path.join(_CURRENT_DIR, 'local')\nY = path.join(X, 'under')\n";
-    let (values, sys, _) = super::py_computed_paths(ts, body);
+    let (values, sys, _) = &*super::py_computed_paths(ts, body);
     assert!(sys.is_empty());
     assert!(
         values.contains(&PathBuf::from("d/src/node_modules/typescript/bin/tsc")),
@@ -211,10 +211,10 @@ fn a_split_tuple_and_a_jinja_loader_root_are_followed() {
     use std::path::{Path, PathBuf};
     let f = Path::new("s/third_party/blink/renderer/build/scripts/make_instrumenting_probes.py");
     let body = "_MODULE_PATH, _ = os.path.split(os.path.realpath(__file__))\n_THIRD_PARTY_DIR = os.path.normpath(\n    os.path.join(_MODULE_PATH, os.pardir, os.pardir, os.pardir, os.pardir))\nsys.path.insert(1, _THIRD_PARTY_DIR)\ndef initialize_jinja_env(config, cache_dir):\n    jinja_env = jinja2.Environment(\n        loader=jinja2.FileSystemLoader(\n            os.path.join(_MODULE_PATH, \"templates\")),\n        keep_trailing_newline=True)\n";
-    let (_, sys, dirs) = super::py_computed_paths(f, body);
-    assert_eq!(sys, vec![PathBuf::from("s/third_party")]);
+    let (_, sys, dirs) = &*super::py_computed_paths(f, body);
+    assert_eq!(*sys, vec![PathBuf::from("s/third_party")]);
     assert_eq!(
-        dirs,
+        *dirs,
         vec![PathBuf::from(
             "s/third_party/blink/renderer/build/scripts/templates"
         )]

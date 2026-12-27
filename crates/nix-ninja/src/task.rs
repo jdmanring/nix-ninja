@@ -18740,15 +18740,18 @@ fn cmake_script_foreach_paths(text: &str, vars: &HashMap<String, String>) -> Vec
         let [var, "IN", "LISTS", list] = toks[..] else {
             continue;
         };
-        let Some(items) = vars.get(list) else {
+        let Some(items) = vars.get(list).cloned() else {
             continue;
         };
         let body = &block[block.find(')').map_or(block.len(), |i| i + 1)..];
+        let calls = cmake_set_calls(body);
+        // The loop's variable stands in the one map for the block, and what it
+        // hides is put back after it.
+        let hidden = vars.remove(var);
         for item in items.split(';').filter(|i| !i.is_empty()) {
-            let mut v = vars.clone();
-            v.insert(var.to_string(), item.to_string());
-            for (_, raw) in cmake_set_calls(body) {
-                let Some(value) = expand_cmake_vars(&raw, &v) else {
+            vars.insert(var.to_string(), item.to_string());
+            for (_, raw) in &calls {
+                let Some(value) = expand_cmake_vars(raw, &vars) else {
                     continue;
                 };
                 // RELATIVE TOO: production hands this the REWRITTEN argv, in
@@ -18766,6 +18769,10 @@ fn cmake_script_foreach_paths(text: &str, vars: &HashMap<String, String>) -> Vec
                 }
             }
         }
+        match hidden {
+            Some(value) => vars.insert(var.to_string(), value),
+            None => vars.remove(var),
+        };
     }
     out
 }
@@ -19933,12 +19940,13 @@ fn upload_python_closure_uncached(
         }
         // Imports this directory's files make that nothing here satisfies.
         let unsatisfied: Vec<String> = imported
-            .into_iter()
+            .iter()
             .filter(|name| {
                 !PY_STDLIB.contains(&name.as_str())
                     && !dir.join(format!("{name}.py")).is_file()
                     && !dir.join(name).is_dir()
             })
+            .cloned()
             .collect();
         let self_spliced_names = python_self_spliced_names(&dir, &unsatisfied);
         {
@@ -21072,9 +21080,9 @@ fn python_syspath_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
         // Added beside that reading, which stays, so an edge it already
         // answers emits what it did.
         let spelled = dir.join(entry.file_name());
-        for cand in py_computed_paths(&spelled, &body).1 {
-            if cand.is_dir() && cand != dir && !found.contains(&cand) {
-                found.push(cand);
+        for cand in &py_computed_paths(&spelled, &body).1 {
+            if cand.is_dir() && cand != dir && !found.contains(cand) {
+                found.push(cand.clone());
             }
         }
         for line in body.lines() {
@@ -21378,7 +21386,8 @@ fn python_self_spliced_names(dir: &Path, wanted: &[String]) -> Vec<String> {
         if !splices(&body) {
             continue;
         }
-        let placed = py_computed_paths(&p, &body).1;
+        let computed = py_computed_paths(&p, &body);
+        let placed = &computed.1;
         for line in py_logical_lines(&body) {
             if !splices(&line) {
                 continue;
@@ -21644,9 +21653,8 @@ fn py_logical_lines(body: &str) -> Vec<std::borrow::Cow<'_, str>> {
 /// scan was the largest driver-side cost left after the vendored-package
 /// memo. Keyed on the body too, so one path read with other bytes is a
 /// fresh answer.
-fn py_computed_paths(file: &Path, body: &str) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
-    type Computed = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
-    type ComputedMemo = std::sync::Mutex<HashMap<(PathBuf, u64), Computed>>;
+fn py_computed_paths(file: &Path, body: &str) -> Arc<Computed> {
+    type ComputedMemo = std::sync::Mutex<HashMap<(PathBuf, u64), Arc<Computed>>>;
     static MEMO: std::sync::OnceLock<ComputedMemo> = std::sync::OnceLock::new();
     let memo = MEMO.get_or_init(Default::default);
     let key = (
@@ -21656,15 +21664,15 @@ fn py_computed_paths(file: &Path, body: &str) -> (Vec<PathBuf>, Vec<PathBuf>, Ve
     if let Some(hit) = memo.lock().unwrap().get(&key) {
         return hit.clone();
     }
-    let found = py_computed_paths_uncached(file, body);
+    let found = Arc::new(py_computed_paths_uncached(file, body));
     memo.lock().unwrap().insert(key, found.clone());
     found
 }
 
-fn py_computed_paths_uncached(
-    file: &Path,
-    body: &str,
-) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
+/// The values, the `sys.path` entries and the directories read.
+type Computed = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
+
+fn py_computed_paths_uncached(file: &Path, body: &str) -> Computed {
     let mut names: HashMap<String, PathBuf> = HashMap::default();
     let mut values = Vec::new();
     let mut syspath = Vec::new();
@@ -21868,17 +21876,18 @@ fn python_computed_carries(dir: &Path) -> Result<Vec<PathBuf>> {
         let Ok(body) = file_text(&p) else {
             continue;
         };
-        let (values, _, read_dirs) = py_computed_paths(&p, &body);
+        let computed = py_computed_paths(&p, &body);
+        let (values, _, read_dirs) = &*computed;
         for v in values {
-            if let Some(c) = computed_path_carry(&v) {
+            if let Some(c) = computed_path_carry(v) {
                 if c != p && !out.contains(&c) {
                     out.push(c);
                 }
             }
         }
         for d in read_dirs {
-            if d.is_dir() && d != dir && !out.contains(&d) {
-                out.push(d);
+            if d.is_dir() && d != dir && !out.contains(d) {
+                out.push(d.clone());
             }
         }
     }
@@ -22081,8 +22090,8 @@ fn upload_referenced_dir_uncached(
             // exists).
             if dir.join("__init__.py").is_file() {
                 if let Some(parent) = dir.parent() {
-                    for name in python_import_names(dir)? {
-                        let sib = parent.join(&name);
+                    for name in python_import_names(dir)?.iter() {
+                        let sib = parent.join(name);
                         if sib != dir && sib.join("__init__.py").is_file() {
                             if let Some(more) =
                                 walk_dir_capped(rpc_client, build_dir, &sib, DIR_UPLOAD_CAP)?
@@ -22269,17 +22278,17 @@ fn grd_references_at(read_from: &Path, grd: &Path) -> Result<Vec<PathBuf>> {
 /// sys.path around it (import json_comment_eater, 65 task failures in
 /// round 66). Over-collecting fails toward extra uploads, which the
 /// per-dir caps bound; under-collecting fails the build.
-fn python_import_names(pkg: &Path) -> Result<Vec<String>> {
+fn python_import_names(pkg: &Path) -> Result<Arc<Vec<String>>> {
     // Memoized like walk_dir_capped and for the same reason: the
     // closure runs per task and re-reads the same directories' file
     // bodies thousands of times otherwise.
-    static NAMES_MEMO: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Vec<String>>>> =
-        std::sync::OnceLock::new();
+    type NamesMemo = std::sync::Mutex<HashMap<PathBuf, Arc<Vec<String>>>>;
+    static NAMES_MEMO: std::sync::OnceLock<NamesMemo> = std::sync::OnceLock::new();
     let memo = NAMES_MEMO.get_or_init(|| std::sync::Mutex::new(HashMap::default()));
     if let Some(hit) = memo.lock().unwrap().get(pkg) {
         return Ok(hit.clone());
     }
-    let result = python_import_names_uncached(pkg)?;
+    let result = Arc::new(python_import_names_uncached(pkg)?);
     memo.lock()
         .unwrap()
         .insert(pkg.to_path_buf(), result.clone());

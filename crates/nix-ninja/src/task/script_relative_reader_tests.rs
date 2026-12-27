@@ -130,7 +130,7 @@ fn a_python_script_composes_a_path_where_it_opens_it() {
         \x20   y = [HERE.parents, D + '/n']\n\
         \x20   # open(D + '/no')\n\
         \x20   print('D + \"/no\"', ','.join(['no']), HERE / name, D)\n";
-    let got = py_computed_paths(Path::new("p/q/r/g.py"), body).0;
+    let got = &py_computed_paths(Path::new("p/q/r/g.py"), body).0;
     for want in [
         "p/q/r/a",
         "p/q/r/sub/b",
