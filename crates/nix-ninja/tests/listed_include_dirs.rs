@@ -1,0 +1,63 @@
+//! An include directory asked for many names is listed, and answers for those
+//! it lacks from then on. In a file of its own: the period in which a
+//! directory outside the build directory stands is the process's.
+
+use deps_infer::c_include_parser::outside_stands;
+use deps_infer::listed_dirs::lacks;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+
+#[test]
+fn a_listed_directory_lacks_only_what_is_not_in_it() {
+    let d = std::env::temp_dir().join(format!("nn-listed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    for dir in ["inc/sys", "build/inc", "src"] {
+        fs::create_dir_all(d.join(dir)).unwrap();
+    }
+    for file in ["inc/a.h", "inc/sys/b.h", "build/inc/a.h"] {
+        fs::write(d.join(file), "").unwrap();
+    }
+    symlink("a.h", d.join("inc/link.h")).unwrap();
+    symlink("nowhere", d.join("inc/broken.h")).unwrap();
+    symlink("inc", d.join("other")).unwrap();
+    symlink("build/inc", d.join("made")).unwrap();
+    // Asked often enough to be listed, whether or not it may be.
+    let asked = |dir: &str| {
+        let dir = d.join(dir);
+        (0..40).any(|n| lacks(&dir, Path::new(&format!("no{n}.h"))))
+    };
+    let lacks = |dir: &str, tail: &str| lacks(&d.join(dir), Path::new(tail));
+
+    assert!(!asked("inc"), "nothing stands yet");
+    for _ in 0..2 {
+        outside_stands(Some(&d.join("build")), &[]);
+        assert!(!lacks("inc", "first.h"), "not listed for one name");
+        for dir in ["inc", "other"] {
+            assert!(asked(dir), "{dir}");
+            for held in ["a.h", "link.h", "broken.h", "sys/b.h", "sys/none.h"] {
+                assert!(!lacks(dir, held), "{dir} {held}");
+            }
+            for absent in ["b.h", "net/b.h", "A.h", "a.hh"] {
+                assert!(lacks(dir, absent), "{dir} {absent}");
+            }
+            // What a climb leads to is the disk's to say, and so is an
+            // absolute name, which is in no directory of the search.
+            for asked in ["none/../a.h", "../src", "/none.h", "./none.h", ""] {
+                assert!(!lacks(dir, asked), "{dir} {asked}");
+            }
+        }
+        // A step may write here, by either name, and these say nothing.
+        for dir in ["build/inc", "made", "inc/../build/inc", "inc/a.h", "none"] {
+            assert!(!asked(dir), "{dir}");
+        }
+        outside_stands(None, &[]);
+        assert!(!lacks("inc", "b.h"), "what was kept is dropped");
+        fs::write(d.join("inc/b.h"), "").unwrap();
+        outside_stands(Some(&d.join("build")), &[]);
+        assert!(asked("inc") && !lacks("inc", "b.h"), "listed anew");
+        fs::remove_file(d.join("inc/b.h")).unwrap();
+        outside_stands(None, &[]);
+    }
+    fs::remove_dir_all(&d).unwrap();
+}

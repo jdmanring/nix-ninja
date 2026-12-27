@@ -6,5 +6,6 @@ pub mod gcc_depfile_parser;
 pub mod gcc_include_parser;
 pub mod include_compare;
 pub mod last_name;
+pub mod listed_dirs;
 pub mod real_path;
 pub mod words;

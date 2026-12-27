@@ -40,6 +40,7 @@
 
 use crate::derived::DerivedFile;
 use deps_infer::last_name::LastName;
+use deps_infer::real_path::real_path;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use rustc_hash::FxHashSet as HashSet;
 use std::hash::{Hash, Hasher};
@@ -1152,9 +1153,9 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
         // The journal spells a file by its resolved directory and its name,
         // as the canonical path does below the canonical build dir; one that
         // a link takes out of the tree it spells as written (`written_at`).
-        let build_dir_c = std::fs::canonicalize(&pass.build_dir).ok();
+        let build_dir_c = real_path(&pass.build_dir).ok();
         let placement_holds = |p: &str| {
-            let Some(c) = std::fs::canonicalize(pass.build_dir.join(p)).ok() else {
+            let Some(c) = real_path(&pass.build_dir.join(p)).ok() else {
                 return false;
             };
             let Some(rel) = build_dir_c
@@ -1250,7 +1251,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
     // path. One that left the same bytes, or that this pass left standing,
     // is the tree the exit comparison reads, so an edge derived after it is
     // not counted on the pass after.
-    let canon = |r: &str| std::fs::canonicalize(pass.build_dir.join(r)).ok();
+    let canon = |r: &str| real_path(&pass.build_dir.join(r)).ok();
     let overwritten: Vec<PathBuf> = CHANGED_SINCE_PLACEMENT
         .lock()
         .unwrap()
@@ -1403,9 +1404,9 @@ fn left_in(r: &ConfigureState, build_dir: &Path, path: &Path) -> bool {
 fn written_at(build_dir: &Path, rel: &Path) -> Option<String> {
     let rel = normal_rel(rel)?;
     let reached = || -> Option<String> {
-        let bd = std::fs::canonicalize(build_dir).ok()?;
+        let bd = real_path(build_dir).ok()?;
         let p = build_dir.join(&rel);
-        let dir = std::fs::canonicalize(p.parent()?).ok()?;
+        let dir = real_path(p.parent()?).ok()?;
         normal_rel(dir.join(p.last_name()?).strip_prefix(&bd).ok()?)
     };
     // A write that leaves the tree through a link is kept and journaled as

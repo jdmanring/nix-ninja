@@ -1,10 +1,10 @@
 use crate::gcc_include_parser;
 use crate::last_name::{under, LastName};
+use crate::real_path::real_path;
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use rustc_hash::FxHashMap as HashMap;
 use std::borrow::{Borrow, Cow};
-use std::fs::canonicalize;
 use std::hash::Hash;
 
 use std::path::{Path, PathBuf};
@@ -909,7 +909,7 @@ pub fn outside_stands(build_dir: Option<&Path>, outputs: &[String]) {
 pub fn standing_for(path: &Path) -> Option<u64> {
     let period = spelled_outside(path)?;
     let at = OUTSIDE.read().unwrap().build_dir.join(path);
-    let real = crate::real_path::real_path(&at).ok()?;
+    let real = real_path(&at).ok()?;
     spelled_outside(&real).filter(|p| *p == period)
 }
 
@@ -2512,6 +2512,10 @@ fn resolve_first<'h, H: AsRef<Path>>(
                 }
             }
             cache = None;
+            if crate::listed_dirs::lacks(head, tail) {
+                probed.push((head, None));
+                continue;
+            }
             join(&mut joined, head);
             let Ok(result) = probe_disk(&joined) else {
                 PROBE_ERRORS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3031,7 +3035,7 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
     // resolution point, lets the search fall through to the next include
     // dir exactly as the compiler does.
     let mut result = match std::fs::metadata(path) {
-        Ok(md) if !md.is_dir() => Some(canonicalize(path)?),
+        Ok(md) if !md.is_dir() => Some(real_path(path)?),
         _ => None,
     };
 
@@ -3056,7 +3060,7 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
             if lexical != key {
                 if let Ok(md) = std::fs::metadata(&lexical) {
                     if !md.is_dir() {
-                        result = Some(canonicalize(&lexical)?);
+                        result = Some(real_path(&lexical)?);
                     }
                 }
             }

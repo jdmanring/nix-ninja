@@ -10,6 +10,7 @@ use deps_infer::gcc_depfile_parser::{
 };
 use deps_infer::gcc_include_parser::include_dirs_placed;
 use deps_infer::last_name::{object_in, under, LastName};
+use deps_infer::real_path::real_path;
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -30,7 +31,7 @@ use std::{
     borrow::Cow,
     collections::{hash_map::Entry, BTreeMap, BTreeSet},
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     ops::Deref,
     os::unix::ffi::OsStrExt,
@@ -11719,26 +11720,56 @@ fn gcc_toolchain_tools_named(cmdline: &str) -> Vec<&'static str> {
 /// PATH, `None` when it resolves outside the Nix store (e.g. a script in the
 /// source tree). `in_store` turns `None` into the refusal.
 fn which_store_path_opt(store_dir: &StoreDir, binary_name: &str) -> Result<Option<StorePath>> {
-    // A program named by its place in the store is the same one for every step
-    // that names it, and nearly every compile names one compiler: looking it
-    // up resolves each directory on the way. Only what was found is kept.
-    static KEPT: LazyLock<Mutex<HashMap<String, StorePath>>> = LazyLock::new(Default::default);
-    let fixed = under(Path::new(binary_name), store_dir.as_ref());
-    if fixed {
-        if let Some(known) = KEPT.lock().unwrap().get(binary_name) {
-            return Ok(Some(known.clone()));
+    // Nearly every compile names one compiler, and looking it up asks every
+    // directory before the one that has it. The answer stands where they are
+    // all in the store, by the PATH it was found on.
+    type Known = (Option<OsString>, HashMap<String, StorePath>);
+    static KEPT: LazyLock<Mutex<Known>> = LazyLock::new(Default::default);
+    let path = std::env::var_os("PATH");
+    let mut kept = KEPT.lock().unwrap();
+    if kept.0 != path {
+        *kept = (path.clone(), HashMap::default());
+    }
+    if let Some(known) = kept.1.get(binary_name) {
+        return Ok(Some(known.clone()));
+    }
+    drop(kept);
+    let found = which_store_path_now(store_dir, binary_name)?;
+    let Some((at, object)) = found else {
+        return Ok(None);
+    };
+    let dirs = path.as_deref().unwrap_or_default();
+    if stays_on_path(store_dir.as_ref(), dirs, binary_name, &at) {
+        let mut kept = KEPT.lock().unwrap();
+        if kept.0 == path {
+            kept.1.insert(binary_name.to_string(), object.clone());
         }
     }
-    let found = which_store_path_now(store_dir, binary_name)?;
-    if let Some(path) = found.as_ref().filter(|_| fixed) {
-        KEPT.lock()
-            .unwrap()
-            .insert(binary_name.to_string(), path.clone());
-    }
-    Ok(found)
+    Ok(Some(object))
 }
 
-fn which_store_path_now(store_dir: &StoreDir, binary_name: &str) -> Result<Option<StorePath>> {
+/// Whether `name`, found as `at`, is found there again while PATH is `dirs`:
+/// no directory that was searched can come to hold it.
+fn stays_on_path(store: &Path, dirs: &OsStr, name: &str, at: &Path) -> bool {
+    if name.contains('/') {
+        return under(Path::new(name), store);
+    }
+    let mut searched = std::env::split_paths(dirs);
+    searched
+        .by_ref()
+        .take_while(|dir| !at.parent().is_some_and(|found| found == dir))
+        .all(|dir| under(&dir, store))
+        && under(at, store)
+}
+
+#[cfg(test)]
+mod path_lookup_tests;
+
+/// Where PATH has the binary, and the store path it lives in.
+fn which_store_path_now(
+    store_dir: &StoreDir,
+    binary_name: &str,
+) -> Result<Option<(PathBuf, StorePath)>> {
     let binary_path =
         which(binary_name).map_err(|err| anyhow!("Failed to find {}: {}", binary_name, err))?;
 
@@ -11751,7 +11782,8 @@ fn which_store_path_now(store_dir: &StoreDir, binary_name: &str) -> Result<Optio
         )
     })?;
 
-    store_path_of_binary(store_dir, binary_name, &canonical_path)
+    let object = store_path_of_binary(store_dir, binary_name, &canonical_path)?;
+    Ok(object.map(|object| (binary_path, object)))
 }
 
 /// The store path holding CANONICAL, the fully resolved file a PATH lookup of
@@ -11931,14 +11963,29 @@ fn lto_needs_make(cmdline: &str, cc_dir: Option<&Path>) -> bool {
     //
     // The cc is already an input, so consulting it adds nothing to the key
     // that was not in it.
-    cc_dir
-        .map(|d| d.join("nix-support/cc-cflags-before"))
-        .and_then(|f| read_text(f).ok())
-        .is_some_and(|flags| {
-            flags
-                .split_whitespace()
-                .any(|t| t == "-flto" || t.starts_with("-flto="))
-        })
+    cc_dir.is_some_and(wrapper_adds_lto)
+}
+
+/// Whether the compiler wrapper in `cc_dir` adds `-flto` itself. Its flags are
+/// read once while the file is the same: nearly every step has one compiler.
+fn wrapper_adds_lto(cc_dir: &Path) -> bool {
+    type Known = ((u64, u128), bool);
+    static KEPT: LazyLock<Mutex<HashMap<PathBuf, Known>>> = LazyLock::new(Default::default);
+    let flags = cc_dir.join("nix-support/cc-cflags-before");
+    let key = c_include_parser::file_key(&flags);
+    let known = KEPT.lock().unwrap().get(&flags).copied();
+    if let Some((_, adds)) = known.filter(|(k, _)| Some(*k) == key) {
+        return adds;
+    }
+    let adds = read_text(&flags).is_ok_and(|flags| {
+        flags
+            .split_whitespace()
+            .any(|t| t == "-flto" || t.starts_with("-flto="))
+    });
+    if let Some(key) = key {
+        KEPT.lock().unwrap().insert(flags, (key, adds));
+    }
+    adds
 }
 
 #[cfg(test)]
@@ -12956,7 +13003,7 @@ const UPLOAD_ANNOUNCE_AT: usize = 1_000;
 /// pass never uploads what that one would not.
 pub fn upload_ahead_spelling(name: &str, store_dir: &str, build_dir: &Path) -> Option<PathBuf> {
     let p = PathBuf::from(name);
-    let canonical = fs::canonicalize(&p).ok()?;
+    let canonical = real_path(&p).ok()?;
     (!p.starts_with(store_dir)
         && !canonical.starts_with(store_dir)
         && same_project_tree(build_dir, &canonical)
@@ -13196,7 +13243,8 @@ fn new_opaque_file_first(
         .to_owned();
     canon::canonicalize_path(&mut path);
 
-    let canonical_path = fs::canonicalize(&path).with_context(|| format!("canonicalize {path}"))?;
+    let canonical_path =
+        real_path(Path::new(&path)).with_context(|| format!("canonicalize {path}"))?;
 
     // Read before anything reads the file, so that a file written meanwhile is
     // remembered as it was and asked about again.
@@ -13469,7 +13517,8 @@ fn new_opaque_file_raw(
         .context("Path was not valid UTF-8")?
         .to_owned();
     canon::canonicalize_path(&mut path);
-    let canonical_path = fs::canonicalize(&path).with_context(|| format!("canonicalize {path}"))?;
+    let canonical_path =
+        real_path(Path::new(&path)).with_context(|| format!("canonicalize {path}"))?;
     // THE SECOND MINTING SITE, and it was left behind when the first was
     // fixed. This is the LTO raw re-upload path, so a rewritten input that is
     // a placed symlink gets the same double name `opaque_upload_name` exists
@@ -13504,7 +13553,7 @@ fn raw_input(
         return Ok(None);
     }
     let abs = build_dir.join(&input.build_path);
-    let Ok(canonical) = fs::canonicalize(&abs) else {
+    let Ok(canonical) = real_path(&abs) else {
         return Ok(None);
     };
     if !rewritten_uploads().lock().unwrap().contains(&canonical) {
@@ -24201,7 +24250,7 @@ pub(crate) fn tree_reached_headers(
         if !abs.is_file() {
             return None;
         }
-        let canon = fs::canonicalize(&abs).ok()?;
+        let canon = real_path(&abs).ok()?;
         if canon.starts_with(store_dir)
             || known.contains(&canon)
             || host_path_not_this_trees_to_carry(build_dir, &abs)

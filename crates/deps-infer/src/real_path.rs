@@ -5,31 +5,34 @@ use crate::c_include_parser::{holds_dotdot, spelled_outside, standing};
 use rustc_hash::FxHashSet;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, RwLock, RwLockWriteGuard};
+use std::sync::{LazyLock, RwLock, RwLockReadGuard};
 
+/// What was learned of files that stand, dropped when the period ends.
 #[derive(Default)]
-struct Kept {
-    period: u64,
-    /// Directories whose path, as it is here, goes through no link.
-    real: FxHashSet<OsString>,
+pub(crate) struct WhileStanding<T>(RwLock<(u64, T)>);
+
+impl<T: Default> WhileStanding<T> {
+    /// What is kept for `period`, if anything is.
+    pub(crate) fn read(&self, period: Option<u64>) -> Option<RwLockReadGuard<'_, (u64, T)>> {
+        let kept = self.0.read().unwrap();
+        (Some(kept.0) == period).then_some(kept)
+    }
+
+    /// Adds to it, if `period` still runs.
+    pub(crate) fn keep(&self, period: u64, add: impl FnOnce(&mut T)) {
+        let mut kept = self.0.write().unwrap();
+        if standing() != Some(period) {
+            return;
+        }
+        if kept.0 != period {
+            *kept = (period, T::default());
+        }
+        add(&mut kept.1);
+    }
 }
 
-static KEPT: LazyLock<RwLock<Kept>> = LazyLock::new(Default::default);
-
-/// What is kept, to be added to, if `period` still runs.
-fn keep(period: u64) -> Option<RwLockWriteGuard<'static, Kept>> {
-    let mut kept = KEPT.write().unwrap();
-    if standing() != Some(period) {
-        return None;
-    }
-    if kept.period != period {
-        *kept = Kept {
-            period,
-            ..Default::default()
-        };
-    }
-    Some(kept)
-}
+/// Directories whose path, as it is here, goes through no link.
+static REAL: LazyLock<WhileStanding<FxHashSet<OsString>>> = LazyLock::new(Default::default);
 
 /// `std::fs::canonicalize`, which asks of each name in a path whether it is a
 /// link. The working directory's own path has none, and a directory that
@@ -54,10 +57,9 @@ fn without_links(path: &Path) -> Option<PathBuf> {
     let mut at = cwd.clone();
     let mut is_dir = true;
     {
-        let kept = KEPT.read().unwrap();
-        let known = |p: &Path| {
-            cwd.starts_with(p) || (period == Some(kept.period) && kept.real.contains(p.as_os_str()))
-        };
+        let kept = REAL.read(period);
+        let real = |p: &Path| kept.as_ref().is_some_and(|k| k.1.contains(p.as_os_str()));
+        let known = |p: &Path| cwd.starts_with(p) || real(p);
         let mut parts = path.components();
         if path.is_absolute() {
             match path.parent().filter(|p| known(p) && !holds_dotdot(path)) {
@@ -93,8 +95,9 @@ fn without_links(path: &Path) -> Option<PathBuf> {
     // Those a further name was found in are directories.
     asked.retain(|p| *p != at && at.starts_with(p));
     if let Some(deepest) = asked.last() {
-        if let Some(mut kept) = spelled_outside(deepest).and_then(keep) {
-            kept.real.extend(asked.into_iter().map(OsString::from));
+        if let Some(period) = spelled_outside(deepest) {
+            let asked = asked.into_iter().map(OsString::from);
+            REAL.keep(period, |real| real.extend(asked));
         }
     }
     Some(at)
