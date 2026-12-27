@@ -20,9 +20,7 @@ use deps_infer::last_name::LastName;
 /// `-t`, `-P` and `-p` take a value, which is skipped so it never reads as a
 /// source.
 pub(super) fn sassc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    let at = args
-        .iter()
-        .position(|a| a.rsplit('/').next() == Some("sassc"))?;
+    let at = args.iter().position(|a| is_named(a.as_ref(), "sassc"))?;
     const VALUE_OPTS: [&str; 6] = ["-t", "--style", "-P", "--plugin-path", "-p", "--precision"];
     let (mut files, mut incs) = (Vec::new(), Vec::new());
     let mut roots = |v: &str| {

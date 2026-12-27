@@ -490,7 +490,7 @@ fn sphinx_run(args: &[String]) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
         "--conf-dir",
     ];
     let at = (0..args.len()).find(|&i| {
-        args[i].rsplit('/').next() == Some("sphinx-build")
+        is_named(args[i].as_ref(), "sphinx-build")
             || args[i] == "sphinx" && i > 0 && args[i - 1] == "-m"
     })?;
     let (mut conf, mut src, mut out) = (None, None, None::<PathBuf>);
@@ -726,7 +726,7 @@ pub(super) fn py_string_literals(text: &str) -> impl Iterator<Item = &str> {
 pub(super) fn gi_docgen_invocation(args: &[String]) -> Option<(PathBuf, Vec<PathBuf>)> {
     let tool = args
         .iter()
-        .position(|a| a.rsplit('/').next() == Some("gi-docgen"))?;
+        .position(|a| is_named(a.as_ref(), "gi-docgen"))?;
     if args.get(tool + 1).map(String::as_str) != Some("generate") {
         return None;
     }
@@ -840,9 +840,7 @@ pub(super) fn gi_docgen_extra_names(text: &str) -> Vec<String> {
 /// carrying a flag (`-g`, `-u`, `-w`, `-x`, `-s`) writes or inspects a
 /// config rather than generating from one and names no input.
 pub(super) fn doxygen_invocation(args: &[String]) -> Option<(PathBuf, Vec<PathBuf>)> {
-    let tool = args
-        .iter()
-        .position(|a| a.rsplit('/').next() == Some("doxygen"))?;
+    let tool = args.iter().position(|a| is_named(a.as_ref(), "doxygen"))?;
     let rest = &args[tool + 1..];
     let rest = rest
         .iter()
@@ -1016,7 +1014,11 @@ pub(super) struct XmlRun {
 /// `--xinclude`.
 pub(super) fn xml_invocation(args: &[String]) -> Option<XmlRun> {
     let xinclude = args.iter().any(|a| a == "--xinclude");
-    let named = |a: &String| matches!(a.rsplit('/').next(), Some("xsltproc" | "xmllint"));
+    let named = |a: &String| {
+        ["xsltproc", "xmllint"]
+            .iter()
+            .any(|tool| is_named(a.as_ref(), tool))
+    };
     if !xinclude && !args.iter().any(named) {
         return None;
     }

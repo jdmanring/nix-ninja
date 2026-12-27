@@ -456,7 +456,7 @@ pub fn vapigen_referenced_paths(
 /// THE TRIGGER IS SEPARATE FROM THE READER so it is testable without a
 /// filesystem, as every reader here is.
 pub(super) fn valac_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    if !args.iter().any(|a| a.rsplit('/').next() == Some("valac")) {
+    if !args.iter().any(|a| is_named(a.as_ref(), "valac")) {
         return None;
     }
     let mut dirs = Vec::new();
@@ -582,8 +582,7 @@ pub(super) fn valac_referenced_paths(
 
 /// The command runs `g-ir-scanner`: some shell word names it by file name.
 pub fn names_gir_scanner(args: &[String]) -> bool {
-    args.iter()
-        .any(|a| a.rsplit('/').next() == Some("g-ir-scanner"))
+    args.iter().any(|a| is_named(a.as_ref(), "g-ir-scanner"))
 }
 
 /// A `g-ir-scanner` RUN READS ITS SOURCES FROM A FILE IT NAMES ON THE COMMAND
@@ -750,7 +749,7 @@ pub fn gir_header_closure(
 pub(super) fn gir_positional_sources_invocation(args: &[String]) -> Option<Vec<String>> {
     let program = args
         .iter()
-        .position(|a| a.rsplit('/').next() == Some("g-ir-scanner"))?;
+        .position(|a| is_named(a.as_ref(), "g-ir-scanner"))?;
     let mut out = Vec::new();
     let mut it = args[program + 1..].iter().peekable();
     while let Some(a) = it.next() {
@@ -788,7 +787,7 @@ pub(super) fn gir_positional_sources_invocation(args: &[String]) -> Option<Vec<S
 pub(super) fn gir_filter_cmd_operands(args: &[String]) -> Option<Vec<String>> {
     let program = args
         .iter()
-        .position(|a| a.rsplit('/').next() == Some("g-ir-scanner"))?;
+        .position(|a| is_named(a.as_ref(), "g-ir-scanner"))?;
     let mut out = Vec::new();
     let mut it = args[program + 1..].iter();
     while let Some(a) = it.next() {
@@ -954,7 +953,7 @@ pub fn nm_property_infos_headers(args: &[String]) -> Option<Vec<String>> {
 pub(super) fn gresource_invocation(args: &[String]) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
     if !args
         .iter()
-        .any(|a| a.rsplit('/').next() == Some("glib-compile-resources"))
+        .any(|a| is_named(a.as_ref(), "glib-compile-resources"))
     {
         return None;
     }

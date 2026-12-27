@@ -7,7 +7,7 @@ use super::*;
 /// read the imports (the same split as swig's trigger/reader pair, and for
 /// the same reason: the trigger is testable without a filesystem).
 pub(super) fn protoc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    if !args.iter().any(|a| a.rsplit('/').next() == Some("protoc")) {
+    if !args.iter().any(|a| is_named(a.as_ref(), "protoc")) {
         return None;
     }
     let mut incs: Vec<String> = Vec::new();
@@ -253,7 +253,7 @@ pub fn mojom_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
 /// still the interface file. `-I-` is swig's "do not search the current
 /// directory" switch, not a root.
 pub(super) fn swig_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    if !args.iter().any(|a| a.rsplit('/').next() == Some("swig")) {
+    if !args.iter().any(|a| is_named(a.as_ref(), "swig")) {
         return None;
     }
     let (mut files, mut incs) = (Vec::new(), Vec::new());
@@ -277,7 +277,7 @@ pub(super) fn swig_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Strin
 /// in both spellings (separated first: a bare `-I` must not fall through
 /// to the positional branch, the protoc trap one tool over).
 pub(super) fn flatc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
-    if !args.iter().any(|a| a.rsplit('/').next() == Some("flatc")) {
+    if !args.iter().any(|a| is_named(a.as_ref(), "flatc")) {
         return None;
     }
     let (mut files, mut incs) = (Vec::new(), Vec::new());

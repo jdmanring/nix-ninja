@@ -18296,10 +18296,7 @@ fn cwd_named_referenced_paths(
 mod its_and_swig_reader_tests;
 
 fn msgfmt_invocation(args: &[String]) -> Option<Vec<String>> {
-    if !args
-        .iter()
-        .any(|a| a.rsplit('/').next() == Some("msgfmthelper"))
-    {
+    if !args.iter().any(|a| is_named(a.as_ref(), "msgfmthelper")) {
         return None;
     }
     let mut out = Vec::new();
@@ -26643,7 +26640,7 @@ fn meson_exe_builds_with_cargo(cmdline: &str, build_dir: &Path) -> bool {
         None => return false,
     };
     let value = |w: &str| w.rsplit('=').next().map(str::to_string);
-    words.iter().any(|w| w.rsplit('/').next() == Some("cargo"))
+    words.iter().any(|w| is_named(w.as_ref(), "cargo"))
         && words
             .iter()
             .any(|w| matches!(value(w).as_deref(), Some("build" | "cbuild")))
@@ -26730,9 +26727,7 @@ fn meson_pickled_scanner_argv(
 /// file on disk by ordering. The caller carries the path only where the
 /// graph produces it.
 fn in_tree_scanner_gdump(args: &[String], build_dir: &Path) -> Option<PathBuf> {
-    let program = args
-        .iter()
-        .find(|a| a.rsplit('/').next() == Some("g-ir-scanner"))?;
+    let program = args.iter().find(|a| is_named(a.as_ref(), "g-ir-scanner"))?;
     let tools = Path::new(program).parent()?;
     let tools = if tools.is_absolute() {
         tools.strip_prefix(build_dir).ok()?
@@ -27215,7 +27210,7 @@ pub(crate) fn command_argv(
 /// over, `env` itself was read as the program, so the script's in-tree
 /// interpreter was never carried (exit 127, B at `ad9c4b4`, docs.stamp).
 pub(crate) fn is_env_word(tok: &str) -> bool {
-    tok == "env" || (tok.starts_with('/') && tok.rsplit('/').next() == Some("env"))
+    tok == "env" || (tok.starts_with('/') && is_named(tok.as_ref(), "env"))
 }
 
 /// `NAME=...` where NAME is a shell variable name.
