@@ -659,7 +659,7 @@ fn clone_or_copy(
     // The kernel writes out what has been in memory for 30 seconds.
     let now = std::time::SystemTime::UNIX_EPOCH.elapsed();
     let fresh = now.is_ok_and(|now| source.ctime() + 30 > now.as_secs() as i64);
-    if fresh && source.len() <= COPY_FRESH {
+    if source.len() <= COPY_FRESH && (fresh || source.len() <= COPY_SMALL) {
         let mut bytes = vec![0u8; source.len().min(128 * 1024) as usize];
         loop {
             match from.read(&mut bytes)? {
@@ -677,6 +677,10 @@ fn clone_or_copy(
 
 /// The longest file copied where its blocks could be shared.
 const COPY_FRESH: u64 = 8 * 1024 * 1024;
+
+/// The longest that is copied at any age. On btrfs a block takes 5 us to copy
+/// and 8 to share; two take as long either way.
+const COPY_SMALL: u64 = 4 * 1024;
 
 /// Drop from a placed ELF file's runpath every absolute entry that repeats
 /// the expansion of an EARLIER `$ORIGIN` entry against `dir`, the directory
@@ -1512,19 +1516,24 @@ pub fn copy_derived_files(
     // test reading the source back would pass whatever the code did.
     let store_paths = rpc_client.build_paths(store_dir, &derived_paths, patience)?;
 
-    let mut copied = 0usize;
-    for (df, store_path) in derived_files.iter().zip(store_paths.iter()) {
+    let files: Vec<_> = derived_files.iter().zip(store_paths).collect();
+    let mut dirs: HashMap<PathBuf, bool> = HashMap::default();
+    for (df, _) in &files {
+        if let Some(dir) = df.build_path.parent().filter(|d| !dirs.contains_key(*d)) {
+            let at = prefix.join(dir);
+            let made = at.is_dir() || std::fs::create_dir_all(&at).is_ok();
+            dirs.insert(dir.to_path_buf(), made);
+        }
+    }
+    let copied = crate::task::in_order_by_workers(&files, 4, |(df, store_path)| {
         let mut src = store_path.to_absolute_path(store_dir);
         if let Some(rel) = &df.rel_path {
             src = src.join(rel);
         }
-        let dest = prefix.join(&df.build_path);
-        let made = |dir: &Path| dir.is_dir() || std::fs::create_dir_all(dir).is_ok();
-        if dest.parent().is_none_or(made) && place_file(&src, &dest, None).is_ok_and(|c| c) {
-            copied += 1;
-        }
-    }
-    Ok(copied)
+        let there = df.build_path.parent().is_none_or(|dir| dirs[dir]);
+        Ok(there && place_file(&src, &prefix.join(&df.build_path), None).is_ok_and(|c| c))
+    })?;
+    Ok(copied.into_iter().filter(|c| *c).count())
 }
 
 /// A hidden sibling of `dest` to write before renaming into place.

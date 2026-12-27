@@ -46,7 +46,7 @@ use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use rustc_hash::FxHashSet as HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::Write as _;
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 /// The walk does not descend these, so the record knows nothing below them.
@@ -955,9 +955,16 @@ fn tree_hash(path: &Path) -> Option<String> {
     #[cfg(test)]
     TREE_HASHES.with(|n| n.set(n.get() + 1));
     use std::hash::{Hash as _, Hasher as _};
-    let file = |p: &Path, h: &mut std::collections::hash_map::DefaultHasher| -> Option<()> {
-        let mut file = std::fs::File::open(p).ok()?;
+    // Without waiting for a writer, where it is a pipe.
+    let open = |p: &Path| {
+        let options = &mut std::fs::File::options();
+        let file = options.read(true).custom_flags(libc::O_NONBLOCK).open(p);
+        let file = file.ok()?;
         let meta = file.metadata().ok()?;
+        Some((file, meta))
+    };
+    type Opened = (std::fs::File, std::fs::Metadata);
+    let content = |(mut file, meta): Opened, h: &mut std::collections::hash_map::DefaultHasher| {
         let mut data = Vec::with_capacity(meta.len() as usize + 1);
         std::io::Read::read_to_end(&mut file, &mut data).ok()?;
         rapidhash(&data).hash(h);
@@ -965,9 +972,10 @@ fn tree_hash(path: &Path) -> Option<String> {
         Some(())
     };
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    if path.is_file() {
-        file(path, &mut h)?;
-    } else if path.is_dir() {
+    let opened = open(path)?;
+    if opened.1.is_file() {
+        content(opened, &mut h)?;
+    } else if opened.1.is_dir() {
         // The driver's own state is no input's, and changes every pass.
         let mut entries: Vec<_> = walkdir::WalkDir::new(path)
             .min_depth(1)
@@ -982,7 +990,7 @@ fn tree_hash(path: &Path) -> Option<String> {
             if e.file_type().is_symlink() {
                 std::fs::read_link(e.path()).ok()?.hash(&mut h);
             } else {
-                file(e.path(), &mut h)?;
+                content(open(e.path())?, &mut h)?;
             }
         }
     } else {
@@ -1403,16 +1411,42 @@ fn left_in(r: &ConfigureState, build_dir: &Path, path: &Path) -> bool {
 /// reaches; as spelled where that leaves the tree. None for a spelling
 /// that leaves it.
 fn written_at(build_dir: &Path, rel: &Path) -> Option<String> {
-    let rel = normal_rel(rel)?;
-    let reached = || -> Option<String> {
-        let bd = real_path(build_dir).ok()?;
-        let p = build_dir.join(&rel);
-        let dir = real_path(p.parent()?).ok()?;
-        normal_rel(dir.join(p.last_name()?).strip_prefix(&bd).ok()?)
-    };
-    // A write that leaves the tree through a link is kept and journaled as
-    // spelled: the rewind reaches it through the same link.
-    Some(reached().unwrap_or(rel))
+    WrittenAt::new(build_dir).at(rel)
+}
+
+/// `written_at` for many paths while no directory changes: each is resolved
+/// once.
+struct WrittenAt<'a> {
+    build_dir: &'a Path,
+    real: Option<PathBuf>,
+    /// Where each directory leads, from the build dir; None outside it.
+    dirs: rustc_hash::FxHashMap<String, Option<PathBuf>>,
+}
+
+impl<'a> WrittenAt<'a> {
+    fn new(build_dir: &'a Path) -> Self {
+        WrittenAt {
+            build_dir,
+            real: real_path(build_dir).ok(),
+            dirs: Default::default(),
+        }
+    }
+
+    fn at(&mut self, rel: &Path) -> Option<String> {
+        let rel = normal_rel(rel)?;
+        let (dir, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
+        if !self.dirs.contains_key(dir) {
+            let real = real_path(&self.build_dir.join(dir)).ok();
+            let below = real.zip(self.real.as_ref());
+            let below = below.and_then(|(d, bd)| d.strip_prefix(bd).ok().map(Path::to_path_buf));
+            self.dirs.insert(dir.to_string(), below);
+        }
+        let reached = self.dirs[dir].as_ref();
+        let reached = reached.and_then(|dir| normal_rel(&dir.join(name)));
+        // A write that leaves the tree through a link is kept and journaled as
+        // spelled: the rewind reaches it through the same link.
+        Some(reached.unwrap_or(rel))
+    }
 }
 
 /// Where a spelling lands, as `landing` answers it.
@@ -1602,10 +1636,11 @@ fn keep_originals_in<'a>(
             failed.get_or_insert((rel.to_path_buf(), e));
         }
     };
+    let mut written = WrittenAt::new(build_dir);
     for rel in placed {
         // As the walk spells the file the write reaches, so `./m.json` and
         // a path through a link are kept as the journal keys them.
-        let Some(rel) = written_at(build_dir, rel) else {
+        let Some(rel) = written.at(rel) else {
             continue;
         };
         let rel = Path::new(&rel);
@@ -2052,8 +2087,10 @@ fn journal_in<'a>(
         }
     };
     let mut placed_keys: Vec<String> = Vec::new();
+    let mut written = WrittenAt::new(build_dir);
+    let mut above: HashSet<PathBuf> = HashSet::default();
     for rel in placed {
-        let Some(key) = written_at(build_dir, rel) else {
+        let Some(key) = written.at(rel) else {
             continue;
         };
         // A FILE CONFIGURE LEFT, WRITTEN WITHOUT ITS COPY KEPT: placement
@@ -2085,7 +2122,9 @@ fn journal_in<'a>(
             continue;
         };
         let mut anc = rel.parent();
-        while let Some(a) = anc.filter(|a| !a.as_os_str().is_empty()) {
+        // One that was added has those above it added too.
+        while let Some(a) = anc.filter(|a| !a.as_os_str().is_empty() && !above.contains(*a)) {
+            above.insert(a.to_path_buf());
             if let Ok(m) = std::fs::symlink_metadata(build_dir.join(a)) {
                 add(a, &m);
             }
@@ -4900,6 +4939,11 @@ mod tests {
             before,
             "a link retargeted"
         );
+        // What is neither a file nor a directory has none, and is not waited for.
+        let pipe = std::ffi::CString::new(d.join("pipe").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) }, 0);
+        assert_eq!(super::tree_hash(&d.join("pipe")), None);
+        assert_eq!(super::tree_hash(&d.join("absent")), None);
         // The driver's own state under a directory input is not the input's.
         let before = super::tree_hash(&d.join("dir"));
         write(&d.join("dir/.nix-ninja-state/x"), "pass 2");
