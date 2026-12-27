@@ -33,6 +33,7 @@
 use crate::derived::DerivedFile;
 use crate::resolve_cache::driver_stamp;
 use crate::task::Discovered;
+use deps_infer::c_include_parser::Files;
 use harmonia_store_path::{StoreDir, StorePath};
 use rustc_hash::FxHashMap as HashMap;
 use sha2::{Digest, Sha256};
@@ -113,7 +114,7 @@ fn cache_key(
     build_dir: &Path,
     cmdline: &str,
     seeds: &[PathBuf],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
     depfile: Option<&Path>,
     carried_trees: &[PathBuf],
 ) -> String {
@@ -140,7 +141,7 @@ fn cache_key(
     section(&dep_state);
     let mut virt: Vec<String> = virtual_paths
         .map(|m| {
-            m.iter()
+            m.entries()
                 .map(|(k, v)| format!("{}=>{}", k.display(), v.display()))
                 .collect()
         })
@@ -292,7 +293,7 @@ impl DiscoveryCache {
         &self,
         cmdline: &str,
         seeds: &[PathBuf],
-        virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+        virtual_paths: Option<&dyn Files>,
         depfile: Option<&Path>,
         carried_trees: &[PathBuf],
     ) -> Option<Discovered> {
@@ -336,7 +337,7 @@ impl DiscoveryCache {
         &self,
         cmdline: &str,
         seeds: &[PathBuf],
-        virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+        virtual_paths: Option<&dyn Files>,
         depfile: Option<&Path>,
         carried_trees: &[PathBuf],
         discovered: &Discovered,
@@ -424,7 +425,7 @@ pub fn enabled() -> bool {
 pub fn lookup(
     cmdline: &str,
     seeds: &[PathBuf],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
     depfile: Option<&Path>,
     carried_trees: &[PathBuf],
 ) -> Option<Discovered> {
@@ -439,7 +440,7 @@ pub fn lookup(
 pub fn record(
     cmdline: &str,
     seeds: &[PathBuf],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
     depfile: Option<&Path>,
     carried_trees: &[PathBuf],
     discovered: &Discovered,

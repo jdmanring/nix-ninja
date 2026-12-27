@@ -23,7 +23,8 @@ fn a_kept_answer_is_given_again_only_while_it_holds() {
     write("src/c.h", "");
     let cmd = format!("cc -I{0}/build/gen -c {0}/src/u.c", d.display());
     let walk = |map: Option<&FxHashMap<PathBuf, PathBuf>>| -> String {
-        let scan = retrieve_c_includes_checked(&cmd, vec![d.join("src/u.c")], map).unwrap();
+        let scan = retrieve_c_includes_checked(&cmd, vec![d.join("src/u.c")], map.map(|m| m as _))
+            .unwrap();
         assert_eq!(scan.scans.len(), scan.includes.len());
         let name = |p: &&Path| p.strip_prefix(&d).unwrap().display().to_string();
         scan.includes.iter().map(name).collect::<Vec<_>>().join(" ")

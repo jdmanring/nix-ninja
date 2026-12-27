@@ -978,7 +978,7 @@ fn inspect_reached(
     };
     // What each file holds is kept for the passes below, which nearly
     // every compile runs: the C library defines a macro that asks.
-    let made: Vec<Option<&PathBuf>> = reached.iter().map(|p| view.get(p)).collect();
+    let made: Vec<Option<&Path>> = reached.iter().map(|p| view.get(p)).collect();
     let known: Vec<Option<&'static FileFacts>> = {
         let kept = BY_PLACE.read().unwrap();
         let of = |(&p, made): (_, &Option<_>)| made.is_none().then(|| kept.get(p)).flatten();
@@ -1020,7 +1020,7 @@ fn inspect_reached(
         let known: Vec<(Vec<u8>, Asks)> = macros.iter().map(|(k, v)| (k.clone(), *v)).collect();
         for ((&p, made), f) in reached.iter().zip(&made).zip(&facts) {
             for (word, kind) in &known {
-                let read = made.map_or(p, PathBuf::as_path);
+                let read = made.unwrap_or(p);
                 let asked = f
                     .uses(read, word, *kind)
                     .map_err(|_| ("unreadable", p.to_path_buf()))?;

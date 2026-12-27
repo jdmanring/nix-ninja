@@ -1,4 +1,7 @@
-use super::{paths_differ, place_of, sort_and_dedup, DerivedFile, InputLines, InputSet, Kinds};
+use super::{
+    paths_differ, place_of, sort_and_dedup, DerivedFile, Files, InPlace, InputLines, InputSet,
+    Kinds,
+};
 use crate::task::{encoded_build_path, join_encoded_inputs};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -54,6 +57,40 @@ fn a_kept_hash_is_the_one_its_path_has() {
         set.put(f);
         assert!(set.contains(Path::new("moved.h")), "{one}");
     }
+}
+
+/// A step's inputs looked through in place answer as a map from each path to
+/// itself does, and hold none of the files the step writes.
+#[test]
+fn inputs_in_place_answer_as_a_map_of_them_does() {
+    let paths = [
+        "a.h", "x/a.h", "x/./b.h", "../s/c.c", "/abs/d.h", "own.h", "x//own.h",
+    ];
+    let inputs: Vec<DerivedFile> = paths.iter().map(|p| file("f", p)).collect();
+    let outputs = ["own.h", "x/own.h", "a"].map(PathBuf::from);
+    let kept = paths.iter().map(PathBuf::from);
+    let map: rustc_hash::FxHashMap<PathBuf, PathBuf> = kept
+        .filter(|p| !outputs.contains(p))
+        .map(|p| (p.clone(), p))
+        .collect();
+    assert_eq!(map.len(), 5);
+    let (map, held): (&dyn Files, &dyn Files) = (&map, &InPlace::new(&inputs, &outputs));
+    let sorted = |f: &dyn Files| {
+        let mut all: Vec<_> = f
+            .entries()
+            .map(|(p, at)| (p.to_path_buf(), at.to_path_buf()))
+            .collect();
+        all.sort();
+        all
+    };
+    for asked in ["x/b.h", "x//a.h", "./a.h", "b.h", "c.c", "x", ""]
+        .iter()
+        .chain(&paths)
+    {
+        let asked = Path::new(asked);
+        assert_eq!(held.get(asked), map.get(asked), "{asked:?}");
+    }
+    assert_eq!(sorted(held), sorted(map));
 }
 
 /// The order files are met in is that of a set hashing the path itself: a

@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 pub fn retrieve_c_includes(
     cmdline: &str,
     files: impl IntoIterator<Item = impl AsRef<Path>>,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
 ) -> Result<Vec<PathBuf>> {
     let scan = retrieve_c_includes_checked(cmdline, files, virtual_paths)?;
     Ok(scan.includes.iter().map(|p| p.to_path_buf()).collect())
@@ -96,7 +96,7 @@ pub fn is_wrapper_flag_variable(name: &str) -> bool {
 pub fn retrieve_c_includes_checked(
     cmdline: &str,
     files: impl IntoIterator<Item = impl AsRef<Path>>,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
 ) -> Result<Scan> {
     retrieve_c_includes_in(cmdline, files, virtual_paths.map(Made::from))
 }
@@ -227,7 +227,7 @@ fn cmdline_path_defines(args: &[String]) -> Vec<(String, String)> {
 fn bfs_parse_includes(
     files: Vec<PathBuf>,
     include_dirs: &[PathBuf],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
 ) -> Result<Scan> {
     let virtual_paths = virtual_paths.map(Made::from);
     bfs_parse_includes_with_defines(files, include_dirs, virtual_paths, Vec::new())
@@ -2087,7 +2087,7 @@ fn made_of(
 pub fn seed_dotdot_dirs(
     cmdline: &str,
     files: &[PathBuf],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
 ) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let Ok(include_dirs) = gcc_include_parser::parse_include_dirs(cmdline) else {
@@ -2108,7 +2108,7 @@ pub fn seed_dotdot_dirs(
 pub fn dotdot_dirs_of_each<P: AsRef<Path>>(
     include_dirs: &[PathBuf],
     files: &[P],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
 ) -> Vec<Arc<[PathBuf]>> {
     let none = || Arc::from([]);
     let virtual_paths = virtual_paths.map(VirtualPaths::unscreened);
@@ -2213,7 +2213,7 @@ mod virtual_lookup_agreement_tests {
                 .flat_map(|a| pieces.map(|p| format!("{a}{p}")))
                 .collect();
             for p in asked.iter().map(Path::new) {
-                assert_eq!(made.get(p), both.get(p), "{p:?}");
+                assert_eq!(made.get(p), both.get(p).map(PathBuf::as_path), "{p:?}");
                 hits += usize::from(made.get(p).is_some());
             }
         }
@@ -2698,26 +2698,49 @@ fn dir_blocks(heads: &[u32]) -> Vec<u32> {
 /// found by its absolute name in there too.
 #[derive(Clone, Copy)]
 pub struct Made<'a> {
-    map: &'a HashMap<PathBuf, PathBuf>,
+    map: &'a dyn Files,
     build_dir: Option<&'a Path>,
+}
+
+/// Paths that files are declared under, each with where the file is read from.
+pub trait Files: Sync {
+    fn get(&self, path: &Path) -> Option<&Path>;
+    /// Each path with where its file is, in no order.
+    fn entries<'a>(&'a self) -> Box<dyn Iterator<Item = (&'a Path, &'a Path)> + 'a>;
+}
+
+impl Files for HashMap<PathBuf, PathBuf> {
+    fn get(&self, path: &Path) -> Option<&Path> {
+        HashMap::get(self, path).map(PathBuf::as_path)
+    }
+
+    fn entries<'a>(&'a self) -> Box<dyn Iterator<Item = (&'a Path, &'a Path)> + 'a> {
+        Box::new(self.iter().map(|(path, at)| (path.as_path(), at.as_path())))
+    }
+}
+
+impl<'a> From<&'a dyn Files> for Made<'a> {
+    fn from(map: &'a dyn Files) -> Self {
+        let build_dir = None;
+        Made { map, build_dir }
+    }
 }
 
 impl<'a> From<&'a HashMap<PathBuf, PathBuf>> for Made<'a> {
     fn from(map: &'a HashMap<PathBuf, PathBuf>) -> Self {
-        let build_dir = None;
-        Made { map, build_dir }
+        Made::from(map as &dyn Files)
     }
 }
 
 impl<'a> Made<'a> {
     /// A key that starts with `.` answers for its relative spelling alone: a
     /// graph's paths do not.
-    pub fn within(map: &'a HashMap<PathBuf, PathBuf>, build_dir: &'a Path) -> Self {
+    pub fn within(map: &'a dyn Files, build_dir: &'a Path) -> Self {
         let build_dir = Some(build_dir);
         Made { map, build_dir }
     }
 
-    pub fn get(&self, path: &Path) -> Option<&'a PathBuf> {
+    pub fn get(&self, path: &Path) -> Option<&'a Path> {
         self.map.get(path).or_else(|| {
             let dir = self.build_dir.filter(|dir| under(path, dir))?;
             self.map.get(path.strip_prefix(dir).ok()?)
@@ -2749,8 +2772,8 @@ pub struct VirtualPaths<'a> {
 
 /// The entries of the map whose keys end in one name.
 struct Group<'a> {
-    first: (&'a PathBuf, &'a PathBuf),
-    more: Vec<(&'a PathBuf, &'a PathBuf)>,
+    first: (&'a Path, &'a Path),
+    more: Vec<(&'a Path, &'a Path)>,
     /// Its number once asked for, 0 before.
     number: std::cell::Cell<u32>,
 }
@@ -2763,9 +2786,9 @@ static GROUPS: LazyLock<RwLock<rustc_hash::FxHashMap<Box<[u8]>, u32>>> =
 impl<'a> VirtualPaths<'a> {
     pub fn new(made: impl Into<Made<'a>>) -> Self {
         let made = made.into();
-        let map = made.map;
+        let entries = made.map.entries();
         let mut names: rustc_hash::FxHashMap<u32, Group> = Default::default();
-        names.reserve(map.len());
+        names.reserve(entries.size_hint().0);
         let mut held: Vec<u64> = Vec::new();
         let mut add = |name: u32, entry| {
             use std::collections::hash_map::Entry;
@@ -2788,7 +2811,7 @@ impl<'a> VirtualPaths<'a> {
         let mut new = Vec::new();
         {
             let known = NAMES.read().unwrap();
-            for entry in map {
+            for entry in entries {
                 match entry.0.last_name().map(|n| known.get(n.as_encoded_bytes())) {
                     Some(Some(&name)) => add(name, entry),
                     Some(None) => new.push(entry),
@@ -2833,7 +2856,7 @@ impl<'a> VirtualPaths<'a> {
     }
 
     /// The entries whose keys end in the name.
-    fn group(&self, name: u32) -> impl Iterator<Item = (&'a PathBuf, &'a PathBuf)> + '_ {
+    fn group(&self, name: u32) -> impl Iterator<Item = (&'a Path, &'a Path)> + '_ {
         let group = self.names.as_ref().and_then(|names| names.get(&name));
         group
             .into_iter()
@@ -2967,7 +2990,7 @@ static PATH_CACHE: LazyLock<PathCache> = LazyLock::new(Default::default);
 
 pub fn canonicalize_cached<P>(
     path: P,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
 ) -> Result<Option<PathBuf>, std::io::Error>
 where
     P: AsRef<Path>,

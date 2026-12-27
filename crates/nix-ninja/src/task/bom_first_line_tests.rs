@@ -27,7 +27,7 @@ fn fixture(d: &Path, unit: &str, first: &[u8]) -> (String, PathBuf) {
 fn reached(
     cmd: &str,
     unit: &Path,
-    virtual_paths: Option<&rustc_hash::FxHashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn deps_infer::c_include_parser::Files>,
 ) -> Vec<PathBuf> {
     retrieve_c_includes(cmd, [unit], virtual_paths).unwrap()
 }

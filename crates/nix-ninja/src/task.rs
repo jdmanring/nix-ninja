@@ -1,10 +1,12 @@
-use crate::derived::{paths_differ, sort_and_dedup, DerivedFile, InputLines, InputSet, Kinds};
+use crate::derived::{
+    paths_differ, sort_and_dedup, DerivedFile, InPlace, InputLines, InputSet, Kinds,
+};
 use crate::local;
 use crate::relative_from::relative_from;
 use crate::subtool::dynamic_task;
 use anyhow::{anyhow, Context, Error, Result};
 use bytes::Bytes;
-use deps_infer::c_include_parser::{self, is_file_once};
+use deps_infer::c_include_parser::{self, is_file_once, Files};
 use deps_infer::gcc_depfile_parser::{
     compiled_source, create_deps_command, forced_header_flag, DepsConfig,
 };
@@ -9525,15 +9527,10 @@ fn build_task_derivation<'t>(
                 .filter(|p| !p.is_dir())
                 .collect();
 
-            // Static analysis virtual paths: map build paths of known
-            // generated inputs to themselves so canonicalize_cached
-            // resolves them even if they do not yet exist on disk.
-            let virtual_paths: HashMap<PathBuf, PathBuf> = task
-                .inputs
-                .iter()
-                .filter(|i| !task.outputs.contains(&i.build_path))
-                .map(|i| (i.build_path.clone(), i.build_path.clone()))
-                .collect();
+            // Static analysis virtual paths: known generated inputs, each
+            // read at its build path, so canonicalize_cached resolves them
+            // even if they do not yet exist on disk.
+            let virtual_paths = InPlace::new(&task.inputs, &task.outputs);
 
             let (
                 Discovered {
@@ -23218,7 +23215,7 @@ fn depfile_read_back(
     store_dir: &Path,
     depfile: Option<&Path>,
     sources: &[PathBuf],
-    virtual_declared: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_declared: Option<&dyn Files>,
 ) -> Option<Vec<PathBuf>> {
     let d = depfile?;
     let d = if d.is_absolute() {
@@ -23512,7 +23509,7 @@ fn one_spelling(p: &Path) -> Cow<'_, std::ffi::OsStr> {
 fn generated_not_yet_written(
     build_dir: &Path,
     include: &Path,
-    virtual_declared: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_declared: Option<&dyn Files>,
 ) -> bool {
     // ONE PREDICATE, SHARED WITH THE SCANNER, not a second copy of it. This
     // was hand-written twice in two crates and the copies diverged within a
@@ -23612,7 +23609,7 @@ fn fallback_skip_reason(cmdline: &str, tu_generated_absent: bool) -> FallbackSki
 fn fallback_tu_is_generated_absent(
     cmdline: &str,
     build_dir: &Path,
-    virtual_declared: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_declared: Option<&dyn Files>,
 ) -> bool {
     create_deps_command(cmdline, &DepsConfig::default()).is_ok_and(|cmd| {
         cmd.get_args().last().is_some_and(|tu| {
@@ -23905,12 +23902,12 @@ impl Stands {
     pub fn of<'p>(
         read: impl Iterator<Item = &'p Path>,
         store_dir: &Path,
-        made: &HashMap<PathBuf, PathBuf>,
+        made: &dyn Files,
     ) -> Option<Stands> {
         let period = c_include_parser::standing()?;
         let mut others = Vec::new();
         for path in read {
-            if under(path, store_dir) || made.contains_key(path) || c_include_parser::is_kept(path)
+            if under(path, store_dir) || made.get(path).is_some() || c_include_parser::is_kept(path)
             {
                 continue;
             }
@@ -24123,7 +24120,7 @@ fn find_unresolved_miss(
     files: &[(&Path, Arc<c_include_parser::ScanResult>)],
     cmdline: &str,
     build_dir: &Path,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
     carried_trees: &[PathBuf],
 ) -> Vec<DeferMiss> {
     let mut out: Vec<DeferMiss> = Vec::new();
@@ -24154,7 +24151,7 @@ fn find_unresolved_miss(
     let held = |cand: &Path| -> bool {
         let rel = rel_of(cand);
         carried_trees.iter().any(|t| rel.starts_with(t))
-            || virtual_paths.is_some_and(|v| v.contains_key(&rel) || v.contains_key(cand))
+            || virtual_paths.is_some_and(|v| v.get(&rel).or_else(|| v.get(cand)).is_some())
     };
     let on_disk = |cand: &Path| -> bool {
         c_include_parser::canonicalize_cached(cand.to_path_buf(), None).is_ok_and(|o| o.is_some())
@@ -24201,7 +24198,7 @@ fn find_unresolved_miss(
 fn with_scans<'a>(
     walk: Vec<&'a Path>,
     walked: &[(&Path, &Arc<c_include_parser::ScanResult>)],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
 ) -> Vec<(&'a Path, Arc<c_include_parser::ScanResult>)> {
     let walked: rustc_hash::FxHashMap<&std::ffi::OsStr, &Arc<c_include_parser::ScanResult>> =
         walked.iter().map(|(p, s)| (p.as_os_str(), *s)).collect();
@@ -24209,9 +24206,7 @@ fn with_scans<'a>(
         let scan = match walked.get(file.as_os_str()) {
             Some(scan) => Arc::clone(scan),
             None => {
-                let read = virtual_paths
-                    .and_then(|v| v.get(file))
-                    .map_or(file, PathBuf::as_path);
+                let read = virtual_paths.and_then(|v| v.get(file)).unwrap_or(file);
                 c_include_parser::scan_directives(read).ok()?
             }
         };
@@ -24472,7 +24467,7 @@ pub fn discover_c_includes(
     build_dir: &Path,
     cmdline: &str,
     mut files: Cow<[PathBuf]>,
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
     depfile: Option<&Path>,
     producer: Option<&ProducerIndex>,
     carried_trees: &[PathBuf],
@@ -25271,7 +25266,7 @@ fn with_transitive_climbs(
     store_dir: &Path,
     seeds: &[PathBuf],
     includes: &[impl AsRef<Path>],
-    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+    virtual_paths: Option<&dyn Files>,
     mut dirs: Vec<PathBuf>,
 ) -> Vec<PathBuf> {
     let abs = |p: &Path| {
@@ -25297,7 +25292,7 @@ fn with_transitive_climbs(
         .chain(includes.iter().map(AsRef::as_ref))
         .filter(|p| !under(p, store_dir))
         .map(|p| match virtual_paths.and_then(|v| v.get(p)) {
-            Some(copy) => std::borrow::Cow::Borrowed(copy.as_path()),
+            Some(copy) => std::borrow::Cow::Borrowed(copy),
             None if p.is_absolute() && is_plain(p) => std::borrow::Cow::Borrowed(p),
             None => std::borrow::Cow::Owned(abs(p)),
         })

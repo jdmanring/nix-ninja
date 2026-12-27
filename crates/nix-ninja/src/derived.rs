@@ -8,6 +8,7 @@
 
 use crate::task::{encoded_build_path, join_encoded_inputs, normal_spelling};
 use anyhow::Context;
+use deps_infer::c_include_parser::Files;
 use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
@@ -365,28 +366,68 @@ impl Hasher for PathHasher {
     }
 }
 
-struct ByPath(DerivedFile);
+struct ByPath<F = DerivedFile>(F);
 
-impl Borrow<Path> for ByPath {
+impl<F: Borrow<DerivedFile>> Borrow<Path> for ByPath<F> {
     fn borrow(&self) -> &Path {
-        &self.0.build_path
+        &self.0.borrow().build_path
     }
 }
 
-impl Hash for ByPath {
+impl<F: Borrow<DerivedFile>> Hash for ByPath<F> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u128(self.0.of_path().hash.into());
+        state.write_u128(self.0.borrow().of_path().hash.into());
     }
 }
 
-impl PartialEq for ByPath {
+impl<F: Borrow<DerivedFile>> PartialEq for ByPath<F> {
     fn eq(&self, other: &Self) -> bool {
-        let (a, b) = (&self.0.build_path, &other.0.build_path);
+        let (a, b) = (&self.0.borrow().build_path, &other.0.borrow().build_path);
         a.as_os_str() == b.as_os_str() || a == b
     }
 }
 
-impl Eq for ByPath {}
+impl<F: Borrow<DerivedFile>> Eq for ByPath<F> {}
+
+/// A step's inputs without the files it writes, each read at its build path:
+/// what the include walk is given before the steps that make them are built.
+/// Looked through in place, and put in a table when a path is first asked for.
+pub struct InPlace<'a> {
+    inputs: &'a [DerivedFile],
+    outputs: &'a [PathBuf],
+    table: OnceLock<HashSet<ByPath<&'a DerivedFile>, BuildHasherDefault<PathHasher>>>,
+}
+
+impl<'a> InPlace<'a> {
+    pub fn new(inputs: &'a [DerivedFile], outputs: &'a [PathBuf]) -> Self {
+        let table = OnceLock::new();
+        InPlace {
+            inputs,
+            outputs,
+            table,
+        }
+    }
+
+    fn files(&self) -> impl Iterator<Item = &'a DerivedFile> {
+        let outputs = self.outputs;
+        let inputs = self.inputs.iter();
+        inputs.filter(move |f| !outputs.contains(&f.build_path))
+    }
+}
+
+impl Files for InPlace<'_> {
+    fn get(&self, path: &Path) -> Option<&Path> {
+        let table = self
+            .table
+            .get_or_init(|| self.files().map(ByPath).collect());
+        table.get(path).map(|f| f.0.build_path.as_path())
+    }
+
+    fn entries<'e>(&'e self) -> Box<dyn Iterator<Item = (&'e Path, &'e Path)> + 'e> {
+        let paths = self.files().map(|f| f.build_path.as_path());
+        Box::new(paths.map(|p| (p, p)))
+    }
+}
 
 impl InputSet {
     /// Adds `file`, in the place of one with its build path.

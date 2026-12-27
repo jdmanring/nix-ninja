@@ -239,7 +239,7 @@ fn first_miss(
     files: &[PathBuf],
     cmdline: &str,
     build_dir: &Path,
-    vp: Option<&HashMap<PathBuf, PathBuf>>,
+    vp: Option<&dyn deps_infer::c_include_parser::Files>,
     carried: &[PathBuf],
 ) -> Option<DeferMiss> {
     let files = super::with_scans(
