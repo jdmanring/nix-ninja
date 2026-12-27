@@ -294,8 +294,8 @@ classes also carry a unit test here, and those are the ones that survive a
 refactor; publishing the instruments of the rest is work item 1.
 
 The counts, measured on a clean tree rather than stated: 26 checks, of which 16
-are VM tests (`roadmap-numbers.sh` derives both), and 1413 Rust tests across the
-workspace, all passing, a count read on 2026-12-26 that no gate derives. A reader who
+are VM tests (`roadmap-numbers.sh` derives both), and 1444 Rust tests across the
+workspace, all passing, a count read on 2026-12-27 that no gate derives. A reader who
 wants a different number can run the same command and get it.
 
 The same checks run on every push to `main` and every pull request, through
@@ -947,7 +947,7 @@ before it is designed:
   are the same bytes; before that version all 705 were kept whole, for one
   include of a macro in a header every compile reaches. The step program
   then takes 28 ms around a compile's command where it took 84. The whole
-  package with every target, on configuration B (0.3.179): 5,030 compiles
+  package with every target, on configuration B (0.3.180): 5,030 compiles
   narrow and five are kept whole. nss narrows 844 of its 852 compiles, where
   0.3.176 narrowed 66; kwin narrows 1,048 and keeps none whole. For those
   three and for mbedtls, libcamera and z3, every file of every output is the
