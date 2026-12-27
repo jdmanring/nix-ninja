@@ -289,8 +289,13 @@ fn place_of(path: &SingleDerivedPath) -> u64 {
 pub struct InStore<'a>(u64, &'a SingleDerivedPath);
 
 impl Hash for InStore<'_> {
+    /// By the output too: all that one step makes is in one place, and a step
+    /// can make hundreds of headers.
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.0);
+        if let SingleDerivedPath::Built { output, .. } = self.1 {
+            output.hash(state);
+        }
     }
 }
 
