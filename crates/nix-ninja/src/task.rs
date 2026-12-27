@@ -4643,7 +4643,7 @@ impl Runner {
         let uses_include_pch = build
             .cmdline
             .as_deref()
-            .is_some_and(|c| c.split_whitespace().any(|t| t == "-include-pch"));
+            .is_some_and(|c| words_starting(c, "-include-pch").any(|t| t == "-include-pch"));
         let mut followed = Default::default();
         while let Some((fid, via_phony)) = worklist.pop() {
             if !self.walk_marks.first_visit(fid) {
@@ -10252,10 +10252,8 @@ fn build_task_derivation<'t>(
         // and carry its store path in as an input and PATH entry. Both
         // spellings are tried because the flag takes both: `ld.gold` for
         // gcc's traditional names, the bare name for mold and wild.
-        for tok in cmdline.split_whitespace() {
-            let Some(name) = tok.strip_prefix("-fuse-ld=") else {
-                continue;
-            };
+        let flag = "-fuse-ld=";
+        for name in words_starting(cmdline, flag).map(|word| &word[flag.len()..]) {
             let name = name.trim_matches(|c| c == '"' || c == '\'');
             if name.is_empty() || name == "bfd" {
                 continue; // bfd is binutils' own, already beside gcc
@@ -14915,9 +14913,9 @@ fn words_starting<'a>(text: &'a str, start: &'a str) -> impl Iterator<Item = &'a
         let before = text[..at].chars().next_back();
         before.is_none_or(char::is_whitespace)
     };
-    text.match_indices(start)
-        .filter(move |(at, _)| begins(*at))
-        .filter_map(|(at, _)| text[at..].split_whitespace().next())
+    memchr::memmem::find_iter(text.as_bytes(), start)
+        .filter(move |at| begins(*at))
+        .filter_map(|at| text[at..].split_whitespace().next())
 }
 
 /// The program a whitespace-split command token names, its quotes
@@ -23454,9 +23452,7 @@ mod forced_include_seeds_tests;
 /// the behavior that stood before the read-back existed. Under-triggering
 /// ships a task missing headers, so the polarity is deliberate.
 fn uses_precompiled_header(cmdline: &str) -> bool {
-    cmdline
-        .split_whitespace()
-        .any(|a| forced_header_flag(a).is_some_and(|(flag, _)| flag == "-include"))
+    words_starting(cmdline, "-include").any(|a| forced_header_flag(a).is_some())
 }
 
 #[cfg(test)]
@@ -27386,20 +27382,14 @@ fn defers_on_misses(is_gcc_task: bool, cmdline: Option<&str>) -> bool {
 /// it was in the gate.
 fn command_writes_depfile(cmdline: Option<&str>, rsp: Option<&str>) -> bool {
     let writes = |s: &str| {
-        s.split_whitespace().any(|t| {
-            // Generation flags. `-M`/`-MM` write to stdout unless redirected
-            // by `-MF`, and both are dependency modes, so both count.
-            t == "-M"
-                || t == "-MM"
-                || t == "-MD"
-                || t == "-MMD"
-                || t == "-MG"
-                // The LINKER spelling: CMake 3.27+ link edges write their
-                // depfile via `-Wl,--dependency-file=...` (capstone's LTO
-                // link died writing link.d into a directory only the
-                // declared-output path used to create).
-                || t.contains("--dependency-file")
-        })
+        // Generation flags. `-M`/`-MM` write to stdout unless redirected
+        // by `-MF`, and both are dependency modes, so both count.
+        words_starting(s, "-M").any(|t| ["-M", "-MM", "-MD", "-MMD", "-MG"].contains(&t))
+            // The LINKER spelling: CMake 3.27+ link edges write their
+            // depfile via `-Wl,--dependency-file=...` (capstone's LTO
+            // link died writing link.d into a directory only the
+            // declared-output path used to create).
+            || s.contains("--dependency-file")
     };
     cmdline.is_some_and(writes) || rsp.is_some_and(writes)
 }
