@@ -1254,7 +1254,9 @@ mod scrub_runpath_tests {
             return;
         }
         let d = scratch("long");
-        let long = format!("/{}", "x".repeat(9000));
+        // In a build the linker's wrapper drops a path outside the store and
+        // the temporary directory.
+        let long = format!("{}/{}", d.display(), "x".repeat(9000));
         let flag = format!("-Wl,--enable-new-dtags,-rpath,{long}");
         let (src, _) = place(&d, "long", &["-shared", "-fPIC", &flag], "x.so", None);
         let read = |path: &Path| {
