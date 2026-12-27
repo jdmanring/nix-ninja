@@ -11261,7 +11261,7 @@ fn handle_derivation_result(
                     &mut lines,
                     cmd,
                     &config.build_dir,
-                    &made.paths,
+                    &*made,
                     &discovered_bps,
                     outer_output_paths(),
                 );

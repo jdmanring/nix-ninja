@@ -1974,7 +1974,7 @@ struct Resolved {
     key: Option<(u64, u128)>,
     /// The `VirtualPaths::group_of` of each directive the map can answer, in
     /// order. One number at another directive would be the same name again.
-    made: Vec<u32>,
+    made: Vec<u64>,
     /// Each with its id, which is all most walks ask of it: that they have
     /// come to it already.
     includes: Box<[(u32, &'static Reached)]>,
@@ -2336,7 +2336,7 @@ fn resolve_includes<'k>(
 fn made_of(
     scan: &ScanResult,
     virtual_paths: Option<&VirtualPaths>,
-    mut group: impl FnMut(usize, u32) -> bool,
+    mut group: impl FnMut(usize, u64) -> bool,
 ) -> Option<usize> {
     let mut n = 0;
     if let Some(v) = virtual_paths {
@@ -2522,6 +2522,30 @@ mod virtual_lookup_agreement_tests {
         ];
         assert!(groups[0] != groups[1] && groups[1] != groups[2] && groups[0] != groups[2]);
         assert_eq!(groups[1], group(super::VirtualPaths::new(made)));
+
+        // A map that keeps its names is one group with one that does not.
+        struct Kept<'a>(&'a HashMap<PathBuf, PathBuf>, super::Names);
+        impl super::Files for Kept<'_> {
+            fn get(&self, path: &Path) -> Option<&Path> {
+                super::Files::get(self.0, path)
+            }
+            fn entries<'a>(&'a self) -> Box<dyn Iterator<Item = (&'a Path, &'a Path)> + 'a> {
+                self.0.entries()
+            }
+            fn names(&self) -> Option<&super::Names> {
+                Some(&self.1)
+            }
+        }
+        let kept = Kept(&map, super::Names::of(&map));
+        for (dir, number) in [(dir, groups[1]), (Path::new("/e"), groups[2])] {
+            let v = super::VirtualPaths::new(super::Made::within(&kept, dir));
+            assert_eq!(v.group_of(name), Some(number));
+            let mut held: Vec<_> = v.group(name).map(|(key, _)| key).collect();
+            held.sort();
+            let ours = ["/b/d/abs/x.h", "/s/x.h", "../x.h", "g/x.h", "x.h"];
+            assert_eq!(held, ours.map(Path::new));
+            assert_eq!(v.group_of(super::name_id(Path::new("y.h"))), Some(0));
+        }
     }
 
     /// THE TWO LOOKUPS DISAGREE ON WHAT THEY ARE ASKED AND AGREE ON WHAT IS
@@ -3131,8 +3155,12 @@ pub struct Made<'a> {
 /// Paths that files are declared under, each with where the file is read from.
 pub trait Files: Sync {
     fn get(&self, path: &Path) -> Option<&Path>;
-    /// Each path with where its file is, in no order.
+    /// Each path with where its file is, in no order but the same each time.
     fn entries<'a>(&'a self) -> Box<dyn Iterator<Item = (&'a Path, &'a Path)> + 'a>;
+    /// `Names::of` this, where it is kept.
+    fn names(&self) -> Option<&Names> {
+        None
+    }
 }
 
 impl Files for HashMap<PathBuf, PathBuf> {
@@ -3187,21 +3215,33 @@ impl<'a> Made<'a> {
 /// whole scan. `unscreened` is for a caller asking about a file or two: the
 /// driver's climb pass calls `seed_dotdot_dirs` once per reached header with
 /// the task's whole input map, and a set per call cost more than every
-/// lookup it saved.
+/// lookup it saved. A map that many walks are given keeps its own.
 pub struct VirtualPaths<'a> {
     made: Made<'a>,
-    names: Option<rustc_hash::FxHashMap<u32, Group<'a>>>,
-    /// A bit for each of `names`: a walk asks of every include of every file
+    names: Option<std::borrow::Cow<'a, Names>>,
+    /// The map's entries, once one is asked for by its place.
+    entries: std::cell::OnceCell<Vec<(&'a Path, &'a Path)>>,
+    /// What the build directory adds to the number of each group.
+    dir: u64,
+}
+
+/// The names the keys of a map end in, which stand while the map is as it is.
+#[derive(Clone, Default)]
+pub struct Names {
+    groups: rustc_hash::FxHashMap<u32, Group>,
+    /// A bit for each of `groups`: a walk asks of every include of every file
     /// it comes to, and nearly none names an entry.
     held: Vec<u64>,
 }
 
-/// The entries of the map whose keys end in one name.
-struct Group<'a> {
-    first: (&'a Path, &'a Path),
-    more: Vec<(&'a Path, &'a Path)>,
-    /// Its number once asked for, 0 before.
-    number: std::cell::Cell<u32>,
+/// The entries of the map whose keys end in one name, by their places in
+/// `Files::entries`.
+#[derive(Clone)]
+struct Group {
+    first: u32,
+    more: Vec<u32>,
+    /// Its number, from 1, once asked for.
+    number: std::sync::OnceLock<u32>,
 }
 
 /// The number of every distinct group a `VirtualPaths` was asked for, by the
@@ -3209,25 +3249,23 @@ struct Group<'a> {
 static GROUPS: LazyLock<RwLock<rustc_hash::FxHashMap<Box<[u8]>, u32>>> =
     LazyLock::new(Default::default);
 
-impl<'a> VirtualPaths<'a> {
-    pub fn new(made: impl Into<Made<'a>>) -> Self {
-        let made = made.into();
-        let entries = made.map.entries();
-        let mut names: rustc_hash::FxHashMap<u32, Group> = Default::default();
-        names.reserve(entries.size_hint().0);
-        let mut held: Vec<u64> = Vec::new();
-        let mut add = |name: u32, entry| {
+impl Names {
+    pub fn of(map: &dyn Files) -> Self {
+        let entries = map.entries();
+        let mut names = Names::default();
+        names.groups.reserve(entries.size_hint().0);
+        let mut add = |name: u32, at: u32| {
             use std::collections::hash_map::Entry;
             let word = name as usize / 64;
-            if word >= held.len() {
-                held.resize(word + 1, 0);
+            if word >= names.held.len() {
+                names.held.resize(word + 1, 0);
             }
-            held[word] |= 1 << (name % 64);
-            match names.entry(name) {
-                Entry::Occupied(mut o) => o.get_mut().more.push(entry),
+            names.held[word] |= 1 << (name % 64);
+            match names.groups.entry(name) {
+                Entry::Occupied(mut o) => o.get_mut().more.push(at),
                 Entry::Vacant(v) => {
                     v.insert(Group {
-                        first: entry,
+                        first: at,
                         more: Vec::new(),
                         number: Default::default(),
                     });
@@ -3237,30 +3275,47 @@ impl<'a> VirtualPaths<'a> {
         let mut new = Vec::new();
         {
             let known = NAMES.read().unwrap();
-            for entry in entries {
-                match entry.0.last_name().map(|n| known.get(n.as_encoded_bytes())) {
-                    Some(Some(&name)) => add(name, entry),
-                    Some(None) => new.push(entry),
+            for ((key, _), at) in entries.zip(0..) {
+                match key.last_name().map(|n| known.get(n.as_encoded_bytes())) {
+                    Some(Some(&name)) => add(name, at),
+                    Some(None) => new.push((key, at)),
                     None => {}
                 }
             }
         }
-        for entry in new {
-            add(name_id(entry.0), entry);
+        for (key, at) in new {
+            add(name_id(key), at);
         }
+        names
+    }
+
+    /// Whether a key ends in the name.
+    fn holds(&self, name: u32) -> bool {
+        let word = self.held.get(name as usize / 64);
+        word.is_some_and(|w| w >> (name % 64) & 1 != 0)
+    }
+}
+
+impl<'a> VirtualPaths<'a> {
+    pub fn new(made: impl Into<Made<'a>>) -> Self {
+        use std::borrow::Cow;
+        let made = made.into();
+        let names =
+            (made.map.names()).map_or_else(|| Cow::Owned(Names::of(made.map)), Cow::Borrowed);
         Self {
             made,
             names: Some(names),
-            held,
+            entries: Default::default(),
+            dir: (made.build_dir).map_or(0, |dir| (u64::from(reached(dir).id) + 1) << 32),
         }
     }
 
     pub fn unscreened(made: impl Into<Made<'a>>) -> Self {
-        let made = made.into();
         Self {
-            made,
+            made: made.into(),
             names: None,
-            held: Vec::new(),
+            entries: Default::default(),
+            dir: 0,
         }
     }
 
@@ -3272,41 +3327,37 @@ impl<'a> VirtualPaths<'a> {
 
     /// `for_tail` of a path whose `name_id` this is.
     fn for_name(&self, name: u32) -> Option<Made<'a>> {
-        (self.names.is_none() || name == 0 || self.holds(name)).then_some(self.made)
-    }
-
-    /// Whether a key ends in the name.
-    fn holds(&self, name: u32) -> bool {
-        let word = self.held.get(name as usize / 64);
-        word.is_some_and(|w| w >> (name % 64) & 1 != 0)
+        let asks = name == 0 || self.names.as_ref().is_none_or(|names| names.holds(name));
+        asks.then_some(self.made)
     }
 
     /// The entries whose keys end in the name.
     fn group(&self, name: u32) -> impl Iterator<Item = (&'a Path, &'a Path)> + '_ {
-        let group = self.names.as_ref().and_then(|names| names.get(&name));
-        group
-            .into_iter()
-            .flat_map(|g| std::iter::once(g.first).chain(g.more.iter().copied()))
+        let group = self
+            .names
+            .as_ref()
+            .and_then(|names| names.groups.get(&name));
+        group.into_iter().flat_map(|g| {
+            let entries = self
+                .entries
+                .get_or_init(|| self.made.map.entries().collect());
+            (std::iter::once(&g.first).chain(&g.more)).map(|&at| entries[at as usize])
+        })
     }
 
-    /// A number that is the same in two maps only where `group` is: 0 where it
-    /// is empty, and None where it does not say what the map answers.
-    fn group_of(&self, name: u32) -> Option<u32> {
+    /// A number that is the same in two maps only where `group` is and the
+    /// build directory, which says which of a file's names it answers for: 0
+    /// where the group is empty, and None where it does not say what the map
+    /// answers.
+    fn group_of(&self, name: u32) -> Option<u64> {
         let names = self.names.as_ref().filter(|_| name != 0)?;
-        if !self.holds(name) {
+        if !names.holds(name) {
             return Some(0);
         }
-        let group = &names[&name];
-        if group.number.get() == 0 {
+        let number = names.groups[&name].number.get_or_init(|| {
             let mut entries: Vec<_> = self.group(name).collect();
             entries.sort();
             let mut bytes = Vec::new();
-            // Which of a file's names the entries answer for is part of it.
-            if let Some(dir) = self.made.build_dir {
-                bytes.push(0);
-                bytes.extend_from_slice(path_bytes(dir));
-                bytes.push(0);
-            }
             for (key, made) in entries {
                 for p in [key, made] {
                     bytes.extend_from_slice(path_bytes(p));
@@ -3314,13 +3365,13 @@ impl<'a> VirtualPaths<'a> {
                 }
             }
             let known = GROUPS.read().unwrap().get(&*bytes).copied();
-            group.number.set(known.unwrap_or_else(|| {
+            known.unwrap_or_else(|| {
                 let mut groups = GROUPS.write().unwrap();
                 let next = u32::try_from(groups.len() + 1).expect("fewer than 2^32 groups");
                 *groups.entry(bytes.into()).or_insert(next)
-            }));
-        }
-        Some(group.number.get())
+            })
+        });
+        Some(self.dir | u64::from(*number))
     }
 }
 

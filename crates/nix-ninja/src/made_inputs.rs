@@ -8,9 +8,10 @@ pub use crate::task::{
     discover_c_includes, DeferMiss, Discovered, EdgeView, ProducerIndex, Stands,
 };
 use anyhow::Result;
+use deps_infer::c_include_parser::{Files, Names};
 use nix_ninja_task::derived_file::header_like;
 use rustc_hash::FxHashMap as HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The files a step is given by other steps, once those are made: where each
@@ -20,6 +21,7 @@ pub struct MadeInputs {
     pub seeds: Vec<PathBuf>,
     /// How many are named as a header is.
     pub headers: u64,
+    names: std::sync::OnceLock<Names>,
     answers: std::sync::Mutex<Vec<Answer>>,
 }
 
@@ -60,8 +62,25 @@ impl From<HashMap<PathBuf, PathBuf>> for MadeInputs {
             paths,
             seeds,
             headers,
+            names: Default::default(),
             answers: Default::default(),
         }
+    }
+}
+
+/// Discovery and narrowing walk with the same files, of each compile that is
+/// given them.
+impl Files for MadeInputs {
+    fn get(&self, path: &Path) -> Option<&Path> {
+        Files::get(&self.paths, path)
+    }
+
+    fn entries<'a>(&'a self) -> Box<dyn Iterator<Item = (&'a Path, &'a Path)> + 'a> {
+        self.paths.entries()
+    }
+
+    fn names(&self) -> Option<&Names> {
+        Some(self.names.get_or_init(|| Names::of(&self.paths)))
     }
 }
 
@@ -154,7 +173,6 @@ mod tests {
     use super::*;
     use harmonia_store_derivation::derived_path::SingleDerivedPath;
     use harmonia_store_path::StoreDir;
-    use std::path::Path;
 
     /// A list asked about again is not built again, one that differs in a file
     /// is, and only the last of them are kept. A failure keeps nothing.

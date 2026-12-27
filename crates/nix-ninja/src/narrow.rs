@@ -23,7 +23,7 @@
 use crate::derived::{DerivedFile, InputLines};
 use crate::task::normalize_build_path_lexical;
 pub use deps_infer::c_include_parser::is_wrapper_flag_variable;
-use deps_infer::c_include_parser::{after_hash, is_plain, wrapper_flags, Made};
+use deps_infer::c_include_parser::{after_hash, is_plain, wrapper_flags, Files, Made};
 use deps_infer::last_name::{under, LastName};
 use deps_infer::real_path::real_path;
 use harmonia_store_path::StoreDir;
@@ -473,7 +473,7 @@ pub fn narrow_compile(
     lines: &mut InputLines,
     cmdline: &str,
     build_dir: &Path,
-    view: &HashMap<PathBuf, PathBuf>,
+    view: &dyn Files,
     also_keep: &[PathBuf],
     outer: &[String],
 ) {
@@ -486,7 +486,7 @@ fn narrow_compile_timed(
     lines: &mut InputLines,
     cmdline: &str,
     build_dir: &Path,
-    view: &HashMap<PathBuf, PathBuf>,
+    view: &dyn Files,
     also_keep: &[PathBuf],
     outer: &[String],
 ) {
