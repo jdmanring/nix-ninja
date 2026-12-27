@@ -2,6 +2,10 @@
 // order reads.
 #![allow(clippy::mutable_key_type)]
 
+// `eprintln!` in one write.
+#[macro_use(eprintln)]
+extern crate nix_builder_rpc_client;
+
 mod build;
 pub mod cli;
 mod collect;

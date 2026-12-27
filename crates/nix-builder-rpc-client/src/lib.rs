@@ -6,6 +6,16 @@
 //! plus `SubmitOutput`. Outside the sandbox the same client talks to the
 //! standard daemon socket.
 
+/// `std::eprintln!` with one write for the line. The standard one writes each
+/// piece of the format on its own, up to nine calls, and drivers that share a
+/// log then print into each other's lines.
+#[macro_export]
+macro_rules! eprintln {
+    ($($line:tt)+) => {
+        ::std::eprint!("{}", ::std::format!($($line)+) + "\n")
+    };
+}
+
 pub mod aterm;
 mod earlier_stamps;
 mod file_nar;

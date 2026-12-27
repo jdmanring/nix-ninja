@@ -1,3 +1,4 @@
+use nix_builder_rpc_client::eprintln;
 use nix_ninja::cli;
 use std::os::unix::process::CommandExt as _;
 use std::process::{Command, ExitCode};
