@@ -31,7 +31,11 @@ shell-words = "1.1.0"
 walkdir = "2"
 which = "7.0.2"
 # Inflating SHF_COMPRESSED debug sections so the residue scan can see a
-# placeholder that would otherwise ship inside deflated bytes.
+# placeholder that would otherwise ship inside deflated bytes. It is given the
+# whole stream and all the room, where zlib keeps a state to go on from: two
+# thirds of zlib-rs's time over the sections of 100 objects of qemu.
+libdeflater = "1.27"
+# Deflating such a section again, at zlib's own level.
 zlib-rs = "0.6"
 
 [dev-dependencies]

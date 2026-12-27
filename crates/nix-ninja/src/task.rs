@@ -12899,6 +12899,10 @@ type Inflated = Vec<Option<Vec<u8>>>;
 /// is how long it is. Where the text is longer, or that is more than such a
 /// stream can hold, the room for it grows.
 fn inflate(section: &[u8]) -> Option<Vec<u8>> {
+    use libdeflater::{DecompressionError, Decompressor};
+    thread_local! {
+        static INFLATER: std::cell::RefCell<Decompressor> = Decompressor::new().into();
+    }
     let (head, stream) = section.split_at_checked(24)?;
     let most = stream.len().saturating_mul(1032);
     let size = u64::from_le_bytes(head[8..16].try_into().unwrap());
@@ -12906,18 +12910,15 @@ fn inflate(section: &[u8]) -> Option<Vec<u8>> {
     let mut room = size.unwrap_or(stream.len()).max(1);
     loop {
         let mut text = vec![0; room];
-        let (found, end) = zlib_rs::decompress_slice(&mut text, stream, Default::default());
-        let len = found.len();
-        match end {
-            zlib_rs::ReturnCode::Ok => {
+        match INFLATER.with_borrow_mut(|i| i.zlib_decompress(stream, &mut text)) {
+            Ok(len) => {
                 text.truncate(len);
                 return Some(text);
             }
-            // The text goes on. A stream that is cut short ends otherwise.
-            zlib_rs::ReturnCode::BufError if room < most => {
+            Err(DecompressionError::InsufficientSpace) if room < most => {
                 room = room.saturating_mul(4).min(most);
             }
-            _ => return None,
+            Err(_) => return None,
         }
     }
 }
