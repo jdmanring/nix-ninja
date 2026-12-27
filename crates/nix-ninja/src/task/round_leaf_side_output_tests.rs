@@ -295,6 +295,61 @@ fn a_reached_header_climbing_through_an_empty_source_dir_adds_that_dir() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Where the walk's own answer says that nothing can climb, asking every file
+/// finds nothing: each spelling of the include directory with each of the
+/// directive, and both answers are met.
+#[test]
+fn what_cannot_climb_adds_no_directory() {
+    let root = scratch("may-climb");
+    let b = root.join("build");
+    for dir in ["build/gen", "one/in", "far", "one..two"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    for h in ["far/A.h", "one/A.h", "one..two/A.h"] {
+        std::fs::write(root.join(h), "").unwrap();
+    }
+    let at = root.display();
+    let (mut skipped, mut added) = (0, 0);
+    for (n, name) in ["A.h", "../far/A.h", "./A.h", "../one..two/A.h"]
+        .iter()
+        .enumerate()
+    {
+        let header = b.join(format!("gen/gen{n}.h"));
+        std::fs::write(&header, format!("#include \"{name}\"\n")).unwrap();
+        for dir in [
+            format!("{at}/one"),
+            format!("{at}/one/in/.."),
+            format!("{at}/one/../far"),
+            format!("{at}/one..two"),
+            "../one".into(),
+            "../one/in/..".into(),
+            "../one..two".into(),
+            "..".into(),
+        ] {
+            let cmd = format!("g++ -I{dir} -c gen.cpp");
+            let seeds = vec![header.clone()];
+            let _g = super::CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let prev = std::env::current_dir().unwrap();
+            std::env::set_current_dir(&b).unwrap();
+            let scan = deps_infer::c_include_parser::retrieve_c_includes_checked(
+                &cmd,
+                seeds.clone(),
+                None,
+            );
+            std::env::set_current_dir(prev).unwrap();
+            let scan = scan.unwrap();
+            let store = Path::new("/nix/store");
+            let may = super::may_climb(scan.dirs_climb, &b, store, &scan.scans);
+            let got = with_transitive_climbs(&cmd, &b, store, &seeds, &[], None, Vec::new());
+            assert!(may || got.is_empty(), "{name} {dir}: {got:?}");
+            skipped += usize::from(!may);
+            added += usize::from(!got.is_empty());
+        }
+    }
+    assert!(skipped > 5 && added > 5, "{skipped} skipped, {added} added");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The memo of climbs tells two commands apart that name the same include
 /// directories in the same places under other flags: an `-idirafter` one is
 /// searched last, so the climb starts from the other directory.

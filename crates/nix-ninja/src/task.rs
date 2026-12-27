@@ -390,20 +390,28 @@ impl ProducerIndex {
         }
     }
 
-    /// The directives of `scan` that `may_hit` holds for, by place.
-    fn may_hits_of(&self, scan: &Arc<c_include_parser::ScanResult>) -> Arc<[u32]> {
-        let at = Arc::as_ptr(scan) as usize;
-        if let Some((_, places)) = self.may_hits.read().unwrap().get(&at) {
-            return places.clone();
-        }
-        let places: Arc<[u32]> = (0..)
-            .zip(&scan.directives)
-            .filter(|(_, d)| self.may_hit(&d.name))
-            .map(|(place, _)| place)
-            .collect();
-        let entry = (scan.clone(), places.clone());
-        self.may_hits.write().unwrap().insert(at, entry);
-        places
+    /// For each of `scans` the directives that `may_hit` holds for, by place.
+    /// The lock is taken once for them all and not held over the search.
+    fn may_hits_of(&self, scans: &[&Arc<c_include_parser::ScanResult>]) -> Vec<Arc<[u32]>> {
+        let at = |scan: &Arc<_>| Arc::as_ptr(scan) as usize;
+        let known: Vec<Option<Arc<[u32]>>> = {
+            let kept = self.may_hits.read().unwrap();
+            let places = |s: &&Arc<_>| kept.get(&at(s)).map(|(_, places)| places.clone());
+            scans.iter().map(places).collect()
+        };
+        let answers = known.into_iter().zip(scans).map(|(known, scan)| {
+            known.unwrap_or_else(|| {
+                let places: Arc<[u32]> = (0..)
+                    .zip(&scan.directives)
+                    .filter(|(_, d)| self.may_hit(&d.name))
+                    .map(|(place, _)| place)
+                    .collect();
+                let entry = ((*scan).clone(), places.clone());
+                self.may_hits.write().unwrap().insert(at(scan), entry);
+                places
+            })
+        });
+        answers.collect()
     }
 
     /// Whether `hit_at` can answer for `name` from any directory. A compile
@@ -16729,88 +16737,6 @@ fn tu_include_names<I: IntoIterator<Item = PathBuf>>(
     names
 }
 
-/// Every object-like macro in `header` whose whole value is one quoted or
-/// angled name: the macro, the name, and whether it was angled. Empty for a
-/// file that cannot be read.
-///
-/// Remembered while the file's size and mtime stand. The headers of a component
-/// are the same for all its units, and mesa spent 149 s of thread time reading
-/// them again for each.
-fn string_macros(header: &Path) -> Arc<Vec<(String, String, bool)>> {
-    type Parsed = (u64, u128, Arc<Vec<(String, String, bool)>>);
-    static CACHE: LazyLock<std::sync::RwLock<rustc_hash::FxHashMap<std::ffi::OsString, Parsed>>> =
-        LazyLock::new(Default::default);
-    let key = deps_infer::c_include_parser::file_key(header);
-    let known = CACHE.read().unwrap();
-    if let (Some((len, mtime)), Some((l, m, found))) = (key, known.get(header.as_os_str())) {
-        if (*l, *m) == (len, mtime) {
-            return found.clone();
-        }
-    }
-    drop(known);
-    let Ok(bytes) = std::fs::read(header) else {
-        return Default::default();
-    };
-    let mut found = Vec::new();
-    for raw in bytes.split(|&b| b == b'\n') {
-        let line = String::from_utf8_lossy(raw);
-        let line = line.trim_start();
-        let Some(rest) = line.strip_prefix('#') else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix("define") else {
-            continue;
-        };
-        // A directive is `define` followed by SPACE; `defined` and
-        // `definex` are other tokens that share the prefix.
-        if !rest.starts_with(|c: char| c.is_whitespace()) {
-            continue;
-        }
-        // TRIMMED, not split as-is: ` A_H "x.h"` splits on its leading
-        // space and yields an empty name, which read as no arms at all
-        // and made the reader a no-op on the exact file it was written
-        // for. Measured in this file's own tests first.
-        let mut it = rest.trim_start().splitn(2, char::is_whitespace);
-        let (Some(name), Some(val)) = (it.next(), it.next()) else {
-            continue;
-        };
-        let val = val.trim();
-        // A function-like macro is not an include spelling, and only a
-        // one-literal body can name a file. BOTH SPELLINGS: `"x.h"` is
-        // what mesa's generated headers use, and `<x.h>` is what libclc's
-        // `__CLC_BODY` uses. Matching the quoted form alone dropped every
-        // angle arm in silence, so the header was declared nowhere and the
-        // task died `file not found` on `#include __CLC_BODY`
-        // (mesa-libclc 22.1.8.3). An EMPTY body names no file either way:
-        // `""` and `<>` both strip to nothing and are skipped by the
-        // `len() < 3` test.
-        if name.contains('(') || val.len() < 3 {
-            continue;
-        }
-        // BOTH SPELLINGS, one slice: `"x.h"` and `<x.h>` are each a
-        // quote character around the name, so the path is the body minus
-        // its delimiters whichever delimiter it has. An EMPTY body names
-        // no file either way: `""` and `<>` both strip to nothing and are
-        // already skipped by the `len() < 3` test.
-        let quoted = val.starts_with('"') && val.ends_with('"');
-        let angled = val.starts_with('<') && val.ends_with('>');
-        if !quoted && !angled {
-            continue;
-        }
-        let path = &val[1..val.len() - 1];
-        found.push((name.to_string(), path.to_string(), angled));
-    }
-    let found = Arc::new(found);
-    if let Some((len, mtime)) = key {
-        CACHE
-            .write()
-            .unwrap()
-            .insert(header.into(), (len, mtime, found.clone()));
-    }
-    found
-}
-
 #[cfg(test)]
 mod tu_include_names_tests;
 
@@ -16861,7 +16787,10 @@ fn macro_arm_headers<P: AsRef<Path>>(
     // was. See the gate below the loop.
     let mut arms: HashMap<String, Vec<(String, bool)>> = HashMap::default();
     for header in defining_headers {
-        for (name, path, angled) in string_macros(header.as_ref()).iter() {
+        let Ok(scan) = c_include_parser::scan_directives(header.as_ref()) else {
+            continue;
+        };
+        for (name, path, angled) in &scan.arms {
             let entry = arms.entry(name.clone()).or_default();
             if !entry.iter().any(|e| e.0 == *path) {
                 entry.push((path.clone(), *angled));
@@ -17449,14 +17378,12 @@ pub(crate) fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
 pub(crate) fn is_plain(p: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let b = p.as_os_str().as_bytes();
-    let mut after_slash = true;
-    for (at, &c) in b.iter().enumerate() {
-        if after_slash && (c == b'.' || (c == b'/' && at > 0)) {
-            return false;
-        }
-        after_slash = c == b'/';
-    }
-    !after_slash
+    // Every pair is asked, with no way out early: the compiler then asks them
+    // sixteen at a time.
+    let parted = b.windows(2).fold(false, |found, w| {
+        found | (w[0] == b'/') & ((w[1] == b'/') | (w[1] == b'.'))
+    });
+    !parted && b.first().is_some_and(|c| *c != b'.') && b.last() != Some(&b'/')
 }
 
 /// A build path with its `..` and `.` components resolved LEXICALLY, so two
@@ -23213,12 +23140,37 @@ mod generated_not_yet_written_tests;
 /// so its includes are walked and is declared by no edge, so it must reach
 /// the upload like anything else the walk found. One function so the test
 /// runs the filter the site runs, not a copy of it.
-fn declared_skip_set<'a>(seeds: &'a [PathBuf], forced: &[PathBuf]) -> HashSet<&'a Path> {
-    seeds
-        .iter()
-        .filter(|f| !forced.contains(f))
-        .map(PathBuf::as_path)
-        .collect()
+fn declared_skip_set<'a>(seeds: &'a [PathBuf], forced: &[PathBuf]) -> PathTexts<'a> {
+    PathTexts(
+        seeds
+            .iter()
+            .filter(|f| !forced.contains(f))
+            .map(|f| one_spelling(f))
+            .collect(),
+    )
+}
+
+/// Paths compared as `Path` compares them and hashed by their bytes, which
+/// costs a fifth of hashing each component.
+struct PathTexts<'a>(rustc_hash::FxHashSet<Cow<'a, std::ffi::OsStr>>);
+
+impl PathTexts<'_> {
+    fn contains(&self, p: &Path) -> bool {
+        self.0.contains(&one_spelling(p))
+    }
+}
+
+/// The bytes that every path equal to `p` comes to.
+fn one_spelling(p: &Path) -> Cow<'_, std::ffi::OsStr> {
+    let mut below = p.as_os_str().as_bytes();
+    while let Some(rest) = below.strip_prefix(b"../") {
+        below = rest;
+    }
+    if is_plain(Path::new(std::ffi::OsStr::from_bytes(below))) {
+        Cow::Borrowed(p.as_os_str())
+    } else {
+        Cow::Owned(p.components().collect::<PathBuf>().into_os_string())
+    }
 }
 
 /// A discovered include that the caller declared virtual and that nothing
@@ -23792,10 +23744,9 @@ fn preprocessor_deps(
 /// only for computed and macro includes that need real expansion, and a
 /// plain spelling that walks to nothing is the miss even when the scan
 /// reports itself complete.
-fn find_unresolved_miss<P: AsRef<Path>>(
+fn find_unresolved_miss(
     idx: &ProducerIndex,
-    files: &[P],
-    walked: &[(&Path, &Arc<c_include_parser::ScanResult>)],
+    files: &[(&Path, Arc<c_include_parser::ScanResult>)],
     cmdline: &str,
     build_dir: &Path,
     virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
@@ -23835,27 +23786,10 @@ fn find_unresolved_miss<P: AsRef<Path>>(
     let on_disk = |cand: &Path| -> bool {
         c_include_parser::canonicalize_cached(cand.to_path_buf(), None).is_ok_and(|o| o.is_some())
     };
-    // What the walk read of each file, by the path it came to the file at.
-    let walked: rustc_hash::FxHashMap<&std::ffi::OsStr, &Arc<c_include_parser::ScanResult>> =
-        walked.iter().map(|(p, s)| (p.as_os_str(), *s)).collect();
-    for file in files.iter().map(AsRef::as_ref) {
-        // Read through the virtual map: a generated header the task holds is
-        // a realised store copy, while its includer directory is the spelled
-        // build path.
-        let scan = match walked.get(file.as_os_str()) {
-            Some(scan) => Arc::clone(scan),
-            None => {
-                let read = virtual_paths
-                    .and_then(|v| v.get(file))
-                    .map_or(file, PathBuf::as_path);
-                let Ok(scan) = c_include_parser::scan_directives(read) else {
-                    continue;
-                };
-                scan
-            }
-        };
+    let scans: Vec<_> = files.iter().map(|(_, scan)| scan).collect();
+    for ((file, scan), places) in files.iter().zip(idx.may_hits_of(&scans)) {
         let includer_dir = file.parent().unwrap_or(file);
-        for &place in idx.may_hits_of(&scan).iter() {
+        for &place in places.iter() {
             let d = &scan.directives[place as usize];
             let name = &d.name;
             let key = n2::canon::to_owned_canon_path(
@@ -23895,6 +23829,32 @@ fn find_unresolved_miss<P: AsRef<Path>>(
         }
     }
     out
+}
+
+/// Each file of `walk` that can be read, with what it holds: from `walked`,
+/// by the path the walk came to it at, or read now. Read through the virtual
+/// map: a generated header the task holds is a realised store copy, while its
+/// includer directory is the spelled build path.
+fn with_scans<'a>(
+    walk: Vec<&'a Path>,
+    walked: &[(&Path, &Arc<c_include_parser::ScanResult>)],
+    virtual_paths: Option<&HashMap<PathBuf, PathBuf>>,
+) -> Vec<(&'a Path, Arc<c_include_parser::ScanResult>)> {
+    let walked: rustc_hash::FxHashMap<&std::ffi::OsStr, &Arc<c_include_parser::ScanResult>> =
+        walked.iter().map(|(p, s)| (p.as_os_str(), *s)).collect();
+    let scan_of = |file: &'a Path| {
+        let scan = match walked.get(file.as_os_str()) {
+            Some(scan) => Arc::clone(scan),
+            None => {
+                let read = virtual_paths
+                    .and_then(|v| v.get(file))
+                    .map_or(file, PathBuf::as_path);
+                c_include_parser::scan_directives(read).ok()?
+            }
+        };
+        Some((file, scan))
+    };
+    walk.into_iter().filter_map(scan_of).collect()
 }
 
 /// The files under a directory: their paths from it, and their names.
@@ -24267,6 +24227,11 @@ pub fn discover_c_includes(
     }
     // What the walk read of each file, for the search for a miss below.
     let mut walk_scans = Vec::new();
+    // Where the includes are the walk's alone and it read every one: how many
+    // of them are the files it began at, and whether a directory it searched
+    // climbs. `walk_scans` then holds each include in its place, and what the
+    // passes below ask of a file is answered there.
+    let mut walk_only: Option<(usize, bool)> = None;
     // The directories the seeds' `..` spellings enter, from the walk or, where
     // a depfile stands in for it, from the seeds alone. A depfile records the
     // path the compiler RESOLVED, so the spelling that made the directory
@@ -24303,17 +24268,20 @@ pub fn discover_c_includes(
         }
         None => {
             let t_scan = PhaseTimer::new(&DYN_SCAN_US);
+            let scan = c_include_parser::retrieve_c_includes_checked(
+                cmdline,
+                files.clone(),
+                virtual_paths,
+            )?;
+            walk_only =
+                (!scan.incomplete && scan.read_all()).then_some((scan.seeds, scan.dirs_climb));
             let c_include_parser::Scan {
                 includes: scanned,
                 incomplete,
                 scans,
                 dotdot_dirs: climbs,
                 ..
-            } = c_include_parser::retrieve_c_includes_checked(
-                cmdline,
-                files.clone(),
-                virtual_paths,
-            )?;
+            } = scan;
             t_scan.report();
             walk_scans = scans;
             dotdot_dirs = climbs;
@@ -24477,15 +24445,20 @@ pub fn discover_c_includes(
     // Gated on the arms being REACHABLE, which is the whole cost control: a
     // translation unit whose macros have one arm each pays a walk over its
     // already-declared headers and nothing else.
-    dotdot_dirs = with_transitive_climbs(
-        cmdline,
-        build_dir,
-        store_dir.to_path(),
-        &files,
-        &c_includes,
-        virtual_paths,
-        dotdot_dirs,
-    );
+    if walk_only.is_none_or(|(_, dirs_climb)| {
+        may_climb(dirs_climb, build_dir, store_dir.to_path(), &walk_scans)
+    }) {
+        dotdot_dirs = with_transitive_climbs(
+            cmdline,
+            build_dir,
+            store_dir.to_path(),
+            &files,
+            &c_includes,
+            virtual_paths,
+            dotdot_dirs,
+        );
+    }
+    let scanned_includes = c_includes.len();
     let c_includes = {
         let mut v = c_includes;
         // THE TRANSLATION UNIT'S OWN TEXT IS A DEFINE SITE TOO, and it was
@@ -24507,19 +24480,26 @@ pub fn discover_c_includes(
         // A PROPER DEDUP, not `Vec::dedup`, which removes only ADJACENT
         // repeats: the two lists overlap and a surviving duplicate would
         // inflate the count the CAP below is compared against.
-        let mut seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
-        let mut declaring: Vec<&Path> = v
-            .iter()
-            .chain(files.iter())
-            .map(PathBuf::as_path)
-            .filter(|p| seen.insert(p))
-            .collect();
+        //
+        // The walk's own answer holds each file once, the unit among them, and
+        // knows which define a name at all.
+        let mut declaring: Vec<&Path> = if walk_only.is_some() && v.len() <= MACRO_ARM_SCAN_CAP {
+            let arms = walk_scans.iter().filter(|(_, scan)| !scan.arms.is_empty());
+            arms.map(|(p, _)| *p).collect()
+        } else {
+            let mut seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+            v.iter()
+                .chain(files.iter())
+                .map(PathBuf::as_path)
+                .filter(|p| seen.insert(p))
+                .collect()
+        };
         // A directory or a missing file defines nothing, so it is told from a
         // file only where counting it would pass the cap.
         if declaring.len() > MACRO_ARM_SCAN_CAP {
             declaring.retain(|p| deps_infer::c_include_parser::is_dir_once(p) == Some(false));
         }
-        if declaring.len() <= MACRO_ARM_SCAN_CAP {
+        if !declaring.is_empty() && declaring.len() <= MACRO_ARM_SCAN_CAP {
             // THE ARM READER NEEDS THE DIRECTORIES THE COMMAND GIVES, NOT THE
             // ONES THE TASK MUST CREATE. `include_dirs_named` answers the
             // second question: it keeps an absolute `-I` only when it falls
@@ -24583,18 +24563,30 @@ pub fn discover_c_includes(
     // a header this project generates.
     let defer_miss = producer.as_ref().and_then(|idx| {
         let t_walk = PhaseTimer::new(&DYN_DEFER_WALK_US);
-        let walk = defer_walk(&files, &c_includes, store_dir.to_path());
+        let store = store_dir.to_path();
+        let walk: Vec<(&Path, Arc<c_include_parser::ScanResult>)> = match walk_only {
+            // The files it began at whatever they are, the others where they
+            // are not in the store, and the arms added since.
+            Some((seeds, _)) => walk_scans
+                .iter()
+                .enumerate()
+                .filter(|(at, (p, _))| *at < seeds || !under(p, store))
+                .map(|(_, (p, scan))| (*p, Arc::clone(scan)))
+                .chain(with_scans(
+                    defer_walk(&[], &c_includes[scanned_includes..], store),
+                    &[],
+                    virtual_paths,
+                ))
+                .collect(),
+            None => {
+                let walk = defer_walk(&files, &c_includes, store);
+                with_scans(walk, &walk_scans, virtual_paths)
+            }
+        };
         t_walk.report();
         let t_find = PhaseTimer::new(&DYN_DEFER_FIND_US);
-        let candidates = find_unresolved_miss(
-            idx,
-            &walk,
-            &walk_scans,
-            cmdline,
-            build_dir,
-            virtual_paths,
-            carried_trees,
-        );
+        let candidates =
+            find_unresolved_miss(idx, &walk, cmdline, build_dir, virtual_paths, carried_trees);
         t_find.report();
         if candidates.is_empty() {
             return None;
@@ -24885,6 +24877,21 @@ pub fn discover_c_includes(
         );
     }
     Ok((discovered, defer_miss))
+}
+
+/// Whether `with_transitive_climbs` can find anything over the files of
+/// `scans`: a climb is spelled in a directive or in a directory joined to it.
+fn may_climb(
+    dirs_climb: bool,
+    build_dir: &Path,
+    store_dir: &Path,
+    scans: &[(&Path, &Arc<c_include_parser::ScanResult>)],
+) -> bool {
+    dirs_climb
+        || c_include_parser::holds_dotdot(build_dir)
+        || scans
+            .iter()
+            .any(|(p, scan)| scan.climbs && !under(p, store_dir))
 }
 
 /// The seeds' climb dirs plus those a project header the scan REACHED needs

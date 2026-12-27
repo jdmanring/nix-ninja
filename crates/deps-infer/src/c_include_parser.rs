@@ -50,6 +50,19 @@ pub struct Scan {
     /// directives without asking the filesystem whether each has changed
     /// since the walk, a moment ago, asked.
     pub scans: Vec<(&'static Path, Parse)>,
+    /// How many of `includes` are the files the walk began at. They lead it.
+    pub seeds: usize,
+    /// Whether an include directory of the command may be spelled with a `..`
+    /// that a path from the root would keep.
+    pub dirs_climb: bool,
+}
+
+impl Scan {
+    /// Whether each of `includes` has its place in `scans`. One that is not
+    /// written yet, or is the same file by another name, has none.
+    pub fn read_all(&self) -> bool {
+        self.scans.len() == self.includes.len()
+    }
 }
 
 /// The same walk, plus whether the scan KNOWS it is incomplete.
@@ -250,6 +263,7 @@ fn bfs_parse_includes_with_defines(
     }
 
     // The first batch is the files the walk was given.
+    let given = result.len();
     let mut seeds = true;
 
     // Level by level until one is empty.
@@ -456,6 +470,14 @@ fn bfs_parse_includes_with_defines(
         dead_uses,
         path_uses,
         scans,
+        seeds: given,
+        dirs_climb: include_dirs.iter().any(|d| {
+            let mut dir = path_bytes(d);
+            while let Some(rest) = dir.strip_prefix(b"../") {
+                dir = rest;
+            }
+            dir != b".." && memchr::memmem::find(dir, b"..").is_some()
+        }),
     })
 }
 
@@ -666,6 +688,11 @@ pub struct ScanResult {
     names: Box<[u32]>,
     /// Whether the text holds a word that has the assembler read a file.
     pub assembler_files: bool,
+    /// Whether a name among `directives` holds `..`.
+    pub climbs: bool,
+    /// Each object-like macro whose whole value is one quoted or angled name:
+    /// the macro, the name, and whether it is angled. In file order.
+    pub arms: Vec<(String, String, bool)>,
     pub path_defines: Vec<(String, String)>,
     pub macro_uses: Vec<String>,
     /// The `macro_uses` this file defines as another macro, with that macro.
@@ -1262,6 +1289,20 @@ fn may_be_predefined(name: &str) -> bool {
             .any(|p| name.starts_with(p))
 }
 
+/// What follows `#define`, where it gives a macro one quoted or angled name
+/// and nothing else: `A_H "x.h"` in mesa's generated headers, `__CLC_BODY
+/// <x.inc>` in libclc's. A macro with parameters is no include's spelling.
+fn macro_arm(define: &str) -> Option<(String, String, bool)> {
+    let (name, val) = define.split_once(char::is_whitespace)?;
+    let val = val.trim();
+    if name.contains('(') || val.len() < 3 {
+        return None;
+    }
+    let angled = val.starts_with('<') && val.ends_with('>');
+    (angled || (val.starts_with('"') && val.ends_with('"')))
+        .then(|| (name.into(), val[1..val.len() - 1].into(), angled))
+}
+
 /// Parse a file's include directives, memoized across translation units.
 pub fn scan_directives(path: &Path) -> Result<Arc<ScanResult>> {
     scan_directives_keyed(path, file_key(path)).cloned()
@@ -1316,6 +1357,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     let mut all_defines: Vec<u64> = Vec::new();
     let mut branches = Branches::default();
     let mut computed_unresolvable: Vec<String> = Vec::new();
+    let mut arms: Vec<(String, String, bool)> = Vec::new();
     let mut lines = DirectiveLines::new(data);
     while let Some(raw) = lines.next() {
         let spliced = directive_line(raw, &mut lines.following());
@@ -1348,6 +1390,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         // this parser's job; an unresolved computed include still fails
         // loudly in the task, never silently.
         if let Some(rest) = directive_rest(line, "define") {
+            arms.extend(macro_arm(rest));
             let mut it = without_trailing_comment(rest).splitn(2, char::is_whitespace);
             let name = it.next();
             if let Some(name) = name.and_then(|n| n.split('(').next()) {
@@ -1441,6 +1484,8 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     all_defines.dedup();
     let directives: Parse = Box::leak(Box::new(Arc::new(ScanResult {
         names: directives.iter().map(|d| name_id(&d.name)).collect(),
+        climbs: directives.iter().any(|d| holds_dotdot(&d.name)),
+        arms,
         directives,
         assembler_files: [".incbin", ".include"]
             .iter()
@@ -2001,7 +2046,7 @@ pub fn dotdot_dirs_of_each<P: AsRef<Path>>(
 
 /// Whether two dots stand together in `p`: true of every path with a `..`
 /// component, and of a few without.
-fn holds_dotdot(p: &Path) -> bool {
+pub fn holds_dotdot(p: &Path) -> bool {
     path_bytes(p).windows(2).any(|w| w == b"..")
 }
 

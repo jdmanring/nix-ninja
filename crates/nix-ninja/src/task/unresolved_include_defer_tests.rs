@@ -242,7 +242,8 @@ fn first_miss(
     vp: Option<&HashMap<PathBuf, PathBuf>>,
     carried: &[PathBuf],
 ) -> Option<DeferMiss> {
-    find_unresolved_miss(idx, files, &[], cmdline, build_dir, vp, carried)
+    let files = super::with_scans(defer_walk(files, &[], Path::new("/nix/store")), &[], vp);
+    find_unresolved_miss(idx, &files, cmdline, build_dir, vp, carried)
         .into_iter()
         .next()
 }
@@ -345,7 +346,9 @@ fn the_walks_reading_of_a_file_is_the_one_searched() {
         let read = |p: &Path| c_include_parser::scan_directives(p).unwrap();
         let (of_empty, of_unit) = (read(&empty), read(read_at));
         let walked = [(&*empty, &of_empty), (&*tu, &of_unit)];
-        find_unresolved_miss(&idx, &files, &walked, &cmd, &build, None, &[])
+        let walk = files.iter().map(PathBuf::as_path).collect();
+        let files = super::with_scans(walk, &walked, None);
+        find_unresolved_miss(&idx, &files, &cmd, &build, None, &[])
     };
     let (own, other) = (search(&tu), search(&empty));
     std::env::set_current_dir(prev).unwrap();
