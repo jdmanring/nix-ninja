@@ -195,7 +195,7 @@ fn a_section_that_no_longer_fits_moves_to_the_end_of_the_file() {
 fn a_split_placeholder_survives_the_whole_hash_swap() {
     let mut data = b"\x48\xb8/nix/store/hjbdq8s5j5dkn2a110sy8".to_vec();
     data.extend_from_slice(b"\x48\x89\x44\x24\x08\x48\xb810sy8zlhfcs4lxsx-llvm-22.1.8/bin");
-    assert!(super::restore_outer_bytes(&data, &restore()).is_none());
+    assert_eq!(super::restore_outer_bytes(&data, &restore()), (None, None));
     assert_eq!(
         placeholder_residue(&data, &restore()).as_deref(),
         Some(FAKE)
@@ -467,4 +467,103 @@ fn a_file_read_in_pieces_answers_as_one_read_whole() {
     std::fs::remove_file(&path).unwrap();
     assert!(answers.iter().all(|a| *a), "{answers:?}");
     assert!(packed && !empty && !clean);
+}
+
+/// The scan kept for one map does not answer for another: maps asked in turn
+/// answer as a scan made for each does.
+#[test]
+fn a_kept_scan_answers_for_its_own_map() {
+    let other = format!("/nix/store/{}-pkg-1.0", "0123456789abcdfghijklmnpqrsvwxyz");
+    let maps = [
+        restore(),
+        vec![(other.clone(), REAL.to_string())],
+        vec![
+            (other.clone(), REAL.to_string()),
+            (FAKE.to_string(), REAL.to_string()),
+        ],
+        Vec::new(),
+    ];
+    for turn in 0..3 {
+        for map in &maps {
+            for data in [FAKE, &other, REAL] {
+                let fresh = super::StandInScan::new(map)
+                    .find(data.as_bytes())
+                    .map(|at| map[at].0.clone());
+                let own = map.iter().any(|(p, _)| p == data);
+                assert_eq!(fresh.as_deref(), own.then_some(data), "turn {turn}");
+                assert_eq!(placeholder_residue(data.as_bytes(), map), fresh);
+            }
+        }
+    }
+}
+
+/// What the swap says is left in the sections is what a scan of its result
+/// finds there: for a section that holds a whole path, a piece, both, or
+/// neither, and for one that is loaded, does not inflate, or has a header cut
+/// off at the end of the file.
+#[test]
+fn the_swap_answers_for_the_sections_it_inflated() {
+    let obj = &crate::tests::zlib_debug_placeholder::object()[..];
+    let u = |d: &[u8], o: usize, n: usize| {
+        let mut b = [0u8; 8];
+        b[..n].copy_from_slice(&d[o..o + n]);
+        u64::from_le_bytes(b) as usize
+    };
+    let (shoff, shentsize, shnum) = (u(obj, 0x28, 8), u(obj, 0x3a, 2), u(obj, 0x3c, 2));
+    let compressed: Vec<usize> = (0..shnum)
+        .map(|i| shoff + i * shentsize)
+        .filter(|&sh| u(obj, sh + 8, 8) & 0x800 != 0)
+        .collect();
+    assert!(compressed.len() > 1);
+    let map = restore();
+    let hash = super::store_hash(FAKE).unwrap();
+    let texts = [
+        b"nothing".to_vec(),
+        FAKE.as_bytes().to_vec(),
+        hash[3..15].to_vec(),
+        [FAKE.as_bytes(), b" ", &hash[..9]].concat(),
+    ];
+    let with = |data: &[u8], sh: usize, text: &[u8]| {
+        let (off, size) = (u(data, sh + 0x18, 8), u(data, sh + 0x20, 8));
+        let mut section = data[off..off + 24].to_vec();
+        section.extend(miniz_oxide::deflate::compress_to_vec_zlib(text, 6));
+        super::replace_section(data, sh, off, size, 1, &section)
+    };
+    let (mut left, mut clean) = (0, 0);
+    let mut check = |data: &[u8]| {
+        let (new, in_sections) = super::restore_outer_bytes(data, &map);
+        let shown = new.as_deref().unwrap_or(data);
+        let want = super::compressed_sections(shown)
+            .iter()
+            .find_map(|s| match s {
+                Some(s) => placeholder_residue_plain(s, &map),
+                None => Some(FAKE.to_string()),
+            });
+        assert_eq!(in_sections, want);
+        *(if want.is_some() {
+            &mut left
+        } else {
+            &mut clean
+        }) += 1;
+    };
+    for first in &texts {
+        for second in &texts {
+            let data = with(&with(obj, compressed[0], first), compressed[1], second);
+            check(&data);
+            let mut loaded = data.clone();
+            loaded[compressed[0] + 8] |= 0x2;
+            check(&loaded);
+            let mut broken = data.clone();
+            let off = u(&data, compressed[1] + 0x18, 8);
+            broken[off + 24..off + 28].fill(0xff);
+            check(&broken);
+            // The table moved to the end, its last header cut short.
+            let mut cut = data.clone();
+            cut[0x28..0x30].copy_from_slice(&(data.len() as u64).to_le_bytes());
+            cut[0x3c..0x3e].copy_from_slice(&1u16.to_le_bytes());
+            cut.extend_from_slice(&data[compressed[0]..compressed[0] + 0x28]);
+            check(&cut);
+        }
+    }
+    assert!(left > 0 && clean > 0, "{left} {clean}");
 }

@@ -12265,7 +12265,12 @@ fn store_hash(path: &str) -> Option<&[u8]> {
 /// the real hash under upstream's renamed path. The swap is file-wide on
 /// purpose: a placeholder hash is synthetic (`outer_rewrite_map`), so no
 /// store object carries it and every whole occurrence is a placeholder.
-fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<Vec<u8>> {
+///
+/// Beside it, the stand-in still inside a compressed section after the swaps.
+fn restore_outer_bytes(
+    data: &[u8],
+    restore: &[(String, String)],
+) -> (Option<Vec<u8>>, Option<String>) {
     let hashes: Vec<(String, String)> = restore
         .iter()
         .filter_map(|(p, r)| {
@@ -12275,7 +12280,9 @@ fn restore_outer_bytes(data: &[u8], restore: &[(String, String)]) -> Option<Vec<
         .collect();
     let paths = rewrite_bytes(data, restore);
     let swapped = rewrite_bytes(paths.as_deref().unwrap_or(data), &hashes).or(paths);
-    restore_compressed_sections(swapped.as_deref().unwrap_or(data), restore, &hashes).or(swapped)
+    let (sections, left) =
+        restore_compressed_sections(swapped.as_deref().unwrap_or(data), restore, &hashes);
+    (sections.or(swapped), left)
 }
 
 /// A placed file's bytes with the outer outputs restored: None when it names
@@ -12292,8 +12299,9 @@ pub fn restore_placed(
     if placeholder_residue(data, restore).is_none() {
         return Ok(None);
     }
-    let rewritten = restore_outer_bytes(data, restore);
-    match placeholder_residue(rewritten.as_deref().unwrap_or(data), restore) {
+    let (rewritten, in_sections) = restore_outer_bytes(data, restore);
+    let shown = rewritten.as_deref().unwrap_or(data);
+    match placeholder_residue_plain(shown, restore).or(in_sections) {
         Some(p) => Err(p),
         None => Ok(rewritten),
     }
@@ -12308,17 +12316,19 @@ pub fn restore_placed(
 /// so `ch_size` stands; the stream is deflated again and written over the old
 /// one when it fits, else appended at the end of the file: such a section is
 /// never `SHF_ALLOC`, so no segment maps it and its offset is free. A piece a
-/// compiler split inside the section is not reached and is still residue.
+/// compiler split inside the section is not reached and is still residue: what
+/// `placeholder_residue` would say of the sections afterwards is answered from
+/// the text already inflated here.
 fn restore_compressed_sections(
     data: &[u8],
     restore: &[(String, String)],
     hashes: &[(String, String)],
-) -> Option<Vec<u8>> {
+) -> (Option<Vec<u8>>, Option<String>) {
     const SHF_ALLOC: u64 = 0x2;
     const SHF_COMPRESSED: u64 = 0x800;
     const CHDR: usize = 24;
     if !is_elf64_le(data) {
-        return None;
+        return (None, None);
     }
     let u64at = |d: &[u8], o: usize| {
         d.get(o..o + 8)
@@ -12328,22 +12338,25 @@ fn restore_compressed_sections(
         data.get(o..o + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
     };
-    let (shoff, shentsize, shnum) = (u64at(data, 0x28)? as usize, u16at(0x3a)?, u16at(0x3c)?);
+    let (Some(shoff), Some(shentsize), Some(shnum)) = (u64at(data, 0x28), u16at(0x3a), u16at(0x3c))
+    else {
+        return (None, None);
+    };
+    let shoff = shoff as usize;
     let mut out: Option<Vec<u8>> = None;
+    let mut left: Option<String> = None;
     for i in 0..shnum {
         let sh = shoff + i * shentsize;
         let cur = out.as_deref().unwrap_or(data);
-        let (Some(flags), Some(off), Some(size), Some(align)) = (
+        let (Some(flags), Some(off), Some(size)) = (
             u64at(cur, sh + 8),
             u64at(cur, sh + 0x18),
             u64at(cur, sh + 0x20),
-            u64at(cur, sh + 0x30),
         ) else {
             break;
         };
         let (off, size) = (off as usize, size as usize);
         if flags & SHF_COMPRESSED == 0
-            || flags & SHF_ALLOC != 0
             || size < CHDR
             || cur.get(off..off + 4) != Some(&1u32.to_le_bytes()[..])
         {
@@ -12353,11 +12366,17 @@ fn restore_compressed_sections(
             continue;
         };
         let Ok(plain) = miniz_oxide::inflate::decompress_to_vec_zlib(stream) else {
+            left = left.or_else(|| restore.first().map(|(p, _)| p.clone()));
             continue;
         };
-        let paths = rewrite_bytes(&plain, restore);
-        let Some(swapped) = rewrite_bytes(paths.as_deref().unwrap_or(&plain), hashes).or(paths)
-        else {
+        let align = u64at(cur, sh + 0x30).filter(|_| flags & SHF_ALLOC == 0);
+        let swapped = align.and_then(|_| {
+            let paths = rewrite_bytes(&plain, restore);
+            rewrite_bytes(paths.as_deref().unwrap_or(&plain), hashes).or(paths)
+        });
+        left = left
+            .or_else(|| placeholder_residue_plain(swapped.as_deref().unwrap_or(&plain), restore));
+        let (Some(swapped), Some(align)) = (swapped, align) else {
             continue;
         };
         let mut section = cur[off..off + CHDR].to_vec();
@@ -12371,7 +12390,7 @@ fn restore_compressed_sections(
             &section,
         ));
     }
-    out
+    (out, left)
 }
 
 /// `data` with the non-alloc section whose header is at `sh` (occupying
@@ -12454,27 +12473,46 @@ pub fn placeholder_residue(data: &[u8], restore: &[(String, String)]) -> Option<
 }
 
 fn placeholder_residue_plain(data: &[u8], restore: &[(String, String)]) -> Option<String> {
-    StandInScan::new(restore).find(data).map(str::to_string)
+    let found = StandInScan::of(restore).find(data)?;
+    Some(restore[found].0.clone())
 }
 
 /// A search for any `RESIDUE_WINDOW` bytes of a stand-in's hash.
-struct StandInScan<'a> {
+struct StandInScan {
     // Fx, not SipHash: a run of hash-alphabet bytes costs one lookup each.
-    windows: rustc_hash::FxHashMap<[u8; RESIDUE_WINDOW], &'a str>,
+    /// Each window, by the place of its stand-in in the map.
+    windows: rustc_hash::FxHashMap<[u8; RESIDUE_WINDOW], usize>,
     /// Whether two bytes stand side by side in some hash, by `pair`.
     pairs: Vec<bool>,
 }
 
-impl<'a> StandInScan<'a> {
-    fn new(restore: &'a [(String, String)]) -> Self {
+impl StandInScan {
+    /// The scan for a map. A run has one, and asks of every file it places, so
+    /// the last one made is kept.
+    fn of(restore: &[(String, String)]) -> Arc<Self> {
+        type Last = Option<(Vec<String>, Arc<StandInScan>)>;
+        static LAST: std::sync::RwLock<Last> = std::sync::RwLock::new(None);
+        let stand_ins = || restore.iter().map(|(placeholder, _)| placeholder);
+        if let Some((made_of, scan)) = &*LAST.read().unwrap() {
+            if stand_ins().eq(made_of) {
+                return Arc::clone(scan);
+            }
+        }
+        let scan = Arc::new(Self::new(restore));
+        let made = (stand_ins().cloned().collect(), Arc::clone(&scan));
+        *LAST.write().unwrap() = Some(made);
+        scan
+    }
+
+    fn new(restore: &[(String, String)]) -> Self {
         let mut windows = rustc_hash::FxHashMap::default();
         let mut pairs = vec![false; 1 << 16];
-        for (placeholder, _) in restore {
+        for (at, (placeholder, _)) in restore.iter().enumerate() {
             let Some(hash) = store_hash(placeholder) else {
                 continue;
             };
             for w in hash.windows(RESIDUE_WINDOW) {
-                windows.insert(w.try_into().unwrap(), placeholder.as_str());
+                windows.insert(w.try_into().unwrap(), at);
             }
             for w in hash.windows(2) {
                 pairs[Self::pair(w[0], w[1])] = true;
@@ -12489,7 +12527,7 @@ impl<'a> StandInScan<'a> {
 
     /// A window holds `RESIDUE_WINDOW - 1` pairs, so looking at every pair
     /// that far apart misses none, and most of a binary is stepped over.
-    fn find(&self, data: &[u8]) -> Option<&'a str> {
+    fn find(&self, data: &[u8]) -> Option<usize> {
         const STEP: usize = RESIDUE_WINDOW - 1;
         if self.windows.is_empty() {
             return None;
@@ -12499,7 +12537,7 @@ impl<'a> StandInScan<'a> {
             if self.pairs[Self::pair(data[at - 1], data[at])] {
                 for start in at - STEP..at {
                     let window = data.get(start..start + RESIDUE_WINDOW);
-                    if let Some(p) = window
+                    if let Some(&p) = window
                         .and_then(|w| self.windows.get(<&[u8; RESIDUE_WINDOW]>::try_from(w).ok()?))
                     {
                         return Some(p);
@@ -12517,16 +12555,16 @@ impl<'a> StandInScan<'a> {
 /// buffer: a program of 100 MB read whole costs twice as much, most of it in the
 /// memory it is read into.
 pub fn read_if_stand_in(path: &Path, restore: &[(String, String)]) -> Result<Option<Vec<u8>>> {
-    use std::io::Read as _;
+    use std::io::{Read as _, Seek as _};
     if restore.is_empty() {
         return Ok(None);
     }
-    let scan = StandInScan::new(restore);
     let mut file = fs::File::open(path)?;
-    let mut buf = vec![0; 64 << 10];
-    let mut kept = 0;
-    let suspect = has_compressed_section(&file)
-        || loop {
+    let suspect = has_compressed_section(&file) || {
+        let scan = StandInScan::of(restore);
+        let mut buf = vec![0; 64 << 10];
+        let mut kept = 0;
+        loop {
             let read = match file.read(&mut buf[kept..]) {
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 read => read?,
@@ -12541,8 +12579,15 @@ pub fn read_if_stand_in(path: &Path, restore: &[(String, String)]) -> Result<Opt
             // A window can begin in this buffer and end in the next.
             kept = end.min(RESIDUE_WINDOW - 1);
             buf.copy_within(end - kept..end, 0);
-        };
-    Ok(suspect.then(|| fs::read(path)).transpose()?)
+        }
+    };
+    if !suspect {
+        return Ok(None);
+    }
+    let mut whole = Vec::new();
+    file.rewind()?;
+    file.read_to_end(&mut whole)?;
+    Ok(Some(whole))
 }
 
 /// Whether an ELF file has a compressed section, whose text no scan of the
