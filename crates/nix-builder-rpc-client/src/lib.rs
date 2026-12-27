@@ -20,6 +20,8 @@ pub mod aterm;
 mod earlier_stamps;
 mod file_nar;
 
+pub use earlier_stamps::NewStamps;
+
 // The keys are paths the driver made, looked up for every input of every step.
 use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};

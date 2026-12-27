@@ -8426,8 +8426,8 @@ pub fn persist_resolve_caches(
     store_dir: &StoreDir,
 ) -> Result<()> {
     crate::resolve_cache::flush()?;
-    if let Some(lines) = rpc_client.nar_stamps_to_save(store_dir) {
-        crate::resolve_cache::save_nar_stamps(&lines)?;
+    if let Some(new) = rpc_client.nar_stamps_to_save(store_dir) {
+        crate::resolve_cache::save_nar_stamps(&new)?;
     }
     crate::discovery_cache::flush()
 }
@@ -12093,6 +12093,8 @@ struct Outer {
     /// Real path to stand-in, and back.
     rewrite: Vec<(String, String)>,
     restore: Vec<(String, String)>,
+    /// Stands for `rewrite` (`outer_note`).
+    note: String,
 }
 
 fn outer() -> &'static Outer {
@@ -12112,6 +12114,13 @@ fn read_outer() -> Outer {
             .filter_map(|o| std::env::var(o).ok())
             .collect(),
         restore: rewrite.iter().cloned().map(|(r, p)| (p, r)).collect(),
+        note: {
+            let all = rewrite
+                .iter()
+                .flat_map(|(r, p)| [r.as_str(), "\n", p, "\n"]);
+            let hash = crate::ninja_state::rapidhash(all.collect::<String>().as_bytes());
+            format!("{hash:016x}")
+        },
         rewrite,
     }
 }
@@ -13377,11 +13386,9 @@ fn new_opaque_file_first(
     let t0 = std::time::Instant::now();
     let md = fs::metadata(&canonical_path)?;
 
-    // Everything below reads the file to decide what to upload. Once this
-    // process has done that, the answer stands while size and mtime do. A
-    // stamp left by an earlier run is not enough: `rewritten_uploads` has to be
-    // filled in this one.
-    if checked_uploads().lock().unwrap().contains(&canonical_path) {
+    // Everything below reads the file to decide what to upload. Once that was
+    // done, the answer stands while size and mtime do.
+    if checked_before(rpc_client, &canonical_path, &md) {
         if let Some(store_path) = rpc_client.nar_uploaded_as(&canonical_path, &md, t0) {
             remember_asked(&relative_path, &path, &canonical_path, md, now);
             return Ok(DerivedFile::new(
@@ -13528,6 +13535,8 @@ fn new_opaque_file_first(
     upload_temp_done(upload_src);
     let store_path = store_path?;
     remember_asked(&relative_path, &path, &canonical_path, md, now);
+    let names_outer = if names_outer { NAMES_OUTER } else { "" };
+    rpc_client.note_upload(&canonical_path, format!("{}{names_outer}", outer_note()));
     checked_uploads().lock().unwrap().insert(canonical_path);
 
     Ok(DerivedFile::new(
@@ -13607,6 +13616,33 @@ fn is_cmake_depend_info(path: &Path) -> bool {
     path.last_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.ends_with("DependInfo.json"))
+}
+
+/// Whether this file was read before, as it is, and looked through for the
+/// outer output paths there are now: in this process, or by an earlier driver
+/// that noted beside the file's stamp what it found. A driver on the compiler
+/// route read every header of its compile for that and nothing else.
+fn checked_before(rpc_client: &BuilderRpcClient, canonical: &Path, md: &fs::Metadata) -> bool {
+    if checked_uploads().lock().unwrap().contains(canonical) {
+        return true;
+    }
+    let note = rpc_client.upload_note(canonical, md);
+    let found = note.as_deref().and_then(|n| n.strip_prefix(outer_note()));
+    if found == Some(NAMES_OUTER) {
+        rewritten_uploads().lock().unwrap().insert(canonical.into());
+    }
+    matches!(found, Some("" | NAMES_OUTER))
+}
+
+/// Ends the note of an upload that carries a stand-in.
+const NAMES_OUTER: &str = "+";
+
+/// What an upload's note says of the paths that were looked for in it.
+fn outer_note() -> &'static str {
+    match outer_rewrite_map() {
+        [] => "none",
+        _ => &outer().note,
+    }
 }
 
 /// Canonical paths `new_opaque_file` has read and uploaded in this process.

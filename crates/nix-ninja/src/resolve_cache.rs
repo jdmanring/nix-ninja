@@ -25,6 +25,7 @@ use crate::derived::DerivedFile;
 use anyhow::Result;
 use deps_infer::last_name::LastName;
 use harmonia_store_path::StoreDir;
+use nix_builder_rpc_client::NewStamps;
 use rustc_hash::FxHashMap as HashMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -590,11 +591,19 @@ pub fn load_nar_stamps() -> Option<String> {
     None
 }
 
-/// Rewrite the stamp file wholesale, atomically (`replace_atomically`), so a
-/// killed driver leaves the previous complete file rather than a torn one.
-pub fn save_nar_stamps(lines: &str) -> Result<()> {
+/// Adds the stamps in one write, which other drivers' do not come between, or
+/// where they are all there is, replaces the file (`replace_atomically`).
+pub fn save_nar_stamps(new: &NewStamps) -> Result<()> {
     if let Some(cache) = CACHE.get().and_then(|c| c.as_ref()) {
-        replace_atomically(&cache.nar_path, &format!("{NAR_HEADER}\n{lines}"))?;
+        let lines = &new.lines;
+        match new.whole {
+            true => replace_atomically(&cache.nar_path, &format!("{NAR_HEADER}\n{lines}"))?,
+            false => append_lines(
+                &cache.nar_path,
+                NAR_HEADER,
+                lines.strip_suffix('\n').map(str::to_string),
+            )?,
+        }
     }
     Ok(())
 }
@@ -745,11 +754,17 @@ mod tests {
         // NAR stamps come back as they were saved, and a wrong header discards
         // the file. Which of them still hold is the client's to ask.
         assert_eq!(load_nar_stamps(), None);
-        for lines in ["", "/src/a.c\t5\t7\t/nix/store/x\n"] {
-            save_nar_stamps(lines).unwrap();
+        let (one, two) = ("/a.c\t5\t7\t/nix/store/x\n", "/b.c\t5\t7\t/nix/store/y\n");
+        for (whole, lines, now) in [
+            (false, one, one.to_string()),
+            (false, two, format!("{one}{two}")),
+            (true, one, one.to_string()),
+        ] {
+            let lines = lines.to_string();
+            save_nar_stamps(&NewStamps { lines, whole }).unwrap();
             let body = fs::read_to_string(bd.join(NAR_FILE)).unwrap();
-            assert!(body.starts_with(NAR_HEADER), "{body}");
-            assert_eq!(load_nar_stamps().as_deref(), Some(lines));
+            assert_eq!(body, format!("{NAR_HEADER}\n{now}"));
+            assert_eq!(load_nar_stamps(), Some(now));
         }
         fs::write(bd.join(NAR_FILE), "wrong-header\njunk\n").unwrap();
         assert_eq!(load_nar_stamps(), None);
