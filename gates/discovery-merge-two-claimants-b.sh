@@ -37,8 +37,8 @@
 # offered and the merge, not the scanner, resolved it.
 #
 #   PASS       the object builds, the swap fired, the guard line printed
-#              EXACTLY TWICE (the scan offers config.h from the generated
-#              seed and from the includer; the merge drops both)
+#              EXACTLY ONCE (the scan offers config.h from the generated
+#              seed; the merge drops it)
 #   FAIL       "Two files claim one build path" (the class), or the object
 #              did not build for a reason this gate names
 #   NO ANSWER  the derivation did not build, the swap never fired (no first
@@ -159,13 +159,12 @@ if [ "$class" -gt 0 ]; then
   cat "$P/build.log" "$TASKLOG" | command grep -m1 -E 'Two files claim|is already a file, and a second input wants' | cut -c1-200 | sed 's/^/  /'
   exit 1
 fi
-# EXACTLY TWO, measured on 48bd866 and pinned: discovery offers config.h
-# once from the generated seed and once from the includer. A count of one
-# says one route stopped offering, which is a scanner change this gate
-# would otherwise wave through; more than two says a new route appeared.
-# Either is a finding about the tree, not a pass.
-if [ "$verdict" = built ] && [ "$guard" -eq 2 ]; then
-  echo "PASS: the second claimant was offered twice and the merge kept one"
+# EXACTLY ONE, measured and pinned. Before a924f5f the walk listed a header it
+# reached by a relative path under its real path too, and offered config.h
+# twice: 0.3.179 fails here with 2. More than one says a header has two names
+# again or a new route appeared, which is a finding about the tree, not a pass.
+if [ "$verdict" = built ] && [ "$guard" -eq 1 ]; then
+  echo "PASS: the second claimant was offered once and the merge kept the first"
   exit 0
 fi
 if [ "$verdict" = built ] && [ "$guard" -eq 0 ]; then
@@ -174,7 +173,7 @@ if [ "$verdict" = built ] && [ "$guard" -eq 0 ]; then
   exit 2
 fi
 if [ "$verdict" = built ]; then
-  echo "FAIL: the object built with the guard line printed $guard time(s), not 2;"
+  echo "FAIL: the object built with the guard line printed $guard time(s), not 1;"
   echo "      the number of routes offering config.h changed, read the discovery lines"
   command grep -n 'discovery ' "$P/build.log" | sed 's/^/  /'
   exit 1
