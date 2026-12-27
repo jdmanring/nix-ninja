@@ -20,13 +20,12 @@
 //! macro: every definition a quoted path, each file declared, or the line in
 //! a branch the compile cannot take.
 
-use crate::derived::{DerivedFile, InStore, InputLines};
+use crate::derived::{DerivedFile, InputLines};
 use crate::task::normalize_build_path_lexical;
 pub use deps_infer::c_include_parser::is_wrapper_flag_variable;
 use deps_infer::c_include_parser::{after_hash, is_plain, wrapper_flags, Made};
 use deps_infer::last_name::{under, LastName};
 use deps_infer::real_path::real_path;
-use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::header_like;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -377,9 +376,9 @@ fn line_kind(line: &[u8]) -> Option<Line<'_>> {
     .then_some(Line::Kind("module"))
 }
 
-/// Drops from `NIX_NINJA_INPUTS` every header-shaped entry not in `reached`
-/// (the unit is a source, never header shaped, so it always stays), and from `drv.inputs` every path that only
-/// dropped entries name (a producer some kept entry still names stays).
+/// Drops from `lines` every header-shaped entry not in `reached` (the unit is a
+/// source, never header shaped, so it always stays). With its last line a file
+/// is no input of the step either.
 /// Paths are compared absolute (relative ones joined onto `build_dir`),
 /// lexically. Returns the count dropped, or, changing nothing, every
 /// carried header the walk did not reach whose build path ENDS WITH one of
@@ -387,7 +386,6 @@ fn line_kind(line: &[u8]) -> Option<Line<'_>> {
 /// compiler may have taken that file where the walk took another of its
 /// name, and what it includes in turn has not been walked.
 pub fn narrow_to_reached(
-    drv: &mut Derivation,
     lines: &mut InputLines,
     build_dir: &Path,
     reached: &[impl AsRef<Path>],
@@ -462,11 +460,6 @@ pub fn narrow_to_reached(
     for file in &dropped {
         lines.remove(file);
     }
-    let mut gone: rustc_hash::FxHashSet<InStore> = dropped.iter().map(InStore::from).collect();
-    for file in lines.iter() {
-        gone.remove(&file.into());
-    }
-    drv.inputs.retain(|input| !gone.contains(&input.into()));
     Ok(dropped.len())
 }
 
@@ -477,7 +470,6 @@ pub fn narrow_to_reached(
 /// need not sit on disk where the walk looks), and is never dropped. Every
 /// doubt keeps the derivation whole and counts it.
 pub fn narrow_compile(
-    drv: &mut Derivation,
     lines: &mut InputLines,
     cmdline: &str,
     build_dir: &Path,
@@ -486,12 +478,11 @@ pub fn narrow_compile(
     outer: &[String],
 ) {
     let began = std::time::Instant::now();
-    narrow_compile_timed(drv, lines, cmdline, build_dir, view, also_keep, outer);
+    narrow_compile_timed(lines, cmdline, build_dir, view, also_keep, outer);
     took(ALL, began);
 }
 
 fn narrow_compile_timed(
-    drv: &mut Derivation,
     lines: &mut InputLines,
     cmdline: &str,
     build_dir: &Path,
@@ -602,7 +593,7 @@ fn narrow_compile_timed(
             .chain(staged.iter().chain(also_keep).map(PathBuf::as_path))
             .collect();
         let began = std::time::Instant::now();
-        let narrowed = narrow_to_reached(drv, lines, build_dir, &reached, &spelled);
+        let narrowed = narrow_to_reached(lines, build_dir, &reached, &spelled);
         took(REWRITE, began);
         match narrowed {
             Ok(n) => {

@@ -190,7 +190,7 @@ fn a_derivation_already_there_is_not_sent_again() {
         drv.args.push(started.to_string().into_bytes().into());
         let inputs = refs[..given].iter().cloned();
         drv.inputs.extend(inputs.map(SingleDerivedPath::Opaque));
-        let (text, all) = super::printed(&store_dir, drv.clone());
+        let (text, all) = super::printed(&store_dir, super::split(drv.clone()));
         assert_eq!(all.len(), given);
         let named = super::text_path(&store_dir, "nn-again.drv".parse().unwrap(), &text, &all);
         let there = named.to_absolute_path(&store_dir);

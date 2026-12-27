@@ -6,18 +6,20 @@
 //! copy. Changing one through the handle copies the record first if another
 //! holder has it, so a clone is still a value of its own.
 
-use crate::task::{encoded_build_path, join_encoded_inputs, normal_spelling};
+use crate::task::{encoded_build_path, normal_spelling};
 use anyhow::Context;
 use deps_infer::c_include_parser::Files;
 use deps_infer::last_name::LastName;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::{StoreDir, StorePath};
-use nix_ninja_task::derived_file::{split_encoded_list, write_shown, DerivedFile as Record};
+use nix_ninja_task::derived_file::{
+    split_encoded_list, write_shown, DerivedFile as Record, ENCODED_LIST_SEP,
+};
 use rustc_hash::FxHasher;
 use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::ops::{Deref, DerefMut};
 use std::os::unix::ffi::OsStrExt as _;
@@ -281,33 +283,6 @@ fn place_of(path: &SingleDerivedPath) -> u64 {
             SingleDerivedPath::Opaque(drv) => hash(drv),
             SingleDerivedPath::Built { .. } => 0,
         },
-    }
-}
-
-/// What a file is or will be in the store, to look up by its place.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct InStore<'a>(u64, &'a SingleDerivedPath);
-
-impl Hash for InStore<'_> {
-    /// By the output too: all that one step makes is in one place, and a step
-    /// can make hundreds of headers.
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u64(self.0);
-        if let SingleDerivedPath::Built { output, .. } = self.1 {
-            output.hash(state);
-        }
-    }
-}
-
-impl<'a> From<&'a SingleDerivedPath> for InStore<'a> {
-    fn from(path: &'a SingleDerivedPath) -> Self {
-        InStore(place_of(path), path)
-    }
-}
-
-impl<'a> From<&'a DerivedFile> for InStore<'a> {
-    fn from(file: &'a DerivedFile) -> Self {
-        InStore(file.place(), &file.derived_path)
     }
 }
 
@@ -633,18 +608,85 @@ impl<'a> InputLines<'a> {
         Ok(lines)
     }
 
-    /// Writes the lines into `drv` in the order `join_encoded_inputs` gives
-    /// them, and answers their build paths in it.
+    /// Every input of a step whose lines these are, sorted and each once: what
+    /// its lines name and `others`. One of `Built` comes with its placeholder,
+    /// where a line has it.
+    pub fn inputs_with<'s>(
+        &'s self,
+        others: &'s BTreeSet<SingleDerivedPath>,
+    ) -> Vec<(&'s SingleDerivedPath, Option<&'s str>)> {
+        let lines = self.files.iter().map(|l| {
+            let shown = matches!(l.file.derived_path, SingleDerivedPath::Built { .. });
+            let shown = shown.then(|| &l.line().text[..l.line().path.start - 1]);
+            (l.file.place(), &l.file.derived_path, shown)
+        });
+        let others = others.iter().map(|path| (place_of(path), path, None));
+        let mut all: Vec<_> = others.chain(lines).collect();
+        all.sort_unstable_by(|(at, a, _), (other_at, b, _)| {
+            at.cmp(other_at).then_with(|| a.cmp(b))
+        });
+        all.dedup_by(|(at, a, shown), (kept_at, kept, kept_shown)| {
+            let same = at == kept_at && a == kept;
+            if same {
+                *kept_shown = kept_shown.or(*shown);
+            }
+            same
+        });
+        all.into_iter()
+            .map(|(_, path, shown)| (path, shown))
+            .collect()
+    }
+
+    /// Writes the lines into `drv`, with the inputs they name, and answers
+    /// their build paths in the order written.
     pub fn write_to(&self, drv: &mut Derivation) -> Vec<&str> {
+        drv.inputs
+            .extend(self.iter().map(|f| f.derived_path.clone()));
+        let (text, order) = self.text(&Default::default());
+        drv.env.insert(INPUTS.into(), text.into());
+        order
+    }
+
+    /// The lines as they are written, with the path `names` has for a
+    /// placeholder in its place, and their build paths in that order.
+    ///
+    /// By build path, then by the whole line; never by the whole line alone. It
+    /// opens with the store path, and for an input another step makes that is a
+    /// placeholder derived from the producer's derivation: when the producer
+    /// re-keys, its placeholder sorts elsewhere, the step then carries the same
+    /// inputs in a different order, and content-addressed early cutoff never
+    /// fires. The build path is stable.
+    pub fn text(&self, names: &Names) -> (Vec<u8>, Vec<&str>) {
         let lines = self.files.iter().map(ByLine::line);
         let mut lines: Vec<_> = lines.map(|l| (&l.text[l.path.clone()], &*l.text)).collect();
-        let text = join_encoded_inputs(&mut lines);
-        drv.env.insert(INPUTS.into(), text.into_bytes().into());
-        lines.into_iter().map(|(path, _)| path).collect()
+        lines.sort_unstable();
+        // A path is some way longer than the placeholder it replaces.
+        let room = lines.iter().map(|(_, l)| l.len() + 1).sum::<usize>() + names.len() * 32;
+        let mut out = Vec::with_capacity(room);
+        for (_, line) in &lines {
+            if !out.is_empty() {
+                out.extend_from_slice(ENCODED_LIST_SEP.as_bytes());
+            }
+            let line = line.as_bytes();
+            let named = (line.get(PLACEHOLDER) == Some(&b':'))
+                .then(|| names.get(&line[..PLACEHOLDER]))
+                .flatten();
+            if let Some(path) = named {
+                out.extend_from_slice(path);
+            }
+            out.extend_from_slice(&line[named.map_or(0, |_| PLACEHOLDER)..]);
+        }
+        (out, lines.into_iter().map(|(path, _)| path).collect())
     }
 }
 
-const INPUTS: &[u8] = b"NIX_NINJA_INPUTS";
+/// The path each placeholder stands for, by the placeholder.
+pub type Names<'a> = rustc_hash::FxHashMap<&'a [u8], &'a [u8]>;
+
+/// The length of a placeholder: a slash and a sha256 in Nix's base 32.
+const PLACEHOLDER: usize = 53;
+
+pub const INPUTS: &[u8] = b"NIX_NINJA_INPUTS";
 
 #[cfg(test)]
 mod derived_tests;

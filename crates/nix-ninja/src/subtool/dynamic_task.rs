@@ -425,7 +425,6 @@ pub fn update_derivation_with_discoveries(
         let known = match claimed.entry(bp) {
             Entry::Vacant(free) => {
                 free.insert(Some(line));
-                drv.inputs.insert(file.derived_path.clone());
                 new_deps.push(file.clone());
                 continue;
             }
@@ -682,6 +681,7 @@ mod tests {
             Vec::new(),
         );
 
+        lines.write_to(&mut drv);
         assert!(
             !drv.inputs.contains(&rewritten.derived_path),
             "the second claimant of config.h must not become an input"
@@ -830,7 +830,8 @@ mod tests {
                 want.join(ENCODED_LIST_SEP),
                 "{old}"
             );
-            let inputs = new.iter().map(|d| d.derived_path.clone()).collect();
+            let inputs = listed.iter().chain(&new).map(|d| d.derived_path.clone());
+            let inputs = inputs.collect();
             assert_eq!(drv.inputs, inputs, "{old}");
         }
     }
@@ -858,12 +859,14 @@ mod tests {
         let first = offer("/nix/store/f6m77zjnky9zy1vsiwfz3d9886x4pn3b-config.h");
         let second = offer("/nix/store/hz96sb8291vrix4ln92a6jbacypqh8qb-config.h");
 
+        let mut lines = InputLines::new([], &store_dir);
         let new_deps = update_derivation_with_discoveries(
             &mut drv,
-            &mut InputLines::new([], &store_dir),
+            &mut lines,
             vec![first.clone(), second.clone()],
             Vec::new(),
         );
+        lines.write_to(&mut drv);
 
         assert_eq!(new_deps.len(), 1, "exactly one offer survives");
         assert!(

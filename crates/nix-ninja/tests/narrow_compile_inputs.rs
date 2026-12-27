@@ -183,9 +183,6 @@ fn setup(
         b"/nn-task/bin/nix-ninja-task"[..].into(),
     );
     InputLines::new(&inputs, &sd).write_to(&mut drv);
-    for i in &inputs {
-        drv.inputs.insert(i.derived_path.clone());
-    }
     (drv, view, inputs)
 }
 
@@ -267,13 +264,13 @@ fn run_at(
     let also: Vec<PathBuf> = also_keep.iter().map(|b| Path::new(name).join(b)).collect();
     let before = drv.clone();
     let mut after = drv;
+    after.inputs.clear();
     let bd = fx.root.join("build");
     let back = std::env::current_dir().unwrap();
     std::env::set_current_dir(&bd).unwrap();
     let sd = store_dir(&fx.root);
     let mut lines = InputLines::new(&inputs, &sd);
     narrow_compile(
-        &mut after,
         &mut lines,
         &cmd.replace("{n}", name)
             .replace("{bd}", &bd.display().to_string())
@@ -410,11 +407,6 @@ fn a_header_outside_the_build_dir_matches_in_either_spelling() {
     use nix_ninja::narrow::narrow_to_reached;
     let sd = StoreDir::new(Path::new("/nix/store")).unwrap();
     let bd = Path::new("/build/source/build/sub");
-    let mut drv = Derivation::new(
-        "ninja-build".parse().unwrap(),
-        b"x86_64-linux"[..].into(),
-        b"/nn-task/bin/nix-ninja-task"[..].into(),
-    );
     let s = opaque(
         &sd,
         "/nix/store/00000000000000000000000000000007-s.h",
@@ -426,21 +418,11 @@ fn a_header_outside_the_build_dir_matches_in_either_spelling() {
         "../../src/t.h",
     );
     let mut lines = InputLines::new([&s, &t], &sd);
-    drv.inputs.insert(s.derived_path.clone());
-    drv.inputs.insert(t.derived_path.clone());
     let reached = vec![PathBuf::from("/build/source/src/s.h")];
-    let n = narrow_to_reached(&mut drv, &mut lines, bd, &reached, &reached[..0]);
+    let n = narrow_to_reached(&mut lines, bd, &reached, &reached[..0]);
     assert!(lines.contains(&s), "the read header stays");
     assert!(!lines.contains(&t), "the unread one goes");
     assert_eq!(n, Ok(1));
-    assert!(
-        drv.inputs.contains(&s.derived_path),
-        "the read header's upload stays an input"
-    );
-    assert!(
-        !drv.inputs.contains(&t.derived_path),
-        "the dropped one's upload leaves"
-    );
 }
 
 /// THE DIRECTIVES THE WALK DOES NOT MODEL, and the plain forms it does.
@@ -1125,11 +1107,6 @@ fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
     use nix_ninja::narrow::narrow_to_reached;
     let sd = StoreDir::new(Path::new("/nix/store")).unwrap();
     let bd = Path::new("/build/source/build/sub");
-    let mut drv = Derivation::new(
-        "ninja-build".parse().unwrap(),
-        b"x86_64-linux"[..].into(),
-        b"/nn-task/bin/nix-ninja-task"[..].into(),
-    );
     let s = opaque(
         &sd,
         "/nix/store/00000000000000000000000000000007-s.h",
@@ -1141,8 +1118,6 @@ fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
         "../../dist/t.h",
     );
     let mut lines = InputLines::new([&s, &t], &sd);
-    drv.inputs.insert(s.derived_path.clone());
-    drv.inputs.insert(t.derived_path.clone());
     let reached = vec![PathBuf::from("/build/source/src/s.h")];
     // Among other names, by its last component, and by more than one.
     for spelled in [
@@ -1152,19 +1127,17 @@ fn an_unreached_header_of_a_spelled_name_is_named_and_nothing_dropped() {
         // of every path.
         vec![PathBuf::new()],
     ] {
-        let n = narrow_to_reached(&mut drv, &mut lines, bd, &reached, &spelled);
+        let n = narrow_to_reached(&mut lines, bd, &reached, &spelled);
         assert_eq!(n, Err(vec![PathBuf::from("../../dist/t.h")]), "{spelled:?}");
     }
     // The last component alone is not the name.
-    let mut other = drv.clone();
     let src = [PathBuf::from("src/t.h")];
-    let n = narrow_to_reached(&mut other, &mut lines.clone(), bd, &reached, &src);
+    let n = narrow_to_reached(&mut lines.clone(), bd, &reached, &src);
     assert_eq!(n, Ok(1));
     assert!(
         lines.contains(&s) && lines.contains(&t),
         "nothing is dropped"
     );
-    assert!(drv.inputs.contains(&t.derived_path));
 }
 
 /// Two directories only the compiler wrapper's flags name, as it names the

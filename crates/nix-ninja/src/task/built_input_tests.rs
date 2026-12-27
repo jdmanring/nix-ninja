@@ -10,7 +10,9 @@ fn output_of(drv: &str, output: &str) -> SingleDerivedPath {
 
 /// Every place a step names another's output takes the path it was built to,
 /// and nothing else moves: not the step's own output, which has no path yet,
-/// nor a store path the command already names.
+/// nor a store path the command already names. Over every set of files among
+/// two steps' outputs and a source, some of them named by no line, this is the
+/// derivation written with placeholders and then changed.
 #[test]
 fn a_built_input_is_named_by_its_path_everywhere() {
     let store = StoreDir::default();
@@ -19,61 +21,72 @@ fn a_built_input_is_named_by_its_path_everywhere() {
     let built_a: StorePath = "22222222222222222222222222222222-a.o".parse().unwrap();
     let built_b: StorePath = "33333333333333333333333333333333-b.o".parse().unwrap();
     let source: StorePath = "44444444444444444444444444444444-c.c".parse().unwrap();
+    // As long as a placeholder.
+    let long: StorePath = "55555555555555555555555555555555-name-is-9"
+        .parse()
+        .unwrap();
+    assert_eq!(store.display(&long).to_string().len(), 53);
+    let opaque = |p: &StorePath| SingleDerivedPath::Opaque(p.clone());
     let spelled =
         |i: &SingleDerivedPath| store.display(&StorePathOrPlaceholder::from(i)).to_string();
     let own = Placeholder::standard_output(&"out".parse().unwrap())
         .render()
         .display()
         .to_string();
-
-    let mut drv = Derivation::new(
-        TASK_DRV_NAME.parse().unwrap(),
-        "x86_64-linux".to_string().into_bytes().into(),
-        "/bin/sh".to_string().into_bytes().into(),
-    );
-    drv.inputs = [
-        a.clone(),
-        b.clone(),
-        SingleDerivedPath::Opaque(source.clone()),
-    ]
-    .into_iter()
-    .collect();
     let (pa, pb, c) = (spelled(&a), spelled(&b), store.display(&source).to_string());
-    drv.args
-        .push(format!("ld {pa} {pb} {c} -o {own}").into_bytes().into());
-    drv.env.insert(
-        "NIX_NINJA_INPUTS".to_string().into_bytes().into(),
-        format!("{pa}:a.o:\n{pa}:copy/a.o:\n{c}:c.c:")
-            .into_bytes()
-            .into(),
-    );
+    let command = format!("ld {pa} {pb} {c} -o {own}");
+    let file = |path: &SingleDerivedPath, at: &str| DerivedFile::new(path.clone(), at.into(), None);
+    let files = [
+        file(&a, "z/a.o"),
+        file(&b, "b.o"),
+        file(&a, "copy/a.o"),
+        file(&opaque(&source), "c.c"),
+        file(&opaque(&long), "l.h"),
+        // What `b` was built to, given as a source as well.
+        file(&opaque(&built_b), "again/b.o"),
+    ];
+    let named = |text: &str| {
+        let text = text.replace(&pa, &store.display(&built_a).to_string());
+        text.replace(&pb, &store.display(&built_b).to_string())
+    };
+    for listed in 0..1 << files.len() {
+        let listed = |n: &usize| listed >> n & 1 == 1;
+        let lines = (0..files.len()).filter(listed).map(|n| &files[n]);
+        let lines = InputLines::new(lines, &store);
+        let mut drv = Derivation::new(
+            TASK_DRV_NAME.parse().unwrap(),
+            "x86_64-linux".to_string().into_bytes().into(),
+            "/bin/sh".to_string().into_bytes().into(),
+        );
+        drv.args.push(command.clone().into_bytes().into());
+        let others = [a.clone(), b.clone(), opaque(&source)]
+            .into_iter()
+            .collect();
+        let mut want = drv.clone();
+        want.inputs = others;
+        let others = want.inputs.clone();
+        let order: Vec<_> = lines.write_to(&mut want);
+        let text = |v: &[u8]| named(std::str::from_utf8(v).unwrap());
+        let inputs = want.inputs.iter().map(|i| match i {
+            i if *i == a => built_a.clone(),
+            i if *i == b => built_b.clone(),
+            i => i.root_path().clone(),
+        });
 
-    replace_built_inputs(
-        &mut drv,
-        &store,
-        &[a, b],
-        vec![built_a.clone(), built_b.clone()],
-    );
-
-    let (ra, rb) = (
-        store.display(&built_a).to_string(),
-        store.display(&built_b).to_string(),
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&drv.args[0]),
-        format!("ld {ra} {rb} {c} -o {own}")
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&drv.env[&b"NIX_NINJA_INPUTS"[..]]),
-        format!("{ra}:a.o:\n{ra}:copy/a.o:\n{c}:c.c:")
-    );
-    let inputs: Vec<_> = drv.inputs.iter().cloned().collect();
-    let mut want: Vec<_> = [built_a, built_b, source]
-        .into_iter()
-        .map(SingleDerivedPath::Opaque)
-        .collect();
-    want.sort();
-    assert_eq!(inputs, want);
+        let all = lines.inputs_with(&others);
+        let paths = vec![built_a.clone(), built_b.clone()];
+        let (got, got_order) = name_built_inputs(drv, &lines, &all[..2], &all[2..], paths);
+        assert_eq!(got_order, order);
+        assert_eq!(got.inputs.srcs, inputs.collect());
+        assert!(got.inputs.drvs.is_empty());
+        assert_eq!(text(&got.args[0]), text(&want.args[0]));
+        assert!(!got.args[0].windows(pa.len()).any(|w| w == pa.as_bytes()));
+        let env = |env: &std::collections::BTreeMap<_, _>| format!("{env:?}");
+        for value in want.env.values_mut() {
+            *value = text(value).into_bytes().into();
+        }
+        assert_eq!(env(&got.env), env(&want.env));
+    }
 }
 
 /// Texts put together from placeholders, hashes a byte too short or too long,

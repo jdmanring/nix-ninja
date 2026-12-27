@@ -2,10 +2,11 @@ use super::{
     paths_differ, place_of, same_path, sort_and_dedup, DerivedFile, Files, InPlace, InputLines,
     InputSet, Kinds,
 };
-use crate::task::{encoded_build_path, join_encoded_inputs};
+use crate::task::encoded_build_path;
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
+use nix_ninja_task::derived_file::ENCODED_LIST_SEP;
 use std::path::{Path, PathBuf};
 
 fn file(store: &str, build: &str) -> DerivedFile {
@@ -216,8 +217,9 @@ fn kept_lines_are_the_texts_a_file_encodes_to() {
             } else {
                 assert_eq!(lines.insert(f), texts.insert(text));
             }
-            let pairs = texts.iter().map(|t| (encoded_build_path(t), t.as_str()));
-            let want = join_encoded_inputs(&mut pairs.collect::<Vec<_>>());
+            let mut want: Vec<_> = texts.iter().map(String::as_str).collect();
+            want.sort_by_key(|t| (encoded_build_path(t), *t));
+            let want = want.join(ENCODED_LIST_SEP);
             lines.write_to(&mut drv);
             assert_eq!(drv.env[&b"NIX_NINJA_INPUTS"[..]], want.into_bytes());
         }
@@ -231,6 +233,40 @@ fn kept_lines_are_the_texts_a_file_encodes_to() {
             "{e}"
         );
     }
+}
+
+/// Two files of one basename and one content are one store path. Taking out the
+/// line of one leaves the path to the other (qtbase 6.11.2's
+/// `include/QtCore/QtCore` and its `.syncqt_staging` twin), and what no line
+/// names is an input all the same, once.
+#[test]
+fn a_step_has_the_inputs_its_lines_name() {
+    let store_dir = StoreDir::new(Path::new("/nix/store")).unwrap();
+    let path = |p: &str| SingleDerivedPath::Opaque(store_dir.parse(p).unwrap());
+    let header = path("/nix/store/qfy4xvpy89qp6pd8aj8ywzr7k4hdghqs-QtCore");
+    let tool = path("/nix/store/6zd1c66pp1qpjpryc2h3l8qgy3b94h4q-bash");
+    let made = SingleDerivedPath::Built {
+        drv_path: std::sync::Arc::new(tool.clone()),
+        output: "out".parse().unwrap(),
+    };
+    let shown = DerivedFile::new(header.clone(), "include/QtCore/QtCore".into(), None);
+    let staged = DerivedFile::new(header.clone(), "include/.staging/QtCore".into(), None);
+    let gen = DerivedFile::new(made.clone(), "gen/a.h".into(), None);
+    let mut lines = InputLines::new([&shown, &staged, &gen], &store_dir);
+    let others = [tool.clone(), made.clone()].into_iter().collect();
+    let placeholder = encoded_path(gen.line(&store_dir));
+    let all = [(&made, Some(placeholder)), (&tool, None), (&header, None)];
+    assert_eq!(lines.inputs_with(&others), all);
+    lines.remove(&shown);
+    assert_eq!(lines.inputs_with(&others), all);
+    lines.remove(&staged);
+    assert_eq!(lines.inputs_with(&others), all[..2]);
+    lines.remove(&gen);
+    assert_eq!(lines.inputs_with(&others), [(&made, None), (&tool, None)]);
+}
+
+fn encoded_path(line: &str) -> &str {
+    line.split_once(':').unwrap().0
 }
 
 fn derivation() -> Derivation {
@@ -262,9 +298,10 @@ fn a_derivation_gives_back_the_lines_written_into_it() {
         DerivedFile::new(made.clone(), "gen/a.h".into(), Some("gen/a.h".into())),
     ];
     let mut drv = derivation();
-    drv.inputs = files.iter().map(|f| f.derived_path.clone()).collect();
     let paths = InputLines::new(&files, &store_dir);
     assert_eq!(paths.write_to(&mut drv), ["b.h", "gen/a.h", "src/a.h"]);
+    let named = files.iter().map(|f| f.derived_path.clone()).collect();
+    assert_eq!(drv.inputs, named);
 
     let read = InputLines::of(&drv, &store_dir).unwrap();
     assert_eq!(read.iter().count(), files.len());

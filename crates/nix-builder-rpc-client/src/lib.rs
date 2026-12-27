@@ -2339,46 +2339,31 @@ fn text_path(
     StorePath::from_hash(&Sha256::digest(print), name)
 }
 
-/// The text of a derivation and the store paths it refers to.
-///
-/// Harmonia's printer takes the inputs split into sources and derivations. A
-/// step in local mode has sources alone, hundreds of them and already in
-/// order, and then the split set is the reference set as well: it is built
-/// once, from the paths themselves.
-fn printed(store_dir: &StoreDir, drv: Derivation) -> (Vec<u8>, StorePathSet) {
-    let only_sources = drv
-        .inputs
-        .iter()
-        .all(|p| matches!(p, SingleDerivedPath::Opaque(_)));
-    let mut roots = StorePathSet::new();
-    let inputs = if only_sources {
-        DerivationInputs {
-            srcs: drv
-                .inputs
-                .into_iter()
-                .filter_map(|p| match p {
-                    SingleDerivedPath::Opaque(p) => Some(p),
-                    SingleDerivedPath::Built { .. } => None,
-                })
-                .collect(),
-            ..Default::default()
-        }
-    } else {
-        roots = drv.inputs.iter().map(|p| p.root_path().clone()).collect();
-        DerivationInputs::from(&drv.inputs)
-    };
-    let full = DerivationT {
+/// A derivation as harmonia's printer takes it, its inputs split into sources
+/// and derivations.
+pub type SplitDerivation = DerivationT<DerivationInputs>;
+
+/// `drv` with its inputs split.
+pub fn split(drv: Derivation) -> SplitDerivation {
+    DerivationT {
         name: drv.name,
         outputs: drv.outputs,
-        inputs,
+        inputs: DerivationInputs::from(&drv.inputs),
         platform: drv.platform,
         builder: drv.builder,
         args: drv.args,
         env: drv.env,
         structured_attrs: drv.structured_attrs,
-    };
-    let (bytes, srcs) = aterm::print(store_dir, full);
-    (bytes, if only_sources { srcs } else { roots })
+    }
+}
+
+/// The text of a derivation and the store paths it refers to: its sources, and
+/// the derivations it takes outputs of. A step in local mode has sources alone.
+fn printed(store_dir: &StoreDir, drv: SplitDerivation) -> (Vec<u8>, StorePathSet) {
+    let drvs: Vec<StorePath> = drv.inputs.drvs.keys().cloned().collect();
+    let (bytes, mut refs) = aterm::print(store_dir, drv);
+    refs.extend(drvs);
+    (bytes, refs)
 }
 
 /// The runtime the requests run on.
@@ -2744,6 +2729,16 @@ impl BuilderRpcClient {
     // Serialise a derivation and add it to the store.
     // Should be preferred to `add_to_store_text` for derivations,
     pub fn add_drv_to_store(&self, store_dir: &StoreDir, drv: Derivation) -> Result<StorePath> {
+        self.add_split_drv_to_store(store_dir, split(drv))
+    }
+
+    /// `add_drv_to_store` for one whose inputs are sources and derivations
+    /// already.
+    pub fn add_split_drv_to_store(
+        &self,
+        store_dir: &StoreDir,
+        drv: SplitDerivation,
+    ) -> Result<StorePath> {
         let name = format!("{}.drv", drv.name);
         let (bytes, refs) = printed(store_dir, drv);
         // On a host the store shows whether an earlier run wrote it. Then the

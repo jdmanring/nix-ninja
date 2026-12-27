@@ -103,6 +103,7 @@ fn a_walk_lands_in_the_inputs_and_the_mkdirs() {
         &entered,
     );
     assert_eq!(discovered.len(), 1, "a file reached twice is one input");
+    set.write_to(&mut drv);
     assert!(drv.inputs.contains(&iface.derived_path));
     assert!(drv.inputs.contains(&SingleDerivedPath::Opaque(boost)));
     let mk = drv

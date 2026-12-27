@@ -26,7 +26,8 @@ use n2::{
     densemap::{DenseMap, Index},
     graph::{self, Build, BuildDependencies, BuildId, FileId, Graph},
 };
-use nix_builder_rpc_client::{BuilderRpcClient, Patience};
+use nix_builder_rpc_client::aterm::push_base_name;
+use nix_builder_rpc_client::{split, BuilderRpcClient, Patience, SplitDerivation};
 use nix_ninja_task::derived_file::{write_shown, ENCODED_LIST_SEP};
 use regex::Regex;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -9449,20 +9450,13 @@ fn build_task_derivation<'t>(
         drv.inputs.insert(SingleDerivedPath::Opaque(sp.clone()));
     }
 
-    // Add all ninja build inputs.
-    //
-    // Sorted together and merged: each put in by itself is a search of the
-    // set, and a step has hundreds.
-    let mut declared = task
-        .inputs
-        .iter()
-        .map(|input| input.derived_path.clone())
-        .collect();
-    drv.inputs.append(&mut declared);
-    // Encoded for nix-ninja-task.
+    // All ninja build inputs, encoded for nix-ninja-task. What a line names is
+    // an input of the step by that alone (`InputLines::inputs_with`), so
+    // `drv.inputs` holds only what no line names, and a line taken out leaves
+    // the store path to any other line that has it: two files of one basename
+    // and one content are one path (qtbase 6.11.2's `include/QtCore/QtCore` and
+    // `include/QtCore/.syncqt_staging/QtCore`).
     let mut input_set = InputLines::new(&task.inputs, &task.store_dir);
-    // Whether a pass below has taken a store path out of `drv.inputs` again.
-    let mut dropped_an_input = false;
 
     // Handle when rule's dep = gcc, which means we need to find all the
     // implicit header dependencies normally handled by gcc's depfiles.
@@ -9605,12 +9599,9 @@ fn build_task_derivation<'t>(
             // Add discovered deps to NIX_NINJA_INPUTS and derivation
             for derived_file in discovered_deps {
                 // Skip if already in input_set
-                if !input_set.insert(&derived_file) {
-                    continue;
+                if input_set.insert(&derived_file) {
+                    discovered_inputs.push(derived_file);
                 }
-
-                drv.inputs.insert(derived_file.derived_path.clone());
-                discovered_inputs.push(derived_file);
             }
         }
     }
@@ -9668,8 +9659,6 @@ fn build_task_derivation<'t>(
                     up.build_path.display(),
                 );
                 input_set.remove(up);
-                drv.inputs.remove(&up.derived_path);
-                dropped_an_input = true;
             }
             if !shadowed.is_empty() {
                 let dropped: rustc_hash::FxHashSet<PathBuf> =
@@ -9723,11 +9712,8 @@ fn build_task_derivation<'t>(
             let fresh = new_opaque_file(rpc_client, &task.build_dir, abs)?;
             for stale in &members {
                 input_set.remove(stale);
-                drv.inputs.remove(&stale.derived_path);
-                dropped_an_input = true;
             }
             input_set.insert(&fresh);
-            drv.inputs.insert(fresh.derived_path.clone());
         }
     }
 
@@ -9754,9 +9740,7 @@ fn build_task_derivation<'t>(
         for (file, build_path) in outer_stage_uploads(real, staged, &built) {
             let mut derived = new_opaque_file(rpc_client, &task.build_dir, file)?;
             derived.build_path = build_path;
-            if input_set.insert(&derived) {
-                drv.inputs.insert(derived.derived_path.clone());
-            }
+            input_set.insert(&derived);
         }
     }
 
@@ -9771,10 +9755,7 @@ fn build_task_derivation<'t>(
                 continue;
             };
             input_set.remove(i);
-            drv.inputs.remove(&i.derived_path);
-            dropped_an_input = true;
             input_set.insert(&fresh);
-            drv.inputs.insert(fresh.derived_path.clone());
             real_paths.push(canonical.to_string_lossy().into_owned());
             swapped += 1;
         }
@@ -9835,26 +9816,6 @@ fn build_task_derivation<'t>(
     // to the root and re-descends into `build/<src>/...` - the same file.
     // The mirror is kept for a build dir outside /build (a dev shell).
     mirror_build_dir(&mut drv, &task.build_dir, max_up)?;
-
-    // EVERY ENTRY THAT SURVIVED KEEPS ITS REFERENCE; see
-    // reference_surviving_inputs. Where nothing was dropped each still has it,
-    // which a debug build goes on asking.
-    let rereferenced = if dropped_an_input || cfg!(debug_assertions) {
-        reference_surviving_inputs(
-            &mut drv,
-            &input_set,
-            task.inputs.iter().chain(discovered_inputs.iter()),
-        )
-    } else {
-        0
-    };
-    debug_assert!(dropped_an_input || rereferenced == 0);
-    if rereferenced > 0 {
-        eprintln!(
-            "nix-ninja: {rereferenced} input(s) shared a store path with a dropped entry; \
-             referenced again for the entries that remain"
-        );
-    }
 
     // THE ABI GENERATION IS IN THE KEY, and it is the only thing that is once
     // the builder path stops moving. Absent unless a stable builder is
@@ -11298,7 +11259,6 @@ fn handle_derivation_result(
 
             if let (true, Some(cmd)) = (narrows, task.cmdline.as_deref()) {
                 crate::narrow::narrow_compile(
-                    &mut drv,
                     &mut lines,
                     cmd,
                     &config.build_dir,
@@ -11313,10 +11273,9 @@ fn handle_derivation_result(
             mirror_for(&mut drv, &lines, &config.build_dir)?;
             drop(one_look);
 
-            let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
-            name_built_inputs(rpc_client, config, task, &mut drv)?;
+            let (drv, trees) = whole_derivation(rpc_client, config, task, drv, &lines)?;
             let t_addrv = std::time::Instant::now();
-            let drv_path = rpc_client.add_drv_to_store(&config.store_dir, drv)?;
+            let drv_path = rpc_client.add_split_drv_to_store(&config.store_dir, drv)?;
             crate::configure_state::note_task(
                 &task.outputs,
                 &config.store_dir.display(&drv_path).to_string(),
@@ -11349,10 +11308,9 @@ fn handle_derivation_result(
             crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
         }
         mirror_for(&mut drv, &lines, &config.build_dir)?;
-        let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
-        name_built_inputs(rpc_client, config, task, &mut drv)?;
+        let (drv, trees) = whole_derivation(rpc_client, config, task, drv, &lines)?;
         let t_add = std::time::Instant::now();
-        let drv_path = rpc_client.add_drv_to_store(&config.store_dir, drv)?;
+        let drv_path = rpc_client.add_split_drv_to_store(&config.store_dir, drv)?;
         crate::configure_state::note_task(
             &task.outputs,
             &config.store_dir.display(&drv_path).to_string(),
@@ -11386,46 +11344,51 @@ fn mirror_for(drv: &mut Derivation, lines: &InputLines, build_dir: &Path) -> Res
     mirror_build_dir(drv, build_dir, files.max(links.unwrap_or(0)))
 }
 
-/// Name the outputs a derivation takes from other steps by their store paths.
+/// A step's derivation, whole: `drv` with the inputs its `lines` name, and the
+/// tree files it reads (`recorded_inputs`).
 ///
-/// Every step a local-mode step reads from is built by now
-/// (`realise_at_task`), and given an input still named as an output of its
-/// derivation, Nix does this itself: it writes a second derivation, builds
-/// that one and records the outputs under both. On mbedtls that took 60 ms
-/// before a step and 60 ms after it, where the compiler took 56.
+/// The outputs it takes from other steps are named by their store paths. Every
+/// step a local-mode step reads from is built by now (`realise_at_task`), and
+/// given an input still named as an output of its derivation, Nix does this
+/// itself: it writes a second derivation, builds that one and records the
+/// outputs under both. On mbedtls that took 60 ms before a step and 60 ms
+/// after it, where the compiler took 56.
 ///
 /// The derivation written here is the one Nix would write, so what was built
 /// or cached under Nix's own is found under this one.
 ///
 /// A task that keeps the real outer paths is given a copy, with the path put
 /// back, of an input whose step wrote the stand-in into it.
-fn name_built_inputs(
+fn whole_derivation<'l>(
     rpc_client: &BuilderRpcClient,
     config: &RunnerConfig,
     task: &Task,
-    drv: &mut Derivation,
-) -> Result<()> {
+    mut drv: Derivation,
+    lines: &'l InputLines,
+) -> Result<(SplitDerivation, Vec<&'l str>)> {
     if !realise_at_task_enabled(config) {
-        return Ok(());
+        let order = lines.write_to(&mut drv);
+        return Ok((split(drv), recorded_inputs(order, &config.store_dir)));
     }
-    let built: Vec<SingleDerivedPath> = drv
-        .inputs
-        .iter()
-        .filter(|i| matches!(i, SingleDerivedPath::Built { .. }))
-        .cloned()
-        .collect();
-    if built.is_empty() {
-        return Ok(());
-    }
-    let mut paths = rpc_client.build_paths(&config.store_dir, &built, Patience::Escalating)?;
-    let restore = outer_restore_map();
-    if !restore.is_empty() && keeps_outer_paths(task, task.cmdline.as_deref().unwrap_or_default()) {
-        for path in &mut paths {
-            *path = with_outer_paths(rpc_client, &config.store_dir, path, restore)?;
+    let others = std::mem::take(&mut drv.inputs);
+    let inputs = lines.inputs_with(&others);
+    let made = inputs.partition_point(|(path, _)| matches!(path, SingleDerivedPath::Built { .. }));
+    let (built, sources) = inputs.split_at(made);
+    let mut paths = Vec::new();
+    if !built.is_empty() {
+        let built: Vec<_> = built.iter().map(|(path, _)| *path).collect();
+        paths = rpc_client.build_paths(&config.store_dir, &built, Patience::Escalating)?;
+        let restore = outer_restore_map();
+        if !restore.is_empty()
+            && keeps_outer_paths(task, task.cmdline.as_deref().unwrap_or_default())
+        {
+            for path in &mut paths {
+                *path = with_outer_paths(rpc_client, &config.store_dir, path, restore)?;
+            }
         }
     }
-    replace_built_inputs(drv, &config.store_dir, &built, paths);
-    Ok(())
+    let (drv, order) = name_built_inputs(drv, lines, built, sources, paths);
+    Ok((drv, recorded_inputs(order, &config.store_dir)))
 }
 
 /// `path`, or where it holds a stand-in a copy of it with the real outer path
@@ -11503,38 +11466,42 @@ fn copy_with_outer_paths(src: &Path, dst: &Path, restore: &[(String, String)]) -
     Ok(())
 }
 
-/// `name_built_inputs` over known paths: Nix's `tryResolve`, which replaces
-/// the inputs and, in the arguments and the environment, the placeholder that
-/// stands for each. `built` are inputs of `drv`, in its order, and `paths` what
-/// each was built to.
-fn replace_built_inputs(
-    drv: &mut Derivation,
-    store_dir: &StoreDir,
-    built: &[SingleDerivedPath],
+/// `whole_derivation` over known paths: Nix's `tryResolve`, which replaces the
+/// inputs and, in the arguments and the environment, the placeholder that
+/// stands for each. `built` and `sources` are all the inputs, and `paths` what
+/// each of `built` was built to.
+fn name_built_inputs<'l>(
+    mut drv: Derivation,
+    lines: &'l InputLines,
+    built: &[(&SingleDerivedPath, Option<&str>)],
+    sources: &[(&SingleDerivedPath, Option<&str>)],
     paths: Vec<StorePath>,
-) {
-    // Each placeholder and the path in its place, one after the other.
-    let mut shown = String::with_capacity(built.len() * 128);
+) -> (SplitDerivation, Vec<&'l str>) {
+    let store_dir = lines.store_dir();
+    // Each path one after the other, and where it ends.
+    let mut shown = Vec::with_capacity(built.len() * 80);
     let mut ends = Vec::with_capacity(built.len());
-    let paths: Vec<_> = paths.into_iter().map(SingleDerivedPath::Opaque).collect();
-    for (input, path) in built.iter().zip(&paths) {
-        // The placeholder's text is kept from when the step was written.
-        write_shown(&mut shown, store_dir, input);
-        let middle = shown.len();
-        write_shown(&mut shown, store_dir, path);
-        ends.push((middle, shown.len()));
+    for path in &paths {
+        shown.extend_from_slice(store_dir.to_str().as_bytes());
+        shown.push(b'/');
+        push_base_name(&mut shown, path);
+        ends.push(shown.len());
     }
-    // The set is made anew: taking out and putting in one at a time looks each
-    // up twice, and most of them are changed.
-    let mut gone = built.iter().peekable();
-    let stay = std::mem::take(&mut drv.inputs).into_iter();
-    let stay = stay.filter(|input| gone.next_if_eq(&input).is_none());
-    drv.inputs = stay.chain(paths).collect();
-    let mut names = HashMap::with_capacity_and_hasher(ends.len(), Default::default());
+    let placeholders: Vec<Cow<str>> = (built.iter())
+        .map(|(input, known)| match known {
+            Some(known) => Cow::Borrowed(*known),
+            None => {
+                let mut text = String::new();
+                write_shown(&mut text, store_dir, input);
+                text.into()
+            }
+        })
+        .collect();
+    let mut names = crate::derived::Names::default();
+    names.reserve(ends.len());
     let mut start = 0;
-    for (middle, end) in ends {
-        let shown = shown.as_bytes();
-        names.insert(&shown[start..middle], &shown[middle..end]);
+    for (placeholder, end) in placeholders.iter().zip(ends) {
+        names.insert(placeholder.as_bytes(), &shown[start..end]);
         start = end;
     }
     for text in drv.args.iter_mut().chain(drv.env.values_mut()) {
@@ -11542,6 +11509,12 @@ fn replace_built_inputs(
             *text = new.into();
         }
     }
+    let (text, order) = lines.text(&names);
+    drv.env.insert(crate::derived::INPUTS.into(), text.into());
+    let mut drv = split(drv);
+    let sources = sources.iter().map(|(path, _)| path.root_path().clone());
+    drv.inputs.srcs = sources.chain(paths).collect();
+    (drv, order)
 }
 
 /// `text` with each placeholder in `names` replaced, or None where it holds
@@ -16321,7 +16294,6 @@ pub fn apply_moc_walk(
     }
     for df in found.deps {
         if input_set.insert(&df) {
-            drv.inputs.insert(df.derived_path.clone());
             discovered.push(df);
         }
     }
@@ -16541,30 +16513,6 @@ pub fn rebind_produced_inputs(
     }
     rebound.sort();
     rebound
-}
-
-/// Adds to `drv.inputs` the store path of every input whose encoded entry is
-/// still in `input_set`, and returns how many were missing. One store path
-/// can back two entries: an upload is named from the path asked about, so two
-/// files of one basename and one content are one path. qtbase 6.11.2's
-/// `include/QtCore/QtCore` and `include/QtCore/.syncqt_staging/QtCore` are
-/// both `-QtCore`, and the passes in `build_task_derivation` that drop an
-/// entry remove its store path from `drv.inputs` too, unreferencing the twin
-/// that stays in NIX_NINJA_INPUTS. The Xml and DBus autogen tasks then died in
-/// sandbox setup, "symlink source does not exist".
-pub fn reference_surviving_inputs<'a>(
-    drv: &mut Derivation,
-    input_set: &InputLines,
-    inputs: impl Iterator<Item = &'a DerivedFile>,
-) -> usize {
-    let mut missing = 0;
-    for i in inputs {
-        if !drv.inputs.contains(&i.derived_path) && input_set.contains(i) {
-            drv.inputs.insert(i.derived_path.clone());
-            missing += 1;
-        }
-    }
-    missing
 }
 
 /// The directories a relative `-I` in `scan` has to ENTER, as absolute paths
@@ -25514,33 +25462,6 @@ fn with_transitive_climbs(
     dirs
 }
 
-/// Encoded inputs as one text, ordered by build path, then by the whole
-/// string: the emitted order, which they are left in. Each comes with its
-/// build path, which is located ONCE: a comparator re-splitting both strings
-/// per comparison was a fifth of a qtwebengine task's resolve (thousands of
-/// inputs per devtools task).
-///
-/// NEVER BY THE WHOLE STRING ALONE. It opens with the store path, and for a
-/// Built input that is a placeholder derived from the PRODUCER'S drv hash:
-/// when the producer re-keys (an autogen task after a source edit) its
-/// placeholder sorts elsewhere, the RESOLVED consumer derivation then carries
-/// the same input set in a different order, and content-addressed early cutoff
-/// never fires - the set was equal, the bytes were not (qsvgutils.cpp.o re-ran
-/// on an edit to qsvgrenderer.cpp, measured 2026-08-23; qtwebengine rounds
-/// 224742 and 070457, one 6,108-entry set, 585 entries moved). The build path
-/// is stable.
-pub(crate) fn join_encoded_inputs(by_path: &mut [(&str, &str)]) -> String {
-    by_path.sort_unstable();
-    let mut out = String::with_capacity(by_path.iter().map(|(_, e)| e.len() + 1).sum());
-    for (_, entry) in by_path {
-        if !out.is_empty() {
-            out.push_str(ENCODED_LIST_SEP);
-        }
-        out.push_str(entry);
-    }
-    out
-}
-
 /// The build-path field of an encoded `store:build_path:rel` input.
 pub(crate) fn encoded_build_path(e: &str) -> &str {
     let colon = |from: usize| memchr::memchr(b':', &e.as_bytes()[from..]).map(|at| from + at);
@@ -27820,9 +27741,6 @@ mod rebind_produced_inputs_tests;
 
 #[cfg(test)]
 mod produced_output_tests;
-
-#[cfg(test)]
-mod reference_surviving_inputs_tests;
 
 #[cfg(test)]
 mod compile_filter_tests;
