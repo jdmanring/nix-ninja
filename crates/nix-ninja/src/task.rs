@@ -2360,6 +2360,7 @@ impl Runner {
         if let Some(lines) = crate::resolve_cache::load_nar_stamps() {
             rpc_client.seed_nar_stamps(&config.store_dir, lines);
         }
+        crate::resolve_cache::seed_scans();
         // The persistent discovery cache lives only where
         // NIX_NINJA_DISCOVERY_CACHE_DIR names; unset, this is a no-op and
         // every edge discovers cold.
@@ -8475,6 +8476,7 @@ pub fn persist_resolve_caches(
     if let Some(new) = rpc_client.nar_stamps_to_save(store_dir) {
         crate::resolve_cache::save_nar_stamps(&new)?;
     }
+    crate::resolve_cache::save_scans()?;
     crate::discovery_cache::flush()
 }
 
@@ -10922,8 +10924,10 @@ fn report_progress(n_tasks: u64) {
     // pairs, not headers, so it is the term a graph with many distinct -I
     // sets pays for; printed last so every field before it keeps its place.
     let (pairs, names, name_bytes) = deps_infer::c_include_parser::include_search_cache_stats();
+    let kept_scans = deps_infer::c_include_parser::SCAN_KEPT.load(Ordering::Relaxed);
     let include_search = format!(
-        ", include search {pairs} pairs over {names} paths ({} MiB names)",
+        ", {kept_scans} headers as an earlier driver scanned them, \
+         include search {pairs} pairs over {names} paths ({} MiB names)",
         name_bytes >> 20
     );
     // Read ONCE: mallinfo2 walks every arena under the malloc lock, so the
@@ -13438,8 +13442,23 @@ fn to_upload(relative_path: &Path) -> Result<ToUpload> {
 /// was found.
 fn known_upload(rpc_client: &BuilderRpcClient, relative_path: &Path) -> Option<DerivedFile> {
     let t0 = std::time::Instant::now();
-    let file = to_upload(relative_path).ok()?;
-    let md = c_include_parser::meta_standing(&file.canonical_path)?;
+    let (file, md) = match c_include_parser::found_standing(relative_path) {
+        Some((now, md, canonical_path)) => {
+            let path = relative_path.to_str()?.to_owned();
+            let now = Some(now);
+            let file = ToUpload {
+                path,
+                canonical_path,
+                now,
+            };
+            (file, md)
+        }
+        None => {
+            let file = to_upload(relative_path).ok()?;
+            let md = c_include_parser::meta_standing(&file.canonical_path)?;
+            (file, md)
+        }
+    };
     let mut names_outer = false;
     let store_path = rpc_client.nar_uploaded_as(&file.canonical_path, md.key(), t0, |note| {
         let found = note.and_then(|n| n.strip_prefix(outer_note()));

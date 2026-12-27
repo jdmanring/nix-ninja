@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # WHAT A COMPILE'S OWN TEXT AND FLAGS ARE ASKED REACHES ITS DERIVATION.
 #
-# Two answers are found once and used elsewhere, and no unit test sees the
-# use: dropping either leaves every driver test green.
+# Three answers are found once and used elsewhere, and no unit test sees the
+# use: dropping any leaves every driver test green.
 #
 #   climbs  the directories a `..` in a source's include spelling enters
 #           (openblas: `kernel/x86_64/../generic/impl.c`). A task creates them
@@ -11,6 +11,9 @@
 #   raw     whether a forwarded wrapper variable defines a macro to one of the
 #           outer derivation's own output paths (nss: `-DNIX_NSS_LIBDIR`). Such
 #           a step is given the real path; any other the stand-in.
+#   scans   what an earlier driver of the build found in a header
+#           (`kept_scans`), taken while the header has its size and time. One
+#           edited since is read again.
 #
 # The directory a climb enters is INSIDE the build directory and holds no file:
 # outside it, or with an input beneath it, something else supplies it.
@@ -21,7 +24,9 @@
 #
 #   PASS       the climb is emitted from the walk and from the read-back, a
 #              plain source emits none; the define keeps the real path and an
-#              include directory in the same variable does not
+#              include directory in the same variable does not; the second
+#              drive takes the headers' scans from the first and emits the
+#              same, and the third sees what an edited header includes
 #   FAIL       any of these differs
 #   NO ANSWER  (exit 2) a drive failed, emitted no single derivation, or the
 #              read-back did not happen
@@ -102,6 +107,28 @@ drive define plain.o out="$OUT" NIX_CFLAGS_COMPILE="-DLIBDIR=\"$OUT/lib\""
 drive incdir plain.o out="$OUT" NIX_CFLAGS_COMPILE="-I$OUT/include"
 want "outer path in a define" "$(names define)" real
 want "outer path in an include directory" "$(names incdir)" stand-in
+
+# Twelve headers, for the first eight are read whatever is kept. Dated an hour
+# back: what was changed this moment is not kept.
+mkdir -p "$D/top"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  printf '#pragma once\n' > "$D/src/h$i.h"; echo "#include \"h$i.h\"" >> "$D/src/many.c"
+done
+printf '#pragma once\n' > "$D/src/late.h"
+touch -d '1 hour ago' "$D"/src/*.h
+printf 'build many.o: cc %s/src/many.c\n' "$D" >> "$D/build/build.ninja"
+scans() { sed -n 's/.*, \([0-9]*\) headers as an earlier driver scanned them.*/\1/p' "$D/$1.err" | tail -1; }
+carries() { case $(env_of "$1" NIX_NINJA_INPUTS) in *late.h*) echo yes ;; *) echo no ;; esac; }
+for run in first second edited; do
+  [ $run != edited ] || printf '#include "late.h"\n' > "$D/src/h12.h"
+  drive $run many.o NIX_BUILD_TOP="$D/top" NIX_NINJA_RPC_HOST_ROUTE=1
+done
+want "scans taken, by the first drive" "$(scans first)" 0
+want "scans taken, by the second" "$(scans second)" 4
+want "scans taken, with one header edited" "$(scans edited)" 3
+want "the same derivation from kept scans" "$(cmp "$D/first.json" "$D/second.json" && echo yes)" yes
+want "a new include, before the edit" "$(carries second)" no
+want "a new include, after it" "$(carries edited)" yes
 
 [ $fails = 0 ] || exit 1
 echo "PASS: a compile's climbs and its wrapper's defines reach its derivation"

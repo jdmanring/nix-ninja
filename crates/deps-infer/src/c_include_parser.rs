@@ -1,4 +1,5 @@
 use crate::gcc_include_parser;
+use crate::kept_scans;
 use crate::last_name::{under, LastName};
 use crate::real_path::{real_path, real_path_of_no_link};
 use anyhow::{anyhow, Result};
@@ -574,7 +575,7 @@ impl Reached {
         if let Some(known) = self.disk.get() {
             return Ok(*known);
         }
-        let disk = canonicalize_cached(self.path.to_path_buf(), None)?.map(|p| reached(&p));
+        let disk = probe_disk(&self.path)?.map(|p| reached(&p));
         Ok(*self.disk.get_or_init(|| disk))
     }
 }
@@ -783,6 +784,26 @@ pub struct ScanResult {
     pub computed_unresolvable: Vec<String>,
 }
 
+impl ScanResult {
+    /// The scan of a header that holds these `directives` and nothing else.
+    pub(crate) fn of(directives: Vec<Directive>) -> Self {
+        ScanResult {
+            names: directives.iter().map(|d| name_id(&d.name)).collect(),
+            climbs: directives.iter().any(|d| holds_dotdot(&d.name)),
+            directives,
+            assembler_files: None,
+            arms: Vec::new(),
+            path_defines: Vec::new(),
+            macro_uses: Vec::new(),
+            macro_aliases: Vec::new(),
+            live_uses: Vec::new(),
+            other_defines: Default::default(),
+            all_defines: Default::default(),
+            computed_unresolvable: Vec::new(),
+        }
+    }
+}
+
 /// A file's parse, for the life of the process. Nearly all are kept that long
 /// by the memo below in any case, and walks on every thread hand the same few
 /// hundred on: a count of its holders would be one line of memory all write.
@@ -793,6 +814,8 @@ static DIRECTIVE_CACHE: LazyLock<DirectiveCache> = LazyLock::new(Default::defaul
 
 pub static SCAN_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static SCAN_MISSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Headers whose scan an earlier driver of the build had left (`kept_scans`).
+pub static SCAN_KEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// (hits, misses) for the shared directive scan cache.
 pub fn scan_stats() -> (u64, u64) {
@@ -1041,6 +1064,15 @@ pub fn meta_standing(path: &Path) -> Option<Meta> {
 
 fn was_found<T>(path: &Path, tell: impl Fn(&Found) -> T) -> Option<T> {
     OUTSIDE.read().unwrap().kept.get(path_bytes(path)).map(tell)
+}
+
+/// What is at `path` and its real path, where that was found in the period that
+/// runs, which is given with it.
+pub fn found_standing(path: &Path) -> Option<(u64, Meta, PathBuf)> {
+    let period = standing()?;
+    let outside = OUTSIDE.read().unwrap();
+    let found = outside.kept.get(path_bytes(path))?;
+    (standing() == Some(period)).then(|| (period, found.meta, found.real.to_path_buf()))
 }
 
 /// The real path of a file that was found in `period`, which runs.
@@ -1589,6 +1621,11 @@ fn read_as_long_as(path: &Path, len: Option<u64>) -> std::io::Result<Vec<u8>> {
     Ok(text)
 }
 
+/// Whether `path` is known to be its own real path.
+fn is_real(path: &Path) -> bool {
+    path.is_absolute() && real_path(path).is_ok_and(|real| same_text(&real, path))
+}
+
 /// `scan_directives` for a caller that has asked `file_key` already.
 fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse> {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1617,6 +1654,15 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
             keep(parse);
             return Ok(parse);
         }
+    }
+
+    // A source is compiled once, and its scan is of no use to another driver.
+    let shared = key.filter(|_| !is_unit(path) && is_real(path));
+    if let Some(found) = shared.and_then(|key| kept_scans::find(path, key)) {
+        let parse: Parse = Box::leak(Box::new(Arc::new(found)));
+        SCAN_KEPT.fetch_add(1, Relaxed);
+        keep(parse);
+        return Ok(parse);
     }
 
     // BYTES, NOT lines(): BufReader::lines errors on the first line that
@@ -1778,10 +1824,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     all_defines.sort_unstable();
     all_defines.dedup();
     let directives: Parse = Box::leak(Box::new(Arc::new(ScanResult {
-        names: directives.iter().map(|d| name_id(&d.name)).collect(),
-        climbs: directives.iter().any(|d| holds_dotdot(&d.name)),
         arms,
-        directives,
         assembler_files: is_unit(path).then(|| names_assembler_file(data)),
         path_defines: macro_paths
             .into_iter()
@@ -1793,8 +1836,12 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         other_defines: other_defines.into(),
         all_defines: all_defines.into(),
         computed_unresolvable,
+        ..ScanResult::of(directives)
     })));
     SCAN_MISSES.fetch_add(1, Relaxed);
+    if let Some(key) = shared {
+        kept_scans::keep(path, key, directives);
+    }
     keep(directives);
     keep_text(path, key, text);
     Ok(directives)
@@ -2179,7 +2226,7 @@ fn resolve_includes<'k>(
                 lexical_normalize(&raw)
             };
             if path_bytes(&spelled) != path_bytes(&canonical)
-                && spelled != canonical
+                && (spelled.is_absolute() != canonical.is_absolute() || spelled != canonical)
                 && !spelled.starts_with("/nix/store")
             {
                 result.push(reached(&spelled));

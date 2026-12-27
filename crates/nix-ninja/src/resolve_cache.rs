@@ -568,15 +568,54 @@ pub(crate) fn replace_atomically(path: &Path, body: &str) -> std::io::Result<()>
     done
 }
 
+/// The file's bytes as they are now, for the life of the process and read as
+/// they are asked for; None for a file that is empty or not there. Only for
+/// one that is added to or replaced whole: to look at a byte of one that was
+/// cut short ends the process.
+fn mapped(path: &Path) -> Option<&'static [u8]> {
+    use std::os::fd::AsRawFd as _;
+    let file = fs::File::open(path).ok()?;
+    let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    // SAFETY: a new mapping of `len` bytes, more than none, that is never
+    // unmapped. What it shows does not change: see above.
+    unsafe {
+        let (any, fd) = (std::ptr::null_mut(), file.as_raw_fd());
+        let at = libc::mmap(any, len, libc::PROT_READ, libc::MAP_PRIVATE, fd, 0);
+        (at != libc::MAP_FAILED).then(|| std::slice::from_raw_parts(at.cast(), len))
+    }
+}
+
+/// The scans the drivers of a build share (`kept_scans`), by the version that
+/// wrote them, whose record it is.
+const SCANS_FILE: &str = concat!(".nix-ninja-scans-", env!("CARGO_PKG_VERSION"), ".v1");
+
+/// Has headers scanned once in a build, where this is one.
+pub fn seed_scans() {
+    if let (Some(top), Ok(now)) = (shared_home(), SystemTime::now().duration_since(UNIX_EPOCH)) {
+        let body = mapped(&top.join(SCANS_FILE)).unwrap_or_default();
+        deps_infer::kept_scans::seed(body, now.as_nanos());
+    }
+}
+
+/// Leaves what this driver scanned to those after it.
+pub fn save_scans() -> std::io::Result<()> {
+    let (Some(new), Some(top)) = (deps_infer::kept_scans::to_save(), shared_home()) else {
+        return Ok(());
+    };
+    let mut file = fs::OpenOptions::new();
+    let mut file = file.create(true).append(true).open(top.join(SCANS_FILE))?;
+    file.write_all(&new)
+}
+
 pub(crate) const NAR_FILE: &str = ".nix-ninja-nar-stamps.v1";
 const NAR_HEADER: &str = "nix-ninja-nar-stamps v1";
 
 /// The file the previous run saved, for `seed_nar_stamps`, which believes
 /// each only once it is asked about and still holds. A file under another
 /// header is discarded.
-pub fn load_nar_stamps() -> Option<Vec<u8>> {
+pub fn load_nar_stamps() -> Option<&'static [u8]> {
     let path = &CACHE.get()?.as_ref()?.nar_path;
-    let body = fs::read(path).ok()?;
+    let body = mapped(path)?;
     if body.split(|b| *b == b'\n').next() == Some(NAR_HEADER.as_bytes()) {
         return Some(body);
     }
@@ -763,7 +802,7 @@ mod tests {
             save_nar_stamps(&NewStamps { lines, whole }).unwrap();
             let body = fs::read_to_string(bd.join(NAR_FILE)).unwrap();
             assert_eq!(body, format!("{NAR_HEADER}\n{now}"));
-            assert_eq!(load_nar_stamps(), Some(body.into_bytes()));
+            assert_eq!(load_nar_stamps(), Some(body.as_bytes()));
         }
         fs::write(bd.join(NAR_FILE), "wrong-header\njunk\n").unwrap();
         assert_eq!(load_nar_stamps(), None);
