@@ -24249,16 +24249,37 @@ fn with_scans<'a>(
     let walked: rustc_hash::FxHashMap<&std::ffi::OsStr, &Arc<c_include_parser::ScanResult>> =
         walked.iter().map(|(p, s)| (p.as_os_str(), *s)).collect();
     let scan_of = |file: &'a Path| {
-        let scan = match walked.get(file.as_os_str()) {
-            Some(scan) => Arc::clone(scan),
-            None => {
-                let read = virtual_paths.and_then(|v| v.get(file)).unwrap_or(file);
-                c_include_parser::scan_directives(read).ok()?
-            }
-        };
-        Some((file, scan))
+        let known = walked.get(file.as_os_str()).copied();
+        Some((file, known_or_read(file, known, virtual_paths)?))
     };
     walk.into_iter().filter_map(scan_of).collect()
+}
+
+/// What `file` holds: `known`, or read now where there is something to read.
+fn known_or_read(
+    file: &Path,
+    known: Option<&Arc<c_include_parser::ScanResult>>,
+    virtual_paths: Option<&dyn Files>,
+) -> Option<Arc<c_include_parser::ScanResult>> {
+    known.map(Arc::clone).or_else(|| {
+        let read = virtual_paths.and_then(|v| v.get(file)).unwrap_or(file);
+        c_include_parser::scan_directives(read).ok()
+    })
+}
+
+/// Each include of a walk with what the walk read there, if it did: a header
+/// still to be made is listed and not read. `scans` is in the order of
+/// `includes` and names the same texts, so no path is compared.
+fn with_what_was_read<'a, S>(
+    includes: &'a [Cow<Path>],
+    scans: &'a [(&Path, S)],
+) -> impl Iterator<Item = (&'a Path, Option<&'a S>)> {
+    let mut scans = scans.iter().peekable();
+    includes.iter().map(move |p| {
+        let p = p.as_ref();
+        let read = scans.next_if(|(of, _)| std::ptr::eq(*of, p));
+        (p, read.map(|(_, scan)| scan))
+    })
 }
 
 /// The files under a directory: their paths from it, and their names.
@@ -24620,6 +24641,8 @@ pub fn discover_c_includes(
     // climbs. `walk_scans` then holds each include in its place, and what the
     // passes below ask of a file is answered there.
     let mut walk_only: Option<(usize, bool)> = None;
+    // The same count where the includes are the walk's alone, read or not.
+    let mut walk_seeds: Option<usize> = None;
     // The directories the seeds' `..` spellings enter, from the walk or, where
     // a depfile stands in for it, from the seeds alone. A depfile records the
     // path the compiler RESOLVED, so the spelling that made the directory
@@ -24660,6 +24683,7 @@ pub fn discover_c_includes(
                 c_include_parser::retrieve_c_includes_checked(cmdline, &*files, virtual_paths)?;
             walk_only =
                 (!scan.incomplete && scan.read_all()).then_some((scan.seeds, scan.dirs_climb));
+            walk_seeds = (!scan.incomplete).then_some(scan.seeds);
             let c_include_parser::Scan {
                 includes: scanned,
                 incomplete,
@@ -24870,10 +24894,12 @@ pub fn discover_c_includes(
         // inflate the count the CAP below is compared against.
         //
         // The walk's own answer holds each file once, the unit among them, and
-        // knows which define a name at all.
-        let mut declaring: Vec<&Path> = if walk_only.is_some() && v.len() <= MACRO_ARM_SCAN_CAP {
-            let arms = walk_scans.iter().filter(|(_, scan)| !scan.arms.is_empty());
-            arms.map(|(p, _)| *p).collect()
+        // knows which it read define no name.
+        let mut declaring: Vec<&Path> = if walk_seeds.is_some() && v.len() <= MACRO_ARM_SCAN_CAP {
+            with_what_was_read(&v, &walk_scans)
+                .filter(|(_, scan)| scan.is_none_or(|scan| !scan.arms.is_empty()))
+                .map(|(p, _)| p)
+                .collect()
         } else {
             let mut seen: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
             v.iter()
@@ -24955,14 +24981,15 @@ pub fn discover_c_includes(
     let defer_miss = producer.as_ref().and_then(|idx| {
         let t_walk = PhaseTimer::new(&DYN_DEFER_WALK_US);
         let store = store_dir.to_path();
-        let walk: Vec<(&Path, Arc<c_include_parser::ScanResult>)> = match walk_only {
+        let walk: Vec<(&Path, Arc<c_include_parser::ScanResult>)> = match walk_seeds {
             // The files it began at whatever they are, the others where they
             // are not in the store, and the arms added since.
-            Some((seeds, _)) => walk_scans
-                .iter()
+            Some(seeds) => with_what_was_read(&c_includes[..scanned_includes], &walk_scans)
                 .enumerate()
                 .filter(|(at, (p, _))| *at < seeds || !under(p, store))
-                .map(|(_, (p, scan))| (*p, Arc::clone(scan)))
+                .filter_map(|(_, (p, scan))| {
+                    Some((p, known_or_read(p, scan.copied(), virtual_paths)?))
+                })
                 .chain(with_scans(
                     defer_walk(&[], &c_includes[scanned_includes..], store),
                     &[],

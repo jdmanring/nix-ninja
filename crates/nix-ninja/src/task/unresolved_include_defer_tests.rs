@@ -1243,3 +1243,20 @@ fn each_question_is_asked_of_the_first_file_that_asks_it() {
         assert_eq!(idx.may_hits_of(&[&b, &a]), back);
     }
 }
+
+/// A header the walk listed and could not read stands between two it read, and
+/// each of those still gets its own text. Told apart by place: a second path
+/// spelled like one that was read has nothing.
+#[test]
+fn an_unread_include_leaves_the_others_their_scans() {
+    let paths: Vec<PathBuf> = ["a.c", "made.h", "b.h", "a.c"].map(PathBuf::from).into();
+    let includes: Vec<std::borrow::Cow<Path>> = paths.iter().map(|p| p.as_path().into()).collect();
+    let scans = [(&*paths[0], 'a'), (&*paths[2], 'b')];
+    let read: Vec<_> = super::with_what_was_read(&includes, &scans).collect();
+    let expected = [Some(&'a'), None, Some(&'b'), None];
+    assert_eq!(
+        read.iter().map(|(_, scan)| *scan).collect::<Vec<_>>(),
+        expected
+    );
+    assert!(read.iter().map(|(p, _)| *p).eq(&paths));
+}
