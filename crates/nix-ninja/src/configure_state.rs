@@ -109,7 +109,7 @@ pub struct ConfigureState {
 /// inside the build dir (real location `bd`), `O:<path>` outside it, `X`
 /// for one that does not resolve.
 pub fn link_landing(bd: &Path, path: &Path) -> String {
-    match std::fs::canonicalize(path) {
+    match real_path(path) {
         Ok(t) => match t.strip_prefix(bd) {
             Ok(r) => format!("I:{}", normal_rel(r).unwrap_or_default()),
             Err(_) => format!("O:{}", t.display()),
@@ -1495,7 +1495,7 @@ pub fn landing(build_dir: &Path, spelled: &Path, r: &ConfigureState) -> Landing 
             // Nothing recorded here: the disk answers what the kernel would.
             if cur.is_symlink() {
                 hops += 1;
-                match std::fs::canonicalize(&cur) {
+                match real_path(&cur) {
                     Ok(t) if hops <= 40 => cur = t,
                     _ => return Landing::Outside,
                 }
@@ -2291,16 +2291,14 @@ impl Rewind {
                 let mut m: rustc_hash::FxHashMap<PathBuf, Vec<String>> = Default::default();
                 if let Some(p) = PASS.lock().unwrap().as_ref() {
                     for (path, h) in p.files.iter().filter(|(_, h)| h != UNKNOWN) {
-                        if let Ok(c) = std::fs::canonicalize(build_dir.join(path)) {
+                        if let Ok(c) = real_path(&build_dir.join(path)) {
                             m.entry(c).or_default().push(h.clone());
                         }
                     }
                 }
                 m
             });
-            std::fs::canonicalize(src)
-                .ok()
-                .and_then(|c| m.get(&c).cloned())
+            real_path(src).ok().and_then(|c| m.get(&c).cloned())
         };
         // EVERY NOTE IS TAKEN BEFORE ANYTHING MOVES, while the tree is as the
         // hook left it: the journal is in line order, not path order, so a

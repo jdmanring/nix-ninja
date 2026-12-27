@@ -1,6 +1,7 @@
 use crate::derived::DerivedFile;
 use anyhow::Result;
 use deps_infer::last_name::LastName;
+use deps_infer::real_path::real_path;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_builder_rpc_client::{BuilderRpcClient, Patience};
@@ -631,7 +632,7 @@ fn placement_is_ours(dest: &Path, src: &Path) -> bool {
     if std::fs::read_link(dest).is_ok_and(|text| text == src) {
         return true;
     }
-    match (std::fs::canonicalize(dest), std::fs::canonicalize(src)) {
+    match (real_path(dest), real_path(src)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }

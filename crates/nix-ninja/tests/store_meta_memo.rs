@@ -367,6 +367,39 @@ fn a_link_from_outside_to_a_made_file_is_read_every_time() {
             "{p}"
         );
     }
+    // Of every path of up to four names, in both kinds of place.
+    link("../elsewhere", "src/rel");
+    link("absent", "src/broken");
+    link("ring", "src/ring");
+    link("sub/", "src/slash");
+    link("sub/up/../src/rel/plain.sh", "src/far");
+    link(d.join("src/rel").to_str().unwrap(), "src/abs");
+    link("/", "src/root");
+    let names = [
+        "src", "rel", "abs", "far", "broken", "ring", "slash", "root", "sub", "up", "plain.sh",
+        "..", ".",
+    ];
+    let mut paths = vec![d.join("src"), build.clone()];
+    let mut from = 0;
+    for _ in 0..4 {
+        let to = paths.len();
+        for at in from..to {
+            // Nothing is below what is not there.
+            if std::fs::symlink_metadata(&paths[at]).is_ok() {
+                paths.extend(names.map(|n| paths[at].join(n)));
+            }
+        }
+        from = to;
+    }
+    assert!(paths.len() > 2_000, "{}", paths.len());
+    for p in &paths {
+        assert_eq!(
+            real_path(p).map_err(|e| e.kind()),
+            std::fs::canonicalize(p).map_err(|e| e.kind()),
+            "{}",
+            p.display()
+        );
+    }
     // A directory that stands may be replaced once nothing does.
     outside_stands(None, &[]);
     std::fs::rename(d.join("elsewhere"), d.join("moved")).unwrap();

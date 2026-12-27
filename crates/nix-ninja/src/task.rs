@@ -13,7 +13,7 @@ use deps_infer::gcc_depfile_parser::{
 use deps_infer::gcc_include_parser::include_dirs_placed;
 use deps_infer::last_name::{object_in, under, LastName};
 use deps_infer::listed_dirs::{holds_file, lacks};
-use deps_infer::real_path::{is_link, real_path};
+use deps_infer::real_path::{is_dir_kept, is_link, real_path};
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
 use harmonia_store_derivation::derivation::{Derivation, DerivationOutput};
 use harmonia_store_derivation::derived_path::{OutputName, SingleDerivedPath};
@@ -5535,7 +5535,14 @@ impl Runner {
                                 input_set.put(input);
                             }
                         }
-                    } else if !arg.starts_with('-') && !arg.starts_with('/') && arg.contains('/') {
+                    } else if !arg.starts_with('-')
+                        && !arg.starts_with('/')
+                        && arg.contains('/')
+                        // The value of these is a directory.
+                        && !arg_i.checked_sub(1).is_some_and(|before| {
+                            ["-isystem", "-iquote", "-idirafter"].contains(&&*args[before])
+                        })
+                    {
                         // GN rebases some tool arguments to the TARGET'S
                         // OWN GEN DIR rather than the build dir:
                         // ts_library's --definitions names source .d.ts
@@ -8160,7 +8167,7 @@ fn named_dirs_to_create(
             // dir, and in a directory the walk skips, nothing was recorded:
             // there the disk answers, as it did on the first pass.
             let Some(r) = configure else {
-                return build_dir.join(n).is_dir();
+                return is_dir_kept(&build_dir.join(n));
             };
             use crate::configure_state::{landing, walk_skips, Landing};
             match landing(build_dir, Path::new(n), r) {
@@ -11775,7 +11782,7 @@ fn which_store_path_now(
         which(binary_name).map_err(|err| anyhow!("Failed to find {}: {}", binary_name, err))?;
 
     // Canonicalize will resolve all symlinks and return an absolute path
-    let canonical_path = std::fs::canonicalize(&binary_path).with_context(|| {
+    let canonical_path = real_path(&binary_path).with_context(|| {
         format!(
             "canonicalize {} (from PATH lookup of {})",
             binary_path.display(),
@@ -17438,10 +17445,10 @@ pub fn declared_source_alias(
     // way makes `..` mean something else on disk than in the text, and the
     // task resolves the text; so does a chain the loop above gave up on.
     let end = build_dir.join(&at);
-    let landed = fs::canonicalize(&end).ok()?;
+    let landed = real_path(&end).ok()?;
     let md = fs::symlink_metadata(&end).ok()?;
     if !md.is_file()
-        || landed != fs::canonicalize(build_dir.join(&spelled)).ok()?
+        || landed != real_path(&build_dir.join(&spelled)).ok()?
         || !same_project_tree(build_dir, &landed)
     {
         return None;
@@ -23234,7 +23241,7 @@ fn depfile_read_back(
     // The store prefix is a PARAMETER, not the `/nix/store` literal, because
     // a guard whose subject cannot be faked cannot be tested - and this one
     // shipped untested, which is how the bug above shipped at all.
-    if d.canonicalize().is_ok_and(|c| c.starts_with(store_dir)) {
+    if real_path(&d).is_ok_and(|c| c.starts_with(store_dir)) {
         return None;
     }
     let dep_m = std::fs::metadata(&d).ok()?.modified().ok()?;
