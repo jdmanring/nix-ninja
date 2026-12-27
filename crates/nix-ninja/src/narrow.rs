@@ -20,14 +20,13 @@
 //! macro: every definition a quoted path, each file declared, or the line in
 //! a branch the compile cannot take.
 
-use crate::derived::{DerivedFile, InputLines};
+use crate::derived::{DerivedFile, InStore, InputLines};
 use crate::task::normalize_build_path_lexical;
 pub use deps_infer::c_include_parser::is_wrapper_flag_variable;
 use deps_infer::c_include_parser::{after_hash, is_plain, wrapper_flags, Made};
 use deps_infer::last_name::{under, LastName};
 use deps_infer::real_path::real_path;
 use harmonia_store_derivation::derivation::Derivation;
-use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use harmonia_store_path::StoreDir;
 use nix_ninja_task::derived_file::header_like;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -461,12 +460,11 @@ pub fn narrow_to_reached(
     for file in &dropped {
         lines.remove(file);
     }
-    let mut gone: rustc_hash::FxHashSet<&SingleDerivedPath> =
-        dropped.iter().map(|f| &f.derived_path).collect();
+    let mut gone: rustc_hash::FxHashSet<InStore> = dropped.iter().map(InStore::from).collect();
     for file in lines.iter() {
-        gone.remove(&file.derived_path);
+        gone.remove(&file.into());
     }
-    drv.inputs.retain(|input| !gone.contains(input));
+    drv.inputs.retain(|input| !gone.contains(&input.into()));
     Ok(dropped.len())
 }
 
@@ -718,8 +716,12 @@ impl Held {
         walked: &[PathBuf],
     ) -> Vec<PathBuf> {
         let file = |p: PathBuf| p.is_file().then(|| real_path(&p).ok()).flatten();
-        let read = reached.iter().map(AsRef::as_ref);
-        let have: HashSet<&Path> = read.chain(walked.iter().map(PathBuf::as_path)).collect();
+        // Asked of a file that is there: few directories hold a spelled name.
+        let have = std::cell::LazyCell::new(|| {
+            let read = reached.iter().map(AsRef::as_ref);
+            let have = read.chain(walked.iter().map(PathBuf::as_path));
+            have.collect::<HashSet<&Path>>()
+        });
         let mut more: Vec<PathBuf> = Vec::new();
         for name in spelled.iter().map(AsRef::as_ref) {
             let known = self.under.read().unwrap().get(name).cloned();

@@ -270,6 +270,28 @@ fn place_of(path: &SingleDerivedPath) -> u64 {
     }
 }
 
+/// What a file is or will be in the store, to look up by its place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct InStore<'a>(u64, &'a SingleDerivedPath);
+
+impl Hash for InStore<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.0);
+    }
+}
+
+impl<'a> From<&'a SingleDerivedPath> for InStore<'a> {
+    fn from(path: &'a SingleDerivedPath) -> Self {
+        InStore(place_of(path), path)
+    }
+}
+
+impl<'a> From<&'a DerivedFile> for InStore<'a> {
+    fn from(file: &'a DerivedFile) -> Self {
+        InStore(file.place(), &file.derived_path)
+    }
+}
+
 /// Whether it is certain that no two of `files` have one build path, however
 /// they are spelled.
 pub fn paths_differ<'f>(files: impl Iterator<Item = &'f DerivedFile>) -> bool {
