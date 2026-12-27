@@ -21944,17 +21944,19 @@ fn py_computed_paths_uncached(file: &Path, body: &str) -> Computed {
     let mut values = Vec::new();
     let mut syspath = Vec::new();
     let mut read_dirs = Vec::new();
+    // Two searches of every line, prepared once.
+    let [loader, sys_path] = ["FileSystemLoader(", "sys.path."].map(memchr::memmem::Finder::new);
     for line in py_logical_lines(body) {
         // A template root jinja2 reads (make_instrumenting_probes.py passes
         // `os.path.join(_MODULE_PATH, "templates")` inside a function).
-        if let Some(i) = line.find("FileSystemLoader(") {
-            let arg = &line[i + "FileSystemLoader(".len()..];
+        if let Some(i) = loader.find(line.as_bytes()) {
+            let arg = &line[i + loader.needle().len()..];
             if let Some(j) = closing_paren(arg) {
                 read_dirs.extend(py_path_eval(&arg[..j], file, &names));
             }
         }
-        if let Some(i) = line.find("sys.path.") {
-            let call = &line[i + "sys.path.".len()..];
+        if let Some(i) = sys_path.find(line.as_bytes()) {
+            let call = &line[i + sys_path.needle().len()..];
             let arg = call
                 .strip_prefix("append(")
                 .or_else(|| call.strip_prefix("insert("))
