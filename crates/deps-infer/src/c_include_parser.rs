@@ -1378,6 +1378,21 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         }
     }
 
+    let keep = |parse: Parse| {
+        if let (Some((len, mtime)), Ok(mut cache)) = (key, DIRECTIVE_CACHE.write()) {
+            cache.insert(PathKey(Arc::from(path)), (len, mtime, parse));
+        }
+    };
+    // A step's own source is named from the build directory by one reader, by
+    // its whole path by another, with a climb in it by a third.
+    if key.is_some() && (path.is_relative() || holds_dotdot(path)) {
+        let real = real_path(path).ok().filter(|real| real != path);
+        if let Some(Ok(parse)) = real.map(|real| scan_directives_keyed(&real, key)) {
+            keep(parse);
+            return Ok(parse);
+        }
+    }
+
     // BYTES, NOT lines(): BufReader::lines errors on the first line that
     // is not valid UTF-8, and the old `Err(_) => break` ABANDONED the rest
     // of the file - a comment said "skip" while the code said stop. groff's
@@ -1557,11 +1572,7 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         computed_unresolvable,
     })));
     SCAN_MISSES.fetch_add(1, Relaxed);
-    if let Some((len, mtime)) = key {
-        if let Ok(mut cache) = DIRECTIVE_CACHE.write() {
-            cache.insert(PathKey(Arc::from(path)), (len, mtime, directives));
-        }
-    }
+    keep(directives);
     Ok(directives)
 }
 
@@ -3108,6 +3119,30 @@ pub(crate) mod tests {
     /// reproduced at load 36. Recover the guard, so a red arm is the arm.
     pub(crate) fn scan_lock() -> std::sync::MutexGuard<'static, ()> {
         SCAN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A file read under one name is not read again under another that leads
+    /// to it, and neither name keeps what the file held before an edit.
+    #[test]
+    fn a_file_is_parsed_once_whatever_it_is_called() {
+        let _guard = SCAN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let scratch = Scratch::new("one-parse");
+        let d = std::fs::canonicalize(&scratch.0).unwrap();
+        std::fs::create_dir_all(d.join("build")).unwrap();
+        std::os::unix::fs::symlink("a.c", d.join("link.c")).unwrap();
+        let names = ["build/../a.c", "a.c", "build/../link.c"].map(|n| d.join(n));
+        let mut held: Vec<Arc<super::ScanResult>> = Vec::new();
+        for text in ["#include \"x.h\"\n", "#include \"longer.h\"\n"] {
+            std::fs::write(d.join("a.c"), text).unwrap();
+            let parses = names.each_ref().map(|n| super::scan_directives(n).unwrap());
+            assert!(parses.iter().all(|p| Arc::ptr_eq(p, &parses[0])));
+            assert_eq!(parses[0].directives.len(), 1);
+            assert!(held.iter().all(|h| !Arc::ptr_eq(h, &parses[0])));
+            held.push(parses[0].clone());
+        }
+        let gone = d.join("build/../gone.c");
+        let error = super::scan_directives(&gone).unwrap_err().to_string();
+        assert!(error.contains("build/../gone.c"), "{error}");
     }
 
     /// A MISS IS REMEMBERED PER DIR, NOT PER INCLUDE. The second search of
