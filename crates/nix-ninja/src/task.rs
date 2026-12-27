@@ -1208,12 +1208,22 @@ fn linked_bytes(
 
 /// Available memory in GiB, or `u64::MAX` where /proc cannot be read - an
 /// unreadable meminfo must not silently serialize the whole round.
+///
+/// An answer stands for `READINGS_FRESH`: a run asks how many connections it
+/// may open and then whether its first step may start.
 pub(crate) fn available_gib() -> u64 {
+    static LAST: Mutex<Option<(std::time::Instant, u64)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if let Some((_, gib)) = last.filter(|(at, _)| at.elapsed() < JobPermits::READINGS_FRESH) {
+        return gib;
+    }
     let Some(text) = proc_text("/proc/meminfo") else {
         return u64::MAX;
     };
     TOTAL_KIB.get_or_init(|| meminfo_kib(&text, "MemTotal:"));
-    meminfo_kib(&text, "MemAvailable:").map_or(u64::MAX, |kib| kib / (1024 * 1024))
+    let gib = meminfo_kib(&text, "MemAvailable:").map_or(u64::MAX, |kib| kib / (1024 * 1024));
+    *last = Some((std::time::Instant::now(), gib));
+    gib
 }
 
 /// The sandbox cgroup whose ceiling kills builders, from
@@ -2061,11 +2071,14 @@ type StepWork = Box<dyn FnOnce() + Send>;
 
 /// The threads the steps run on, kept from one step to the next: a new thread
 /// maps a stack and starts with nothing in its allocator's cache. They end
-/// with the `Runner`.
+/// with the `Runner`. One that waits for a step watches the resolve meanwhile
+/// (`resolve_tick`).
 #[derive(Default)]
 struct StepThreads {
     idle: Arc<std::sync::Mutex<Vec<mpsc::Sender<StepWork>>>>,
 }
+
+type Idle = std::sync::Weak<std::sync::Mutex<Vec<mpsc::Sender<StepWork>>>>;
 
 impl StepThreads {
     /// Runs `work` on the thread that finished last, or on a new one. The
@@ -2079,20 +2092,51 @@ impl StepThreads {
                 Err(mpsc::SendError(unsent)) => work = unsent,
             }
         }
+        self.another(Some(work));
+    }
+
+    /// Has a thread wait for the step that is about to be resolved, which is
+    /// started while the resolve goes on and watches it.
+    fn one_ahead(&self) {
+        if self.idle.lock().unwrap().is_empty() {
+            self.another(None);
+        }
+    }
+
+    fn another(&self, first: Option<StepWork>) {
         let idle = Arc::downgrade(&self.idle);
+        let (tx, rx) = mpsc::channel();
+        if first.is_none() {
+            self.idle.lock().unwrap().push(tx);
+        }
         // A step that panics ends its thread, which is then in no list.
-        std::thread::spawn(move || loop {
-            work();
-            let (tx, rx) = mpsc::channel();
-            match idle.upgrade() {
-                Some(idle) => idle.lock().unwrap().push(tx),
-                None => return,
-            }
-            match rx.recv() {
-                Ok(next) => work = next,
-                Err(mpsc::RecvError) => return,
+        std::thread::spawn(move || {
+            let mut next = match first {
+                Some(work) => Some(work),
+                None => Self::wait(&rx),
+            };
+            while let Some(work) = next {
+                work();
+                next = Self::next(&idle);
             }
         });
+    }
+
+    fn next(idle: &Idle) -> Option<StepWork> {
+        let (tx, rx) = mpsc::channel();
+        idle.upgrade()?.lock().unwrap().push(tx);
+        Self::wait(&rx)
+    }
+
+    /// The next step, or None once the `Runner` is gone.
+    fn wait(rx: &mpsc::Receiver<StepWork>) -> Option<StepWork> {
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                Ok(work) => return Some(work),
+                Err(mpsc::RecvTimeoutError::Timeout) => resolve_tick(),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
     }
 }
 
@@ -3043,6 +3087,7 @@ impl Runner {
             return Ok(());
         }
 
+        self.threads.one_ahead();
         let _resolve_watch = resolve_watch(
             &build
                 .outs()
@@ -10738,6 +10783,7 @@ fn report_progress(n_tasks: u64) {
     // Read ONCE: two loads sample two instants and can print a count above
     // its own monotone total, the same trap the realise/nar counters had.
     let d = nix_builder_rpc_client::uploaded_drv_bytes();
+    let rss_mib = self_rss_mib();
 
     // Machine-readable counters, in MILLISECONDS, when asked for.
     //
@@ -10790,7 +10836,7 @@ fn report_progress(n_tasks: u64) {
         DYN_SANDBOX_ADDDRV_N.load(Ordering::Relaxed),
         OUTER_STAGE_PLACED_N.load(Ordering::Relaxed),
         OUTER_STAGE_RESTORED_N.load(Ordering::Relaxed),
-        self_rss_mib(),
+        rss_mib,
         d.0,
         d.1,
         nix_builder_rpc_client::REAPED.load(Ordering::Relaxed),
@@ -10947,7 +10993,7 @@ fn report_progress(n_tasks: u64) {
         scan_hit + scan_miss,
         DISCOVERY_CACHE_HITS.load(Ordering::Relaxed),
         DISCOVERY_CACHE_LOOKUPS.load(Ordering::Relaxed),
-        self_rss_mib(),
+        rss_mib,
         heap,
         heap_delta,
         prune,
@@ -21087,23 +21133,24 @@ impl Drop for DynDiscoveryTimer {
 /// log. The thread census settled it (9 to 18 threads, fluctuating, one
 /// runnable), and nothing in the log could have.
 ///
-/// So this one is announced BEFORE the work, from a watchdog that names the
-/// edge and the seconds spent. A threshold rather than a tick, because the
-/// price has to stay at one atomic store per resolve: a thread per task
-/// would cost more than the line is worth at 16,000 edges.
+/// So this one is announced from beside the work, by a step's thread that has
+/// no step (`StepThreads`), naming the edge and the seconds spent. A
+/// threshold rather than a tick, because the price has to stay at one atomic
+/// store per resolve: a thread per task would cost more than the line is
+/// worth at 16,000 edges.
 const RESOLVE_STALL_MS: u64 = 30_000;
 
 static PROCESS_START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
 static RESOLVE_STARTED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RESOLVE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static RESOLVE_ANNOUNCED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The generation announced last, and the section it was in when it was.
+static RESOLVE_SAID: Mutex<(u64, &str)> = Mutex::new((0, ""));
 static RESOLVE_LABEL: LazyLock<Mutex<String>> = LazyLock::new(Default::default);
-static RESOLVE_SECTION: LazyLock<Mutex<String>> = LazyLock::new(Default::default);
-static RESOLVE_WATCHDOG: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+static RESOLVE_SECTION: Mutex<&str> = Mutex::new("");
 
-fn resolve_section(sec: &str) {
+fn resolve_section(sec: &'static str) {
     if let Ok(mut l) = RESOLVE_SECTION.lock() {
-        *l = sec.to_string();
+        *l = sec;
     }
 }
 
@@ -21132,70 +21179,30 @@ fn resolve_stall_line(label: &str, section: &str, elapsed_ms: u64) -> String {
 /// waiting to fire against an edge that is no longer running.
 struct ResolveWatch;
 
+/// Prints the line a resolve has earned, if it has.
+///
+/// A RESOLVE CAN OUTLIVE ITS ONE LINE BY HOURS, and the first line names the
+/// phase it was in at 30 s, not the one it is stuck in. qtwebengine
+/// 2026-11-12: 35 minutes with the line printed once, and the phase it died in
+/// never named. So it is printed again on every change of phase.
+fn resolve_tick() {
+    use std::sync::atomic::Ordering::Relaxed;
+    // Held over the print: several threads may ask at a time.
+    let mut said = RESOLVE_SAID.lock().unwrap();
+    let section = RESOLVE_SECTION.lock().map(|s| *s).unwrap_or_default();
+    let label = RESOLVE_LABEL.lock().map(|l| l.clone()).unwrap_or_default();
+    // Read last: a resolve that ended since has cleared its start.
+    let (gen, started) = (RESOLVE_GEN.load(Relaxed), RESOLVE_STARTED_MS.load(Relaxed));
+    let now = resolve_elapsed_ms();
+    let moved_on = started != 0 && *said != (gen, section) && said.0 == gen;
+    if moved_on || resolve_stall_due(now, started, gen, said.0) {
+        *said = (gen, section);
+        let ran = now.saturating_sub(started);
+        eprintln!("{}", resolve_stall_line(&label, section, ran));
+    }
+}
+
 fn resolve_watch(label: &str) -> ResolveWatch {
-    RESOLVE_WATCHDOG.get_or_init(|| {
-        std::thread::spawn(|| loop {
-            std::thread::sleep(std::time::Duration::from_secs(5));
-            let gen = RESOLVE_GEN.load(std::sync::atomic::Ordering::Relaxed);
-            let started = RESOLVE_STARTED_MS.load(std::sync::atomic::Ordering::Relaxed);
-            let announced = RESOLVE_ANNOUNCED.load(std::sync::atomic::Ordering::Relaxed);
-            if !resolve_stall_due(resolve_elapsed_ms(), started, gen, announced) {
-                continue;
-            }
-            // Re-read before printing: the resolve may have returned between
-            // the load and this tick, and its drop clears the start. A line
-            // printed after the return would name a resolve that finished.
-            let live_gen = RESOLVE_GEN.load(std::sync::atomic::Ordering::Relaxed);
-            let live_started = RESOLVE_STARTED_MS.load(std::sync::atomic::Ordering::Relaxed);
-            if live_started == 0 || live_gen != gen {
-                continue;
-            }
-            // Claim the line before printing, so two ticks cannot both emit
-            // it for the same resolve.
-            RESOLVE_ANNOUNCED.store(gen, std::sync::atomic::Ordering::Relaxed);
-            let label = RESOLVE_LABEL.lock().map(|l| l.clone()).unwrap_or_default();
-            let sec = RESOLVE_SECTION
-                .lock()
-                .map(|s| s.clone())
-                .unwrap_or_default();
-            eprintln!(
-                "{}",
-                resolve_stall_line(&label, &sec, resolve_elapsed_ms().saturating_sub(started))
-            );
-            // A RESOLVE CAN OUTLIVE ITS ONE LINE BY HOURS, and the first line
-            // names the phase it was in at 30 s, not the one it is stuck in.
-            // qtwebengine 2026-11-12: 35 minutes with the line printed once,
-            // and the phase it died in never named. Re-announce on EVERY
-            // PHASE CHANGE for the life of the resolve: the watchdog thread
-            // already ticks, so this costs one string compare per 5 s and
-            // nothing at all on the resolve path.
-            let mut last_sec = sec;
-            loop {
-                std::thread::sleep(std::time::Duration::from_secs(5));
-                let live_gen = RESOLVE_GEN.load(std::sync::atomic::Ordering::Relaxed);
-                let live_started = RESOLVE_STARTED_MS.load(std::sync::atomic::Ordering::Relaxed);
-                if live_started == 0 || live_gen != gen {
-                    // The resolve finished or a different one began.
-                    break;
-                }
-                let now_sec = RESOLVE_SECTION
-                    .lock()
-                    .map(|s| s.clone())
-                    .unwrap_or_default();
-                if now_sec != last_sec {
-                    last_sec = now_sec.clone();
-                    eprintln!(
-                        "{}",
-                        resolve_stall_line(
-                            &RESOLVE_LABEL.lock().map(|l| l.clone()).unwrap_or_default(),
-                            &now_sec,
-                            resolve_elapsed_ms().saturating_sub(live_started),
-                        )
-                    );
-                }
-            }
-        });
-    });
     *RESOLVE_LABEL.lock().unwrap() = label.to_string();
     // Clamped off zero: PROCESS_START initializes on first read, so the
     // process's first-ever resolve would otherwise store a zero start, which

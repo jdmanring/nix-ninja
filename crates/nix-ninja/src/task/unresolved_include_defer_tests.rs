@@ -46,7 +46,7 @@ fn a_section_set_during_a_resolve_is_what_the_line_reports() {
         .map(|s| s.clone())
         .unwrap_or_default();
     assert_eq!(read, "upload: discovered includes");
-    let line = super::resolve_stall_line("edge.o", &read, 90_000);
+    let line = super::resolve_stall_line("edge.o", read, 90_000);
     assert!(
         line.contains("[section: upload: discovered includes]"),
         "{line}"
@@ -115,7 +115,7 @@ fn a_resolve_that_overruns_after_another_is_announced_too() {
             "arming starts a resolve"
         );
         // Pretend the watchdog ticked and printed for this generation.
-        super::RESOLVE_ANNOUNCED.store(gen, Ordering::Relaxed);
+        super::RESOLVE_SAID.lock().unwrap().0 = gen;
         drop(watch);
         assert_eq!(
             super::RESOLVE_STARTED_MS.load(Ordering::Relaxed),
@@ -142,6 +142,30 @@ fn a_resolve_that_overruns_after_another_is_announced_too() {
     );
     // Leave the statics as the suite found them: idle.
     super::RESOLVE_STARTED_MS.store(0, Ordering::Relaxed);
+}
+
+/// Once announced, a resolve is announced again when it changes its section,
+/// not while it stays in one, and not once it has ended.
+#[test]
+fn a_resolve_is_announced_again_in_its_next_section() {
+    use std::sync::atomic::Ordering;
+    let _g = super::RESOLVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let said = || *super::RESOLVE_SAID.lock().unwrap();
+    let watch = super::resolve_watch("edge.o");
+    let gen = super::RESOLVE_GEN.load(Ordering::Relaxed);
+    super::resolve_section("worklist");
+    let before = said();
+    super::resolve_tick();
+    assert_eq!(said(), before, "it has only begun");
+    *super::RESOLVE_SAID.lock().unwrap() = (gen, "records");
+    super::resolve_tick();
+    assert_eq!(said(), (gen, "worklist"));
+    drop(watch);
+    super::resolve_section("upload");
+    super::resolve_tick();
+    assert_eq!(said(), (gen, "worklist"), "it has ended");
 }
 
 use super::{defer_walk, find_unresolved_miss, producer_index_of, DeferMiss, ProducerIndex};

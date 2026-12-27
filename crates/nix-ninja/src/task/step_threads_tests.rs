@@ -29,6 +29,25 @@ fn a_thread_takes_the_next_step_and_a_panic_ends_only_its_own() {
     assert_ne!(step(&threads, false), first);
 }
 
+/// The thread that waits while a step is resolved is the one that runs it, and
+/// there is one to wait while every other has a step.
+#[test]
+fn a_thread_waits_while_a_step_is_resolved() {
+    let threads = StepThreads::default();
+    let waiting = || threads.idle.lock().unwrap().len();
+    threads.one_ahead();
+    threads.one_ahead();
+    assert_eq!(waiting(), 1);
+    let (tx, rx) = mpsc::channel::<()>();
+    threads.run(move || {
+        let _ = rx.recv();
+    });
+    assert_eq!(waiting(), 0);
+    threads.one_ahead();
+    assert_eq!(waiting(), 1);
+    drop(tx);
+}
+
 /// Two steps at once are on two threads: neither waits for the other.
 #[test]
 fn a_step_never_waits_for_a_busy_thread() {

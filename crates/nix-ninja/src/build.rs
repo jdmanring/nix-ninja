@@ -149,13 +149,19 @@ impl Manifest {
         let path = PathBuf::from(canon::to_owned_canon_path(build_filename));
         let mut read = vec![(path, std::fs::metadata(build_filename).ok())];
         let (path, text) = read_manifest(build_filename)?;
+        // A thread is worth its start where there is much to read.
+        let little = text.len() < 1 << 16 && !dyndep::includes_a_file(&text);
         std::thread::scope(|scope| {
-            let bindings = scope.spawn(|| dyndep::scan_bindings(&path, &text));
+            let bindings = || dyndep::scan_bindings(&path, &text);
+            let bindings = match little {
+                true => Ok(bindings()),
+                false => Err(scope.spawn(bindings)),
+            };
             let mut loader = parse_manifest(&path, &text)?;
             read.append(&mut loader.included);
             let index = task::producer_index_of(&loader.graph);
             let bindings = bindings
-                .join()
+                .or_else(|thread| thread.join())
                 .unwrap_or_else(|_| Err(anyhow!("searching {build_filename} for dyndep files")));
             Ok(Manifest {
                 loader,

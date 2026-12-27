@@ -714,10 +714,17 @@ const RECYCLE_DRV_BYTES: u64 = 128 << 20;
 /// the last release, so the reaper finds them rather than the pop
 /// discarding them.
 fn host_route_config(max_size: usize, quiet: std::time::Duration) -> PoolConfig {
+    pool_config(max_size, 2 * quiet)
+}
+
+/// Every field is given: the library's default counts the machine's
+/// processors, for a size that is replaced here.
+fn pool_config(max_size: usize, max_idle_time: std::time::Duration) -> PoolConfig {
     PoolConfig {
         max_size,
-        max_idle_time: 2 * quiet,
-        ..PoolConfig::default()
+        max_idle_time,
+        connection_timeout: std::time::Duration::from_secs(10),
+        metrics: None,
     }
 }
 
@@ -2574,7 +2581,7 @@ impl BuilderRpcClient {
         Self::connect_unix_sized_retaining(
             &path,
             in_drv,
-            pool_max.unwrap_or(PoolConfig::default().max_size),
+            pool_max.unwrap_or_else(|| PoolConfig::default().max_size),
             // Retaining outside a derivation is pointless: the file is on
             // disk and `clone_drv` reads it back. Retaining inside one is
             // pointless too when the caller says it will never read.
@@ -2611,10 +2618,7 @@ impl BuilderRpcClient {
         let pool = if in_drv {
             BoundedPool::new(
                 path,
-                PoolConfig {
-                    max_size: pool_max.max(1),
-                    ..PoolConfig::default()
-                },
+                pool_config(pool_max.max(1), std::time::Duration::from_secs(300)),
             )
         } else {
             BoundedPool::new_reaped(
