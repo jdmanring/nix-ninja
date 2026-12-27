@@ -28,9 +28,9 @@ struct Links<'a> {
 }
 
 impl Links<'_> {
-    /// Where the directory `dir` is, from the working directory, if a link of
-    /// this tree leads there.
-    fn place(&mut self, dir: &Path) -> Option<PathBuf> {
+    /// Where the directory `dir` is, from the working directory, and whether a
+    /// link of this tree leads there.
+    fn place(&mut self, dir: &Path) -> Option<(PathBuf, bool)> {
         if dir.is_absolute() {
             return None;
         }
@@ -58,7 +58,7 @@ impl Links<'_> {
                 _ => {}
             }
         }
-        linked.then(|| self.relative(&at)).flatten()
+        Some((self.relative(&at)?, linked))
     }
 
     fn relative(&self, path: &Path) -> Option<PathBuf> {
@@ -67,7 +67,8 @@ impl Links<'_> {
 }
 
 /// Gives the step of `drv` the links its files and its include directories are
-/// reached through, and the files of `lines` below them at their own places.
+/// reached through, and the files of `lines` below them at their own places,
+/// each by the one name it has from the working directory.
 pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &Path) {
     const LINKS: &[u8] = b"NIX_NINJA_ALIASES";
     const LISTS: [(&[u8], &str); 2] = [
@@ -88,7 +89,12 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
             continue;
         };
         let (dir, name) = (&path[..slash], OsStr::from_bytes(&path[slash + 1..]));
-        let dir_place = || links.place(Path::new(OsStr::from_bytes(dir)));
+        // `../src/x.h` is `x.h` to a compile that runs in `src`, and is given
+        // once whichever of them it was reached by.
+        let dir_place = || {
+            let place = links.place(Path::new(OsStr::from_bytes(dir)))?.0;
+            (place.as_os_str().as_bytes() != dir).then_some(place)
+        };
         if let Some(place) = places.entry(dir).or_insert_with(dir_place) {
             moved.push((file.clone(), place.join(name)));
         }
@@ -101,16 +107,13 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
     for (key, sep) in LISTS {
         let mut dirs: Vec<String> = Vec::new();
         for dir in text(drv, key).unwrap_or_default().split(sep) {
-            let place = links.place(Path::new(dir));
-            let dir = place.map_or(dir.into(), |p| p.to_string_lossy().into_owned());
+            let place = links.place(Path::new(dir)).filter(|(_, linked)| *linked);
+            let dir = place.map_or(dir.into(), |(p, _)| p.to_string_lossy().into_owned());
             if !dir.is_empty() && !dirs.contains(&dir) {
                 dirs.push(dir);
             }
         }
         lists.push(dirs);
-    }
-    if links.found.is_empty() {
-        return;
     }
     for (file, place) in moved {
         lines.remove(&file);
@@ -119,6 +122,9 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
             place,
             file.rel_path.clone(),
         ));
+    }
+    if links.found.is_empty() {
+        return;
     }
     let had = text(drv, LINKS).unwrap_or_default();
     let mut pairs: Vec<String> = split_encoded_list(&had).map(str::to_string).collect();
@@ -210,6 +216,13 @@ mod tests {
         let (places, links, dirs) = given(&[object("u.c", "u.c")], "../a/linc/../plain");
         assert_eq!((places.len(), dirs.as_str()), (1, "../plain\n../inc"));
         assert_eq!(links.unwrap(), "../a/linc=../inc");
+
+        // The working directory by its own name is no other place.
+        let twice = [object("x.h", "../b/x.h"), object("x.h", "x.h")];
+        assert_eq!(
+            given(&twice, "../b"),
+            (vec!["x.h".into()], None, "../b".into())
+        );
 
         // No link, and one that leads out of the tree: nothing changes.
         let plain = [object("z.h", "../plain/z.h"), object("h.h", "../host/h.h")];
