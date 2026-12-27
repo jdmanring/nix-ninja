@@ -2237,73 +2237,41 @@ const REALISE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(60
 struct RealiseTimer {
     started: std::time::Instant,
     paths: usize,
-    id: u64,
 }
-
-/// The realises that have not ended: when each next says so, when it began
-/// and for how many paths.
-static IN_REALISE: Mutex<
-    std::collections::BTreeMap<u64, (std::time::Instant, std::time::Instant, usize)>,
-> = Mutex::new(std::collections::BTreeMap::new());
 
 impl RealiseTimer {
     fn start(paths: usize) -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        static HEARTBEAT: std::sync::Once = std::sync::Once::new();
         let started = std::time::Instant::now();
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let due = started + REALISE_HEARTBEAT;
-        in_realise().insert(id, (due, started, paths));
-        // One thread for the process, detached on purpose: it dies with the
-        // process and never delays exit. The line it prints is the only
-        // evidence a realise is still RUNNING: the SLOW REALISE line below
-        // prints from `drop`, so it can only describe a call that ENDED, and
-        // a nested driver parked in one realise for 30 minutes read
-        // identically to a driver that had exited (qtwebengine, 2026-11-07).
-        HEARTBEAT.call_once(|| {
-            std::thread::spawn(|| loop {
-                let (lines, sleep) = heartbeats(&mut in_realise(), std::time::Instant::now());
-                for line in lines {
-                    eprintln!("{line}");
-                }
-                std::thread::sleep(sleep);
-            });
-        });
-        Self { started, paths, id }
+        Self { started, paths }
     }
 }
 
-fn in_realise() -> std::sync::MutexGuard<
-    'static,
-    std::collections::BTreeMap<u64, (std::time::Instant, std::time::Instant, usize)>,
-> {
-    IN_REALISE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The lines due at `now`, and how long until the next can be. One that starts
-/// meanwhile is due a whole interval later, so nothing has to wake the sleeper.
-fn heartbeats(
-    running: &mut std::collections::BTreeMap<u64, (std::time::Instant, std::time::Instant, usize)>,
-    now: std::time::Instant,
-) -> (Vec<String>, std::time::Duration) {
-    let mut lines = Vec::new();
-    let mut sleep = REALISE_HEARTBEAT;
-    for (due, started, paths) in running.values_mut() {
-        if *due <= now {
-            lines.push(format!(
-                "nix-ninja: realize in flight: {paths} path(s), {} s",
-                (now - *started).as_secs()
-            ));
-            *due = now + REALISE_HEARTBEAT;
+/// `realise`, saying once an interval how long it has run.
+///
+/// The line is the only evidence a realise is still RUNNING: SLOW REALISE
+/// prints from `RealiseTimer::drop`, so it can only describe a call that
+/// ENDED, and a nested driver parked in one realise for 30 minutes read
+/// identically to a driver that had exited (qtwebengine, 2026-11-07).
+///
+/// A timer on the request itself, not a thread that sleeps: a compile is one
+/// process and one request, and started that thread to end a moment later.
+async fn with_heartbeat<T>(
+    realise: impl std::future::Future<Output = T>,
+    every: std::time::Duration,
+    beat: impl Fn(std::time::Duration),
+) -> T {
+    let started = std::time::Instant::now();
+    tokio::pin!(realise);
+    loop {
+        match tokio::time::timeout(every, realise.as_mut()).await {
+            Ok(done) => return done,
+            Err(_) => beat(started.elapsed()),
         }
-        sleep = sleep.min(*due - now);
     }
-    (lines, sleep)
 }
 
 impl Drop for RealiseTimer {
     fn drop(&mut self) {
-        in_realise().remove(&self.id);
         let ms = self.started.elapsed().as_millis() as u64;
         let total = BUILD_PATHS_MS.fetch_add(ms, std::sync::atomic::Ordering::Relaxed) + ms;
         let calls = BUILD_PATHS_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -3608,7 +3576,14 @@ impl BuilderRpcClient {
             true => 0,
             false => realised_drv_bytes(store_dir, paths),
         };
-        let results = self.runtime.block_on(async {
+        let beat = |ran: std::time::Duration| {
+            eprintln!(
+                "nix-ninja: realize in flight: {} path(s), {} s",
+                paths.len(),
+                ran.as_secs()
+            );
+        };
+        let realise = async {
             // Two counters, deliberately not one: with a shared budget,
             // COUNTS THIS CALL, NOT THIS RUN, and the message now says so.
             // `stall_attempts` is a local of the per-call retry loop, so round
@@ -3867,7 +3842,10 @@ impl BuilderRpcClient {
                     }
                 }
             }
-        })?;
+        };
+        let results = self
+            .runtime
+            .block_on(with_heartbeat(realise, REALISE_HEARTBEAT, beat))?;
 
         // The daemon replies keyed by the RESOLVED drv path while the
         // request carries the unresolved one (CA derivations), so no
@@ -4358,33 +4336,25 @@ mod realise_timer_tests {
         assert_eq!(SLOW_REALISE_MS, 30_000);
     }
 
-    /// A realise that ENDS is not reported again, and one that runs says so
-    /// once an interval, however many started beside it.
+    /// A realise says it is still running once an interval, and nothing once
+    /// it has answered.
     #[test]
-    fn a_finished_realise_stops_its_heartbeat() {
-        let _serial = TIMER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let t = RealiseTimer::start(3);
-        let id = t.id;
-        assert!(in_realise().contains_key(&id));
-        drop(t);
-        assert!(!in_realise().contains_key(&id));
-
-        let start = std::time::Instant::now();
-        let at = |s: u64| start + std::time::Duration::from_secs(s);
-        let mut running =
-            std::collections::BTreeMap::from([(1, (at(60), at(0), 7)), (2, (at(75), at(15), 9))]);
-        let (lines, sleep) = heartbeats(&mut running, at(30));
-        assert!(lines.is_empty() && sleep.as_secs() == 30, "{lines:?}");
-        let (lines, sleep) = heartbeats(&mut running, at(60));
-        assert_eq!(lines, ["nix-ninja: realize in flight: 7 path(s), 60 s"]);
-        assert_eq!(sleep.as_secs(), 15);
-        let (lines, sleep) = heartbeats(&mut running, at(75));
-        assert_eq!(lines, ["nix-ninja: realize in flight: 9 path(s), 60 s"]);
-        assert_eq!(sleep.as_secs(), 45);
-        assert_eq!(
-            heartbeats(&mut Default::default(), at(0)).1,
-            REALISE_HEARTBEAT
-        );
+    fn a_running_realise_says_so_until_it_ends() {
+        let rt = rpc_runtime(true).unwrap();
+        let ms = std::time::Duration::from_millis;
+        let beats = std::cell::RefCell::new(Vec::new());
+        let beat = |ran| beats.borrow_mut().push(ran);
+        let three = async {
+            while beats.borrow().len() < 3 {
+                tokio::time::sleep(ms(1)).await;
+            }
+            7
+        };
+        assert_eq!(rt.block_on(with_heartbeat(three, ms(20), beat)), 7);
+        let said = beats.take();
+        assert_eq!(said.len(), 3);
+        assert!(said[0] >= ms(20) && said[2] >= ms(60), "{said:?}");
+        rt.block_on(with_heartbeat(async {}, ms(0), |_| panic!("ended at once")));
     }
 
     /// The heartbeat interval is the number the next round's triage reads.
