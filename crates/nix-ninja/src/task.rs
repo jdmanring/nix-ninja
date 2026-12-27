@@ -12533,7 +12533,7 @@ fn restore_compressed_sections(
             continue;
         };
         let mut section = cur[off..off + CHDR].to_vec();
-        section.extend(miniz_oxide::deflate::compress_to_vec_zlib(&swapped, 6));
+        section.extend(deflate(&swapped));
         out = Some(replace_section(
             cur,
             sh,
@@ -12830,21 +12830,40 @@ pub(crate) fn compressed_sections(data: &[u8]) -> Inflated {
 type Inflated = Vec<Option<Vec<u8>>>;
 
 /// The text of a section that begins with its `Elf64_Chdr`, whose `ch_size`
-/// is how long it is. One that is not so long, or says more than such a
-/// stream can hold, is inflated without that.
+/// is how long it is. Where the text is longer, or that is more than such a
+/// stream can hold, the room for it grows.
 fn inflate(section: &[u8]) -> Option<Vec<u8>> {
-    use miniz_oxide::inflate::{decompress_slice_iter_to_slice, decompress_to_vec_zlib};
     let (head, stream) = section.split_at_checked(24)?;
+    let most = stream.len().saturating_mul(1032);
     let size = u64::from_le_bytes(head[8..16].try_into().unwrap());
-    let size = usize::try_from(size).ok();
-    if let Some(size) = size.filter(|size| size / 1032 <= stream.len()) {
-        let mut text = vec![0; size];
-        let done = decompress_slice_iter_to_slice(&mut text, std::iter::once(stream), true, false);
-        if done == Ok(size) {
-            return Some(text);
+    let size = usize::try_from(size).ok().filter(|size| *size <= most);
+    let mut room = size.unwrap_or(stream.len()).max(1);
+    loop {
+        let mut text = vec![0; room];
+        let (found, end) = zlib_rs::decompress_slice(&mut text, stream, Default::default());
+        let len = found.len();
+        match end {
+            zlib_rs::ReturnCode::Ok => {
+                text.truncate(len);
+                return Some(text);
+            }
+            // The text goes on. A stream that is cut short ends otherwise.
+            zlib_rs::ReturnCode::BufError if room < most => {
+                room = room.saturating_mul(4).min(most);
+            }
+            _ => return None,
         }
     }
-    decompress_to_vec_zlib(stream).ok()
+}
+
+/// `text` as a zlib stream, at the level compilers write theirs.
+fn deflate(text: &[u8]) -> Vec<u8> {
+    let mut stream = vec![0; zlib_rs::compress_bound(text.len())];
+    let (made, end) = zlib_rs::compress_slice(&mut stream, text, zlib_rs::DeflateConfig::new(6));
+    assert_eq!(end, zlib_rs::ReturnCode::Ok, "there is room for any text");
+    let len = made.len();
+    stream.truncate(len);
+    stream
 }
 
 #[cfg(test)]

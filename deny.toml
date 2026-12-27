@@ -9,4 +9,6 @@ allow = [
   # clang-sys's runtime loading. Permissive and OSI approved.
   "ISC",
   "Unicode-3.0",
+  # zlib-rs, which inflates debug sections. Permissive and OSI approved.
+  "Zlib",
 ]
