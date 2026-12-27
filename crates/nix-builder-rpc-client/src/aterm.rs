@@ -144,21 +144,32 @@ const HASH_LEN: usize = 32;
 /// Appends `path` without its directory, as its `Display` writes it.
 ///
 /// The hash is written last digit first, five bits to a digit, so every five
-/// bytes of it are eight digits.
+/// bytes of it are eight digits, spread here to a byte each by halves.
 pub fn push_base_name(out: &mut Vec<u8>, path: &StorePath) {
-    const DIGITS: &[u8; 32] = b"0123456789abcdfghijklmnpqrsvwxyz";
     let hash: &[u8; 20] = path.hash().as_ref();
     let mut digits = [0u8; HASH_LEN];
     let eights = digits.as_chunks_mut::<8>().0.iter_mut().rev();
-    for (five, eight) in hash.as_chunks::<5>().0.iter().zip(eights) {
-        let bits = five.iter().rev().fold(0u64, |n, &b| n << 8 | u64::from(b));
-        for (n, digit) in eight.iter_mut().rev().enumerate() {
-            *digit = DIGITS[(bits >> (5 * n)) as usize & 31];
+    for (&[a, b, c, d, e], eight) in hash.as_chunks::<5>().0.iter().zip(eights) {
+        let mut bits = u64::from_le_bytes([a, b, c, d, e, 0, 0, 0]);
+        for (low, apart) in [
+            (0xf_ffff, 12),
+            (0x3ff_0000_03ff, 6),
+            (0x1f_001f_001f_001f, 3),
+        ] {
+            bits = bits & low | (bits & !low) << apart;
         }
+        *eight = bits.to_be_bytes();
     }
+    // The letters are those of the alphabet without `e`, `o`, `t` and `u`.
+    let past = |digit: u8, from: u8, by: u8| if digit >= from { by } else { 0 };
+    for d in &mut digits {
+        *d += b'0' + past(*d, 10, 39) + past(*d, 14, 1) + past(*d, 23, 1) + past(*d, 27, 2);
+    }
+    let name = path.name().as_ref().as_bytes();
+    out.reserve(HASH_LEN + 1 + name.len());
     out.extend_from_slice(&digits);
     out.push(b'-');
-    out.extend_from_slice(path.name().as_ref().as_bytes());
+    out.extend_from_slice(name);
 }
 
 #[cfg(test)]
