@@ -2750,6 +2750,9 @@ impl BuilderRpcClient {
             if let Ok(name) = name.parse() {
                 let named = text_path(store_dir, name, &bytes, &refs);
                 if named.to_absolute_path(store_dir).exists() && self.hold_valid(&named)? {
+                    // What it names is there too.
+                    let mut unsent = self.unsent.write().unwrap();
+                    refs.iter().for_each(|named| unsent.remove(named));
                     return Ok(named);
                 }
             }

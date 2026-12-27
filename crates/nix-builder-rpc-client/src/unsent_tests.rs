@@ -208,5 +208,12 @@ fn a_derivation_already_there_is_not_sent_again() {
                 named
             );
         }
+        // What it names is there, and is not sent: this is no file.
+        for named in &refs[..given] {
+            let mut unsent = asks.unsent.write().unwrap();
+            unsent.insert(named.clone(), b"no NAR".to_vec());
+        }
+        asks.add_drv_to_store(&store_dir, drv).unwrap();
+        assert!(asks.unsent.read().unwrap().files.is_empty());
     }
 }
