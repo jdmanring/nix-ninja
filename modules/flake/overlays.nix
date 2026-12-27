@@ -88,6 +88,28 @@
       };
       shippedArtifacts = craneLib.buildDepsOnly shippedArgs;
 
+      # What the linker is told for the two of them. Each starts for one step
+      # or one compile, so a start is much of what it costs:
+      #
+      # - Static: loading shared libraries was a third of the processor time.
+      #   The library is named to this one link and not as an input, or the
+      #   tests would link against it too.
+      # - At a fixed address: every table of addresses was corrected at each
+      #   start, 12,000 of them on 60 pages, each page then copied.
+      # - Without the start file's list of unwind tables, which it reads whole
+      #   where the program is static and at a fixed address. A panic finds
+      #   them through the program's headers. The start file calls the two
+      #   functions only where they are there.
+      #
+      # The last two are a sixth of a start.
+      linkedForStart = lib.concatStringsSep " " [
+        "-C target-feature=+crt-static"
+        "-L native=${self.glibc.static}/lib"
+        "-C relocation-model=static"
+        "-C link-arg=-Wl,--defsym=__register_frame_info=0"
+        "-C link-arg=-Wl,--defsym=__deregister_frame_info=0"
+      ];
+
       craneLibLLvmTools = craneLib.overrideToolchain
         (inputs.fenix.packages.${self.system}.complete.withComponents [
           "cargo"
@@ -129,22 +151,16 @@
         cargoArtifacts = shippedArtifacts;
         pname = "nix-ninja";
         cargoExtraArgs = "-p nix-ninja";
-        # Linked statically, as the step program below and for its reason: on
-        # the compiler route the driver starts once for every compile.
         cargoBuildCommand = "cargoWithProfile rustc";
-        cargoBuildExtraArgs = "--bin nix-ninja -- -C target-feature=+crt-static -L native=${self.glibc.static}/lib";
+        cargoBuildExtraArgs = "--bin nix-ninja -- ${linkedForStart}";
       });
 
       nix-ninja-task = craneLib.buildPackage (shippedArgs // {
         cargoArtifacts = shippedArtifacts;
         pname = "nix-ninja-task";
         cargoExtraArgs = "-p nix-ninja-task";
-        # Linked statically: it starts once a step, and loading shared
-        # libraries was a third of the processor time of a start. The library
-        # is named to this one link and not as an input, or the tests would
-        # link against it too.
         cargoBuildCommand = "cargoWithProfile rustc";
-        cargoBuildExtraArgs = "--bin nix-ninja-task -- -C target-feature=+crt-static -L native=${self.glibc.static}/lib";
+        cargoBuildExtraArgs = "--bin nix-ninja-task -- ${linkedForStart}";
         # Every task derivation refers to nix-ninja-task, so a change to its
         # store path rebuilds every task of every build: only the sources it
         # is built from belong here. It depends on no other workspace crate.
