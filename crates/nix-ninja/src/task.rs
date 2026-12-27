@@ -8620,11 +8620,10 @@ fn scoped_key_reaches<'a>(
     command_scoped(key).is_none_or(|programs| {
         cmdline.is_some_and(|c| {
             programs.iter().any(|p| {
-                if TOKEN_SCOPED.contains(&key) {
-                    c.split_whitespace().any(|t| token_program(t) == Some(*p))
-                } else {
-                    c.contains(p)
-                }
+                // Few commands hold the name at all.
+                memchr::memmem::find(c.as_bytes(), p.as_bytes()).is_some()
+                    && (!TOKEN_SCOPED.contains(&key)
+                        || c.split_whitespace().any(|t| token_program(t) == Some(*p)))
             })
         }) || cmdline.is_some_and(|c| {
             gresource_preprocess_programs(c)
@@ -11950,7 +11949,8 @@ pub(crate) fn extract_store_paths(store_dir: &StoreDir, s: &str) -> Result<Vec<S
         if store_path.is_derivation() {
             continue;
         }
-        if c_include_parser::is_dir_once(&store_path.to_absolute_path(store_dir)).is_none() {
+        let at = store_path.to_absolute_path(store_dir);
+        if c_include_parser::is_dir_once(&at).is_none() {
             continue;
         }
         // THE OUTER DERIVATION'S OWN OUTPUTS ARE NEVER INPUTS. They do not
@@ -11960,10 +11960,7 @@ pub(crate) fn extract_store_paths(store_dir: &StoreDir, s: &str) -> Result<Vec<S
         // refuses ("path ... is not valid": alsa-lib, make install
         // recompiling aserver.o, 2026-08-23). Same list remove_outer_rpath
         // reads.
-        if outer_output_paths()
-            .iter()
-            .any(|o| o == &store_path.to_absolute_path(store_dir).to_string_lossy())
-        {
+        if outer_output_paths().iter().any(|o| at.as_os_str() == &**o) {
             continue;
         }
         store_paths.push(store_path);
@@ -15086,10 +15083,15 @@ pub fn own_output_spellings<'a>(
     outputs: &HashSet<PathBuf>,
     build_dir: &Path,
 ) -> Vec<PathBuf> {
-    // Every spelling of a file ends in its name, but one that ends in `..`.
+    // Every spelling of a file ends in its name, but one that ends in `..`. The
+    // last byte is asked first: few inputs of a compile end as an object does.
     let names: HashSet<&std::ffi::OsStr> = outputs.iter().filter_map(|o| o.last_name()).collect();
+    let last = |name: &std::ffi::OsStr| name.as_encoded_bytes()[name.len() - 1];
+    let mut ends = [false; 256];
+    names.iter().for_each(|n| ends[usize::from(last(n))] = true);
+    let named = |name| ends[usize::from(last(name))] && names.contains(name);
     inputs
-        .filter(|p| p.last_name().is_none_or(|name| names.contains(name)))
+        .filter(|p| p.last_name().is_none_or(named))
         .filter(|p| {
             // A plain relative path has no second spelling.
             let plain = |c| matches!(c, std::path::Component::Normal(_));
