@@ -74,6 +74,20 @@ fn the_short_way_through_the_arguments_answers_as_clap_does() {
     assert_eq!(Cli::plain(["a.o".into()].into_iter(), drv), None);
 }
 
+/// A generator reads ninja's version, a person or a script asks for this one's.
+#[test]
+fn each_version_is_answered_by_its_own_option() {
+    let answer = |option: &str| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_nix-ninja"));
+        let out = cmd.env_clear().arg(option).output().unwrap();
+        assert!(out.status.success(), "{option}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(answer("--version"), "1.10.0\n");
+    let own = concat!(env!("CARGO_PKG_VERSION"), "\n");
+    assert_eq!(answer("--nix-ninja-version"), own);
+}
+
 /// `-k`'s VALUE, which is the half this file can reach. ninja's default is
 /// 1, meaning stop after the first failure; any other value asks to keep
 /// going, and 0 means never stop.

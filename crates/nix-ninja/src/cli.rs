@@ -135,9 +135,13 @@ pub struct Cli {
     #[arg(short = 'v', long = "verbose", default_value = "false")]
     pub verbose: bool,
 
-    /// Print ninja version
+    /// Print the version of ninja this one stands in for
     #[arg(long = "version", default_value = "false")]
     pub print_version: bool,
+
+    /// Print nix-ninja's own version
+    #[arg(long = "nix-ninja-version", default_value = "false")]
+    pub print_own_version: bool,
 
     /// Specify the Nix store directory
     #[arg(long = "store-dir", default_value = "/nix/store", env = "NIX_STORE")]
@@ -242,6 +246,7 @@ impl Cli {
             warn_flag: None,
             verbose,
             print_version: false,
+            print_own_version: false,
             store_dir: store_dir.parse().ok()?,
             system: None,
             allow_host_commands: false,
@@ -528,8 +533,8 @@ pub fn test_suite_real_ninja(
 }
 
 /// The driver's entry point: parses the command line, answers `--version`
-/// with the ninja version it promises generators (1.10.0, not this crate's
-/// version), and dispatches to a `-t` subtool or to a build. After a build,
+/// with the ninja version it promises generators (1.10.0; this crate's own is
+/// `--nix-ninja-version`), and dispatches to a `-t` subtool or to a build. After a build,
 /// DRV mode submits the result as the outer derivation's output
 /// (`--install` and `--collect` choose what it holds); local mode realises
 /// the requested outputs and places them in the build directory.
@@ -537,6 +542,10 @@ pub fn run() -> Result<()> {
     let cli = Cli::given();
     warn_ignored_flags(&cli);
 
+    if cli.print_own_version {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if cli.print_version {
         // A VERSION IS A PROMISE TO ACCEPT WHAT THE GENERATOR THEN EMITS,
         // not a claim about what happens to be implemented. CMake reads this
