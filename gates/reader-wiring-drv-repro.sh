@@ -1093,6 +1093,45 @@ A_OWN=$(carries "$D/autogen.json" 'certonly/own\.h')
 A_SIB=$(carries "$D/autogen.json" 'tls/shared/asn_p\.h')
 echo "autogen carries own.h(floor)=$A_OWN sibling-header=$A_SIB"
 
+# ---- ARM 18e: what an autogen plan's headers include ----------------------
+# moc drops a header it does not find in silence and writes other code: in
+# plasma-desktop 6.8.4 `tabletsmodel.h` includes `inputdevice.h` of another
+# target, and that the `InputDevice_interface.h` its library's edge generates;
+# without it `moc_tabletsmodel.cpp` registered no `QDBusMessage`. The plan
+# lists m.h alone. gen_i.h is an output of another edge, which the library the
+# autogen edge waits for reads; far.h lies where no MOC_INCLUDES entry leads.
+S18E=$D/autogen4; A18E=$S18E/build/m/CMakeFiles/M_autogen.dir
+mkdir -p "$S18E/src/m" "$S18E/src/far" "$A18E" "$S18E/build/m/M_autogen" "$S18E/build/lib"
+printf '#include "../far/far.h"\n#include "gen_i.h"\n' > "$S18E/src/m/m.h"
+printf '#pragma once\n' > "$S18E/src/far/far.h"
+printf '#pragma once\n' > "$S18E/src/far/unread.h"
+printf 'int c;\n' > "$S18E/src/m/m.cpp"
+cat > "$A18E/AutogenInfo.json" <<EOF
+{
+  "HEADERS": [["$S18E/src/m/m.h", "Mu", "X/moc_m.cpp", null]],
+  "SOURCES": [["$S18E/src/m/m.cpp", "Mu", null]],
+  "MOC_INCLUDES": ["$S18E/src/m", "$S18E/build/lib"],
+  "CMAKE_SOURCE_DIR": "$S18E",
+  "CMAKE_BINARY_DIR": "$S18E/build"
+}
+EOF
+cat > "$S18E/build/build.ninja" <<EOF
+rule gen
+  command = $CU/bin/cp \$in \$out
+rule ag
+  command = cd $S18E/build/m && $CMAKE_BIN -E cmake_autogen $A18E/AutogenInfo.json Release && $CMAKE_BIN -E touch $S18E/build/m/M_autogen/timestamp
+build lib/gen_i.h: gen ../src/far/unread.h
+build lib/l.a: gen lib/gen_i.h
+build m/M_autogen/timestamp: ag m/CMakeFiles/M_autogen.dir/AutogenInfo.json || lib/l.a
+EOF
+drive "$NN" "$TASK" "$S18E/build" m/M_autogen/timestamp > "$D/autogen4.json" \
+  || { echo "NO ANSWER: the autogen include drive did not emit a derivation"; tail -3 "$S18E/build/drive.err"; exit 2; }
+E_OWN=$(carries_inputs "$D/autogen4.json" 'src/m/m.h')
+E_GEN=$(carries_inputs "$D/autogen4.json" 'lib/gen_i.h')
+E_FAR=$(carries_inputs "$D/autogen4.json" 'src/far/far.h')
+E_NOT=$(carries_inputs "$D/autogen4.json" 'src/far/unread.h')
+echo "autogen includes carries m.h(floor)=$E_OWN generated=$E_GEN far=$E_FAR unread=$E_NOT"
+
 # ---- ARM 18b: an autogen edge's own earlier output, on a second pass ------
 # MEASURED 2026-10-17 on qtbase 6.11.2 (task `kw0ja5vj`, the shim's install
 # pass): the plan's MOC_INCLUDES names the target's own build dir, so the walk
@@ -2616,6 +2655,8 @@ if [ -x "$PIN_DRV/bin/nix-ninja" ] && [ -x "$PIN_TASK/bin/nix-ninja-task" ]; the
   XW_PIN=$(carries_inputs "$D/doxywrap.pin.json" 'test/modifiers.c')
   drive "$PIN_DRV" "$PIN_TASK" "$S18/build" src/tls/certonly/P_autogen/timestamp > "$D/autogen.pin.json" 2>/dev/null || true
   A_PIN=$(carries "$D/autogen.pin.json" 'tls/shared/asn_p\.h')
+  drive "$PIN_DRV" "$PIN_TASK" "$S18E/build" m/M_autogen/timestamp > "$D/autogen4.pin.json" 2>/dev/null || true
+  E_PIN=$(carries_inputs "$D/autogen4.pin.json" 'lib/gen_i.h')
   # ARM 19's control: the pin's driver must NOT carry the composed module or
   # the vars file; the helper is the floor both sides carry.
   drive "$PIN_DRV" "$PIN_TASK" "$S19/build" opencv4.pc > "$D/cmkinc.pin.json" 2>/dev/null || true
@@ -3315,6 +3356,17 @@ if [ "${A_SIB:-0}" -lt 1 ]; then
 fi
 if [ "${A_PIN:-0}" -ge 1 ]; then
   echo "FAIL: the pin already carries the sibling header, so the fixture does not model the class"
+  exit 1
+fi
+if [ "${E_OWN:-0}" -lt 1 ]; then
+  echo "NO ANSWER: the autogen include fixture does not carry m.h, so it is broken"; exit 2
+fi
+if [ "${E_GEN:-0}" -lt 1 ] || [ "${E_FAR:-0}" -lt 1 ] || [ "${E_NOT:-0}" -ge 1 ]; then
+  echo "FAIL: an autogen edge does not carry just the headers its plan's files include (generated=$E_GEN far=$E_FAR unread=$E_NOT)"
+  exit 1
+fi
+if [ "${E_PIN:-0}" -ge 1 ]; then
+  echo "FAIL: the pin already carries the included generated header, so the fixture does not model the class"
   exit 1
 fi
 # ARM 18b: cfg.h (the walk reached the dir) and the plan are the floor; the

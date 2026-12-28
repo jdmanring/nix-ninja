@@ -718,7 +718,7 @@ pub fn gir_header_closure(
     ) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("nix-ninja: g-ir-scanner header closure not read: {e:#}");
+            eprintln!("nix-ninja: header closure not read: {e:#}");
             return Vec::new();
         }
     };

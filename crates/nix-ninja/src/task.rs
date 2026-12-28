@@ -2626,6 +2626,86 @@ impl Runner {
         self.noop_phonies.extend(unwritten);
     }
 
+    /// Every file an already resolved edge produces, by absolute path. One a
+    /// walk reaches is carried as that edge's output; it is not on disk to
+    /// upload.
+    fn produced_files(&self) -> HashMap<PathBuf, DerivedFile> {
+        self.derived_files
+            .values()
+            .filter(|d| matches!(d.derived_path, SingleDerivedPath::Built { .. }))
+            .map(|d| {
+                (
+                    lexical_join(&self.config.build_dir, &d.build_path),
+                    d.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// Takes the headers that `seeds` reach by the include flags of `cmd`: one
+    /// another edge produces as that edge's output, any other for the caller's
+    /// `referenced`.
+    fn take_header_closure(
+        &self,
+        cmd: &str,
+        seeds: &[PathBuf],
+        produced: &HashMap<PathBuf, DerivedFile>,
+        input_set: &mut InputSet,
+        referenced: &mut Vec<String>,
+    ) -> Result<()> {
+        let mut keys: HashMap<PathBuf, PathBuf> =
+            produced.keys().map(|k| (k.clone(), k.clone())).collect();
+        // A PRODUCED FILE THE WALK READS IS READ FROM ITS REALISED
+        // COPY, its quoted includes still resolved beside its
+        // place in the tree. libical 3.0.20's `ical.h`, a seed, is
+        // assembled by an edge and includes the configure-time
+        // `libical_ical_export.h`; gtk 4.24.1's produced
+        // `gdkversionmacros.h`, reached by the walk, includes the
+        // produced `gdk-visibility.h`. A produced file reached
+        // before it is realised is declared but not read, so the
+        // walk repeats until every produced file it reaches has
+        // been read. Realised only where a build may run (never a
+        // `-t drv` query, as `produced_grds`), one file at a time.
+        let realise_ok = !self.config.is_output_derivation && !self.config.emit_only;
+        let mut tried: HashSet<PathBuf> = HashSet::default();
+        let closure = loop {
+            let got = gir_header_closure(cmd, &self.config.build_dir, seeds, Some(keys.clone()));
+            if !realise_ok {
+                break got;
+            }
+            let unread: Vec<(PathBuf, DerivedFile)> = seeds
+                .iter()
+                .cloned()
+                .chain(got.iter().map(PathBuf::from))
+                .filter(|p| !p.is_file() && tried.insert(p.clone()))
+                .filter_map(|p| produced.get(&p).map(|df| (p, df.clone())))
+                .collect();
+            if unread.is_empty() {
+                break got;
+            }
+            for (abs, df) in unread {
+                let built = local::build_derived_files(
+                    &self.rpc_client,
+                    &self.config.store_dir,
+                    std::slice::from_ref(&df),
+                )
+                .with_context(|| {
+                    format!("realising produced header {}", df.build_path.display())
+                })?;
+                if let Some(real) = built.get(&df.build_path) {
+                    keys.insert(abs, real.clone());
+                }
+            }
+        };
+        for p in closure {
+            match produced.get(Path::new(&p)) {
+                Some(df) => input_set.put(df.clone()),
+                None => referenced.push(p),
+            }
+        }
+        Ok(())
+    }
+
     /// Finds the edge behind each file only the install names. A reader that
     /// already carries the file keeps it, so its edge emits what it did.
     /// Called after `read_build_dir`, whose record says what configure left
@@ -6080,22 +6160,7 @@ impl Runner {
                     None => build.cmdline.clone(),
                 };
                 if let Some(orig) = &scan_cmd {
-                    // Every file an already resolved edge produces, by
-                    // absolute path. One the walk reaches is carried as
-                    // that edge's output; it is not on disk to upload.
-                    let produced: HashMap<PathBuf, DerivedFile> = self
-                        .derived_files
-                        .values()
-                        .filter(|d| matches!(d.derived_path, SingleDerivedPath::Built { .. }))
-                        .map(|d| {
-                            (
-                                lexical_join(&self.config.build_dir, &d.build_path),
-                                d.clone(),
-                            )
-                        })
-                        .collect();
-                    let mut keys: HashMap<PathBuf, PathBuf> =
-                        produced.keys().map(|k| (k.clone(), k.clone())).collect();
+                    let produced = self.produced_files();
                     // A positional source another edge produces is a seed too:
                     // the reader above keeps only files on disk, and libical's
                     // `ical.h` is named by absolute path and not yet written.
@@ -6110,61 +6175,13 @@ impl Runner {
                             }
                         }
                     }
-                    // A PRODUCED FILE THE WALK READS IS READ FROM ITS REALISED
-                    // COPY, its quoted includes still resolved beside its
-                    // place in the tree. libical 3.0.20's `ical.h`, a seed, is
-                    // assembled by an edge and includes the configure-time
-                    // `libical_ical_export.h`; gtk 4.24.1's produced
-                    // `gdkversionmacros.h`, reached by the walk, includes the
-                    // produced `gdk-visibility.h`. A produced file reached
-                    // before it is realised is declared but not read, so the
-                    // walk repeats until every produced file it reaches has
-                    // been read. Realised only where a build may run (never a
-                    // `-t drv` query, as `produced_grds`), one file at a time.
-                    let realise_ok = !self.config.is_output_derivation && !self.config.emit_only;
-                    let mut tried: HashSet<PathBuf> = HashSet::default();
-                    let closure = loop {
-                        let got = gir_header_closure(
-                            orig,
-                            &self.config.build_dir,
-                            &seeds,
-                            Some(keys.clone()),
-                        );
-                        if !realise_ok {
-                            break got;
-                        }
-                        let unread: Vec<(PathBuf, DerivedFile)> = seeds
-                            .iter()
-                            .cloned()
-                            .chain(got.iter().map(PathBuf::from))
-                            .filter(|p| !p.is_file() && tried.insert(p.clone()))
-                            .filter_map(|p| produced.get(&p).map(|df| (p, df.clone())))
-                            .collect();
-                        if unread.is_empty() {
-                            break got;
-                        }
-                        for (abs, df) in unread {
-                            let built = local::build_derived_files(
-                                &self.rpc_client,
-                                &self.config.store_dir,
-                                std::slice::from_ref(&df),
-                            )
-                            .with_context(|| {
-                                format!("realising produced gir header {}", df.build_path.display())
-                            })?;
-                            if let Some(real) = built.get(&df.build_path) {
-                                keys.insert(abs, real.clone());
-                            }
-                        }
-                    };
-                    for p in closure {
-                        match produced.get(Path::new(&p)) {
-                            Some(df) => {
-                                input_set.put(df.clone());
-                            }
-                            None => referenced.push(p),
-                        }
-                    }
+                    self.take_header_closure(
+                        orig,
+                        &seeds,
+                        &produced,
+                        &mut input_set,
+                        &mut referenced,
+                    )?;
                 }
             }
             // The script a scanner filter command runs (graphene's
@@ -6500,6 +6517,28 @@ impl Runner {
                 };
                 autogen_plan = normalize_build_path(&self.config.build_dir, info_path.clone()).ok();
                 if let Ok(text) = read_text(&info_path) {
+                    // moc reads what its headers include and leaves out of its
+                    // code, without a word, what it does not find: plasma-desktop
+                    // 6.8.4's `tabletsmodel.h` reaches `InputDevice_interface.h`,
+                    // which another target generates, and its class lost the
+                    // registration of `QDBusMessage`. No header of the store
+                    // includes one of the project.
+                    let in_tree = |p: &String| !Path::new(p).starts_with(&self.config.store_dir);
+                    let dirs = cmake_autogen_referenced_dirs(&text);
+                    let flags = dirs.iter().filter(|d| in_tree(d)).map(|d| format!("-I{d}"));
+                    let moc = shell_words::join(std::iter::once("moc".to_string()).chain(flags));
+                    let seeds: Vec<PathBuf> = cmake_autogen_referenced_files(&text)
+                        .into_iter()
+                        .map(PathBuf::from)
+                        .collect();
+                    let produced = self.produced_files();
+                    self.take_header_closure(
+                        &moc,
+                        &seeds,
+                        &produced,
+                        &mut input_set,
+                        &mut referenced,
+                    )?;
                     // Generated entries live in the build dir and arrive as
                     // derived inputs; only source files ride `referenced`.
                     for f in cmake_autogen_referenced_files(&text) {
