@@ -9546,6 +9546,7 @@ fn build_task_derivation<'t>(
                     deps: discovered_deps,
                     store_paths: discovered_store_paths,
                     dotdot_dirs,
+                    odd_header,
                     ..
                 },
                 defer,
@@ -9586,6 +9587,11 @@ fn build_task_derivation<'t>(
             }
 
             declare_dotdot_dirs(&mut drv, &task.build_dir, &dotdot_dirs);
+            if odd_header {
+                // `copy_inputs`, known only now.
+                drv.env
+                    .insert(b"NIX_NINJA_COPY_INPUTS"[..].into(), b"1"[..].into());
+            }
 
             // Add discovered store paths as input sources only
             for store_path in discovered_store_paths {
@@ -11148,6 +11154,7 @@ fn handle_derivation_result(
                     deps: mut discovered_deps,
                     store_paths: discovered_store_paths,
                     dotdot_dirs,
+                    odd_header,
                     ..
                 },
                 defer,
@@ -11183,6 +11190,11 @@ fn handle_derivation_result(
                 return Err(anyhow::Error::new(Deferred(d)));
             }
             declare_dotdot_dirs(&mut drv, &config.build_dir, &dotdot_dirs);
+            if odd_header {
+                // `copy_inputs`, known only now.
+                drv.env
+                    .insert(b"NIX_NINJA_COPY_INPUTS"[..].into(), b"1"[..].into());
+            }
             if task.raw_outer {
                 for dep in &mut discovered_deps {
                     if let Some((_, raw)) = raw_input(rpc_client, &config.build_dir, dep)? {
@@ -23990,6 +24002,12 @@ pub struct Discovered {
     pub used: u64,
     /// While what was read stands, where the include scan alone answered.
     pub stands: Option<Stands>,
+    /// Whether it reads a file of the build that is not named like a header, as
+    /// `QString` or `x.def`. A step places one as a link into the store. gcc
+    /// takes the real path of a system header for its own where that is the
+    /// shorter, and what the header includes is not beside it there: another
+    /// header of that name is read, or none.
+    pub odd_header: bool,
 }
 
 /// What an answer of the include scan rests on. A file of the store does not
@@ -25158,7 +25176,36 @@ pub fn discover_c_includes(
         .filter_map(|o| Some((o.last_name()?, o)))
         .collect();
     let t_classify = PhaseTimer::new(&DYN_CLASSIFY_US);
-    for include in c_includes {
+    let absolute = |p: &Path| normalize_build_path_lexical(&build_dir.join(p));
+    let words = deps_infer::words::command_words(cmdline).unwrap_or_default();
+    let is_unit = |file: &Path| {
+        let words = words.iter().filter(|word| !word.starts_with('-'));
+        let mut named = words.filter(|word| Path::new(word).last_name() == file.last_name());
+        named.any(|word| absolute(Path::new(word)) == absolute(file))
+    };
+    // The files the walk began at are all the step is given, read or not:
+    // qemu's compiles have fifty `.trace-events`. Those count where an include
+    // or the command names them, and where a response file could.
+    let has_rsp = words.iter().any(|word| word.starts_with('@'));
+    let mut odd_header = false;
+    let mut odd_given: Vec<u32> = Vec::new();
+    for (i, include) in c_includes.into_iter().enumerate() {
+        let is_odd = || {
+            let ours = !under(&include, store_dir.to_path())
+                || outer_paths.iter().any(|outer| include.starts_with(outer));
+            ours && (forced.iter().any(|file| **file == *include) || !is_unit(&include))
+        };
+        if !odd_header && !header_like(&include) && is_odd() {
+            let given = !has_rsp
+                && walk_seeds.is_some_and(|seeds| i < seeds)
+                && !include.last_name().is_some_and(|name| {
+                    memchr::memmem::find(cmdline.as_bytes(), name.as_bytes()).is_some()
+                });
+            match given {
+                true => odd_given.push(c_include_parser::name_id(&include)),
+                false => odd_header = true,
+            }
+        }
         // Skip input files - we only want to discover new dependencies
         if let Some(declared) = input_files.get(&include) {
             // THIS BRANCH IS THE MEASUREMENT: reaching it means the include
@@ -25358,6 +25405,11 @@ pub fn discover_c_includes(
         dotdot_dirs,
         used: used_declared.len() as u64,
         stands,
+        odd_header: odd_header
+            || !odd_given.is_empty()
+                && walk_scans
+                    .iter()
+                    .any(|(_, scan)| scan.names_one_of(&odd_given)),
     };
     // Only no-defer answers enter the persistent cache. A deferred edge's
     // answer depends on which producers have run, which changes as the run

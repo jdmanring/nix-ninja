@@ -8,10 +8,10 @@
 //! out of `a/linc` ends in `a`. So the step is given the link, and each file at
 //! its place below what the link names.
 //!
-//! A header can be a link itself. gcc takes the real path of one it finds
-//! through a system directory where that is shorter than the name it was found
-//! by, and looks for what the header includes beside it. So the step is given
-//! the header where it really is, and the link.
+//! A header can be a link itself, and have any name. gcc takes the real path of
+//! one it finds through a system directory where that is shorter than the name
+//! it was found by, and looks for what the header includes beside it. So the
+//! step is given the header where it really is, and the link.
 
 use crate::derived::{DerivedFile, InputLines};
 use crate::relative_from::relative_from;
@@ -84,12 +84,12 @@ impl Links<'_> {
         same_project_tree(&self.build_dir, path) && !path.starts_with(self.store_dir)
     }
 
-    /// Where the header at `path`, from the working directory, really is, if a
+    /// Where the file at `path`, from the working directory, really is, if a
     /// link of this tree is there and leads to another file of it, and what
     /// such a link says.
-    fn linked_header(&self, path: &Path) -> Option<(PathBuf, PathBuf)> {
+    fn linked_file(&self, path: &Path) -> Option<(PathBuf, PathBuf)> {
         let at = self.build_dir.join(path);
-        if !header_like(path) || is_link(&at) != Some(true) {
+        if is_link(&at) != Some(true) {
             return None;
         }
         let real = real_path(&at).ok()?;
@@ -225,7 +225,7 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
         // What a step makes is no link of the tree.
         if *can_be_link && matches!(file.derived_path, SingleDerivedPath::Opaque(_)) {
             let at = place.as_ref().unwrap_or(&file.build_path);
-            if let Some(linked) = links.linked_header(at) {
+            if let Some(linked) = links.linked_file(at) {
                 let (derived, rel) = (file.derived_path.clone(), file.rel_path.clone());
                 headers.push((DerivedFile::new(derived, at.clone(), rel), linked));
             }
@@ -267,6 +267,11 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
     let had = text(drv, LINKS).unwrap_or_default();
     let mut pairs: Vec<String> = split_encoded_list(&had).map(str::to_string).collect();
     for (file, (real, says)) in headers {
+        if header_like(&file.build_path) && !header_like(&real) {
+            // `Discovered::odd_header`: no include has this name.
+            drv.env
+                .insert(b"NIX_NINJA_COPY_INPUTS"[..].into(), b"1"[..].into());
+        }
         // One told before may lead to another link, which the step has not.
         let link = format!("{}=", file.build_path.display());
         pairs.retain(|pair| !pair.starts_with(&link));
@@ -379,33 +384,44 @@ mod tests {
             (vec!["x.h".into()], None, "../b".into())
         );
 
-        // A header that is a link, by whatever steps, is where it leads. One
-        // that leads out of the tree, and what is no header, stay.
-        for file in ["inc/sub/r.h", "b/own.h", "inc/r.py"] {
+        // A file that is a link, by whatever steps and of whatever name, is
+        // where it leads. One that leads out of the tree stays.
+        for file in ["inc/sub/r.h", "b/own.h", "inc/r"] {
             std::fs::write(top.join(file), "").unwrap();
         }
         link("../inc/sub/r.h", "plain/l.h");
         link(top.join("plain/l.h").to_str().unwrap(), "plain/again.h");
         link("../b/own.h", "plain/home.h");
         link("/etc/hostname", "plain/host.h");
-        link("../inc/r.py", "plain/l.py");
-        let names = ["l.h", "again.h", "home.h", "host.h", "l.py"];
+        link("../inc/r", "plain/List");
+        let names = ["l.h", "again.h", "home.h", "host.h", "List"];
         let linked = names.map(|name| object(name, &format!("../plain/{name}")));
         let (places, links, _) = given(&linked, "../plain");
         assert_eq!(
             places,
             [
+                "../inc/r",
                 "../inc/sub/r.h",
                 "../inc/sub/r.h",
                 "../plain/host.h",
-                "../plain/l.py",
                 "own.h"
             ]
         );
         assert_eq!(
             links.unwrap(),
-            "../plain/again.h=../inc/sub/r.h\n../plain/home.h=../b/own.h\n../plain/l.h=../inc/sub/r.h"
+            "../plain/List=../inc/r\n../plain/again.h=../inc/sub/r.h\n../plain/home.h=../b/own.h\n../plain/l.h=../inc/sub/r.h"
         );
+        // A header that leads to a file of an odd name has the step copy.
+        let copies = |to: &str| {
+            let name = format!("{to}.h");
+            link(&format!("../inc/{to}"), &format!("plain/{name}"));
+            let mut drv = Derivation::new("step".parse().unwrap(), "x".into(), "/b".into());
+            let file = object(&name, &format!("../plain/{name}"));
+            let mut lines = InputLines::new(&[file], &store);
+            keep_dir_links(&mut drv, &mut lines, &top.join("b"));
+            drv.env.contains_key(&b"NIX_NINJA_COPY_INPUTS"[..])
+        };
+        assert_eq!(["r", "x.h"].map(copies), [true, false]);
         // In one order, however many there are and in whatever order they came.
         for n in 0..40 {
             link("../inc/sub/r.h", &format!("plain/n{n}.h"));

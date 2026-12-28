@@ -612,7 +612,7 @@ static NAMES: LazyLock<RwLock<rustc_hash::FxHashMap<Box<[u8]>, u32>>> =
     LazyLock::new(Default::default);
 
 /// The number of the path's last component, 0 for a path that ends in none.
-fn name_id(path: &Path) -> u32 {
+pub fn name_id(path: &Path) -> u32 {
     let Some(name) = path.last_name().map(|n| n.as_encoded_bytes()) else {
         return 0;
     };
@@ -828,6 +828,15 @@ impl ScanResult {
             all_defines: Default::default(),
             computed_unresolvable: Vec::new(),
         }
+    }
+
+    /// Whether an include in it, or a macro it defines, has a name that ends in
+    /// one of `names`, each a `name_id`.
+    pub fn names_one_of(&self, names: &[u32]) -> bool {
+        let values = self.path_defines.iter().map(|(_, value)| value);
+        let mut values = values.chain(self.arms.iter().map(|(_, value, _)| value));
+        self.names.iter().any(|name| names.contains(name))
+            || values.any(|value| names.contains(&name_id(Path::new(value))))
     }
 }
 

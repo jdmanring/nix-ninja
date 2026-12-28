@@ -155,8 +155,9 @@ fn a_compile_that_needs_a_header_is_not_answered_by_one_that_does_not() {
     // Asked for nothing: the one file read is one the step is given.
     let client = nix_builder_rpc_client::BuilderRpcClient::connect_unix(&dir.join("none"), true);
     let client = std::sync::Arc::new(client.unwrap());
-    let found = |index: &ProducerIndex, made: &MadeInputs, unit: &str| {
-        let cmd = format!("gcc -I{0} -o {unit}.o -c {0}/{unit}.c", build.display());
+    let found_with = |flags: &str, index: &ProducerIndex, made: &MadeInputs, unit: &str| {
+        let at = build.display();
+        let cmd = format!("gcc {flags} -I{at} -o {unit}.o -c {at}/{unit}.c");
         let view = EdgeView {
             label: unit,
             may_realise: true,
@@ -177,17 +178,37 @@ fn a_compile_that_needs_a_header_is_not_answered_by_one_that_does_not() {
             )
         };
         let (found, defer) = made.answer(shared_flags(&cmd), &[], Some(0), find).unwrap();
-        (found.stands.is_some(), defer.map(|d| d.header))
+        let answer = (found.stands.is_some(), defer.map(|d| d.header));
+        (answer, found.odd_header)
+    };
+    let found = |index: &ProducerIndex, made: &MadeInputs, unit: &str| {
+        found_with("-DNONE", index, made, unit)
     };
     let inputs = || MadeInputs::from(HashMap::from_iter([(gen.clone(), gen.clone())]));
 
     outside_stands(Some(&build), &[]);
     let (index, other) = (index("made.h"), index("other.h"));
     let made = inputs();
-    let answers = ["a", "b"].map(|unit| found(&index, &made, unit));
+    let answers = ["a", "b"].map(|unit| found(&index, &made, unit).0);
     assert_eq!(answers, [(false, None), (false, Some("made.h".into()))]);
     // With no such header to ask about, the answer is every compile's.
-    assert_eq!(found(&other, &inputs(), "a"), (true, None));
+    assert_eq!(found(&other, &inputs(), "a"), ((true, None), false));
+    // A step that reads a file not named like a header copies what it is given.
+    let odd = build.join("Odd");
+    fs::write(&odd, "int odd;\n").unwrap();
+    let given = |gen_too: bool| {
+        let all = [(odd.clone(), odd.clone()), (gen.clone(), gen.clone())];
+        let given = all.into_iter().take(1 + usize::from(gen_too));
+        MadeInputs::from(given.collect::<HashMap<_, _>>())
+    };
+    fs::write(&gen, "#include \"Odd\"\n").unwrap();
+    assert!(found(&other, &given(true), "a").1);
+    // One that nothing includes is only carried.
+    assert!(!found(&other, &given(false), "a").1);
+    // The command can name it, and what it has in a response file is not read.
+    for flags in ["-DNAME='\"Odd\"'", "@flags.rsp"] {
+        assert!(found_with(flags, &other, &given(false), "a").1, "{flags}");
+    }
     outside_stands(None, &[]);
     fs::remove_dir_all(&dir).unwrap();
 }

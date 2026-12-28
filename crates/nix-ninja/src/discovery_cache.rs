@@ -76,6 +76,7 @@ struct Entry {
     deps: Vec<String>,
     store_paths: Vec<String>,
     dotdot_dirs: Vec<String>,
+    odd_header: bool,
 }
 
 fn fingerprint_seed(build_dir: &Path, seeds: &[PathBuf]) -> Fingerprint {
@@ -186,7 +187,9 @@ fn parse_persisted(body: &str, expected: &str) -> Option<HashMap<String, Entry>>
             Some(deps),
             Some(store),
             Some(dots),
+            Some(odd),
         ) = (
+            f.next(),
             f.next(),
             f.next(),
             f.next(),
@@ -224,6 +227,7 @@ fn parse_persisted(body: &str, expected: &str) -> Option<HashMap<String, Entry>>
                 deps: split(deps),
                 store_paths: split(store),
                 dotdot_dirs: split(dots),
+                odd_header: odd != "0",
             },
         );
     }
@@ -329,6 +333,7 @@ impl DiscoveryCache {
             deps,
             store_paths,
             dotdot_dirs,
+            odd_header: entry.odd_header,
             ..Default::default()
         })
     }
@@ -368,9 +373,11 @@ impl DiscoveryCache {
                 .iter()
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect(),
+            odd_header: discovered.odd_header,
         };
+        let odd = u8::from(entry.odd_header);
         let line = format!(
-            "{key}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{key}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{odd}",
             entry.fp.total,
             entry.fp.present,
             entry.fp.sum_size,
@@ -497,14 +504,16 @@ mod tests {
         // written by an older format, and a missing driver stamp would accept
         // any driver's entries; both replay answers another scanner computed.
         let good = format!("{HEADER_BASE} driver=abc123");
-        let body = format!("{good}\nk\t1\t1\t5\t0\t\t\t\n");
+        let body = format!("{good}\nk\t1\t1\t5\t0\t\t\t\t0\n");
         assert!(parse_persisted(&body, &good).unwrap().contains_key("k"));
         let prefix = format!("{HEADER_BASE} driver=abc123EXTRA");
-        assert!(parse_persisted(&format!("{prefix}\nk\t1\t1\t5\t0\t\t\t\n"), &good).is_none());
+        assert!(parse_persisted(&format!("{prefix}\nk\t1\t1\t5\t0\t\t\t\t0\n"), &good).is_none());
         let nostamp = HEADER_BASE.to_string();
-        assert!(parse_persisted(&format!("{nostamp}\nk\t1\t1\t5\t0\t\t\t\n"), &good).is_none());
+        assert!(parse_persisted(&format!("{nostamp}\nk\t1\t1\t5\t0\t\t\t\t0\n"), &good).is_none());
         let truncated = format!("{HEADER_BASE} driver=abc12");
-        assert!(parse_persisted(&format!("{truncated}\nk\t1\t1\t5\t0\t\t\t\n"), &good).is_none());
+        assert!(
+            parse_persisted(&format!("{truncated}\nk\t1\t1\t5\t0\t\t\t\t0\n"), &good).is_none()
+        );
     }
 
     #[test]
@@ -575,11 +584,13 @@ mod tests {
             deps: vec![],
             store_paths: vec![],
             dotdot_dirs: vec![PathBuf::from("..")],
+            odd_header: true,
             ..Default::default()
         };
         cache.record("cc a.c", &seeds, None, None, &[], &found);
         let hit = cache.lookup("cc a.c", &seeds, None, None, &[]).unwrap();
         assert_eq!(hit.dotdot_dirs, vec![PathBuf::from("..")]);
+        assert!(hit.odd_header);
         assert!(hit.deps.is_empty() && hit.store_paths.is_empty());
         // Kept only where every seed stood when the run began.
         let (now, hour) = (SystemTime::now(), std::time::Duration::from_secs(3600));
