@@ -95,24 +95,78 @@ pub(super) fn autogen_cache_dir(outputs: &[PathBuf]) -> Option<PathBuf> {
     Some(root.parent()?.join("CMakeFiles").join(format!("{t}.dir")))
 }
 
-/// The inputs that lie beneath the autogen trees an edge with these
-/// declared outputs writes, other than its plan: the edge's own products
-/// from an earlier pass. Empty for any edge that is not CMake's autogen.
+/// The two trees of an autogen edge whose directory the project has moved
+/// (`AUTOGEN_BUILD_DIR`), so that no name shows them: the `BUILD_DIR` its plan
+/// gives, and the plan's own directory, where moc's cache is. Empty where
+/// `autogen_include_root` knows the edge, and for any other command.
+///
+/// DEFER(a project that sets AUTOGEN_BUILD_DIR to its build directory): a
+/// directory that holds the plan is not taken for a tree, since everything
+/// the build makes would belong to it.
+pub fn autogen_moved_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
+    if !cmdline.contains("cmake_autogen") || autogen_include_root(declared).is_some() {
+        return Vec::new();
+    }
+    let moved = || -> Option<Vec<PathBuf>> {
+        let args = command_words(cmdline).ok()?;
+        let plan = build_dir.join(cmake_autogen_info_arg(&args)?);
+        let text = read_text(&plan).ok()?;
+        let plan_keys = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+        let dir = Path::new(plan_keys.get("BUILD_DIR")?.as_str()?);
+        let tree = normalize_build_path_lexical(dir.strip_prefix(build_dir).ok()?);
+        let cache = plan.parent()?.strip_prefix(build_dir).ok()?;
+        let inside = !tree.as_os_str().is_empty() && !tree.starts_with("..");
+        (inside && !cache.starts_with(&tree)).then(|| vec![tree, cache.to_path_buf()])
+    };
+    moved().unwrap_or_default()
+}
+
+/// Whether CMake's autogen writes `path`, given below its build directory: the
+/// include directory (one for each configuration), the directories it names
+/// after a checksum, and its files. A project may keep other files beside them.
+fn autogen_writes(path: &Path) -> bool {
+    let Some(first) = path.iter().next().and_then(|f| f.to_str()) else {
+        return false;
+    };
+    let checksum = first.len() == 10
+        && first
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    let named = [
+        "include",
+        "timestamp",
+        "deps",
+        "mocs_compilation",
+        "moc_predefs",
+        "autouic_",
+    ];
+    checksum || named.iter().any(|n| first.starts_with(n))
+}
+
+/// The inputs that an autogen edge with these declared outputs writes itself,
+/// other than its plan: its products from an earlier pass. `moved` is
+/// `autogen_moved_trees`. Empty for any edge that is not CMake's autogen.
 pub fn autogen_own_products<'a>(
     declared: &[PathBuf],
+    moved: &[PathBuf],
     plan: Option<&Path>,
     inputs: impl Iterator<Item = &'a PathBuf>,
 ) -> Vec<PathBuf> {
-    let trees: Vec<PathBuf> = autogen_include_root(declared)
+    let usual: Vec<PathBuf> = autogen_include_root(declared)
         .into_iter()
         .chain(autogen_cache_dir(declared))
         .collect();
-    if trees.is_empty() {
+    let (([tree, cache], _) | ([], [tree, cache])) = (&usual[..], moved) else {
         return Vec::new();
-    }
+    };
     inputs
-        .filter(|p| trees.iter().any(|t| p.starts_with(t) && *p != t))
-        .filter(|p| plan != Some(p.as_path()))
+        .filter(|p| {
+            // The command names its files from the directory it is in, `.`.
+            let p = p.strip_prefix(".").unwrap_or(p);
+            let written = p.strip_prefix(tree).is_ok_and(autogen_writes);
+            written || (p.starts_with(cache) && p != cache)
+        })
+        .filter(|p| plan != Some(p.strip_prefix(".").unwrap_or(p)))
         .cloned()
         .collect()
 }

@@ -103,6 +103,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `mesa-macro-include-ccshim-repro.sh` | Refuted hypothesis, published as one | Nix |
 | `meson-compdb-postconf-repro.sh` | Meson's postconf scripts read the compilation database the driver writes | Nix |
 | `meson-configure-cache-reads.sh` | A file Meson setup reads is empty in the cached configure tree | Nix |
+| `moved-autogen-repro.sh` | A Qt project that moves CMake's autogen directory builds as ninja builds it | Nix |
 | `mtime-rebuild-repro.sh` | The symlink-mtime rebuild class, end to end, with its own negative control | Nix |
 | `narrow-compile-inputs-b-inner.sh` | Runs inside the derivation, on configuration B (see narrow-compile-inputs-b.sh) | Nix |
 | `narrow-compile-inputs-b.sh` | Does NIX_NINJA_NARROW_COMPILE_INPUTS narrow a real compile on the consumer's route, and does the narrowed compile still build? | Nix |

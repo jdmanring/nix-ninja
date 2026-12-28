@@ -4648,6 +4648,7 @@ impl Runner {
         // time. It is why no Fortran project got past configure even once
         // the version gate was open.
         let mut store_srcs: Vec<PathBuf> = Vec::new();
+        let mut declared_store_paths: Vec<StorePath> = Vec::new();
         let mut input_set = InputSet::default();
         resolve_section("worklist");
         // Expand phony aliases (transitively) into the real inputs behind
@@ -4985,10 +4986,14 @@ impl Runner {
                         continue;
                     }
                     if file.name.starts_with(&store_dir) {
-                        // Not an input to materialize - it is already in the
-                        // store and reaches the sandbox through inputSrcs -
-                        // but it is a scan seed, and dropping it here was
-                        // dropping the only seed a store-sourced compile has.
+                        // Nothing to place, but a seed for the scan, and what
+                        // the edge declares it needs, also where no command
+                        // names it: the edge of a CMake autogen lists Qt's
+                        // moc, and the command has only the plan.
+                        if declared {
+                            let own = extract_store_paths(&self.config.store_dir, &file.name)?;
+                            declared_store_paths.extend(own);
+                        }
                         store_srcs.push(PathBuf::from(&file.name));
                         continue;
                     }
@@ -6567,6 +6572,10 @@ impl Runner {
                 };
                 autogen_plan = normalize_build_path(&self.config.build_dir, info_path.clone()).ok();
                 if let Ok(text) = read_text(&info_path) {
+                    // Only the plan names moc, the compiler moc asks for its
+                    // macros, and the include directories of other packages.
+                    // moc says nothing of one that is not there.
+                    reader_store_paths.extend(extract_store_paths(&self.config.store_dir, &text)?);
                     // moc reads what its headers include and leaves out of its
                     // code, without a word, what it does not find: plasma-desktop
                     // 6.8.4's `tabletsmodel.h` reaches `InputDevice_interface.h`,
@@ -6840,7 +6849,18 @@ impl Runner {
         // task on it, and materialized it read-only where moc writes:
         // qtbase's Core_autogen, 144 "Permission denied".
         let declared: Vec<PathBuf> = self_outputs.iter().cloned().collect();
-        let beneath = autogen_own_products(&declared, autogen_plan.as_deref(), input_set.paths());
+        let moved = match &autogen_plan {
+            Some(_) => cmdline.as_deref().map_or_else(Vec::new, |c| {
+                autogen_moved_trees(&declared, c, &self.config.build_dir)
+            }),
+            None => Vec::new(),
+        };
+        let beneath = autogen_own_products(
+            &declared,
+            &moved,
+            autogen_plan.as_deref(),
+            input_set.paths(),
+        );
         for p in &beneath {
             input_set.remove(p);
         }
@@ -7773,7 +7793,7 @@ impl Runner {
             let found_store_paths = extract_store_paths(&self.config.store_dir, cmdline)?;
             input_srcs.extend(found_store_paths);
         }
-        for sp in reader_store_paths {
+        for sp in reader_store_paths.into_iter().chain(declared_store_paths) {
             if !input_srcs.contains(&sp) {
                 input_srcs.push(sp);
             }
@@ -15756,6 +15776,7 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
         .chain(qrcalias_trees(cmdline, build_dir))
         .chain(katehighlightingindexer_trees(cmdline, build_dir))
         .chain(ki18n_tree(cmdline, build_dir))
+        .chain(autogen_moved_trees(declared, cmdline, build_dir))
         .chain(doxygen_xml_trees(declared))
         .chain(doxygen_man_output(declared, cmdline, build_dir))
         .chain(sphinx_output_tree(declared, cmdline, build_dir))
@@ -16097,6 +16118,7 @@ fn undeclared_outputs(
             .chain(shiboken_written_headers(c, declared))
             .chain(codegen_undeclared_writes(c, build_dir, declared))
             .chain(qapi_gen_feature_writes(c, build_dir, declared))
+            .chain(autogen_moved_trees(declared, c, build_dir))
         {
             if !v.contains(&h) && !declared.contains(&h) {
                 v.push(h);
