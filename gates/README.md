@@ -86,6 +86,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `hf-port-wiring.sh` | The call sites of the Hugging Face ports, which their unit tests cannot reach: a unit test pins `passed_env_names`, `needs_no_chroot`, `task_desc` and `command_with_prelude`, and stays green when the driver stops calling them with the right arguments or the task stops calling them at all | Nix |
 | `host-path-include-drv-repro.sh` | A header that names a host file must not put it on the task | Nix |
 | `install-pass-reuse-repro.sh` | An install pass must reuse the build pass | Nix |
+| `installed-directory-repro.sh` | A directory that a step writes is installed as real ninja leaves it | Nix |
 | `inventory.sh` | Does gates/README.md list every gate, with what each one needs? | a clone |
 | `keep-going-placement-repro.sh` | One failed output must not cost the others | Nix |
 | `krb5-dotdot-include-repro.sh` | krb5's include class, reduced: a quoted include resolved through a dotdot -I, compiled from a subdirectory of the build tree | Nix |
