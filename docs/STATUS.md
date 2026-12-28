@@ -31,7 +31,7 @@ published at [github.com/jdmanring/nix-ninja](https://github.com/jdmanring/nix-n
 
 ## Public verification surface
 
-`gates/` carries 116 scripts. Most are per-class arms: each reproduces one
+`gates/` carries 117 scripts. Most are per-class arms: each reproduces one
 driver defect and fails on the revision before its fix, which is why they are
 the evidence a closed class carries rather than prose about it. They build
 what they need, so they take minutes and a working nix, and they are meant to
@@ -74,17 +74,12 @@ delivered change.
 
 ## What remains private
 
-The detailed failure-class ledger and the wider gate corpus live in a separate
-private repository that a clone of this one does not contain. `docs/ROADMAP.md`
-states the plan to publish the corpus and records the class families at
-narrative level. The class-by-class table, its per-class gates and their round
-logs are not in this repository, so a reader cannot audit an individual closed
-class here yet. Nothing on this page should be read as a per-class verdict.
-
-The private ledger is currently 336 rows. It holds the failure classes the
-driver has met, closed or open, and the inherited issues. It is not copied into this page
-because copying it would create a second live record with different test
-preconditions, round logs and consumer details.
+A table of every fault found so far, fixed or open, with its evidence, and 20
+test scripts are in a private repository. The table has 336 rows. So a reader
+can run the published gates and see that a fault is fixed, but cannot check the
+whole list. [Item 1 of the roadmap](ROADMAP.md#1-publish-the-test-scripts) is to
+publish the scripts. The faults that are open are public, in
+[the roadmap](ROADMAP.md#known-faults).
 
 ## What is supported
 
@@ -116,11 +111,7 @@ cache.
   measured, by 6.3, 2.1 and 1.5 times; a killed build in a sandbox loses no
   finished step, where ninja starts again. [The
   comparison](ROADMAP.md#07-the-comparison) has the table.
-- Real-package and distribution-scale measurements remain limited. The roadmap
-  distinguishes measured results from projections.
-- The private corpus and status table are development evidence, not public
-  dependencies. A reader must not need a private path to reproduce a public
-  claim.
+- No whole distribution has been compared with a build by ninja.
 
 ## Authority
 

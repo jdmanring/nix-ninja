@@ -4351,6 +4351,26 @@ impl Runner {
         wl_produced_output(&self.config.build_dir, files, &self.derived_files, cand)
     }
 
+    /// The built copy of a file that another edge writes and this one's reader
+    /// has to look into, absolute under the build directory. None where no edge
+    /// writes it, or its task is not known yet; a query builds nothing.
+    fn realised_copy(&self, files: &graph::GraphFiles, path: &Path) -> Result<Option<PathBuf>> {
+        if self.config.is_output_derivation || self.config.emit_only {
+            return Ok(None);
+        }
+        let Some(rel) = relative_from(path, &self.config.build_dir) else {
+            return Ok(None);
+        };
+        let Some(df) = produced_output(&self.config.build_dir, files, &self.derived_files, &rel)
+        else {
+            return Ok(None);
+        };
+        let df = std::slice::from_ref(&df);
+        let built = local::build_derived_files(&self.rpc_client, &self.config.store_dir, df)
+            .with_context(|| format!("building {}, which another step reads", path.display()))?;
+        Ok(built.into_values().next())
+    }
+
     /// The edge's outputs as a task names them, and those written inside the
     /// outer output with where they are staged.
     #[allow(clippy::type_complexity)]
@@ -5211,7 +5231,10 @@ impl Runner {
             // The tool resolves a `qmldir` that is a link and looks for the
             // type list beside the link's target, so a step that reads one
             // gets copies.
-            let qml_files = qml_module_files(&self.config.build_dir, &cd_dir, &args);
+            let qml_files =
+                qml_module_files(&self.config.build_dir, &cd_dir, &args, &mut |list| {
+                    self.realised_copy(files, list)
+                })?;
             copy_inputs |= !qml_files.is_empty();
             for d in input_climb_dirs(&self.config.build_dir, &cd_dir, args.iter(), |p| {
                 input_set.contains(p)

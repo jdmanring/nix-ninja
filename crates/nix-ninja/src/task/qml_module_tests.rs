@@ -38,6 +38,8 @@ fn tree(name: &str) -> Scratch {
         "module org.unread\ntypeinfo unread.qmltypes\n",
     );
     put("build/bin/org/more/qmldir", "module org.more\n");
+    put("build/a.qrc", "<RCC/>");
+    put("build/applets/a.qrc", "<RCC/>");
     t
 }
 
@@ -56,14 +58,21 @@ const CLOSURE: [&str; 11] = [
 ];
 
 fn read(t: &Path, cd: &str, cmdline: &str) -> Vec<String> {
-    qml_module_files(
-        &t.join("build"),
-        Path::new(cd),
-        &shell_words::split(cmdline).unwrap(),
-    )
-    .iter()
-    .map(|p| p.to_string_lossy().into_owned())
-    .collect()
+    read_with(t, cd, cmdline, &mut |_| Ok(None))
+}
+
+fn read_with(
+    t: &Path,
+    cd: &str,
+    cmdline: &str,
+    made: &mut dyn FnMut(&Path) -> Result<Option<PathBuf>>,
+) -> Vec<String> {
+    let args = shell_words::split(cmdline).unwrap();
+    qml_module_files(&t.join("build"), Path::new(cd), &args, made)
+        .unwrap()
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// The argv shape of plasma-workspace 6.8.4's clipboard applet, absolute and
@@ -78,6 +87,29 @@ fn a_qml_compile_reads_every_module_its_imports_reach() {
     assert_eq!(read(&t, "applets", &absolute), CLOSURE);
     let respelled = "cd applets && /q/libexec/qmlcachegen --bare -I../bin/ -i ../bin/org/app/qmldir --resource a.qrc -o main_qml.cpp ../../src/main.qml";
     assert_eq!(read(&t, "applets", respelled), CLOSURE);
+}
+
+/// A resource file that another step writes lists documents as one on disk
+/// does; the list is read from the built copy, its names from the list's place.
+/// Not built yet, it is what the step has to wait for.
+#[test]
+fn a_resource_file_that_a_step_writes_is_read_from_its_copy() {
+    let t = tree("made");
+    let copy = t.join("copy-in-the-store.qrc");
+    let list = "<RCC><qresource><file>../../src/Beside.qml</file></qresource></RCC>";
+    std::fs::write(&copy, list).unwrap();
+    std::fs::write(t.join("src/Beside.qml"), "import org.deep\n").unwrap();
+    std::fs::write(t.join("src/main.qml"), "Beside {}\n").unwrap();
+    let cmd = "cd gen && qmlcachegen -I ../bin --resource made.qrc -o m.cpp ../../src/main.qml";
+    let mut asked = Vec::new();
+    let got = read_with(&t, "gen", cmd, &mut |p| {
+        asked.push(p.to_path_buf());
+        Ok(Some(copy.clone()))
+    });
+    assert_eq!(asked, [t.join("build/gen/made.qrc")]);
+    let deep = ["bin/org/deep/deep.qmltypes", "bin/org/deep/qmldir"];
+    assert_eq!(got, [deep[0], deep[1], "../src/Beside.qml"]);
+    assert_eq!(read(&t, "gen", cmd), ["gen/made.qrc"]);
 }
 
 /// The tool reads a module from the first root that has it, so the project's

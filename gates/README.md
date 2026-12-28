@@ -97,6 +97,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `local-edge-repro.sh` | A local edge, on configuration B: qtwebengine's gn generator and the nested `ninja -C` over the tree it writes, run by the outer driver in the package sandbox instead of as task derivations (crates/nix-ninja/src/ local_edge.rs) | Nix |
 | `logging-contract-repro.sh` | Is stdout still data? | Nix |
 | `macro-named-generated-header-repro.sh` | A configure-time header named only by a -D macro value | Nix |
+| `made-qml-list-repro.sh` | A Qt resource list that a step writes: the qml compiler reads the documents it lists, and the type lists of the modules those import | Nix |
 | `make-dirs-pass-as-file-drv-repro.sh` | The make-dir list rides passAsFile when, and only when, a task carries one | Nix |
 | `mesa-macro-arm-repro.sh` | A macro defined once per arm, where the compiler takes the first and the scanner kept the last | Nix |
 | `mesa-macro-include-ccshim-repro.sh` | Refuted hypothesis, published as one | Nix |

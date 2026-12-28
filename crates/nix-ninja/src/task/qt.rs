@@ -300,15 +300,21 @@ pub(super) fn qml_imports(text: &str) -> Vec<&str> {
 /// exits 0 with the functions that use its types left out of the compiled
 /// code. plasma-workspace 6.8.4's clipboard applet kept 6,949 of its 35,749
 /// bytes of code. The type lists are written by other edges, so a name is
-/// returned whether or not the file exists.
-pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec<PathBuf> {
+/// returned whether or not the file exists. A `--resource` file that is not on
+/// disk is read from the copy `made` finds; without one it is returned too.
+pub fn qml_module_files(
+    build_dir: &Path,
+    cd_dir: &Path,
+    args: &[String],
+    made: &mut dyn FnMut(&Path) -> Result<Option<PathBuf>>,
+) -> Result<Vec<PathBuf>> {
     let bare = |a: &String| a.trim_matches(['"', '\'']).to_string();
     let Some(at) = args.iter().position(|a| {
         Path::new(&bare(a))
             .last_name()
             .is_some_and(|n| n == "qmlcachegen" || n == "qmltc" || n == "qmllint")
     }) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let place = |p: &str| {
         let p = if Path::new(p).is_absolute() {
@@ -367,18 +373,23 @@ pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec
     };
     // A document sees the others of its directory: the ones its resource
     // files list, or without any the directory itself.
-    // DEFER(an edge writes a `--resource` file): the documents of one not yet
-    // on disk are missed. Qt's CMake writes them all at configure time.
     let mut found: Vec<PathBuf> = Vec::new();
     for qrc in &qrcs {
-        let (Ok(text), Some(dir)) = (file_text(qrc), qrc.parent()) else {
+        let copy = match qrc.is_file() || !same_project_tree(build_dir, qrc) {
+            true => None,
+            false => made(qrc)?,
+        };
+        let (Ok(text), Some(dir)) = (file_text(copy.as_deref().unwrap_or(qrc)), qrc.parent())
+        else {
+            found.push(qrc.clone());
             continue;
         };
         found.extend(
             qrc_file_entries(&text)
                 .iter()
                 .filter(|f| is_document(f))
-                .map(|f| normalize_build_path_lexical(&dir.join(f))),
+                .map(|f| normalize_build_path_lexical(&dir.join(f)))
+                .filter(|f| same_project_tree(build_dir, f)),
         );
     }
     if qrcs.is_empty() {
@@ -427,11 +438,11 @@ pub fn qml_module_files(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec
     }
     found.sort();
     found.dedup();
-    found
+    Ok(found
         .iter()
         .filter(|p| same_project_tree(build_dir, p))
         .filter_map(|p| relative_from(p, build_dir))
-        .collect()
+        .collect())
 }
 
 /// A QT `rcc` RUN NAMES ITS `.qrc` FILES ON THE COMMAND LINE, and the files
