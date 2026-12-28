@@ -10507,6 +10507,7 @@ fn build_task_derivation<'t>(
         for name in script_bare_programs(cmdline)
             .into_iter()
             .chain(tool_flag_bare_programs(cmdline))
+            .chain(tar_compressors(cmdline))
             .chain(compiler_assignment_bare_programs(cmdline))
             .chain(gresource_preprocess_programs(cmdline))
             .chain(capnp_plugin_programs(cmdline))
@@ -26329,6 +26330,42 @@ fn names_carried_prefixed_toolchain(cmdline: &str) -> bool {
             .and_then(|base| base.rsplit_once('-'))
             .is_some_and(|(prefix, tool)| prefix.contains('-') && TOOLCHAIN_TOOLS.contains(&tool))
     })
+}
+
+/// The programs tar runs to pack or unpack an archive, which only its flags or
+/// the name of the archive tell: `tar -c -j -f kirigami6.tar.bz2 .` runs
+/// `bzip2` (kirigami 6.33.0).
+pub fn tar_compressors(cmdline: &str) -> Vec<String> {
+    const COMPRESSORS: [(&str, char, [&str; 2]); 4] = [
+        ("gzip", 'z', [".gz", ".tgz"]),
+        ("bzip2", 'j', [".bz2", ".tbz2"]),
+        ("xz", 'J', [".xz", ".txz"]),
+        ("zstd", '\0', [".zst", ".tzst"]),
+    ];
+    let mut out = Vec::new();
+    for part in cmdline.split(['&', '|', ';', '\n']) {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        let Some(at) = words.iter().position(|w| token_program(w) == Some("tar")) else {
+            continue;
+        };
+        for (i, word) in words[at + 1..].iter().enumerate() {
+            let word = word.trim_matches(['"', '\'']);
+            // The first word holds flags with or without a dash.
+            let short = match word.strip_prefix('-') {
+                Some(flags) => !flags.starts_with('-'),
+                None => i == 0,
+            };
+            for (name, flag, endings) in COMPRESSORS {
+                let named = word.strip_prefix("--") == Some(name)
+                    || short && word.contains(flag)
+                    || endings.iter().any(|e| word.ends_with(e));
+                if named && !out.iter().any(|o| o == name) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Programs a generator script is handed by bare name through a tool flag

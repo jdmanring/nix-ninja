@@ -1,4 +1,4 @@
-use super::script_bare_programs;
+use super::{script_bare_programs, tar_compressors};
 
 /// packagekit 1.4.0's `docs/api/dbus/spec-to-docbook.sh`, verbatim, run
 /// the way its meson edge runs it. `xsltproc` is what the task lacked;
@@ -339,4 +339,26 @@ fn an_edited_script_is_read_again() {
     }
     std::fs::write(&sh, "gperf\n").unwrap();
     assert_eq!(script_bare_programs(&cmd), ["gperf", "tar", "sassc", "dot"]);
+}
+
+/// kirigami 6.33.0's template archive, its arguments as the step had them.
+#[test]
+fn tar_names_its_compressor_by_a_flag_or_the_archive() {
+    let kirigami = r#"cd /build/kirigami-6.33.0/templates/kirigami6 && /nix/store/g19cd27vf7sznmddvsj05gvgjbf0z9ma-cmake-4.5.0/bin/cmake -E make_directory /build/kirigami-6.33.0/build/templates && /nix/store/bwfdibxkr2rih365jnzdy1r425jjc0s7-gnutar-1.35/bin/tar --exclude .kdev_ignore --exclude .svn --sort=name --mode=go=rX,u+rw,a-s --numeric-owner --owner=0 --group=0 --mtime="@1796388999" --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime -c -j -f /build/kirigami-6.33.0/build/templates/kirigami6.tar.bz2 ."#;
+    assert_eq!(tar_compressors(kirigami), ["bzip2"]);
+    for (cmd, want) in [
+        ("tar czf out docs", "gzip"),
+        ("tar -cJf out docs", "xz"),
+        ("tar -xf \"src.tar.zst\"", "zstd"),
+        ("cat a | tar --gzip -c b > c", "gzip"),
+    ] {
+        assert_eq!(tar_compressors(cmd), [want], "{cmd}");
+    }
+    for cmd in [
+        "tar cf out.tar docs",
+        "cp a.tar.gz b",
+        "tar -cf o d; touch o.gz",
+    ] {
+        assert!(tar_compressors(cmd).is_empty(), "{cmd}");
+    }
 }
