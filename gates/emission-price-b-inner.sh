@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# Runs INSIDE the derivation, on configuration B. Two drivers, one fixture,
+# Runs inside the derivation, on configuration B. Two drivers, one fixture,
 # the shapes in SHAPES, whole-derivation compare. The verdict crosses as $out because
 # a task's stdout reaches no stream of the caller.
 #
-# NO `env -i` HERE, and that is not style: scrubbing the environment removes
+# NO `env -i` here, and that is not style: scrubbing the environment removes
 # NIX_BUILD_TOP, which is what puts the driver on configuration B at all. An
 # arm that scrubs measures A while reporting B.
 set -uo pipefail

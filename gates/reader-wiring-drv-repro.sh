@@ -1,31 +1,31 @@
 #!/usr/bin/env bash
-# DOES A READER'S OUTPUT SURVIVE THE WIRING AND REACH THE EMITTED DERIVATION?
+# Does a reader's output survive the wiring and reach the emitted derivation?
 #
-# This is the layer between a reader's UNIT TEST and the PACKAGE, and it is the
+# This is the layer between a reader's unit test and the PACKAGE, and it is the
 # one nobody had measured. The unit tests drive `swig_referenced_paths` and
 # `msgfmt_its_referenced_paths` directly, so they prove the reader can produce a
-# spelling. They do NOT prove the driver KEEPS it: a candidate goes through
+# spelling. They do not prove the driver KEEPS it: a candidate goes through
 # `rebase_post_cd`, then two absolute-path filters (`starts_with(store_dir)`
 # and `!same_project_tree`), and an ABSOLUTE spelling is dropped in silence -
 # the reader looks fixed and the task still fails. Until this
 # gate no instrument exercised that.
 #
-# WHAT THIS ASSERTS. Run the driver's `-t drv` over a fixture whose edge carries
+# What this asserts. Run the driver's `-t drv` over a fixture whose edge carries
 # only the declared file, and read NIX_NINJA_INPUTS on the emitted derivation.
 # The reader's target must appear there, at a RELATIVE spelling. The PIN's
-# driver is the control: it carries the declared file and NOT the target, so a
+# driver is the control: it carries the declared file and not the target, so a
 # run that passes here and at the pin would mean the fixture was already
 # carrying the file another way and says nothing.
 #
-# WHAT A RUN COSTS THE MACHINE: it BUILDS the driver and task binary at HEAD
+# What a run costs the machine: it BUILDS the driver and task binary at HEAD
 # and at every control revision (`b ...#nix-ninja`), and realises a dozen
 # nixpkgs tool packages and this tree's `nix` input (`px`, `NIXP`). Warm, those
 # come from the store or the cache in minutes; on a host without them it
 # compiles them, so a window for this gate is a build window, not an
 # evaluation one.
 #
-# SECONDS AND NO SANDBOX: `-t drv` RESOLVES rather than builds, so this is a
-# resolution-level instrument. It says the derivation CARRIES the input; a real
+# Seconds and no sandbox: `-t drv` RESOLVES rather than builds, so this is a
+# resolution-level instrument. It says the derivation carries the input; a real
 # package build is still the number that decides. Two arms, one per reader,
 # each scored against its own pin control.
 #

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A TASK-BINARY MOVE PRICED UNDER THE STABLE-BUILDER KNOB, the consumer's key.
+# A task-binary move priced under the stable-builder KNOB, the consumer's key.
 #
 # `emission-price.sh` prints GLOBAL RE-KEY whenever the task drvPath moves,
 # which is true of an UNKNOBBED emission: the task binary's store path is the
@@ -19,8 +19,8 @@
 # Configuration A: the driver runs outside any derivation and takes the
 # daemon's ordinary route. Needs python3, git and tail on PATH, and a daemon
 # that accepts content-addressed derivations.
-#   FREE UNDER THE KNOB    exit 0
-#   MOVED UNDER THE KNOB   exit 1
+#   FREE under the knob    exit 0
+#   MOVED under the knob   exit 1
 #   NO ANSWER              exit 2
 # Usage: emission-price-knob.sh BASE_REV [HEAD_REV]
 # BASE_REV is required: the revision whose keys are banked (a consumer's pin).
@@ -33,7 +33,7 @@
 # at BASE and HEAD, each under its own revision's task binary, and compares
 # NAR hashes. Task outputs are floating content-addressed, and `--rebuild`
 # cannot check one ("some outputs ... are not valid" even right after a
-# build, measured 2026-11-15), so there is no determinism arm: two
+# build, measured), so there is no determinism arm: two
 # independent builds matching byte for byte is a positive answer, and a
 # difference is reported as either a changed task or a nondeterministic
 # build, never as an ABI verdict. Each side's builder is printed so the

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# A STAGED SHARED LIBRARY'S OWN DT_NEEDED IS NOT AN INPUT.
+# A staged shared library's own DT_NEEDED is not an input.
 #
 # liblapack 3.12.1, witnessed by the consumer at pin 463b972
 # (nix log /nix/store/cjl3iw1vi9md2hp26jbyvqfgn0473fxl-ninja-build.drv):
 # the link names lib/liblapacke.so.3.12.0 and passes
 # -Wl,-rpath-link,<build>/lib. liblapacke carries `DT_NEEDED liblapack.so.3`,
-# a build-tree soname alias that NO ARGUMENT NAMES, so nothing puts it in the
+# a build-tree soname alias that no argument names, so nothing puts it in the
 # task's input set and every LAPACK symbol comes out undefined.
 #
 # The shape reproduced here is that one, three edges deep:
@@ -17,10 +17,10 @@
 # libouter's DT_NEEDED, looks for libinner.so.1 along -rpath-link, and in the
 # sandbox finds nothing.
 #
-# WHY THE ALIAS MATTERS AND NOT JUST THE LIBRARY: the walk already carries
+# Why the alias matters and not just the library: the walk already carries
 # configure-time soname links through NIX_NINJA_ALIASES. What is missing is
 # reading each shared-library input's DT_NEEDED and carrying the aliases that
-# satisfy it, WITH the file each alias points at. Carrying the alias alone
+# satisfy it, with the file each alias points at. Carrying the alias alone
 # leaves a dangling link.
 #
 # Blanket OFF, because the implicit-input blanket would sweep the whole build

@@ -17,23 +17,23 @@
 # name cannot carry a hash. That was recorded as a PREDICTION and is what this
 # gate decides.
 #
-# The shape: one edge compiles, a second names the first edge's output ONLY in
+# The shape: one edge compiles, a second names the first edge's output only in
 # its command, so the product reaches the second task through the build-dir
 # walk rather than as a declared input - which is how openblas's install-time
 # "build all" reaches a test object the ordinary build never needed.
 #
-# THIS REDUCTION DOES NOT REPRODUCE THE CLASS, AND THAT IS ITS RESULT. Run
+# This reduction does not reproduce the class, and that is its result. Run
 # against a9c7095, before the fix, it completes with no double-named add. So
 # it says nothing about whether ae7e6d1 removes the defect, and that it
 # does stays a prediction.
 #
-# What it DOES bound, which is worth more than another attempt: a product that
-# the GRAPH KNOWS does not take the opaque-upload path at all. Materialized as
+# What it does bound, which is worth more than another attempt: a product that
+# the graph knows does not take the opaque-upload path at all. Materialized as
 # a symlink and then reached by a later edge through the build-dir walk, it
 # resolves to its existing derived path and `new_opaque_file` is never called.
 # openblas's object was a TEST object from a tree the check phase had just
 # built, which the ordinary build never needed, so the next attempt needs a
-# file in the build directory that is materialized and is NOT a graph output.
+# file in the build directory that is materialized and is not a graph output.
 # Do not build a third variant of this one.
 #
 #   gates/openblas-double-name-repro.sh <driver-bin>

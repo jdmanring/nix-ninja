@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AN EDGE'S OTHER OUTPUTS, at openfec's shape and a thousandth its size.
+# An edge's other outputs, at openfec's shape and a thousandth its size.
 #
 # openfec sets LIBRARY_OUTPUT_PATH to a SIBLING of the build directory, so its
 # link edge writes ../bin/Release/libopenfec.so.1.4.2 with the soname link and
@@ -18,7 +18,7 @@
 #   fixed driver   -> all three names present in ../bin/Release
 #   pre-fix driver -> the versioned file alone, and the run still exits 0
 #
-# THE CONTROL IS THE HALF THAT MATTERS. A driver that placed all three for
+# The control is the half that matters. A driver that placed all three for
 # some other reason would pass this, so `--control <rev>` builds the driver at
 # a revision before 93346c2 and requires it to place exactly one. Without that
 # arm a pass is evidence about the reduction.

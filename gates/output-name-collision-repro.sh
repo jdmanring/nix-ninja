@@ -1,33 +1,33 @@
 #!/usr/bin/env bash
-# ONE EDGE, TWO RUNS, ONE OUTPUT NAME: the collapse's emission surface.
+# One edge, two runs, one output name: the collapse's emission surface.
 #
-# THE CLASS, measured 2026-10-02 off the consumer's first server round. The
+# The class, measured off the consumer's first server round. The
 # daemon refused registrations with
 #
 #   Trying to register a realisation of '<drv>^<output>', but we already have
 #   another one locally
 #
 # and the shape is NEITHER same-drv nor cross-drv as both a peer and this tree
-# first framed it: ONE EDGE, MANY DRVS, ONE OUTPUT NAME. `normalize_output` is
+# first framed it: one edge, many drvs, one output name. `normalize_output` is
 # a lossy label (`.libs/version.o` -> `-.libs-version.o`) and
-# `Placeholder::standard_output` hashes the NAME ALONE, so the emitted name is
+# `Placeholder::standard_output` hashes the name alone, so the emitted name is
 # the collision surface. The guard at `task.rs:4200` refuses a collision WITHIN
-# one edge and does not fire here, because each drv declares ONE output.
+# one edge and does not fire here, because each drv declares one output.
 #
-# WHAT THIS GATE ASSERTS. Two runs of ONE edge whose discovered input set
-# differs emit two DIFFERENT task derivations that declare the SAME output
+# What this gate asserts. Two runs of one edge whose discovered input set
+# differs emit two DIFFERENT task derivations that declare the same output
 # name. That is sufficient for the daemon to refuse the second registration,
 # and it is the surface a fix must move.
 #
-# RED BY DESIGN UNTIL THE NAME IS MADE UNIQUE PER BUILD PATH. Making it unique
+# Red by design until the name is made unique per build PATH. Making it unique
 # is emission-side (the name feeds `drv.outputs` and `NIX_NINJA_OUTPUTS`), so
 # it is a GLOBAL RE-KEY and does not ride a free bump. When that change lands,
 # the two runs must emit DIFFERENT names and this gate flips: the assertion
 # below becomes `names differ`, which is why the two arms are printed by the
 # same code path.
 #
-# THE CONTROL IS MANDATORY AND IT IS THE SECOND EDGE. A pair of edges whose
-# outputs do NOT normalize alike must emit two names, so an arm that reports
+# The control is mandatory and it is the second edge. A pair of edges whose
+# outputs do not normalize alike must emit two names, so an arm that reports
 # "one name" can only be reporting the collision and not a fixture that
 # emitted one edge twice. Without it this gate passes on a fixture that never
 # built the second edge.
@@ -36,7 +36,7 @@
 #   NN_GATE_SRC  driver/task from that revision (default: this tree)
 #   KEEP=1       keep the fixture
 #
-# SECONDS AND NO DAEMON: `-t drv` RESOLVES, it does not build. Safe on a
+# Seconds and no daemon: `-t drv` RESOLVES, it does not build. Safe on A
 # loaded box.
 set -uo pipefail
 

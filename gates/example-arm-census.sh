@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WHICH CODE PATH DOES EACH EXAMPLE ACTUALLY EXERCISE?
+# Which code PATH does each example actually exercise?
 #
 # `handle_derivation_result` has three arms and the driver counts them
 # separately: `sandbox_adddrv_calls` when it builds a DYNAMIC derivation

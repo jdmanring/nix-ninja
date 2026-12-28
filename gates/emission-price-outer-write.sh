@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# THE SIXTH SHAPE: an edge that declares an output INSIDE the outer output.
+# The sixth shape: an edge that declares an output inside the outer output.
 #
 # The pricer's five shapes cannot answer for this class. None of them names
 # an outer output at all, so a FREE verdict there means no OTHER shape was
@@ -7,11 +7,11 @@
 # file: drive the class's own subject edge through `-t drv` with the driver
 # of each revision and compare the emitted documents.
 #
-# SCORED ON THE DECLARED OUTPUT'S SPELLING in NIX_NINJA_OUTPUTS, not on the
+# Scored on the declared output's spelling in NIX_NINJA_OUTPUTS, not on the
 # byte count. A change that moved nothing but a path length would move the
 # bytes and answer a different question.
 #
-# THE CONTROL IS AN ORDINARY OUTPUT IN THE SAME RUN. Both revisions must
+# The control is an ordinary output in the same run. Both revisions must
 # emit it identically, or a difference on the subject says nothing about
 # this class and everything about the two drivers differing in general.
 #

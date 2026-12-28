@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A GENERATED HEADER INCLUDES A GENERATED SIBLING THAT NO EDGE DECLARES.
+# A generated header includes a generated sibling that no edge declares.
 #
-# RED BY DESIGN while the class is open, in the way `dt-needed-alias-repro.sh`
+# Red by design while the class is open, in the way `dt-needed-alias-repro.sh`
 # is, and excluded from both runners for the same reason: a corpus arm answers
 # do-not-spend-the-machine, which a permanently red arm cannot.
 #
@@ -10,26 +10,26 @@
 #   gio/tests/gdbus-object-manager-example/objectmanager-gen.h:12:10:
 #   fatal error: gdbus-example-objectmanager-visibility.h: No such file
 #
-# READ FROM THE PACKAGE'S MESON, not from the message. Both files are
-# `custom_target` outputs in ONE directory; `objectmanager-gen` emits that
+# Read from the package's MESON, not from the message. Both files are
+# `custom_target` outputs in one directory; `objectmanager-gen` emits that
 # include because of `--symbol-decorator-header`, and its target declares no
 # dependency on the visibility target. So the compile declares the includer
 # and nothing declares the sibling. Real ninja survives it because both
 # targets are in `all` and the tree is shared; a narrowed sandbox does not.
 #
-# THE MECHANISM IS THE VIRTUAL MAP'S SEED, read in `new_task`: `virtual_paths`
-# is built from `task.inputs`, the edge's ALREADY DECLARED inputs, so it can
+# The mechanism is the virtual map's seed, read in `new_task`: `virtual_paths`
+# is built from `task.inputs`, the edge's already declared inputs, so it can
 # only rescue a generated file the compile was going to receive anyway. A file
 # reachable only through the CONTENTS of another generated file is outside it
 # by construction, and the sandbox cannot recover it either, since discovery
 # there has the filesystem and not the graph.
 #
-# THE INCLUDER IS AT ITS BUILD PATH in cpp's own trace, so this is NOT the
+# The includer is at its build PATH in cpp's own trace, so this is not the
 # placed-header class (25); a fixture that reached it through a store path
 # would be modelling the wrong thing.
 #
-# THE SECOND ARM IS THE POSITIVE CONTROL. The same compile also includes a
-# generated header the edge DOES declare, which must build at every revision.
+# The second arm is the positive control. The same compile also includes a
+# generated header the edge does declare, which must build at every revision.
 # Without it a driver that resolved nothing at all would satisfy the subject's
 # failure and read as the class.
 #

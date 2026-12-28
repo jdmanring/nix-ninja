@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# A QUOTED `../`-SPELLED INCLUDE, WHERE THE BASE OF THE SPELLING DECIDES.
+# A quoted `../`-SPELLED include, where the base of the spelling decides.
 #
 # scipy's `scipy/optimize/cython_optimize/_zeros.pyx` generates a `.c` under
 # `.../cython_optimize/_zeros.cpython-*.so.p/`, and that `.c` includes its
 # sibling by `#include "../Zeros/zeros.h"`. scipy's error reads like a
 # declaration failure and is not one: the failing task's own NIX_NINJA_INPUTS
-# carries zeros.h at the right relative path. The file IS declared and IS
+# carries zeros.h at the right relative path. The file is declared and is
 # placed, under a path the compiler never looks at.
 #
-# WHY. A QUOTED include is resolved by the preprocessor against the INCLUDING
-# FILE'S OWN DIRECTORY before any -I is tried. The includer is placed under
+# WHY. A quoted include is resolved by the preprocessor against the INCLUDING
+# file's own directory before any -I is tried. The includer is placed under
 # the build dir:
 #
 #   dest = prefix.join(build_path);  prefix = /build/source/build
 #
 # so a header whose build_path is `../scipy/optimize/Zeros/zeros.h` lands at
-# `/build/source/scipy/optimize/Zeros/zeros.h` - the `..` CLIMBS OUT of
+# `/build/source/scipy/optimize/Zeros/zeros.h` - the `..` climbs out of
 # `build`, beside the source tree - while the includer's own spelling
 # `../Zeros/zeros.h` resolves to
 #
@@ -25,13 +25,13 @@
 # relative to the CWD the driver assumed; neither is correct relative to the
 # includer, which is what a quoted include actually uses.
 #
-# THE DEEPENING GUARD IS NOT THE MECHANISM, and this fixture shows it rather
+# The deepening guard is not the mechanism, and this fixture shows it rather
 # than asserts it: the build dir is left at the tool's own default
 # (/build/source/build, below_build=2) while the deepest input climbs once
 # (max_up=1), so `max_up > below_build` is false and `leading_ups` never
 # deepens. A deepened tree is a different shape and is not under test here.
 #
-# WHAT THIS GATE DOES NOT CLAIM, added after reading scipy's real source and
+# What this gate does not claim, added after reading scipy's real source and
 # finding that this fixture's geometry is not scipy's. Real scipy has NO
 # `Zeros` directory under `cython_optimize/`: that directory holds only
 # `c_zeros.pxd`, `__init__.py`, `meson.build`, `_zeros.pxd`, `_zeros.pyx.in`,
@@ -39,23 +39,23 @@
 # plus `/Zeros/zeros.h` does not resolve even in the SOURCE tree, and a
 # `../Zeros/zeros.h` written from an includer under `cython_optimize/<mod>.so.p/`
 # does not either. The route by which scipy's compiler was expected to reach
-# that header is therefore NOT reproduced here, and the mechanism behind the
+# that header is therefore not reproduced here, and the mechanism behind the
 # consumer's failure is OPEN.
 #
-# What this DOES reproduce is the error LINE, from a geometry of its own: a
+# What this does reproduce is the error LINE, from a geometry of its own: a
 # header declared at a `../`-climbing build path lands outside the build dir,
 # and the includer's own quoted spelling cannot reach it. Keep the arm for
-# that contract; do NOT cite it as scipy's mechanism until a fixture built on
+# that contract; do not cite it as scipy's mechanism until a fixture built on
 # scipy's actual directory layout reproduces the same line.
 #
-# TWO ARMS OVER ONE TASK BINARY. The subject is the SAME header at the SAME
+# Two arms over one task binary. The subject is the same header at the same
 # content, declared at two spellings:
 #
 #   arm 1  declared at the spelling scipy's driver emits: `../`-climbing
 #          -> the header lands outside the build dir; the includer cannot
-#             reach it by its own quoted spelling. MUST FAIL.
+#             reach it by its own quoted spelling. Must FAIL.
 #   arm 2  declared at the includer-relative spelling
-#          -> the header lands where the quoted include looks. MUST PASS.
+#          -> the header lands where the quoted include looks. Must PASS.
 #
 # Arm 2 is the CONTROL: if it does not pass, the fixture is wrong about how a
 # quoted include resolves and this gate says NO ANSWER rather than scoring.
@@ -64,7 +64,7 @@
 #   FAIL       arm 1 passes, so this fixture does not model the class
 #   NO ANSWER  arm 2 fails too, so neither spelling reaches the includer
 #
-# NO NIX AND NO DRIVER: the task binary is run directly against a hand-built
+# No NIX and no driver: the task binary is run directly against a hand-built
 # NIX_NINJA_INPUTS, the way the failing task receives it. Seconds. Pass
 # `--control <rev>` to build the task binary from a revision instead.
 set -u

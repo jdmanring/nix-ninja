@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REAL NINJA MUST READ A TREE THIS DRIVER BUILT AS UP TO DATE, AND ONLY THEN.
+# Real NINJA must read a tree this driver built as up to date, and only then.
 #
 # meson-python's editable install asks `ninja -n` (through the consumer's
 # shim, which routes `-n` to real ninja) and tests the output for the marker
@@ -17,7 +17,7 @@
 #   FAIL       any of those inverted; `-d explain` is printed for the arm
 #   NO ANSWER  meson setup or a driver build failed, so nothing was asked
 #
-# A FAKE PASS would be a marker that prints whatever the tree holds; the
+# A fake PASS would be a marker that prints whatever the tree holds; the
 # touched-header arm is what rules that out, and the control arm rules out a
 # fixture that real ninja reads clean with no help from this driver.
 set -u

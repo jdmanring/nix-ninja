@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# DOES NIX_NINJA_NARROW_COMPILE_INPUTS NARROW A REAL COMPILE ON THE CONSUMER'S
-# ROUTE, AND DOES THE NARROWED COMPILE STILL BUILD? Configuration B (local mode
+# Does NIX_NINJA_NARROW_COMPILE_INPUTS narrow a real compile on the consumer's
+# route, and does the narrowed compile still build? Configuration B (local mode
 # inside recursive-nix). The unit tests in tests/narrow_compile_inputs.rs call
 # the narrowing directly; this drives the driver, so the call site after the
 # discovery merge is what it tests.

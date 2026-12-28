@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GLSLANG'S SIBLING FAILURE, REPRODUCED WITH NO DAEMON AND NO SANDBOX.
+# Glslang's sibling failure, reproduced with no daemon and no sandbox.
 #
 # The failing task derivation is self contained, so it can be rebuilt with
 # --keep-failed and its tree copied out. Once the generated PCH's absolute
@@ -9,14 +9,14 @@
 #   /nix/store/<h>-SymbolTable.h:68:10: fatal error:
 #     ../Include/Common.h: No such file or directory
 #
-# WHAT MAKES THIS WORTH KEEPING. Every input is placed correctly: pch.h,
+# What makes this worth keeping. Every input is placed correctly: pch.h,
 # SymbolTable.h and all twelve headers under Include/ are present as symlinks
 # at their declared build paths, adjacent, exactly as the derivation declares
 # them. Yet a header found by search is named at its STORE path and its own
 # relative include then resolves from /nix/store.
 #
-# WHAT IS NOT YET KNOWN: why. Five hypotheses have been tested against
-# synthetic fixtures and ALL FIVE BUILD, so none of them is the mechanism:
+# What is not yet known: why. Five hypotheses have been tested against
+# synthetic fixtures and all five build, so none of them is the mechanism:
 #   a parent reference in the include spelling
 #   a symlinked header
 #   a symlinked INCLUDER
@@ -26,7 +26,7 @@
 # find, and this script exists so the next session starts from the failure
 # rather than from the six wrong readings that preceded it.
 #
-# BEWARE ONE FIXTURE FAULT THAT COST HOURS HERE: a PCH cannot be written to
+# Beware one fixture fault that cost hours here: a PCH cannot be written to
 # /dev/null, and `-o /dev/null` with `-x c++-header` fails with a message
 # whose "In file included from" preamble reads exactly like a sibling
 # resolution failure. Always give it a real output path.

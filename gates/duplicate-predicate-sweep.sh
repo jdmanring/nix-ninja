@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# ONE QUESTION ANSWERED IN TWO PLACES. This tree's most expensive recurring
+# One question answered in two places. This tree's most expensive recurring
 # defect is a predicate written twice, and the two copies diverging without
 # either one looking wrong. `header_like` listed eleven suffixes in the driver
 # while the task binary's placement rule listed four, so a header was declared
 # by one crate and placed as a symlink by the other; the fix (ea1abcc) cost a
 # GLOBAL RE-KEY because half of it lands inside the task binary's fileset.
 #
-# NO OTHER INSTRUMENT HERE CAN SEE IT. A semantic index answers "who calls X",
+# No other instrument here can see it. A semantic index answers "who calls X",
 # so it finds sites that share a SYMBOL and is structurally blind to sites
 # that share a MEANING through separately written code. Measured on the
 # outer-output class: a referencing sweep over `normalize_build_path` reaches
 # two of its three sites and cannot reach `add_derived_file`, which resolves
 # the same value through `files.lookup` instead.
 #
-# THE SIGNATURE IS SET OVERLAP, NOT EQUALITY. Two identical lists are a
+# The signature is set overlap, not equality. Two identical lists are a
 # duplicate; two lists sharing most members are a duplicate that has ALREADY
 # diverged, which is the state that ships a defect. Both are reported, and the
 # diverged pair is the one that matters.

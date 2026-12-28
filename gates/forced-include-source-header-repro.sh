@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A COMPILE FORCED TO INCLUDE A SOURCE HEADER WITH `-include`.
+# A compile forced to include a source header with `-include`.
 #
 # tinysparql 3.11.1 puts `-include tracker-private.h` in the c_args of
 # `libtracker_sparql_private`, so every source of that static library carries
@@ -10,7 +10,7 @@
 # naming no source file, which is the signature. Measured in one round as 36
 # failed tasks in one package, target-sized rather than file-sized.
 #
-# TWO ARMS, and the second is what makes the first mean anything:
+# Two arms, and the second is what makes the first mean anything:
 #
 #   1  the forced header sits in a SOURCE directory named by -I, and the
 #      object must build. This is the package's own geometry.
@@ -20,14 +20,14 @@
 #      include chain works", and a broken fixture prints the same failure as
 #      a live class.
 #
-# ARM 2'S DISCRIMINATION RUNS THE OTHER WAY, which its own wording above does
+# ARM 2's discrimination runs the other way, which its own wording above does
 # not say: `both.c` calls the symbol the forced header declares, so it fails
 # whenever arm 1 fails and cannot witness an ordinary chain working while the
 # forced one does not. What it catches is a seeding that satisfies the forced
 # include by REPLACING the scan's answer rather than adding to it, which is the
 # regression the fix's ordering guards against.
 #
-# THE FIXTURE IS VALIDATED AND THE DRIVER HALF IS NOT. Under real ninja both
+# The fixture is validated and the driver half is not. Under real ninja both
 # objects build from this exact build.ninja, and deleting the header alone
 # produces the package's own `<command-line>: fatal error: tracker-private.h:
 # No such file or directory`, which is the sentence the log grep below matches.
@@ -35,7 +35,7 @@
 # Everything past the first `nix build` here is still unrun: two attempts died
 # `DaemonStalled` against a competing round.
 #
-# THE HEADER IS NOT EMPTY ON PURPOSE: it declares a symbol the TU uses, so a
+# The header is not empty on purpose: it declares a symbol the TU uses, so a
 # compile that received the file but not its contents fails too, rather than
 # passing because nothing depended on it.
 #

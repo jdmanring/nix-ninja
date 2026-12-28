@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A RETRY REUSES THE KILLED ATTEMPT'S RECORD. A signal-9 kill takes the
+# A retry reuses the killed attempt's record. A signal-9 kill takes the
 # sandbox filesystem with it, so the next attempt starts with no local state
 # and re-derives every task: qtwebengine's iters 1-4 each paid ~15 min of
 # resolve plus ~25-32 GB of re-emitted derivation JSON before dying again.
@@ -13,7 +13,7 @@
 # run (before dd8b4ef the driver built no `default`, so with no target every
 # run aborted and this arm was NO ANSWER from 275c956 to 2026-11-15; naming
 # the target keeps it independent of that change). Run 1 builds them; the build
-# directory is then wiped and recreated byte for byte at the SAME path (a
+# directory is then wiped and recreated byte for byte at the same path (a
 # retry runs the same derivation, so /build is the same path with a fresh
 # filesystem; the attempt key hashes absolute paths, so another path would
 # be another key). Run 2 shares only the loop directory with run 1.

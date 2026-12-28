@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Price the bookkeeping filter on the implicit-input blanket against a REAL
+# Price the bookkeeping filter on the implicit-input blanket against a real
 # CMake configure, which no emission-price shape carries: emission-price.sh
 # runs every shape with NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 (blanket off), and
 # emission-price-b.sh's fixtures are hand-written ninja with no CMake files.
@@ -11,7 +11,7 @@
 #
 # Answers, each from emitted derivation JSON (`nix-ninja -t drv`):
 #   1. link inputs: base vs head, the set difference by input name
-#   2. what moves each link, one cause per arm, ALL IN ONE DIRECTORY except
+#   2. what moves each link, one cause per arm, all in one directory except
 #      the last (the build path is in five bookkeeping files, so comparing
 #      two directories confounds every other cause with it):
 #      2a  configure re-run with identical values

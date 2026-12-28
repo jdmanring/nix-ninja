@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# OPENCV'S KERNEL HEADER: AN UNDECLARED OUTPUT EVERY TU OF A MODULE INCLUDES.
+# Opencv's kernel header: an undeclared output every TU of a module includes.
 #
-# opencv 4.13.0 on B (KDE round, 2026-10-16), task `7i8rilmf`:
+# opencv 4.13.0 on B (KDE round), task `7i8rilmf`:
 #   modules/core/src/directx.cpp:47:10: fatal error: opencl_kernels_core.hpp:
 #   No such file or directory
-# READ FROM THE PACKAGE: `OpenCVModule.cmake:871` declares only
+# read from the package: `OpenCVModule.cmake:871` declares only
 # `OUTPUT opencl_kernels_<m>.cpp` ("don't add .hpp file here to optimize build
 # process"); `cl2cpp.cmake:12` writes `<OUTPUT minus .cpp>.hpp` beside it. The
 # kept build.ninja (`/nix/var/nix/builds/nix-25735-*`, lines 10125, 10415,
@@ -14,7 +14,7 @@
 # co-outputs in `wait()`; the riding is what this gate places a break under.
 #
 # Configuration A, local build, seconds. Blanket OFF (the widest route that
-# could supply the file). The generator is REAL cmake running a script that
+# could supply the file). The generator is real cmake running a script that
 # writes both files exactly as opencv's does, with the real argv shape.
 #   control   k.o (compiles the DECLARED generated .cpp) builds
 #   subject   a.o (includes the UNDECLARED .hpp) builds

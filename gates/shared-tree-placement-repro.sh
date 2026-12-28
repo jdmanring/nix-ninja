@@ -4,7 +4,7 @@
 # targets into one `locale`, which the install copies whole. Placement took one
 # output per path, so the last step's files were the only ones there: ki18n
 # 6.32.0 installed its scripts and none of its 104 translations (configuration
-# B, 2026-12-23).
+# B).
 #
 # The scripts are stand-ins under the names the driver reads, run by the real
 # cmake. Each writes one file, and both files must be placed with their own

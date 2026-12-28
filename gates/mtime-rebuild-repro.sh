@@ -11,7 +11,7 @@
 # That measurement is configuration B and cannot be repeated without a round.
 # Reproduced here in configuration A at a ten-thousandth the size: seven objects
 # (six units and main) under one Makefile, each compile handed to the driver as a one-edge build
-# file the way a compiler drop-in hands it, built twice. The unit is the one the round used - COMPILES PER OBJECT - because
+# file the way a compiler drop-in hands it, built twice. The unit is the one the round used - compiles per object - because
 # mtime cannot serve as the detector in the control arm: a recompile under the
 # unfixed driver replaces the symlink with another symlink to the same store
 # path, so the observable time does not move even though the compile happened.

@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# DOES THE PUBLIC STATUS PAGE STILL DESCRIBE THIS TREE?
+# Does the public status page still describe this tree?
 #
 # docs/STATUS.md is the one page a stranger reads first, and every sentence on
-# it is a claim about this repository that ROTS IN SILENCE: a link moves, a
+# it is a claim about this repository that rots in silence: a link moves, a
 # version advances in Cargo.toml while the page keeps the old number, a gate the
 # page names gets renamed. None of those change the page's text, so nothing
 # fails and the page goes on reading as current. That is the same shape as a
 # stale commit count, one level up: a document asserting a state nobody derives.
 #
-# THE PAGE IS ALSO THE LAST PUBLIC ARTIFACT WITH NO GATE AT ALL (measured
+# The page is also the last public artifact with no gate at all (measured
 # 2026-11-17: `grep -l STATUS.md gates/*.sh` returned nothing).
 # Every other public document already had one: the roadmap has
 # roadmap-numbers.sh and the changelog has changelog-citations.sh. The status
 # page had a reader's trust.
 #
-# WHAT IT CHECKS, derived from the page's own falsifiable claims:
+# What it checks, derived from the page's own falsifiable claims:
 #   links       every relative link resolves to a file in this tree
 #   version     the bolded version equals Cargo.toml's
 #   other copy  no other 0.N.N on the page, and no "so N says" count, disagrees
@@ -23,13 +23,13 @@
 #   gates       every gates/<name>.sh the page names exists
 #   corpus size the count the page states for `gates/` equals the directory's
 #
-# WHAT THIS DOES NOT CHECK, stated because an earlier version claimed it: the
-# page's sentence that a milestone is in progress is NOT compared against the
+# What this does not check, stated because an earlier version claimed it: the
+# page's sentence that a milestone is in progress is not compared against the
 # roadmap, and the gate never reads `docs/ROADMAP.md`. The roadmap's own
 # milestone claim is `roadmap-numbers.sh`'s subject, and duplicating it here
 # would be a second live record of the same fact.
 #
-# NO BUILD, NO DAEMON, NO MACHINE: seconds, safe during a round. It reads the
+# No build, no daemon, no machine: seconds, safe during a round. It reads the
 # DOCUMENT, so a red result means fix the page, not do-not-spend-the-machine.
 #
 #   PASS       every link resolves and every derived value matches

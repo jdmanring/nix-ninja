@@ -4,7 +4,7 @@
 # A reader names files a command reads that no edge declares. Its rules were
 # written from a manual or from memory and its tests from the same belief, so
 # a wrong rule passed its own tests: swig's search order and bison's header
-# name both did. Here the TOOL answers. Each case runs its command under
+# name both did. Here the tool answers. Each case runs its command under
 # strace in a tree with traps in it (a commented include, one name in two
 # directories, a nested include, an author's name in Latin-1), then asks the
 # driver for the derivation of the same edge. The edge declares only its main

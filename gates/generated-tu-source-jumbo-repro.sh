@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A GENERATED TU SOURCE MUST ORDER BEHIND ITS PRODUCER AS A BUILT INPUT.
+# A generated TU source must order behind its producer as a built input.
 #
 # qtwebengine 6.11.2 iter1 (leaf 2026-11-04): the GN jumbo_merge rule writes
 # gen/ui/gfx/memory_buffer_sources_jumbo_{1,2}.cc via merge_for_jumbo.py.

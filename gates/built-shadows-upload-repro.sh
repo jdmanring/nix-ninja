@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A TASK OUTPUT AND AN UPLOAD OF THE SAME NAME BOTH CLAIM ONE BUILD PATH.
+# A task output and an upload of the same name both claim one build PATH.
 #
 # dav1d 1.5.3, witnessed by the consumer at 9c2db59 on the ninja route
 # (nix log /nix/store/f570f0nbyg1fy3kih7gxq8cl2pl1zcr5-ninja-build.drv):
@@ -7,26 +7,26 @@
 # UPLOAD of a file of that name, and the task binary refuses the second in
 # sandbox setup with "Two different files claim one build path".
 #
-# THE SHAPE NEEDS TWO PASSES IN ONE DIRECTORY, which is what a build,
+# The shape needs two passes in one directory, which is what a build,
 # install and check phase does. Pass one runs the generator and the driver
 # places its product on disk as a real file. On pass two the compile's own
 # dependency scan finds that file where the graph also produces it, uploads
 # it as an opaque source, and the edge supplies the same build path as a
 # task output. One pass cannot reach it: nothing is on disk to upload.
 #
-# NOT TWO SOURCES DISAGREEING, and the fix depends on that. Both claimants
+# Not two sources disagreeing, and the fix depends on that. Both claimants
 # in dav1d hold identical bytes, the supposed source being itself
 # `/* auto-generated, do not edit */`; this is the class where a later pass
 # adopts a placed product as an input. Preferring the edge's output is
 # therefore safe, and it is the only order available, since the output does
 # not exist yet and cannot be re-read the way a stale upload can.
 #
-# BLANKET OFF. The implicit-input blanket would sweep the build directory
+# Blanket off. The implicit-input blanket would sweep the build directory
 # and supply the header for a different reason, which is the widest of the
 # routes a discovery gate has to switch off.
 #
 # Configuration A, seconds.
-#   PASS  the second pass emits a task carrying ONE claimant for the header
+#   PASS  the second pass emits a task carrying one claimant for the header
 #         and the object builds
 #   FAIL  two claimants, or the sandbox refusal
 set -uo pipefail

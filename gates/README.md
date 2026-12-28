@@ -44,7 +44,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `changelog-versions.sh` | Does every changelog row carry its own version, and is the sequence sound? | a clone |
 | `cmake-byproducts-target-expression.sh` | Why compiler-rt's .syms byproducts declaration does not compile | a clone |
 | `cmake-configure-cache-reads.sh` | mkCMakePackage's useConfigureCache, the three things it must do | Nix |
-| `cmake-p-include-module-repro.sh` | A `cmake -P` script that includes a sibling module by bare name, and (second edge, 2026-10-09) a `cmake -P` script no edge declares | Nix |
+| `cmake-p-include-module-repro.sh` | A `cmake -P` script that includes a sibling module by bare name, and (second edge) a `cmake -P` script no edge declares | Nix |
 | `cmake-rpath-padding-repro.sh` | CMake reserves space for its install-time rpath rewrite by padding the build-time rpath with empty entries - a run of trailing colons - sized to the install value | Nix |
 | `compile-answers-drv-repro.sh` | What a compile's own text and flags are asked reaches its derivation | Nix |
 | `cpack-config-blanket-repro.sh` | CMake's CPack configurations leave the input blanket; a step naming one still gets it | Nix |
@@ -81,7 +81,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `generated-header-includes-generated-sibling-repro.sh` | A generated header includes a generated sibling that no edge declares | Nix |
 | `generated-tu-source-jumbo-repro.sh` | A generated TU source must order behind its producer as a built input | Nix |
 | `generator-edge-execution-probe.sh` | Does any generator edge execute a produced artifact that links a nix-ninja intermediate? | Nix |
-| `glslang-sibling-local-repro.sh` | glslang's sibling failure, reproduced with no daemon and no sandbox | Nix |
+| `glslang-sibling-local-repro.sh` | Glslang's sibling failure, reproduced with no daemon and no sandbox | Nix |
 | `gresource-manifest-b.sh` | The gresource manifest class on configuration B | Nix |
 | `gresource-manifest-repro.sh` | A tool whose inputs are listed inside a data-file manifest | Nix |
 | `hf-port-wiring.sh` | The call sites of the Hugging Face ports, which their unit tests cannot reach: a unit test pins `passed_env_names`, `needs_no_chroot`, `task_desc` and `command_with_prelude`, and stays green when the driver stops calling them with the right arguments or the task stops calling them at all | Nix |
@@ -114,7 +114,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `object-generator-execs-cc-repro.sh` | A generator that writes an object by execing the compiler it never names | Nix |
 | `onetbb-alias-consumer-repro.sh` | An alias a second edge consumes, which the openfec arm cannot see | Nix |
 | `openblas-double-name-repro.sh` | openblas's install-path class: an already-materialized build product re-uploaded under a name derived from its own store path | Nix |
-| `opencv-cl2cpp-header-repro.sh` | OpenCV's kernel header: an undeclared output every TU of a module includes | Nix |
+| `opencv-cl2cpp-header-repro.sh` | Opencv's kernel header: an undeclared output every TU of a module includes | Nix |
 | `openfec-co-output-repro.sh` | An edge's other outputs, at openfec's shape and a thousandth its size | Nix |
 | `openh264-bare-python-repro.sh` | openh264's class: a command naming a Python script with no directory component | Nix |
 | `outer-output-header-b.sh` | A package that compiles against headers it staged into its own output | Nix |

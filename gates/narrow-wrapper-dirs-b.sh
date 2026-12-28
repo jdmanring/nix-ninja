@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES NARROWING LOOK WHERE THE COMPILER WRAPPER LOOKS? Configuration B (local
+# Does narrowing look where the compiler wrapper looks? Configuration B (local
 # mode inside recursive-nix), NIX_NINJA_NARROW_COMPILE_INPUTS=1.
 #
 # The wrapper gives the compiler one `-isystem` for each build input through

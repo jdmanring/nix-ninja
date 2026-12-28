@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The CALL SITES of the Hugging Face ports, which their unit tests cannot reach:
+# The call sites of the Hugging Face ports, which their unit tests cannot reach:
 # a unit test pins `passed_env_names`, `needs_no_chroot`, `task_desc` and
 # `command_with_prelude`, and stays green when the driver stops calling them
 # with the right arguments or the task stops calling them at all.
@@ -28,7 +28,7 @@
 #        prelude         ctl: the same step builds without one
 #   W8 the blanket drops an unnamed CMakeCache.txt and keeps config.h
 #        ctl: the base driver carries both
-# NOT driven here: the store-path pattern and the NIX_BUILD_TOP default (unit
+# not driven here: the store-path pattern and the NIX_BUILD_TOP default (unit
 # tests only), and the later-pass record's new fields.
 # Exit: 0 every arm PASS, 1 any FAIL, 2 NO ANSWER.
 set -uo pipefail

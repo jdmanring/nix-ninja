@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AN OUTPUT DIRECTORY WHOSE NAME CONTAINS A SPACE.
+# An output directory whose name contains a space.
 #
 # libepoxy 1.5.10, compiler route, consumer round 7. meson names a target
 # directory after its target, so `test/khronos typedefs.p` is an ordinary
@@ -13,21 +13,21 @@
 #   Caused by: parse error typedefs.p/khronos_typedefs.c.o,
 #              non-absolute store path "typedefs.p/khronos_typedefs.c.o"
 #
-# THAT MESSAGE NAMES THE STORE-PATH PARSE AND THE SPLIT IS ONE LAYER ABOVE IT,
+# That message names the store-path parse and the split is one layer above it,
 # which is why the class was filed against the shim for as long as it was.
 #
-# WHY A UNIT TEST DOES NOT COVER THIS. `split_encoded_list` has its own tests
+# Why a unit test does not cover this. `split_encoded_list` has its own tests
 # and a mutant restoring `" "` fails them, but nothing there constructs a
 # derivation. Measured: reverting the NIX_NINJA_OUTPUTS writer alone to
 # `join(" ")` SURVIVES the whole workspace suite, all 22 targets. The rule is
 # pinned and the wiring is not, which is this tree's standing shape, so the
 # reduction is the only instrument for the emit-and-read path.
 #
-# THE FIXTURE ESCAPES THE SPACE, AND THAT IS THE WHOLE POINT. ninja needs `$ `
+# The fixture escapes the space, and that is the whole point. ninja needs `$ `
 # for a space inside a build statement, and `nn-cc-shim.sh` line 135 now emits
 # that. An unescaped fixture reproduces the SHIM defect instead, which ninja
-# rejects too, and would report a red that says nothing about the driver. REAL
-# NINJA IS THE CONTROL: if it cannot build this graph the fixture is broken and
+# rejects too, and would report a red that says nothing about the driver. Real
+# NINJA is the control: if it cannot build this graph the fixture is broken and
 # the gate reports NO ANSWER rather than a verdict.
 #
 # The `-I` naming the same directory is deliberate: that spelling travels in

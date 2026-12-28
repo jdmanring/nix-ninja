@@ -10,7 +10,7 @@
 # The header is at src/include/k5-platform.h, two levels up from the task's
 # cwd. It reads like a525636's class and is not the same shape: there the
 # DOTDOT is in the include SPELLING and the resolved file is a sibling source;
-# here the spelling is a bare quoted name and the dotdot is in the SEARCH PATH.
+# here the spelling is a bare quoted name and the dotdot is in the search PATH.
 # The two reach different code, so one being fixed says nothing about the other.
 #
 #   resolves and compiles  -> the class is not this

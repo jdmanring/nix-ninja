@@ -2,7 +2,7 @@
 # The arms assign their result variables through eval, which shellcheck cannot
 # follow.
 # shellcheck disable=SC2154
-# THE MAKE-DIR LIST RIDES passAsFile WHEN, AND ONLY WHEN, A TASK CARRIES ONE.
+# the make-dir list rides passAsFile when, and only when, a task carries one.
 #
 # Class 30 (`731d908`): `NIX_NINJA_MAKE_DIRS` scales with the package, reached
 # 132,267 bytes on libLLVMDemangle's archive edge, and execve refused it over
@@ -13,7 +13,7 @@
 # nothing else pins either:
 #
 #   carried   a compile whose -I names an empty build-tree directory emits the
-#             list in env AND names it in passAsFile
+#             list in env and names it in passAsFile
 #   absent    a compile naming no include directory emits neither, so its
 #             passAsFile is the pre-fix string byte for byte
 #   alias     (own build dir) a configure-time soname link puts the alias list
@@ -26,11 +26,11 @@
 # reader takes either spelling, so that gate stays green while the 128 KiB
 # failure comes back. This one reads the emission.
 #
-# SECONDS AND NO SANDBOX: `-t drv` resolves rather than builds. Configuration
+# Seconds and no sandbox: `-t drv` resolves rather than builds. Configuration
 # A. Walk ON (the empty directory is the walk's), blanket off.
 #
-# THE CONTROL IS `fc3985e`, the parent of the fix, built by revision
-# (`NN_MAKEDIRS_CONTROL_REV`): it must carry the list in env and NOT name it in
+# The control is `fc3985e`, the parent of the fix, built by revision
+# (`NN_MAKEDIRS_CONTROL_REV`): it must carry the list in env and not name it in
 # passAsFile, or the fixture does not model the class.
 #   PASS       both halves on head, control differs
 #   FAIL       a half is wrong on head, or the control already names it

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES THE EMITTED DERIVATION DECLARE THE .td FILES A TABLEGEN RUN READS?
+# Does the emitted derivation declare the .td files a tablegen run reads?
 #
 # TableGen discovers its includes from a depfile the run itself writes, so on
 # a first build nothing declares them and the run dies at the first one:
@@ -10,20 +10,20 @@
 # files present in the source output and absent from the task's build
 # directory.
 #
-# WHAT THIS ARM EXISTS FOR, AND IT IS NOT THE READER. The reader's closure
+# What this arm exists for, and it is not the reader. The reader's closure
 # and its resolution order are pinned by unit tests, and both fail under
-# mutation. What NOTHING pinned is that the emission path CALLS it: delete
+# mutation. What nothing pinned is that the emission path CALLS it: delete
 # the call site and every one of those tests stays green. That is the same
 # gap `scan_seeds` has, and this is the cheapest instrument that can see it -
 # it reads the EMITTED derivation rather than the function.
 #
-# TWO LEVELS DELIBERATELY. The tool aborts at the first include it cannot
+# Two levels deliberately. The tool aborts at the first include it cannot
 # open, so a one-level reader moves the failure one file along and a build
 # log cannot tell the difference. The second-level file is named by no
 # command line and reachable only through the first, so a one-level reader
 # fails this arm.
 #
-# AND THE SEED SITS IN A SIBLING DIRECTORY OF THE BUILD DIRECTORY, which is
+# And the seed sits in a sibling directory of the build directory, which is
 # llvm's shape: `-I/build/<pkg>-src/llvm/include` while the build directory
 # is `/build/<pkg>/build`. That makes the discovered paths climb out of the
 # build directory, which is the part of the upload path this arm covers and
@@ -33,8 +33,8 @@
 # the driver DECLARES, not what the tool does. A stand-in named `x-tblgen`
 # carries the name the reader keys on.
 #
-# THE `-I` IS FUSED, `-Idir` AND NOT `-I dir`, AND THE FIRST VERSION OF THIS
-# ARM PASSED WITH THE READER DISABLED BECAUSE OF THAT ONE SPACE. A separated
+# The `-I` is fused, `-Idir` and not `-I dir`, and the first version of this
+# arm passed with the reader disabled because of that one space. A separated
 # `-I dir` leaves the directory as a bare token, and the argument sweep
 # uploads a referenced file's directory - so all three .td files were
 # declared by a route that has nothing to do with this reader, and the arm
@@ -42,7 +42,7 @@
 # where the token begins with a dash and the sweep skips it. Caught by
 # disabling the call site and watching the arm pass anyway.
 #
-# AND THE COMMAND CARRIES CMake's `cd <dir> &&` PREFIX, because that is the
+# And the command carries CMake's `cd <dir> &&` PREFIX, because that is the
 # shape llvm's tblgen edges have and it is where the reader was wrong: the
 # tool was read as the FIRST token, which answers `cd`, so every real
 # invocation was declined while a prefix-free fixture passed. An arm without

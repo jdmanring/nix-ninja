@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CMAKE'S CPACK CONFIGURATIONS LEAVE THE INPUT BLANKET; A STEP NAMING ONE
-# STILL GETS IT.
+# CMake's cpack configurations leave the input blanket; a step naming one
+# still gets it.
 #
 # CPackConfig.cmake and CPackSourceConfig.cmake record the configuration (the
 # version, the install prefix, the build path), so a step that takes every

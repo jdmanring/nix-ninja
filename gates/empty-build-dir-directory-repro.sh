@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# A GENERATOR WRITES A SIDE PRODUCT INTO A DIRECTORY THAT EXISTS EMPTY IN THE
-# BUILD TREE. rdma-core's buildlib/pandoc-prebuilt.py builds a man page and
+# A generator writes a side product into a directory that exists empty in the
+# build tree. rdma-core's buildlib/pandoc-prebuilt.py builds a man page and
 # then `shutil.copy`s it into <build>/pandoc-prebuilt/<sha1>, a cache
 # directory CMake created at configure time and nothing declares. The task
 # sandbox holds the declared inputs and the walked FILES of the build
 # directory; an empty directory uploads nothing, so the copy fails with
-# ENOENT and the task dies (rdma-core 62.0, configuration B, 2026-09-04,
+# ENOENT and the task dies (rdma-core 62.0, configuration B,
 # reproduced here on A in seconds). Real ninja runs in the build tree, where
 # the directory exists.
 #
-# Verdict: PASS when the generated file arrives AND the side copy landed;
+# Verdict: PASS when the generated file arrives and the side copy landed;
 # FAIL names which. Expected FAIL until the sandbox carries the build
 # tree's empty directories.
 set -u

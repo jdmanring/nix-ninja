@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A HEADER THAT NAMES A HOST FILE MUST NOT PUT IT ON THE TASK.
+# A header that names a host file must not put it on the task.
 #
-# THE CLASS, measured on c-ares at `5f0fe07`. The include scanner reads the
+# The class, measured on c-ares at `5f0fe07`. The include scanner reads the
 # BODIES of string macros, so `ares_private.h`'s `PATH_HOSTS "/etc/hosts"` and
 # `PATH_RESOLV_CONF "/etc/resolv.conf"` arrived as ABSOLUTE includes. Declared,
 # they are spelled from the build dir as `../../../etc/hosts` - a climb past
@@ -12,8 +12,8 @@
 # `util/ares_threads.c: No such file or directory` with that file present in
 # the input set.
 #
-# THE FIXTURE IS THE REAL PACKAGE, and that is not gold-plating - a synthetic
-# one CANNOT reproduce this. A bare fixture declaring `PATH_HOSTS "/etc/hosts"`
+# The fixture is the real package, and that is not gold-plating - a synthetic
+# one cannot reproduce this. A bare fixture declaring `PATH_HOSTS "/etc/hosts"`
 # emits NO host input on either driver, because the scanner declares the path
 # only when it RESOLVES to a file that exists, and the shape that makes it
 # resolve (a header reached through the include chain of a real compile edge)
@@ -22,19 +22,19 @@
 # arms-cannot-differ defect, in the instrument written to close it.
 #
 #   PASS   the host paths are ABSENT from the fixed driver's inputs
-#          AND the compile's own source is PRESENT, so nothing over-dropped
+#          and the compile's own source is PRESENT, so nothing over-dropped
 #   FAIL   otherwise
 #   NO ANSWER  the driver could not be driven
 #
-# A FAKE PASS looks like: the source is missing from BOTH arms, which reads as
+# A fake PASS looks like: the source is missing from both arms, which reads as
 # a fix that dropped everything. The `source=y` arm below refuses that.
 #
-# THE CONTROL IS MANDATORY (NN_PIN_REV). The head arm alone cannot tell a fixed
+# The control is mandatory (NN_PIN_REV). The head arm alone cannot tell a fixed
 # driver from a fixture that never reproduced the class, and this gate's own
 # first version proved exactly that. The control asserts the PIN still carries
 # the host paths; if it does not, the gate FAILS rather than passing quietly.
 #
-# SECONDS AND NO SANDBOX. `-t drv` RESOLVES rather than builds: no daemon
+# Seconds and no sandbox. `-t drv` RESOLVES rather than builds: no daemon
 # connection, safe on a loaded box. The cmake configure is local and takes
 # ~30s, not a nix build.
 #

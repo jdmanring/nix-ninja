@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# THE gresource MANIFEST CLASS ON CONFIGURATION B.
+# The gresource manifest class on configuration B.
 #
 # The A twin (gresource-manifest-repro.sh) resolves the manifest against a
 # source tree outside /build, where the driver relativises. Under the exact

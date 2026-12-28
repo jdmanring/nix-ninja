@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# A DIRECTORY ARGUMENT OVER THE UPLOAD CAP, HOLDING NO PYTHON PACKAGE.
+# A directory argument over the upload cap, holding no python package.
 #
 # gobject-introspection's class, witnessed by the consumer: a generator names
 # `../tests/scanner` as a directory argument. Over the cap the driver falls
 # back to uploading the directory's importable python packages, which is the
 # convention for a sys.path root handed to a generator (chromium's
-# inspector_protocol passes all of third_party that way). A DATA tree is not
+# inspector_protocol passes all of third_party that way). A data tree is not
 # that. The fallback found no package, uploaded nothing, printed
 #
 #   dir arg <path> exceeds 1024 files; uploaded only its python packages (0 files)
 #
-# and RETURNED SUCCESS, so the task ran with the directory empty. The consumer
+# and returned success, so the task ran with the directory empty. The consumer
 # measured what followed: the generator's 18 dependencies failed and 110
 # top-level derivations went with them.
 #
-# TWO ARMS, because the fix has two halves and only one of them is the carry.
+# Two arms, because the fix has two halves and only one of them is the carry.
 #   arm 1  a data directory of gobject-introspection's size is CARRIED, and
 #          the generator sees the files. Measured on 1.86.0: tests/scanner is
 #          2,216 files and 9.5 MiB, so the fixture's 1,200 sits in the same
@@ -23,7 +23,7 @@
 #          is a store path in the task's closure, and closure size is daemon
 #          lock time here, so the bound stays and says so when it bites.
 #
-# ARM 1 ASSERTS THE COUNT THE GENERATOR READ, not merely that the build
+# ARM 1 asserts the count the generator read, not merely that the build
 # succeeded: an edge running against an empty directory still writes an
 # output, and a probe that only looks for the file is green either way.
 #
@@ -37,13 +37,13 @@
 #   FAIL  the generator sees a different count, or the oversized directory is
 #         carried, or either arm fails for another reason
 #
-# CONTROL, MEASURED at 2ca6d02 (`NN_PROBE_REV=2ca6d02`): the driver proceeds,
+# Control, measured at 2ca6d02 (`NN_PROBE_REV=2ca6d02`): the driver proceeds,
 # the task is built, and the command dies inside the sandbox with
 #
 #   FileNotFoundError: [Errno 2] No such file or directory: '../data/scanner'
 #
 # which is the consumer's shape, a task running against a directory that is
-# not there. So the control does NOT exit zero: the driver's silent success
+# not there. So the control does not exit zero: the driver's silent success
 # is spent one layer down, where the failure names a path and no derivation.
 # That is the reading the refusal replaces.
 set -uo pipefail

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A SOURCE FILE MESON MARKS AS A PHONY OUTPUT IS DROPPED FROM EVERY TASK
-# THAT DECLARES IT.
+# A source file MESON marks as a phony output is dropped from every task
+# that declares it.
 #
 # meson emits `build ../src/meson.build ../src/rules/base.xml ...: phony`
 # (no inputs) for every file its regeneration edge reads, which ninja takes

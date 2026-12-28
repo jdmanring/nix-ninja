@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A LOCAL EDGE, on configuration B: qtwebengine's gn generator and the
+# A local edge, on configuration B: qtwebengine's gn generator and the
 # nested `ninja -C` over the tree it writes, run by the outer driver in the
 # package sandbox instead of as task derivations (crates/nix-ninja/src/
 # local_edge.rs).
@@ -25,7 +25,7 @@
 #
 #   PASS   the outer build succeeds and its app runs, the inner driver
 #          derived its four tasks itself, it ran at width 3 over the
-#          command's -j1, exactly one `ran local edge` line per edge, AND
+#          command's -j1, exactly one `ran local edge` line per edge, and
 #          the control (NIX_NINJA_NO_LOCAL_EDGES=1, same tree) fails; for the
 #          ExternalProject the same, its compile a task of the inner driver
 #          A second pass keeps each edge whose outputs are all there and

@@ -1,37 +1,37 @@
 #!/usr/bin/env bash
-# WHAT DOES THIS EDIT COST? Answers both of the project's re-key tests for a
-# change before it lands, in seconds, on CONFIGURATION A.
+# What does this edit cost? Answers both of the project's re-key tests for a
+# change before it lands, in seconds, on configuration A.
 #
 #   fileset test   does nix-ninja-task's drvPath move (re-keys every banked
 #                  compile, plain and dynamic)
 #   emission test  does the driver emit different bytes for a task shape that
 #                  the change was not aimed at (re-keys those shapes)
 #
-# ONE SHAPE CANNOT ANSWER THE SECOND QUESTION. The corpus is four shapes
+# One shape cannot ANSWER the second question. The corpus is four shapes
 # because a change confined to one of them is free and a change touching the
 # emitted PATH or environment touches all four; 9c2db59 is the recorded case
 # of a driver-only edit that re-keyed every task derivation, and a probe over
 # a plain compile alone would have called it free.
 #
-# THE INSTRUMENT MUST BE ABLE TO SAY NO, and this one has been fooled before:
+# The instrument must be able to say no, and this one has been fooled before:
 # two empty emissions once compared IDENTICAL and were reported as a pass.
 # Three arms run before any price is printed.
 #
 #   sensitivity  one driver, the shape against the same shape with one extra
-#                flag. MUST DIFFER. A comparator that cannot see a changed
+#                flag. Must differ. A comparator that cannot see a changed
 #                command line cannot see a changed emission either.
-#   determinism  one driver, the same shape twice. MUST BE IDENTICAL, or the
+#   determinism  one driver, the same shape twice. Must be identical, or the
 #                noise floor is above the signal and no price is meaningful.
 #   fileset      a scratch copy of the task binary's own fileset with one
-#                byte changed. Its drvPath MUST move, or the drvPath reading
+#                byte changed. Its drvPath must move, or the drvPath reading
 #                is measuring nothing (the pricing command has gone blind
 #                once already, on uncommitted files).
 #
-# An empty emission is NO ANSWER, never a pass. Every arm captures status AND
+# An empty emission is NO ANSWER, never a pass. Every arm captures status and
 # output, because a tool dying outside its environment prints nothing and the
 # caller's question makes the silence look like data.
 #
-# CONFIGURATION A, and the verdict says so. A driver change whose effect is
+# Configuration A, and the verdict says so. A driver change whose effect is
 # gated on something that does not resolve outside a sandbox reads as free
 # here and is not: nm and readelf resolve to /usr/bin on A and are rejected,
 # which is exactly how 9c2db59 was invisible until it was measured inside a
@@ -39,7 +39,7 @@
 # question is emission-determinism-sandbox.sh.
 #
 # Usage:  emission-price.sh [BASE_REV] [HEAD_REV]
-#   BASE_REV defaults to HEAD. HEAD_REV defaults to the WORKING TREE, so
+#   BASE_REV defaults to HEAD. HEAD_REV defaults to the working tree, so
 #   `git add` new files first: an untracked file is invisible to the flake
 #   evaluation and the two sides would then be the same tree. Naming both
 #   revisions prices a landed interval, which is how the gate is calibrated

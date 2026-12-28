@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# IS STDOUT STILL DATA? The logging contract is written in prose and enforced
+# Is stdout still data? The logging contract is written in prose and enforced
 # by nothing, across 80 stdout call sites in the two binaries.
 #
 #   stdout is DATA: `--version`, `-t list`, `-t drv` JSON, and a `-v` build's
 #   task output. Everything else is stderr with a `nix-ninja:` prefix.
 #
-# ONE STRAY WRITE TO STDOUT BREAKS A PARSER, and the parsers are not
+# One stray write to stdout breaks a parser, and the parsers are not
 # hypothetical: `-t drv` JSON is what the emission pricer diffs and what any
 # consumer tooling reads. A diagnostic printed to the wrong stream does not
 # fail a build, it corrupts a document, and the corruption reads as a
 # malformed derivation rather than as a misplaced message.
 #
-# THE VERBOSE FLAG IS THE PLACEMENT CONTROL, and without it this gate would
+# The verbose flag is the placement control, and without it this gate would
 # assert that a quiet build is quiet, which a driver that printed nothing at
-# all would also satisfy. The same command with `-v` MUST write task output to
+# all would also satisfy. The same command with `-v` must write task output to
 # stdout. One flag apart, so a pass means the arm can tell the two apart
 # rather than that the fixture never spoke.
 #

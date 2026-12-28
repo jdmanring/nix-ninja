@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A LINKER SCRIPT NAMED INSIDE -Wl AND WRITTEN BY ANOTHER EDGE.
+# A linker script named inside -Wl and written by another edge.
 #
 # compiler-rt's nsan library links with
 # `-Wl,--version-script,<build>/lib/nsan/clang_rt.nsan-dynamic-x86_64.vers`,
@@ -8,12 +8,12 @@
 # `cannot open linker script file ...: No such file or directory`.
 #
 # The -Wl reader already handles --version-script (libssh, json-c, p11-kit).
-# Both of those name a file that EXISTS ON DISK when the driver resolves.
+# Both of those name a file that exists on disk when the driver resolves.
 # This fixture asks the other half of the question: the same flag naming a
-# file that is a GRAPH NODE another edge produces. Two guards in that loop
+# file that is a graph node another edge produces. Two guards in that loop
 # can drop it, and this gate says which:
 #   `!p.is_file()`                     the file is not written yet
-#   `files.lookup(..).input.is_some()` it IS a produced node, skipped on the
+#   `files.lookup(..).input.is_some()` it is a produced node, skipped on the
 #                                      theory that it reaches the task
 #                                      through its own edge, which is only
 #                                      true when this edge declares it

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# A PLACED HEADER'S QUOTED INCLUDE OF ITS OWN SIBLING.
+# A placed header's quoted include of its own sibling.
 #
 # glslang's class: "a placed header's quoted include of its sibling", Common.h
 # including "PoolAlloc.h". A quoted include resolves against the directory
-# of the FILE THAT CONTAINS IT, so the sibling has to be staged beside it
+# of the file that contains it, so the sibling has to be staged beside it
 # or cc1 has nowhere to look.
 #
-# FIVE GEOMETRIES, AND ONLY ONE FAILS, which is the whole point of running
+# Five geometries, and only one fails, which is the whole point of running
 # all of them: a single failing arm reports the error without saying which
 # property produces it, and four of the obvious readings of the consumer's
 # sentence build fine.
@@ -31,20 +31,20 @@
 # shaderc's `build-version.inc`, a package defect fixed by declaring the
 # byproduct.
 #
-# WHAT THIS DOES NOT ESTABLISH: whether glslang's own tree has geometry 3.
+# What this does not establish: whether glslang's own tree has geometry 3.
 # That needs glslang's build.ninja or the failing task's log. The gate
 # bounds which geometry produces the reported line; it does not read the
 # package.
 #
-# GLSLANG IS NOT ARM 3. The consumer holds the failing task's log and the
+# Glslang is not arm 3. The consumer holds the failing task's log and the
 # package's headers are ordinary checked-in files, sixteen of them side by
 # side in `glslang/Include`, so there is no byproduct to declare and no
 # generating edge. The three arms below remain correct about what they test
 # and are the wrong lead for that package; they are kept because they bound
 # which geometries are safe.
 #
-# WHAT THE LOG SHOWS, and what it rules out. The includer is named at a
-# STANDALONE CONTENT-HASHED STORE PATH (`/nix/store/<hash>-Common.h`, bytes
+# What the log shows, and what it rules out. The includer is named at a
+# standalone content-hashed store PATH (`/nix/store/<hash>-Common.h`, bytes
 # identical to the source copy) while its own includer resolves inside the
 # staged tree. Two facts about cpp, measured here rather than reasoned:
 #

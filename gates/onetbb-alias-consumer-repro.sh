@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AN ALIAS A SECOND EDGE CONSUMES, which the openfec arm cannot see.
+# An alias a second edge consumes, which the openfec arm cannot see.
 #
 # Class 19 is "an edge's other outputs are not placed". openfec and brotli
 # both PRODUCE a soname alias and consume it nowhere themselves, so their
@@ -15,7 +15,7 @@
 #       lib_test_malloc_used_by_lib.so, not found (try using -rpath-link)
 #     undefined reference to `scalable_malloc'
 #
-# THE SHAPE IS THREE EDGES AND IT HAS TO BE, because two do not fail. A link
+# The shape is three edges and it has to be, because two do not fail. A link
 # against the versioned file by path succeeds whether or not its soname alias
 # is present. The alias is needed one level further on: the intermediate
 # library records libmal.so.1 as DT_NEEDED, and the executable's link
@@ -23,9 +23,9 @@
 # goes undefined - which is fatal for an executable and only a warning for a
 # library, so the executable is what makes this arm assert.
 #
-# THE INTERMEDIATE CARRIES ITS OWN -rpath, and that is not decoration. The
+# The intermediate carries its own -rpath, and that is not decoration. The
 # real onetbb command does (`-Wl,-rpath,/build/source/build/gnu_...`), and
-# DT_RUNPATH is NOT INHERITED: the loader resolves libuse's own NEEDED from
+# DT_RUNPATH is not inherited: the loader resolves libuse's own NEEDED from
 # libuse's RUNPATH alone, never from the executable's. Without it the run
 # check fails for a loader-semantics reason with nothing to do with the class
 # - measured, on this arm's second run, which is the fixture shape this
@@ -34,11 +34,11 @@
 #   A   libmal.so.1.4.2                  the link, and see the split below
 #   A'  libmal.so.1                      the soname alias
 #   B   libuse.so   links A by path      records NEEDED libmal.so.1
-#   C   prog        links B              needs libmal.so.1 in ITS tree,
+#   C   prog        links B              needs libmal.so.1 in its tree,
 #                                        named nowhere on its own command
 #
-# TWO CONFIGURATIONS, AND THE DIFFERENCE BETWEEN THEM IS THE WHOLE FINDING.
-# They share one graph and differ in ONE structural way: whether the soname
+# Two configurations, and the difference between them is the whole finding.
+# They share one graph and differ in one structural way: whether the soname
 # alias is a second `out` of the link edge, or the output of a SEPARATE edge.
 #
 #   co-output   A declares both names          PASSES
@@ -52,15 +52,15 @@
 # Neither mechanism is broken; the alias is a co-output of nothing either
 # consumer declares. This is the UNDECLARED-OUTPUT family, not class 19.
 #
-# THE SPLIT SHAPE IS COMMON AND USUALLY HARMLESS, which is why this survived.
+# The split shape is common and usually harmless, which is why this survived.
 # lz4 has the identical separate-symlink edge and builds. Counted on the
-# reporting round: 162 DISTINCT LIBRARIES carry the split shape and exactly
+# reporting round: 162 distinct libraries carry the split shape and exactly
 # one exhibits the failure, whose signature is the ld warning - 18
 # occurrences, all libtbbmalloc.so.2, across two consumers inside its own
 # package. (An earlier 507 was TASKS, counting retries and both editions.)
-# The discriminator is not the split, it is whether a SAME-PACKAGE consumer
+# The discriminator is not the split, it is whether a same-package consumer
 # then needs the alias through DT_NEEDED. lz4 has no such consumer;
-# onetbb's test suite does. 162 is an UPPER BOUND on the population at
+# onetbb's test suite does. 162 is an upper bound on the population at
 # risk: a package declaring the versioned file by path on every consuming
 # edge carries the shape and never needs the alias.
 #

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A TOOL WHOSE INPUTS ARE LISTED INSIDE A DATA-FILE MANIFEST.
+# A tool whose inputs are listed inside a data-file MANIFEST.
 #
-# `glib-compile-resources` reads the files named INSIDE a `.gresource.xml`
+# `glib-compile-resources` reads the files named inside a `.gresource.xml`
 # and resolves them against `--sourcedir`. The edge declares the XML and
 # nothing else, so the task staged the manifest alone and the tool exited:
 #
@@ -9,7 +9,7 @@
 #   in any source directory.
 #
 # That killed glib on the ninja route, and glib rooted a cascade of 110
-# top-level derivations in the consumer's round at pin 463b972. It is NOT
+# top-level derivations in the consumer's round at pin 463b972. It is not
 # the empty-include-directory class: the `-Werror=missing-include-dirs`
 # workaround was applied there and glib still died here.
 #

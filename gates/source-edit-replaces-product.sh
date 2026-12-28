@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A SOURCE EDITED BETWEEN TWO DRIVER PASSES IN ONE BUILD DIRECTORY MUST
-# REPLACE THE PLACED PRODUCT.
+# A source edited between two driver passes in one build directory must
+# replace the placed product.
 #
 # meson-python's suite rebuilds an editable wheel in place through the ninja
 # drop-in: pass one builds, the test edits a source, pass two rebuilds, and

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# A COMPILE WHOSE -I NAMES AN EMPTY DIRECTORY ABOVE THE BUILD DIRECTORY.
+# A compile whose -I names an empty directory above the build directory.
 #
 # CLOSED at `132b372`, which needed both crates: the driver carries a named
 # directory above the build tree, and the task binary refused every `..`
 # spelling categorically. Registered in run-all.sh.
 #
-# THE SIBLING GATE MODELS THE OTHER HALF and cannot reach this one.
+# The sibling gate models the other half and cannot reach this one.
 # `empty-include-dir-compile-repro.sh` names a source-tree directory too, but
 # its fixture puts a header in it, so the include scan stages it and the
 # spelling is never exercised.
 #
-# IT DOES NOT MODEL GLIB EITHER, and a B build at that revision is what
+# It does not model glib either, and a B build at that revision is what
 # established it: glib's `../subprojects/gvdb` holds thirty entries, so the
 # emptiness this fixture has is the one property the package lacks.
 # `unstaged-include-dir-source-tree-repro.sh` is that class and is red.

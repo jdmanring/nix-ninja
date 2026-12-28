@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Runs INSIDE the derivation, on configuration B (see narrow-compile-inputs-b.sh).
+# Runs inside the derivation, on configuration B (see narrow-compile-inputs-b.sh).
 # One fixture, three drives of the compile `use.o`: head driver with the switch
 # off, head with it on, base with it on. Each reads the compile's derivation
 # from the task record the driver writes after the merge (emitted.v1). A fourth

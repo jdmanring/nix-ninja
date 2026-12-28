@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# EVERY OPTION THE SHIPPED ninja OFFERS IS ACCEPTED, OR LISTED AS REFUSED.
+# Every option the shipped ninja offers is accepted, or listed as refused.
 #
 # An option this driver does not implement makes clap exit 2 having built
-# NOTHING, and a consumer that does not read the exit status takes that as an
+# nothing, and a consumer that does not read the exit status takes that as an
 # answer. meson-python's `_work_to_do` runs a dry run, captures stdout without
 # checking the status, greps for ninja's no-work sentinel, finds nothing, and
 # rebuilds on every import - its own comment cites the same check in meson.
-# Five options were rejected that way and NOTHING WAS WATCHING: the gap
+# Five options were rejected that way and nothing was watching: the gap
 # existed for as long as the drop-in has and surfaced only because one
 # package's test suite happened to assert on it.
 #
-# The list is derived from `ninja --help` at RUN TIME rather than pinned here,
+# The list is derived from `ninja --help` at run time rather than pinned here,
 # so a ninja upgrade that adds an option fails this gate instead of being
 # inherited silently.
 #
-# PROBED BEHAVIOURALLY, not by reading cli.rs: several flags are `hide = true`
+# Probed behaviourally, not by reading cli.rs: several flags are `hide = true`
 # and would be invisible to a source scan while parsing perfectly well. The
 # discriminator is clap's own rejection - exit 2 with "unexpected argument" -
 # and `-t list` is used as the payload because it prints and exits without a

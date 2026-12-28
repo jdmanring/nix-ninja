@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A PACKAGE THAT DECLARES AN EDGE OUTPUT INSIDE ITS OWN OUTER OUTPUT.
+# A package that declares an edge output inside its own outer output.
 #
-# RED BY DESIGN while the class is open. The sibling gate
+# Red by design while the class is open. The sibling gate
 # `outer-output-header-b.sh` models nss's READ half, a compile carrying
 # `-I$out/private/nss`, and passes at `48a72e4`. nss's gyp build also sets
 # `-Dnss_dist_dir=$out`, so edges declare OUTPUTS there, and the package
@@ -10,25 +10,25 @@
 #   absolute path <out>/private/nss/basicutil.h does not resolve under
 #   build dir /build/source/out/Release; refusing to relocate it silently
 #
-# `normalize_build_path`, from the `outputs.push` in `new_task`. THE
-# SPELLING REACHES THE GUARD UNREWRITTEN, which is why this fixture can
+# `normalize_build_path`, from the `outputs.push` in `new_task`. The
+# spelling reaches the guard unrewritten, which is why this fixture can
 # model the class at all: the path comes from the ninja graph node's own
 # name, not from a forwarded environment value, so `outer_rewrite_map`
 # never sees it. gyp writes the outer output's absolute path into
 # build.ninja and this fixture does the same.
 #
-# THE CONTROL IS IN THE SAME RUN, not at a revision. An edge whose output
+# The control is in the same run, not at a revision. An edge whose output
 # is an ordinary relative build path must BUILD, from the same command and
 # the same driver invocation. Without it a broken fixture and a live class
 # print the same thing, which is the apparatus result this corpus has hit
 # three times in one day.
 #
-# The subject scores on the REFUSAL TEXT and not on the exit status: any
+# The subject scores on the refusal text and not on the exit status: any
 # failure exits non-zero, and only that sentence says the guard is what
 # refused.
 #
-#   PASS   the control built AND the subject built (the class is closed)
-#   FAIL   the control built AND the subject was refused (the class, today)
+#   PASS   the control built and the subject built (the class is closed)
+#   FAIL   the control built and the subject was refused (the class, today)
 #   exit 2 anything else, which is a fact about the fixture
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision
 set -u

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# EVERY STDOUT WRITE IN BOTH BINARIES, CLASSIFIED AGAINST THE LOGGING CONTRACT.
+# Every stdout write in both binaries, classified against the logging contract.
 #
 # The contract: stdout is DATA (`--version`, `-t list`, `-t drv` and `-t compdb`
 # JSON, and a `-v` build's relayed task output). Everything else is stderr
 # carrying a `nix-ninja:` / `nix-ninja-task:` / `nix-ninja-dynamic-task:`
-# prefix. So the prefix IS the discriminator: a format string that opens with
+# prefix. So the prefix is the discriminator: a format string that opens with
 # one is a diagnostic by its own declaration, and a diagnostic on stdout is
 # the defect. Nothing here has to guess intent.
 #
@@ -13,7 +13,7 @@
 # `(+N more)` count. A released permit leaves the list, so an empty pool
 # reads `holders: none`. The shape is fixed; the names are the edges.
 #
-# WHY A STATIC ARM WHEN logging-contract-repro.sh ALREADY EXISTS. That gate is
+# Why a static arm when logging-contract-repro.sh already exists. That gate is
 # dynamic and correct, and it can only see the call sites its fixture reaches:
 # it drives one build and one `-t drv`, so a diagnostic on a path no fixture
 # takes is invisible to it. Measured here rather than argued: it is green while
@@ -21,10 +21,10 @@
 # `-privateIncludeDir` conditions no fixture in this corpus meets. The two arms
 # answer different questions and neither replaces the other.
 #
-# THIS IS A RATCHET, NOT A REPAIR, and the distinction is the fileset. Twenty-
+# This is a ratchet, not a repair, and the distinction is the fileset. Twenty-
 # four of the twenty-eight are in `nix-ninja-task`, which is inside the task binary's
 # allowlist, so moving them re-keys every banked compile in the consumer's
-# store. They are also HARMLESS TODAY, which is why they have survived: a
+# store. They are also harmless today, which is why they have survived: a
 # builder's stdout and stderr both land in the derivation log, and the `-v`
 # transcript the driver reads is written from the CHILD's pipes
 # (`spawn_process_teed` writes `log_path` from the merged pipe, not from this

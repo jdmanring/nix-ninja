@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A FILE MESON SETUP READS IS EMPTY IN THE CACHED CONFIGURE TREE.
+# A file MESON setup reads is empty in the cached configure tree.
 #
 # mkMesonPackage's useConfigureCache runs `meson setup` on a copy of the
 # source whose non-build-system files are empty, so a source edit leaves the

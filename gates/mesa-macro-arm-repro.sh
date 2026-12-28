@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# A MACRO DEFINED ONCE PER ARM, WHERE THE COMPILER TAKES THE FIRST AND THE
-# SCANNER KEPT THE LAST.
+# A macro defined once per arm, where the compiler takes the first and the
+# scanner kept the last.
 #
-# THIS GATE EXISTS BECAUSE THE ONE BESIDE IT DOES NOT REPRODUCE THE CLASS.
+# This gate exists because the one beside it does not reproduce the class.
 # `mesa-macro-include-ccshim-repro.sh` defines its macro ONCE, so there is no
 # arm to lose and it passes at `37672a4` and every revision after it. A gate
 # that passes on the defect it models asserts nothing, which is why that one
 # is EXCLUDED rather than registered.
 #
-# THE DEFECT, in the two commits that fix it, one predicate in two crates:
+# The defect, in the two commits that fix it, one predicate in two crates:
 #
 #   04539e8  deps-infer/src/c_include_parser.rs  (main)
 #     "scan_directives collected same-file defines into a map keyed by name
@@ -21,8 +21,8 @@
 #   FAIL       the carried arm is the other one
 #   NO ANSWER  neither arm is carried, or the driver aborts DaemonStalled
 #
-# CONFIGURATION A, seconds. THE WALK IS OFF IN BOTH ARMS and the blanket limit
-# is 0, so the SCANNER'S DECLARATION is the only carrier of a header. That is
+# Configuration A, seconds. The walk is off in both arms and the blanket limit
+# is 0, so the scanner's declaration is the only carrier of a header. That is
 # the point: with the walk on, a build-dir walk supplies both headers and the
 # arm the scanner kept stops mattering, which is how a broken fixture reads as
 # a pass.

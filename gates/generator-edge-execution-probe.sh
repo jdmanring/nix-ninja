@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Does any GENERATOR EDGE execute a produced artifact that links a nix-ninja
+# Does any generator edge execute a produced artifact that links a nix-ninja
 # intermediate?
 #
 # The answer decides whether an intermediate is on the build-time EXECUTION
 # path or only on the dependency graph.
 #
-# CONFIGURATION B, and the letter is the point. B is local mode inside an
+# Configuration B, and the letter is the point. B is local mode inside an
 # ordinary recursive-nix derivation, which is the consumer's route. A result
 # taken under A or C answers a different question and must not be recorded
 # against this one.
 #
-# WHAT IS ALREADY KNOWN, and it is not the measurement:
+# What is already known, and it is not the measurement:
 # `nix-ninja-task`'s `fix_rpaths`/`assemble_rpath` resolve an output ELF's
 # NEEDED libraries to the store directories of SIBLING per-TU derivations and
 # write them into that output's RPATH. That work only pays off if the artifact
@@ -18,20 +18,20 @@
 # loaded. So the module is evidence about INTENT, and no absence of a corpus
 # weakens it. It is still not a measured edge, which is what this script is.
 #
-# STATE THE POPULATION BEFORE THE RESULT. A zero over an unstated denominator
+# State the population before the result. A zero over an unstated denominator
 # reads identically to a selection that matched nothing because it was looking
 # in the wrong place. This prints considered/selected/examined before any
 # verdict, and prints them even when the verdict is zero.
 #
-# WHAT A FALSE PASS LOOKS LIKE, because two different findings wear the same
-# output. `patchelf --print-needed` against a STATICALLY SELF-CONTAINED
+# What a false PASS looks like, because two different findings wear the same
+# output. `patchelf --print-needed` against a statically self-contained
 # artifact answers cleanly with an empty list and says nothing about the
 # question. That is not "no sibling intermediate is linked" - it is "this
 # artifact could not have told you either way". The two are counted in
 # separate buckets below and must never be added together.
 #
-# SMOKE-TESTED 2026-09-04 IN CONFIGURATION A, ON A THROWAWAY DIRECTORY, AND
-# THREE DEFECTS FELL OUT BEFORE THE FIRST REAL RUN. Each would have made the
+# SMOKE-TESTED 2026-09-04 in configuration A, on A throwaway directory, and
+# three defects fell out before the first real run. Each would have made the
 # configuration-B result wrong in a different direction:
 #   1. the output asserted "configuration: B" as a LITERAL; it is read from
 #      the environment now.
@@ -53,7 +53,7 @@
 # a wrapper that builds a real package (dtc, later orc) inside recursive-nix
 # and hands this probe its kept build directory takes it.
 #
-# FOURTH DEFECT, found on the first real run (dtc, configuration B,
+# Fourth defect, found on the first real run (dtc, configuration B,
 # 2026-09-04 17:13): the bucket loop left the artifact after the FIRST
 # NEEDED library that resolved anywhere in the store, so glibc's landing
 # was counted and libfdt.so.1, one line later, was never resolved; and
@@ -65,7 +65,7 @@
 # landing printed per library. Smoke: subject YES (rc 0), control with the
 # same library under a non-intermediate store name NO (rc 1).
 #
-# FIFTH DEFECT, found on orc (configuration B, 2026-09-04 17:29): after
+# Fifth defect, found on orc (configuration B, 2026-09-04 17:29): after
 # the driver's mtime refresh a placed product is a COPY, so a library
 # reached through $ORIGIN landed outside the store and read as "outside"
 # while the artifact's RPATH carried the store intermediate directory that
@@ -74,7 +74,7 @@
 # $STORE/*-ninja-build-*, and a hit is INTERMEDIATE. Smoke: copy plus
 # store entry YES (rc 0); same copy with the store entry renamed NO (rc 1).
 #
-# SELECTION IS STATIC. An edge is selected from build.ninja and its
+# Selection is static. An edge is selected from build.ninja and its
 # artifact examined if it exists on disk; nothing here shows the edge RAN.
 # On dtc the artifact existed because `all` builds dumptrees, while the
 # custom target that executes it is a test dependency outside `all`, so
@@ -83,7 +83,7 @@
 # lists the generator's outputs) and request the target by name.
 #
 # Usage:  generator-edge-execution-probe.sh <build-dir-containing-build.ninja>
-# Does NOT manufacture a build directory. Run it when a round leaves one.
+# Does not manufacture a build directory. Run it when a round leaves one.
 
 set -uo pipefail
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ONE OUTPUT, TWO SPELLINGS. An edge may declare the same file relative and
+# One output, two spellings. An edge may declare the same file relative and
 # again absolute under the build directory (CMake lists a custom command's
 # byproduct both ways), so the graph holds two nodes for it. The finished
 # output was registered under the relative node only; a later step naming the

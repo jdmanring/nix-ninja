@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Runs INSIDE the derivation, on configuration B (see narrow-wrapper-dirs-b.sh).
+# Runs inside the derivation, on configuration B (see narrow-wrapper-dirs-b.sh).
 # One fixture, three drives of the compile `use.o`, each from no state. A
 # drive that builds prints the compile's derivation from the task record the
 # driver writes (emitted.v1); one that fails prints FAILED and leaves its log.

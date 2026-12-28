@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# A LINKER FLAG WHOSE PATH ARRIVES QUOTED, which is class 17.
+# A linker flag whose PATH arrives quoted, which is class 17.
 #
 # CMake's target_link_libraries(ssh PRIVATE "-Wl,--version-script,\"${MAP}\"")
 # puts LITERAL double quotes inside LINK_LIBRARIES, so build.ninja carries
-# them. The `-Wl` input rule reads the RAW NINJA TEXT - cmdline at that call
+# them. The `-Wl` input rule reads the raw NINJA text - cmdline at that call
 # site is never shell-split - so the candidate was the string with the quotes
 # attached, Path::is_file answered no about a name no file has, and the map
 # was declared by nothing. The link then fails on a file present in the outer

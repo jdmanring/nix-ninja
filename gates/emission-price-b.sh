@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# WHAT DOES THIS EDIT COST ON THE ROUTE THE CONSUMER BUILDS? The emission
-# half of `emission-price.sh`, taken on CONFIGURATION B instead of A.
+# What does this edit cost on the route the consumer builds? The emission
+# half of `emission-price.sh`, taken on configuration B instead of A.
 #
-# THIS EXISTS BECAUSE EVERY PRICE SO FAR HAS CARRIED THE SAME CAVEAT. An
+# This exists because every price so far has carried the same caveat. An
 # effect gated on something only a sandbox supplies reads as free on A: the
 # emitted PATH gains entries there that do not resolve outside a build, the
 # build directory sits under `/build` so the exact mirror keeps include paths
@@ -14,7 +14,7 @@
 # configuration: whether one revision emits one derivation twice. It cannot
 # compare two revisions, which is what pricing an edit means.
 #
-# THE FILESET TEST IS NOT REPEATED HERE. A task binary drvPath is a property
+# The fileset test is not repeated here. A task binary drvPath is a property
 # of the flake and not of the configuration, so `emission-price.sh` already
 # answers it and answering it twice would only invite the two to disagree.
 #
@@ -26,7 +26,7 @@
 # them inside the sandbox and the run died on a path that exists perfectly
 # well outside it.
 #
-# NOTHING EXPLANATORY GOES INSIDE THE GENERATED EXPRESSION. It is built as a
+# Nothing explanatory goes inside the generated expression. It is built as a
 # double-quoted shell string, so a comment written there is not a comment: a
 # plain quotation mark ends the string and a backtick runs as a command. The
 # note above was first written into the Nix source and turned into

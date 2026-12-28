@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES EVERY PUBLISHED GATE FIND THIS REPOSITORY?
+# Does every published gate find this repository?
 #
 # This is the defect publishing itself introduced. Most gates under `gates/`
 # used to locate the repository as `dirname $0` plus two levels, which was
@@ -8,18 +8,18 @@
 # clone with a nix error naming no flake, so the corpus was readable and not
 # runnable, and the same files worked in the tree that wrote them.
 #
-# WHY A STATIC CHECK RATHER THAN RUNNING THEM. Running the corpus is minutes to
+# Why a static check rather than running them. Running the corpus is minutes to
 # hours and needs a daemon. The defect is a property of the file text, and the
 # spellings are few, so this asks the question in seconds on a bare clone. The
 # companion evidence is a sweep that ran all 81 in a clone, which is where the
 # two the first version of this missed were found.
 #
-# THE PATTERN IS `.` `.` REACHED THROUGH ANY NAMED DIRECTORY, not only through
+# The pattern is `.` `.` reached through any named directory, not only through
 # `dirname $0`. Measured: two gates hoisted the directory into
 # `$HERE=$(cd "$(dirname "$0")" && pwd)` and then wrote `$HERE/../..`, which a
 # `dirname`-only pattern does not see.
 #
-# A SECOND WAY TO FIND THE WRONG TREE: `builtins.getFlake (toString $DIR)`.
+# A second way to find the wrong tree: `builtins.getFlake (toString $DIR)`.
 # A path, unlike a git+file reference, copies the whole directory, untracked
 # and ignored files included, and the shared crane source globs every `.rs`
 # and `Cargo.toml` in it. Measured: on a checkout holding an untracked probe
@@ -33,7 +33,7 @@
 # or a string: `getFlake \"$REPO\"` copied the checkout, 858 MB of it with its
 # ignored files, on every run after a change, and 128 places did.
 #
-# A THIRD: RESOLVING `$0` THROUGH ITS LINK. The private corpus reaches the
+# A third: RESOLVING `$0` through its link. The private corpus reaches the
 # gates it runs through symlinks (not this one, which runs in CI); any
 # `readlink` or `realpath` of `$0`, or a `pwd -P`, follows the link
 # into whichever checkout it points at, and the gate then builds that tree's

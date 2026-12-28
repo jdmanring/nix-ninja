@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MESON'S POSTCONF SCRIPTS READ THE COMPILATION DATABASE THE DRIVER WRITES.
+# Meson's postconf scripts read the compilation database the driver writes.
 #
 # `meson setup` runs `$NINJA -t compdb` and writes compile_commands.json
 # before any postconf script runs. Nix's own meson build reads that file in

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ONE FAILED OUTPUT MUST NOT COST THE OTHERS. With NIX_NINJA_KEEP_GOING=1 a
+# One failed output must not cost the others. With NIX_NINJA_KEEP_GOING=1 a
 # batch realise that fails is repeated output by output: the failed one is
 # named, every other one is placed, and the run exits non-zero. Placement
 # pairs two lists by position, so one entry dropped from one of them would

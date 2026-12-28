@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# REFUTED HYPOTHESIS, PUBLISHED AS ONE. THIS GATE IS NOT EVIDENCE FOR THE MACRO
-# CLASS AND ITS PASS IS NOT A RESULT ABOUT THIS TREE.
+# Refuted hypothesis, published as one. This gate is not evidence for the macro
+# class and its PASS is not a result about this tree.
 #
 # It was written to test whether the compiler drop-in's NIX_NINJA_NO_BUILD_DIR_SCAN
 # flag explains mesa, and the measurement REFUTED that. It is kept because the
 # fixture geometry is worth having: a bare `gcc -c` with `deps = gcc`, a header
 # in the translation unit's own directory, one level up.
 #
-# WHY ITS PASS PROVES NOTHING FOR THE CLASS: the real defect is a macro defined
+# Why its PASS proves nothing for the class: the real defect is a macro defined
 # once per `#if` arm where the compiler takes the first and the walk kept the
 # last. This fixture defines its macro ONCE, so there is no arm to lose. A
 # registered arm would therefore be a permanent false green, which is why
@@ -16,7 +16,7 @@
 # Before it can become an arm: declare the `#if` arms in the fixture, then drive
 # a real macro-class package on the branch and confirm the old driver fails it.
 #
-# A MACRO-NAMED HEADER IN THE TU'S OWN DIRECTORY, UNDER THE COMPILER DROP-IN.
+# A macro-named header in the tu's own directory, under the compiler drop-in.
 #
 # mesa 25.x builds `src/mesa/glapi/shared-glapi/core.c`, which includes its own
 # directory's header by a literal quoted path and that header expands a macro
@@ -30,7 +30,7 @@
 # NIX_NINJA_INPUTS carried 27 entries, none of them `glapi_priv.h`. So the
 # literal quoted include above the macro was not declared either.
 #
-# WHAT IS ACTUALLY TESTED HERE IS THE COMPILER DROP-IN'S FLAG, not mesa. The
+# What is actually tested here is the compiler drop-in's flag, not mesa. The
 # cc shim runs one driver per `cc -c` with NIX_NINJA_NO_BUILD_DIR_SCAN=1, and
 # the driver's own comment records why: a gcc task takes its headers from
 # deps = gcc, and one build-dir walk per compile under make -j is both the
@@ -39,15 +39,15 @@
 # TU's own directory is carried WITHOUT the walk, which is the consumer's
 # exact geometry.
 #
-# THE SCAN CANNOT SEE IT BY DESIGN, and that is why this is not a scanner
+# The scan cannot see it by design, and that is why this is not a scanner
 # defect. `retrieve_c_includes_checked` expands a macro-named include only
 # from a path-shaped define on the command line (`8a786a1`, the qemu fix).
 # This macro's value is not path-shaped, so the expansion is out of reach and
-# the ONLY carriers left are the implicit-input blanket and the build-dir
+# the only carriers left are the implicit-input blanket and the build-dir
 # walk. The blanket is gated `!is_gcc_task` and this edge is `deps = gcc`, so
 # the walk is the only one, and the shim turns it off.
 #
-# TWO ARMS OVER ONE FIXTURE. Arm 1 is the shim's invocation (walk off). Arm 2
+# Two arms over one fixture. Arm 1 is the shim's invocation (walk off). Arm 2
 # is the same compile with the walk on. Arm 2 is the CONTROL: if it does not
 # carry the header either, the failure is not about the flag and this gate
 # says so rather than scoring.
@@ -56,7 +56,7 @@
 #   FAIL    arm 1 fails and arm 2 builds (the flag is the difference)
 #   NO ANSWER  arm 2 fails too, or the driver aborts DaemonStalled
 #
-# Configuration A, seconds. The blanket limit is set to 0 in BOTH arms so the
+# Configuration A, seconds. The blanket limit is set to 0 in both arms so the
 # walk is the only variable: with the blanket live, a passing arm 1 would be
 # evidence about the blanket rather than about the walk.
 set -u

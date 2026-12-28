@@ -2,7 +2,7 @@
 # The arms assign their result variables through eval, which shellcheck cannot
 # follow.
 # shellcheck disable=SC2154
-# THE PHONY FILTER IS CALLED WHERE A COMPILE'S INPUTS ARE COLLECTED.
+# the phony filter is called where a compile's inputs are collected.
 #
 # `compile_filter_drops` decides, per file a phony expansion reaches, whether a
 # compile carries it: a generated object or source is dropped (perfetto's
@@ -14,11 +14,11 @@
 # The fixture's translation unit names neither generated file, so the
 # `named_by_tu` guard cannot answer and only the shape guard decides.
 #
-# SECONDS AND NO SANDBOX: `-t drv` resolves rather than builds. Configuration
+# Seconds and no sandbox: `-t drv` resolves rather than builds. Configuration
 # A. Blanket off (NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0), so only the phony
 # expansion can carry the files.
 #
-# A SECOND COMPILE PINS WHAT THE FIRST CANNOT: which inputs a step declares
+# A second compile pins what the first cannot: which inputs a step declares
 # itself, and that the answer is that step's alone. `y.c.o` orders after
 # `x.c.o`, so both are prepared in one run; it declares the generated source
 # `moc.c`, which the phony lists too, and `moc.c` must survive (bluez-qt), while
@@ -28,7 +28,7 @@
 # run a driver cargo built (a mutant) without a Nix build of it. Its verdict is
 # worded apart, so one left in the environment fails a corpus run.
 #
-# THE CONTROL IS `3b2efcc^` (`NN_PHONY_CONTROL_REV`), the header-allowlist
+# The control is `3b2efcc^` (`NN_PHONY_CONTROL_REV`), the header-allowlist
 # filter: it must drop the `.dat`, or the fixture does not model the class.
 #   PASS       head carries gen.dat and not gen.o in both compiles, and moc.c
 #              where it is declared; the control drops gen.dat

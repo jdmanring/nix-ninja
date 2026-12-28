@@ -15,22 +15,15 @@ first `0.3` deliverable and the highest number in the table is the newest. A row
 is added only after its work is verified, and it names the commit and the gate,
 test or measured run that supports it.
 
-**The manifest and the newest row carry the same number**, so a reader who opens
-`Cargo.toml` learns where the tree actually is. `Cargo.{toml,lock}` sit inside
-both binaries' sources, so a bump rebuilds both. Without the stable-builder knob
-that is a `GLOBAL RE-KEY`: measured 2026-11-17 and 2026-11-18 by
-`emission-price.sh` in configuration A, the task `drvPath` moving and all five
-emission shapes byte identical. The consumer sets the knob, and under it the
-`0.3.107` bump priced FREE with outputs identical (`emission-price-knob.sh`
-against the consumer's pin). The bump itself therefore costs the consumer,
-when it next takes the pin, a move of the stable-builder mapping with the
-daemon restart that move needs and one build of each binary; it re-keys no
-banked compile, though the commits a pin change carries may, and those are
-priced with their own rows. Before the pin change it costs nothing. So
-the bump lands on the default branch with its row as soon as the deliverable is
-verified, priced under the knob each time rather than assumed from the last
-reading, and is not held back for a batch. Only the consumer's pin change spends
-banked work.
+`Cargo.toml` and the newest row carry the same number, so a reader of either knows
+where the tree is.
+
+A new number makes both programs new, since `Cargo.toml` is part of their source.
+Without [the stable-builder variables](design.md#keying-a-task-on-a-generation-rather-than-on-the-builder)
+that builds every step again. With them, as the consumer has it, it costs a build
+of the two programs and a restart of the daemon, and no finished step. Other
+changes in the same update can cost more; each changelog row says what its change
+costs. Nothing is paid before a user moves to the new version.
 
 ## How this differs from Semantic Versioning
 
@@ -38,7 +31,7 @@ The number has SemVer's shape and, below 1.0, stays inside what SemVer allows,
 where anything may change at any version. It differs in what the parts mean,
 and a reader who assumes SemVer's meanings will misread it:
 
-- The second part names a MILESTONE IN PROGRESS, not a feature release. `0.3`
+- The second part names a milestone in progress, not a feature release. `0.3`
   is work toward `0.3`, and `0.4.0` is the first version after `0.3` is met.
 - The third part counts verified deliverables of every kind, features and
   fixes alike, not bug fixes alone. `0.3.166` is the 166th.

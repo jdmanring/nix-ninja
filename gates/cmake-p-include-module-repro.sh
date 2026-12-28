@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A `cmake -P` SCRIPT THAT INCLUDES A SIBLING MODULE BY BARE NAME, and
-# (second edge, 2026-10-09) a `cmake -P` SCRIPT NO EDGE DECLARES.
+# A `cmake -P` script that includes a sibling module by bare name, and
+# (second edge) a `cmake -P` script no edge declares.
 #
 # curl-impersonate 2.1.1's ExternalProject mkdir edges run
 # `cmake -P <build>/zlib-prefix/tmp/zlib-mkdirs.cmake`, a file CMake WROTE
@@ -24,7 +24,7 @@
 #   FAIL    otherwise
 #   --control <rev>   expects the failure (any rev before 992fd66)
 #
-# THE SECOND EDGE MUST BE NAMED ON THE COMMAND LINE. The first draft of the
+# The second edge must be named on the command line. The first draft of the
 # extension added the fixture but not the target, so the build ran only the
 # original edge and the gate printed PASS having never exercised the new
 # case - a green from a fixture that was never built, which is the shape

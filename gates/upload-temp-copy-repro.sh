@@ -8,7 +8,7 @@
 # of them after the drive; `--control <rev>` drives the same tree with that revision's
 # driver and expects the leak (reproduces on f2dba47).
 #
-# What a FALSE PASS looks like: the script is uploaded WITHOUT a rewrite
+# What a false PASS looks like: the script is uploaded WITHOUT a rewrite
 # (not executable, or the shebang is not the env form), so no copy is ever
 # written. The gate therefore also requires the rewritten copy to have
 # been uploaded: `-t drv` must name a store copy with a store-path shebang.

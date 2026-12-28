@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A COMPILE WHOSE -I NAMES A DIRECTORY THAT EXISTS EMPTY IN THE BUILD TREE.
+# A compile whose -I names a directory that exists empty in the build tree.
 #
-# DOES NOT COVER THE SOURCE-TREE SPELLING; `empty-include-dir-source-tree-
+# Does not cover the source-tree SPELLING; `empty-include-dir-source-tree-
 # repro.sh` does, and it exists because this gate could not. The header below
 # already names `-I../subprojects/gvdb`, so both spellings were known, but
 # this fixture puts a header in that directory, so the include scan stages it

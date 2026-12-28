@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AN INSTALL PASS MUST REUSE THE BUILD PASS. The consumer's shim runs the
+# An install PASS must reuse the build PASS. The consumer's shim runs the
 # driver once for the build phase and again, over the same build directory,
 # with NIX_NINJA_MATERIALIZE_ALL for install (and again for a check phase).
 # Every edge of the second pass is the same edge as the first, so it must
@@ -26,7 +26,7 @@
 # carried between invocations the way NIX_BUILD_TOP does, without the
 # recursive-nix upload protocol a plain daemon connection refuses.
 #
-# Configuration A against a THROWAWAY STORE, so it never talks to the system
+# Configuration A against a throwaway store, so it never talks to the system
 # daemon and is safe beside a round. Placement links the build dir to store
 # paths, so the throwaway store must appear AT /nix/store: the script re-runs
 # itself in a user and mount namespace with the devstore's /nix bound over

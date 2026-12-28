@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# REAL NINJA ASKED ABOUT A DRIVER-BUILT TREE, on configuration B (the
+# Real NINJA asked about a driver-built TREE, on configuration B (the
 # consumer's route). The A gate `ninja-state-dry-run-repro.sh` asks the same
 # questions outside any derivation, where paths are relativised; here the tree
 # is /build/source/build inside ordinary recursive-nix, so a depfile spelling

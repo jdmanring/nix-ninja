@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A SECOND DRIVER PASS OVER A BUILD DIRECTORY THAT ALREADY HOLDS PLACED
+# A second driver PASS over a build directory that already holds placed
 # PRODUCTS. The consumer's shim runs the driver once for the build phase and
 # again with NIX_NINJA_MATERIALIZE_ALL for install (and again for a check
 # phase), all in one directory. A product the first pass placed and refreshed
@@ -9,7 +9,7 @@
 # the graph node an edge produces, the node keeps its first registration, and
 # co-output expansion carries the upload to the alias names, which are then
 # placed as links to a plain file and refreshed into copies (onetbb, brotli,
-# configuration B, 2026-09-04).
+# configuration B).
 #
 # Configuration A, seconds per pass. Verdict after the second pass:
 #   PASS  libfoo.so.1 -> libfoo.so.1.2.3 and libfoo.so -> libfoo.so.1 are

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES A QT RELEASE RUN A `cmake -P` SCRIPT NOBODY HAS REVIEWED?
+# Does a QT release run a `cmake -P` script nobody has reviewed?
 #
 # A Qt build edge that runs `cmake -P <script>` can write a file its edge does
 # not declare, and a sandboxed task keeps only what the driver records. Qt
@@ -7,11 +7,11 @@
 # and qtbase's install pass failed a stage later (fixed in `0cbd22a`).
 # Whether a script writes only its declared OUTPUT is a reading of its source,
 # so this gate does not decide it. It decides the part a machine can: every
-# `-P` CALL SITE it can see in the consumer's Qt modules is on the SITES list
+# `-P` call site it can see in the consumer's Qt modules is on the SITES list
 # below, every script those sites run has a disposition on the REVIEWED list,
 # and anything new, moved or gone on a Qt bump is a FAIL naming it.
 #
-# WHAT IT READS. The closure of a consumer target derivation (argument or
+# What it reads. The closure of a consumer target derivation (argument or
 # NN_QT_TARGET), each `qt<name>-<ver>.drv` in it, that drv's `src` and its
 # `patches`. From the source, only `*.cmake`, `*.cmake.in` and
 # `CMakeLists.txt` files (a tarball is extracted to scratch; a store directory
@@ -19,7 +19,7 @@
 # reads and `nix path-info`/`nix derivation show` only, no build: safe beside
 # a round.
 #
-# A SITE is `<module> <file> <key>`: the file is relative to the module's
+# A site is `<module> <file> <key>`: the file is relative to the module's
 # source root (version-free), or `patch:<patch>/<file>` for a line a patch
 # adds. The key is the script's file name without `.cmake`, or for a script
 # reached through a variable `${var}->Name`, with Name taken from the
@@ -28,13 +28,13 @@
 # is a new key; either FAILs. The SITES list and the scan must be EQUAL: a
 # site that disappears also FAILs, so the list cannot rot into a superset.
 #
-# THE SPELLINGS OF `-P` it reads: a literal path, a variable, an argument on
+# The spellings of `-P` it reads: a literal path, a variable, an argument on
 # the next line, the flag quoted as its own argument (`"-P" "${f}"`), and
 # escaped quotes inside generated script text (`-P \"...\"`); whole-line
 # comments are skipped. A script argument that is neither a `${var}` nor a
 # `*.cmake` path becomes a `?<token>` key and FAILs until reviewed.
 #
-# WHAT IT DOES NOT SEE: `-P` in files of other names (none is a ninja edge in
+# What it does not see: `-P` in files of other names (none is a ninja edge in
 # the reviewed release); `-P"file"` with no space, or a `-P` assembled by
 # string concatenation (neither occurs in the reviewed release); a variable
 # whose `set` is in another file or is a function argument, which stays keyed

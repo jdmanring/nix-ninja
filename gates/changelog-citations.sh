@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# DOES EVERY COMMIT A CHANGELOG ROW CITES STILL RESOLVE?
+# Does every commit a changelog row cites still resolve?
 #
 # A row's hashes are its evidence, and this tree rewrites history. A hash that
 # survived a rewrite on a developer's machine does not reach a reader: it is an
 # object nobody can fetch, so the row reads as checked while the evidence is
-# gone. MEASURED 2026-11-16: 106 rows cited 220 distinct hashes and one of them,
+# gone. MEASURED: 106 rows cited 220 distinct hashes and one of them,
 # `5f7a58d`, resolved in no branch and in no remote.
 #
-# THE QUESTION IS RESOLVABILITY, and the subject is deliberately NOT compared.
+# The question is resolvability, and the subject is deliberately not compared.
 # A first version compared each hash against the row's prose and passed every
 # row, because the row quotes the subject somewhere in its own text: the check
 # could not have failed, so it was removed rather than left in. A row pointing
 # at the wrong-but-existing commit is caught by reading the row, not by this.
 #
-# WHAT IT CANNOT SEE: an amended commit whose old object was garbage collected
+# What it cannot see: an amended commit whose old object was garbage collected
 # looks identical to a typo, and a hash belonging to the sibling repository
 # (the corpus lives in `local/`) is absent here by design. Both are why the
 # message names the row instead of asserting which repository it meant.
 #
 # Usage: changelog-citations.sh [REV]
-#   No argument reads the WORKING TREE, which is what catches a bad hash before
+#   No argument reads the working tree, which is what catches a bad hash before
 #   it lands; a revision reads that revision's file, for asking what an older
 #   tree looked like. Reading only by revision was the first version and it
 #   passed a planted bad hash, because the edit was not committed yet.

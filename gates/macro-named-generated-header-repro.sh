@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A CONFIGURE-TIME HEADER NAMED ONLY BY A -D MACRO VALUE.
+# A configure-time header named only by a -D macro value.
 #
 # qemu 10.x compiles every emulator translation unit with
 # `-DCONFIG_TARGET="i386-softmmu-config-target.h"` and the source says
@@ -17,17 +17,17 @@
 # the header. Removed at the consumer with `hostCpuTargets = [ ]` (3,090
 # edges) rather than fixed.
 #
-# TWO ARMS, and the first is the control on the fixture rather than on the
+# Two arms, and the first is the control on the fixture rather than on the
 # driver. Arm 1 reaches the header through `-I.`, the spelling the fallback
 # always forwarded: it must build on every revision, or the fixture is
 # broken and arm 2 says nothing. Arm 2 is qemu: `-iquote .`, the header on
 # disk before the drive, declared by no edge. It builds only once the scan
 # reads the define off the command line and resolves the use through the
-# quote dir, and the gate also asserts the fallback did NOT run, since a
+# quote dir, and the gate also asserts the fallback did not run, since a
 # fallback that now forwards `-iquote` would build it too and hide a scan
 # that had stopped resolving.
 #
-# A FIRST VERSION OF ARM 2 GENERATED THE HEADER BY AN EDGE and passed on the
+# A first version of arm 2 generated the header by an edge and passed on the
 # tree before the fix: a Built input is staged whatever the scan says, so
 # that geometry never was the class. Recorded so it is not written again.
 #

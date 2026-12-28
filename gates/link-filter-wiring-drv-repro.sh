@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A LINK OR ARCHIVE SHEDS THE HEADERS AND SOURCES A PHONY EXPANSION REACHES.
+# A link or archive sheds the headers and sources a phony expansion reaches.
 #
 # `link_filter_drops`, gated by `is_pure_link`, decides per file a phony
 # expansion reaches whether a link or archive carries it: a generated header
@@ -21,11 +21,11 @@
 #   tool     cc tool.c -o tool keeps all: it compiles, so it may read a
 #                              header (the predicate's negative arm)
 #
-# SECONDS AND NO SANDBOX: `-t drv` resolves rather than builds. Configuration
+# Seconds and no sandbox: `-t drv` resolves rather than builds. Configuration
 # A. Blanket off (NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0), so only the phony
 # expansion can carry the files.
 #
-# THE CONTROL is the parent of the commit that added `fn link_filter_drops`
+# The control is the parent of the commit that added `fn link_filter_drops`
 # (`NN_LINK_CONTROL_REV` overrides): it must carry all five on every edge, or
 # the fixture does not model the class.
 #   PASS       head: app, app16 and libm.a H0C0O1M1I1, stdinc and tool

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES EVERY FILE A PUBLISHED DOCUMENT NAMES STILL EXIST?
+# Does every file a published document names still exist?
 #
 # The roadmap, the changelog and the design notes point a reader at files by
 # path: `crates/nix-ninja/src/local_edge.rs`, `gates/run-all.sh`. A rename or
@@ -7,7 +7,7 @@
 # reads it. Commit hashes in the same documents are `changelog-citations.sh`'s;
 # this asks the same question of paths.
 #
-# THE SUBJECT IS A BACKTICKED PATH UNDER A DIRECTORY THIS REPOSITORY PUBLISHES
+# The subject is a backticked PATH under a directory this repository publishes
 # (`crates/`, `gates/`, `docs/`, `modules/`, `bench/`, `contrib/`,
 # `vendor-n2/`, `.github/`), as the documents spell them. Paths under `local/`
 # (the private corpus, a separate repository) and `scripts/` (the consumer's

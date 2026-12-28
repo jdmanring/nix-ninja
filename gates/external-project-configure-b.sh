@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# AN EXTERNALPROJECT'S DOWNLOAD STEP EXTRACTS INTO SOURCE_DIR AND DECLARES
-# ONLY ITS STAMP, on configuration B (the consumer's route).
+# An externalproject's download step extracts into SOURCE_DIR and declares
+# only its stamp, on configuration B (the consumer's route).
 #
 # curl-impersonate 2.1.1 (XFCE round at pin 16a3e01, drv xhfqi93w): every
 # file of a valid patch failed `can't find file to patch`; the kept tree had
@@ -8,8 +8,8 @@
 # steps ran in order. The extracted tree was discarded because a task's store
 # output holds declared outputs only.
 #
-# WHY B AND NOT A: the archive reaches the download step only because the
-# uploaded verify/extract scripts name it and an upload made INSIDE a
+# Why B and not a: the archive reaches the download step only because the
+# uploaded verify/extract scripts name it and an upload made inside a
 # derivation is reference-scanned (`nix-builder-rpc-client`, the
 # in-derivation branch). On A the client passes an empty reference set, so
 # the archive never reaches the sandbox and the step fails before the class
@@ -21,19 +21,19 @@
 #   FAIL   otherwise
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision
 #
-# A SECOND SUBJECT (34038d2 arms, guarded at `e93c9da` and `425778a`; the
-# fixture reads the same at all three): the same fixture now runs a REAL configure step,
+# A second subject (34038d2 arms, guarded at `e93c9da` and `425778a`; the
+# fixture reads the same at all three): the same fixture now runs a real configure step,
 # `cmake -GNinja -S <SOURCE_DIR> -B <BINARY_DIR>`, so it also witnesses the two
 # arms that give an ExternalProject step its ninja and its binary dir. The
 # configure step must carry ninja on its emitted PATH and declare BINARY_DIR as
 # an output, and the build step must carry BINARY_DIR in its inputs. At the pin
-# BOTH are absent and the configure step dies `CMAKE_MAKE_PROGRAM is not set`,
+# both are absent and the configure step dies `CMAKE_MAKE_PROGRAM is not set`,
 # which is the string the real curl-impersonate drv died on.
 #
-#   NN_GATE_SRC AND NN_PROBE_REV ARE MUTUALLY EXCLUSIVE, and NN_GATE_SRC WINS,
+#   NN_GATE_SRC and NN_PROBE_REV are mutually exclusive, and NN_GATE_SRC WINS,
 #   so setting both silently runs the control against the wrong tree. That is
-#   not a warning: it produced a FAKE PASS on 2026-10-12, the control reporting
-#   PASS with the SAME OUTPUT PATH as the head run. The gate now refuses when
+#   not a warning: it produced a fake PASS on 2026-10-12, the control reporting
+#   PASS with the same output PATH as the head run. The gate now refuses when
 #   both are set rather than preferring one.
 set -u
 # EVERY TEMP THIS GATE MAKES IS REMOVED, and it used to leak four files per run:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A LINKER SCRIPT NAMED INSIDE -Wl AND WRITTEN BY ANOTHER EDGE, ON B.
+# A linker script named inside -Wl and written by another edge, on B.
 #
 # The A twin (version-script-generated-repro.sh) names the .vers by an
 # absolute host path. Under the exact /build mirror the spelling the driver

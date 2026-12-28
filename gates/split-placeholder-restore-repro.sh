@@ -2,7 +2,7 @@
 # The arms assign their result variables through eval, which shellcheck cannot
 # follow.
 # shellcheck disable=SC2154
-# A PLACEHOLDER THE COMPILER SPLIT MUST NOT BE PLACED.
+# a placeholder the compiler split must not be placed.
 #
 # The driver restores the outer-output placeholder in a placed file by a
 # byte-for-byte swap of the whole path. gcc 16 at `-march=znver4` copies a
@@ -17,7 +17,7 @@
 # pieces is compiled again with the real outer paths; every other step keeps
 # its key. Placement still refuses a file in which a piece is left.
 #
-# Configuration A, a REAL one-task build (the defect lives in a placed object,
+# Configuration A, a real one-task build (the defect lives in a placed object,
 # which `-t drv` never produces). Needs a builder-rpc-v0 daemon.
 #
 #   NO ANSWER  plain gcc keeps the path whole (fixture cannot split), or the

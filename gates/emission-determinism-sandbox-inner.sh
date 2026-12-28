@@ -1,12 +1,12 @@
 # shellcheck shell=bash
-# THE INNER HALF OF arm 15, kept as its own file so the nix expression can
+# The inner half of arm 15, kept as its own file so the nix expression can
 # read it verbatim. Embedding it in a nix string would need three layers of
 # escaping over a script that itself carries heredocs, and every `$` would
 # be a chance to measure the wrong thing silently.
 #
-# `set +e` IS LOAD-BEARING AND WAS LEARNED HERE. stdenv runs a buildPhase
+# `set +e` is load-bearing and was learned here. stdenv runs a buildPhase
 # under `set -e`, so the first nonzero command kills the phase with NO
-# OUTPUT AT ALL - the first run of this arm printed nothing past
+# output at all - the first run of this arm printed nothing past
 # "Running phase: buildPhase" while having actually built its ninja edge.
 # An emission that fails is this arm's subject, so a failing command must
 # be READ rather than fatal. Diagnostics also have to leave the sandbox:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# THE FORWARDED ENVIRONMENT TRAVELS AS ONE REFERENCE. A task names the store
+# The forwarded environment travels as one reference. A task names the store
 # paths its forwarded variables carry through one text object that refers to
 # all of them, and the sandbox must still hold their closure.
 #
@@ -9,7 +9,7 @@
 #     package directly;
 #   - the generator's output holds both files, so the environment object
 #     carried both closures into the sandbox.
-# A GENERATOR, NOT A COMPILE: a compile's include discovery names each
+# A generator, not a compile: a compile's include discovery names each
 # header's package directly, which carries it with or without the
 # environment object and let a break of the object pass.
 # A second edge writes $SOURCE_DATE_EPOCH: the task must see the value the

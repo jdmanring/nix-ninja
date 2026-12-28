@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# A COMPILE WHOSE -I NAMES A POPULATED SOURCE DIRECTORY IT OPENS NOTHING IN.
+# A compile whose -I names a populated source directory it opens nothing in.
 #
 # CLOSED at `498dac3`, and registered in run-all.sh in that same commit. The
 # carrier stopped keying on emptiness and became `NIX_NINJA_MAKE_DIRS`, named
 # for what the task does with the list.
 #
-# THIS IS GLIB, AND ITS SIBLING GATES ARE NOT. Both
+# This is glib, and its sibling gates are not. Both
 # `empty-include-dir-compile-repro.sh` and
 # `empty-include-dir-source-tree-repro.sh` name a directory that is EMPTY, and
 # a build on configuration B at `132b372` is what established that glib has no
@@ -14,16 +14,16 @@
 # `-I`, and the compile that dies opens nothing there. So the emptiness test
 # excludes it and no widening of the empty-directory carrier reaches it.
 #
-# WHY IT COULD NOT PASS BEFORE, read from the code. `include_dirs_named` put
+# Why it could not PASS before, read from the code. `include_dirs_named` put
 # the spelling in its list, and the consumer intersected that list with
 # `self.empty_dirs`, the walk's empty directories. A populated one was not in
 # that set at all, so nothing carried it, nothing staged a file under it, and
 # the directory was absent from the task sandbox while
 # `-Werror=missing-include-dirs` made the absence fatal.
 #
-# THE FIXTURE'S SECOND ARM IS WHAT MAKES THE FIRST SAFE TO FIX. A stand-in
+# The fixture's second arm is what makes the first SAFE to fix. A stand-in
 # directory could in principle turn a missing header into a silent search
-# miss, so the same run compiles a TU that DOES include a header from that
+# miss, so the same run compiles a TU that does include a header from that
 # directory and requires it to build: where a header is used the scan declares
 # it and staging creates the directory, which is why an empty stand-in can
 # only ever satisfy `missing-include-dirs`.

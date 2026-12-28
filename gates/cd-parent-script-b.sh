@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A CUSTOM TARGET THAT cd's TO THE SOURCE TREE AND RUNS A SCRIPT THERE BY
-# ABSOLUTE PATH, on configuration B.
+# A custom target that cd's to the source tree and runs a script there by
+# absolute PATH, on configuration B.
 #
 # shaderc's `check-copyright` target (WORKING_DIRECTORY is the source dir)
 # becomes `cd /build/source && python3 /build/source/utils/add_copyright.py
@@ -13,7 +13,7 @@
 # Runs the edge inside an ordinary recursive-nix derivation rooted at
 # /build, build dir /build/source/build, blanket off. Emission is read
 # from `-t drv`, then the edge is built.
-#   PASS   the task's inputs name add_copyright.py AND the edge built
+#   PASS   the task's inputs name add_copyright.py and the edge built
 #   FAIL   otherwise
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision
 set -u

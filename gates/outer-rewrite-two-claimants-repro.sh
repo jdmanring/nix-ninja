@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# ONE BUILD PATH MUST NOT REACH A TASK AS BOTH A REWRITTEN AND A RAW UPLOAD.
+# One build PATH must not reach a task as both a rewritten and a raw upload.
 #
 # `new_opaque_file` rewrites a file naming an outer output to a placeholder
-# keyed on the OUTPUT NAME (`nix-ninja-outer-output:out` digested over the
+# keyed on the output name (`nix-ninja-outer-output:out` digested over the
 # store alphabet) before the upload is hashed, so the upload and every task
 # reading it are stable across changes to the outer derivation. The map it
-# uses is built from THIS PROCESS's environment, so a driver whose `$out` is
+# uses is built from this process's environment, so a driver whose `$out` is
 # unset uploads the same file verbatim, and the two uploads are different
 # store objects claiming one build path. The task binary then refuses:
 # "Two files claim one build path."
 #
 # Witnessed by the consumer on libxkbcommon 1.13.2 and again on pipewire one
-# round later, at pin 37672a4, on `config.h` differing on ONE line:
+# round later, at pin 37672a4, on `config.h` differing on one line:
 #   /nix/store/hjbdq8s5j5dkn2a110sy8zlhfcs4lxsx-libxkbcommon-1.13.2/...  placeholder
 #   /nix/store/spvlyjiq9w54bf8kp9a6arv0y9fvb1m2-libxkbcommon-1.13.2/...  real $out
-# The first hash is the placeholder for output name `out`, NOT a foreign
+# The first hash is the placeholder for output name `out`, not a foreign
 # derivation's output; a placeholder has no producing derivation, which is why
 # a search for its deriver comes back empty and reads as provenance.
 #
-# WHY THE EXISTING PASS DID NOT MERGE THEM IS THE OPEN QUESTION, and this gate
+# Why the existing PASS did not merge them is the open question, and this gate
 # exists to answer it rather than to assert a fix. `9f79161` ("one build path,
-# one content") IS in that pin: it groups Opaque inputs by raw `PathBuf` and
+# one content") is in that pin: it groups Opaque inputs by raw `PathBuf` and
 # re-reads the file on a collision. Two SPELLINGS of one path make two groups
 # of size one and the pass never fires. So the gate REPORTS the build-path
 # spellings of every claimant beside the count, because the count alone cannot
@@ -32,12 +32,12 @@
 #
 # Configuration A, seconds, `-t drv` only (no task is built). Needs a
 # builder-rpc-v0 daemon.
-# A PASS FROM THESE THREE ARMS IS A STATEMENT ABOUT WHICH GEOMETRIES ARE SAFE
-# AND NOT ABOUT THE CLASS, which is the reading every arm here is written to
+# A PASS from these three arms is a statement about which geometries are SAFE
+# and not about the class, which is the reading every arm here is written to
 # make impossible to get wrong. Serial drives cannot reproduce it: arm 2 leaves
 # the content alone and the stamp cache returns arm 1's upload, arm 3 changes
-# it and the driver emits ONE fresh claimant. Two claimants in one task need
-# two uploads inside ONE driver process, which is the file being regenerated
+# it and the driver emits one fresh claimant. Two claimants in one task need
+# two uploads inside one driver process, which is the file being regenerated
 # WHILE discovery scans it - the geometry `9f79161`'s own comment names for
 # gperf. That arm is not written, and until it is, this gate scores the safe
 # cases and prints the real pair's shape for comparison.

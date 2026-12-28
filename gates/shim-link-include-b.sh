@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# THE COMPILER DROP-IN'S SHAPE ON CONFIGURATION B: a header reached through
+# The compiler drop-in's shape on configuration B: a header reached through
 # an ABSOLUTE symlink in build/include, an ABSOLUTE -I, the walk off.
 #
 # rdma-core links every public header into build/include at configure

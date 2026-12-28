@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `python3 -m pkg.mod` NAMES NO FILE, so nothing seeds the sibling closure.
+# `python3 -m pkg.mod` names no file, so nothing seeds the sibling closure.
 #
 # The driver uploads a python script's siblings by seeding from INPUTS whose
 # build_path ends in `.py` (task.rs, the py_dirs loop). A `-m` invocation
@@ -9,23 +9,23 @@
 #
 #     No module named rules.generator
 #
-# xkeyboard-config, round 19. Both tokens ARE on the command line - the
+# xkeyboard-config, round 19. Both tokens are on the command line - the
 # PYTHONPATH assignment and the dotted name - so unlike dtc's compiled
 # generator this is statically reachable.
 #
 #   pre-fix driver -> No module named gen.emit
 #   fixed driver   -> the module is declared, the header is generated
 #
-# THE ASSIGNMENT GOES THROUGH `env`, NOT AS A LEADING `VAR=value` TOKEN. The
+# The assignment goes through `env`, not as a leading `VAR=value` TOKEN. The
 # first version of this reduction wrote `PYTHONPATH=../src python3 -m ...`
-# and never reached the class: the driver resolves the command's FIRST TOKEN
+# and never reached the class: the driver resolves the command's first token
 # as a binary and answered `Failed to find PYTHONPATH=../src: cannot find
 # binary path`. That is a separate gap and possibly a real one, since ninja
 # runs commands through /bin/sh where the assignment is valid - but the
 # package this gate is written for gets past it, so reproducing xkeyboard's
 # failure means not tripping over it first.
 #
-# STATUS 2026-09-04: THE REDUCTION REPRODUCES THE CLASS AND THE FIX PASSES.
+# STATUS 2026-09-04: the reduction reproduces the class and the fix passes.
 # Configuration A (the driver run here outside any derivation). Control on
 # a528e0a: `No module named 'gen'` from a RUNNING generator task, CONTROL
 # PASS. Subject on 24978af: PASS, the generated value reached the binary.
@@ -40,7 +40,7 @@
 #
 #   1. `PYTHONPATH=../src python3 -m ...` as the command
 #      -> "Failed to find PYTHONPATH=../src: cannot find binary path".
-#         The driver resolves the FIRST TOKEN as a binary. ninja runs
+#         The driver resolves the first token as a binary. ninja runs
 #         commands through /bin/sh where a leading assignment is valid, so
 #         this may be a real second gap; the package this gate is for gets
 #         past it, so it is not the subject here.
@@ -49,7 +49,7 @@
 #         test and four caught mutants. Attempt 1's shape would now reach
 #         the generator task; the reduction has not been re-run.
 #   2. Routed through `env`
-#      -> the generator edge produced NO DERIVATION at all, and the run
+#      -> the generator edge produced no derivation at all, and the run
 #         died as "1 dependency failed" naming the CONSUMER.
 #   3. With NIX_NINJA_KEEP_GOING=1 and every task log read
 #      -> the failing task's log is "not available", so the message that

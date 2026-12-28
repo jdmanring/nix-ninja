@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES ONE UNCHANGED TARGET EMIT ONE DERIVATION?
+# Does one unchanged target emit one derivation?
 #
 # Per-TU banking is what this tool is priced on, and it rests entirely on a
 # task's key being a function of the task. It is not: the driver writes
@@ -8,18 +8,18 @@
 # inputs, so the key moves whenever the file does - which is every run, and
 # also WITHIN a run as the file is rewritten.
 #
-# THIS ARM PINNED THE GAP until 037cf7f, when the walk started skipping
+# This arm pinned the gap until 037cf7f, when the walk started skipping
 # the driver's own state files (`build_dir_disposition`); it now requires
 # two local drives to emit identical task derivations, and goes red if a
 # driver-written file re-enters the blanket.
 #
-# WHAT IT DELIBERATELY DOES NOT CARE ABOUT: which file moved. Three
+# What it deliberately does not care about: which file moved. Three
 # mechanisms are known - the stamps file here, the blanket over a build
 # directory that GROWS as the build proceeds (the consumer's, in-sandbox,
 # 61 packages), and glslang's 145 executions inside one invocation, which
 # neither of those explains. Comparing whole derivations catches all three.
 #
-# CONFIGURATION A ONLY, AND THAT LIMIT IS THE POINT. `persistence_enabled`
+# Configuration A only, and that limit is the point. `persistence_enabled`
 # is `!in_nix_build` (resolve_cache.rs:160), so the stamps file is never
 # written inside a derivation and this mechanism is gated OFF on the route
 # the consumer builds. A result here is a claim about configuration A. The

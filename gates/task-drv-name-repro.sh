@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A TASK DERIVATION IS NAMED AFTER THE FILE IT BUILDS.
+# A task derivation is named after the file it builds.
 #
 # Every task derivation was named `ninja-build`, so a store path or a build
 # log line did not say which step it was. The name is now

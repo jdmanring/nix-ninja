@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# DOES ONE UNCHANGED TARGET EMIT ONE DERIVATION ON THE ROUTE THE CONSUMER
-# BUILDS? Arm 14's question asked in CONFIGURATION B, and the split between
+# Does one unchanged target emit one derivation on the route the consumer
+# BUILDS? Arm 14's question asked in configuration B, and the split between
 # the two configurations is the whole reason this arm exists.
 #
 # Arm 14 measures A, where `persistence_enabled` is true and the driver
 # writes `.nix-ninja-nar-stamps.v1` into the build directory, moving every
-# task's key. THAT MECHANISM IS GATED OFF HERE: `persistence_enabled` is
+# task's key. That mechanism is gated off here: `persistence_enabled` is
 # `!in_nix_build` (resolve_cache.rs:160), keyed on NIX_BUILD_TOP, which a
 # derivation sets. A session read arm 14's instability as the explanation
 # for the consumer's in-sandbox counts and was wrong, because no
 # reproduction covered B. A verification is a claim about the configuration
 # it was taken on.
 #
-# THE MECHANISM THIS ARM IS FOR NEEDS NO CACHE AT ALL. The implicit-input
+# The mechanism this arm is for needs no cache at all. The implicit-input
 # blanket sweeps the build directory, and under a real build that directory
 # GROWS - so a task emitted after some output exists carries inputs a task
 # emitted before it did not. The consumer measured distinct
@@ -23,26 +23,26 @@
 # what resolve_cache.rs:160 already states in one line, which is
 # current-correct behaviour and cannot cover an open class.
 #
-# WRITTEN BEFORE THE FIRST RUN so the result cannot be fitted to:
+# Written before the first run so the result cannot be fitted to:
 #   control  expect IDENTICAL - the stamps file is not written here and
 #            nothing else in the directory moves.
 #   primary  expect to DIFFER, if the growth mechanism reaches a nine-line
-#            reduction. IF IT DOES NOT, that is a fact about this REDUCTION
+#            reduction. If it does not, that is a fact about this REDUCTION
 #            and never a finding that class 27 does not reach configuration
 #            B. Two of this project's reductions have already passed over
 #            the class they were written for.
 #
-# NO `env -i` INSIDE THE SANDBOX, and that is not style. Scrubbing the
+# NO `env -i` inside the sandbox, and that is not style. Scrubbing the
 # environment removes NIX_BUILD_TOP, `persistence_enabled` flips back to
 # true, and the arm would measure configuration A while reporting B - the
 # exact confusion it was built to end. The inner script asserts
 # NIX_BUILD_TOP and NIX_REMOTE and prints both into the verdict.
 #
-# THE VERDICT CROSSES AS `$out`. A task's stdout reaches no stream of the
-# caller; this project's libssh gate already reported CONTROL FAILED once by
+# The verdict crosses as `$out`. A task's stdout reaches no stream of the
+# caller; this project's libssh gate already reported control failed once by
 # asserting on the wrong stream.
 #
-# INLINE EXPRESSION, not a file under modules/flake/examples/. A tracked
+# Inline expression, not a file under modules/flake/examples/. A tracked
 # .nix file would have to be priced against the emission test, and while it
 # sat unstaged every `example-*` target would stop resolving. This arm is as
 # free as arm 14: `local/` is gitignored, so it is in neither binary's

@@ -4,16 +4,43 @@ Contributions should be made via pull requests. Pull requests will be reviewed
 by one or more maintainers and merged when acceptable.
 
 Work is tracked in [the roadmap](./docs/ROADMAP.md), which lists the open items
-and what each one needs before it can be started. [Project status](./docs/STATUS.md)
-is the concise account of what a reader can verify from a public checkout. The
-detailed class ledger is private development material: it is not in a clone of
-this repository and nothing here requires it. [Release policy](./docs/RELEASE_POLICY.md)
-defines how milestone completion, version changes and tags relate. For a bug, [open an
+and the known faults. [Project status](./docs/STATUS.md) says what a clone lets
+you check, and [the release policy](./docs/RELEASE_POLICY.md) what a version
+number means. For a bug, [open an
 issue](https://github.com/jdmanring/nix-ninja/issues/new/choose); the template
-asks for the failing derivation and its leaf log, which is what turns a report
-into a fix. For a question, or a design space that is still wide, use
-[discussions](https://github.com/jdmanring/nix-ninja/discussions) before writing
-code.
+asks for the failing derivation and its log. For a question, or before a large
+change, start a
+[discussion](https://github.com/jdmanring/nix-ninja/discussions).
+
+A change belongs in a pull request with one purpose. A fix comes with a test
+that fails without it.
+
+## A first fix: a file that a tool reads
+
+This is the most common fault. A package builds with ninja, and with nix-ninja a
+step stops with a missing file, although the file is there. The command read it
+and the build file does not say so. The driver has to find it: the part that does
+this for one tool is called a reader.
+
+1. Find the step. `nix-ninja: ABORTED` names a derivation; `nix log` of it shows
+   the command and the file that is missing.
+2. Look whether the tool has a reader. They are in `crates/nix-ninja/src/task/`,
+   one file for each family of tools, and the older ones in `task.rs`. Each is
+   called from `new_task` in `task.rs`.
+3. Read the tool's own documentation, or run it under `strace`, for the order in
+   which it searches directories. Do not guess it from one package.
+4. Write the reader as two functions, as `protoc_invocation` and
+   `protoc_referenced_paths` do: one takes the command apart, the other names the
+   files. In `new_task`, give its result to `referenced`. A name is relative to
+   the directory the command runs in. A name in the Nix store, or outside the
+   project, is dropped without a message.
+5. Add a unit test in `crates/nix-ninja`, and a case for the tool in
+   `gates/reader-tool-conformance.sh`. That gate runs the real tool and compares
+   the files it opened with those the driver gives to the step.
+6. Build the package that failed.
+
+A file that a command writes and does not declare is the same in the other
+direction: see `undeclared_outputs` in `task.rs`.
 
 ### How to read the evidence in rows and logs
 
@@ -95,8 +122,8 @@ gates/inventory.sh                           # gates/README.md lists every gate
 ```
 
 Each prints a verdict line. `duplicate-predicate-sweep.sh` exits non-zero when
-it finds pairs: they are a candidate set to READ, not a failure, which is why
-CI matches each gate's verdict text rather than its exit status.
+it finds pairs. Each pair is for you to read and need not be a fault, so CI looks
+at the text of a verdict and not at the exit status.
 `changelog-citations.sh` covers every tracked Markdown document, so a stale
 commit citation fails before it lands. `gates/daemon-gap-cpu-probe.sh` is a
 diagnostic, not a gate: it samples running nix-daemon workers and prints no
@@ -133,8 +160,8 @@ comes from this repository's own `nix` flake input - the version already
 pinned here, rather than one the script picked - built or substituted once
 like any other input.
 
-Builds in this store are UNSANDBOXED - it has no build users group and runs as
-you - so the host filesystem is visible to them. That is fine for iteration
+Builds in this store have no sandbox: it has no group of build users and runs as
+you, so they see the whole file system. That is fine for iteration
 and wrong for anything anyone else will consume; do not push results from it.
 
 ```
@@ -145,11 +172,11 @@ contrib/devstore.sh stop
 
 Two settings are required and both fail by appearing to blame the client:
 
-- `trusted-users` must name you in the DAEMON's config. Without it the daemon
+- `trusted-users` must name you in the daemon's configuration. Without it the daemon
   discards client settings and reports `experimental Nix feature
   'ca-derivations' is disabled`, which reads as the client missing a feature
   it actually has.
-- `--extra-experimental-features` must be on the DAEMON's own argv. It does
+- `--extra-experimental-features` must be on the daemon's own command line. It does
   not read them from the `experimental-features` line of the config file it
   was pointed at, and the error is the same one as above.
 
@@ -166,9 +193,8 @@ finds and picks `upstream`, so a bare `gh` command answers about the original:
     $ gh repo view --json nameWithOwner
     pdtpartners/nix-ninja      # not this project
 
-That is silent and it is wrong in a way that reads as a real answer: `gh run
-list` shows upstream's workflow history, `gh issue list` upstream's issues,
-and neither is this repository's. Pass `--repo jdmanring/nix-ninja` on
+So `gh run list` and `gh issue list` show the runs and issues of the original,
+without saying so. Pass `--repo jdmanring/nix-ninja` on
 every `gh` call, or `gh repo set-default jdmanring/nix-ninja` once. The GitHub
 web UI is unaffected; only the CLI.
 
@@ -180,6 +206,8 @@ web UI is unaffected; only the CLI.
   there is inherited, never used at the root.
 - Employ strong typing for concepts like Nix store paths and hashes rather than
   passing `String` or `PathBuf` around.
+- A comment gives the reason the code cannot show, in normal sentences. When it
+  was found out, and by whom, is in git.
 - A deliberate simplification that cuts a real corner is marked in the code as
   `DEFER(<the trigger that makes it worth doing>): <what was deferred>` or
   `ponytail: <ceiling and upgrade path>`, never as a bare `TODO`. A deferral

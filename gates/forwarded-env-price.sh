@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# WHAT DOES A FORWARDED ENVIRONMENT VARIABLE COST?
+# What does a forwarded environment variable cost?
 #
-# emission-price.sh CANNOT ANSWER THIS AND ITS FREE VERDICT IS NOT ABOUT IT.
+# emission-price.sh cannot ANSWER this and its FREE verdict is not about it.
 # That gate runs every driver under `env -i`, which is right for its own
 # question and blind to this one: a variable the allowlist newly forwards is
 # never set, so the emission cannot move and the price reads free on all five
@@ -11,7 +11,7 @@
 #
 # It reports rather than asserts, because the answer is a pair of numbers and
 # not a verdict: what the variable adds to the emitted bytes, and how many
-# STORE PATHS it adds to the task's inputs. The second is the one with a
+# store paths it adds to the task's inputs. The second is the one with a
 # standing cost, since every store path in a task's closure is a daemon lock
 # acquisition per realise.
 #

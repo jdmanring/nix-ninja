@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A GENERATOR THAT WRITES AN OBJECT BY EXECING THE COMPILER IT NEVER NAMES.
+# A generator that writes an object by execing the compiler it never names.
 #
 # CLOSED at `3ec8201`, and registered in run-all.sh in that same commit.
 #
@@ -15,12 +15,12 @@
 # `FileNotFoundError: [Errno 2] No such file or directory: 'gcc'`, which is the
 # loud failure the gate intends rather than a silent miss.
 #
-# THE FIXTURE EXECS THROUGH PYTHON for the same reason the package does: a
+# The fixture execs through python for the same reason the package does: a
 # shell wrapper naming gcc anywhere on the line would be caught by the very
 # allowlist under test, so the fixture would pass without the defect being
 # fixed. The compiler's name exists only inside the script.
 #
-# THE SECOND ARM IS THE NEGATIVE CONTROL AND IT DECIDES THE FIRST. The same
+# The second arm is the negative control and it decides the first. The same
 # script, the same interpreter, the same store paths, writing a NON-object
 # output. It must keep failing after any fix that gates on output shape, or
 # the fix is the unconditional one this design refuses: the compiler wrapper
@@ -28,7 +28,7 @@
 # and carrying it everywhere re-keys every task to buy one edge.
 #
 # Configuration A, seconds. Blanket off. Needs a builder-rpc-v0 daemon.
-#   PASS    the object arm builds AND the non-object arm still fails
+#   PASS    the object arm builds and the non-object arm still fails
 #   RED     the class has regressed; the verdict prints the interpreter's own
 #           line so a reader can tell it from an apparatus failure
 set -u

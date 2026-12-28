@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WHAT A COMPILE'S OWN TEXT AND FLAGS ARE ASKED REACHES ITS DERIVATION.
+# What a compile's own text and flags are asked reaches its derivation.
 #
 # Three answers are found once and used elsewhere, and no unit test sees the
 # use: dropping any leaves every driver test green.
@@ -15,10 +15,10 @@
 #           (`kept_scans`), taken while the header has its size and time. One
 #           edited since is read again.
 #
-# The directory a climb enters is INSIDE the build directory and holds no file:
+# The directory a climb enters is inside the build directory and holds no file:
 # outside it, or with an input beneath it, something else supplies it.
 #
-# SECONDS AND NO SANDBOX: `-t drv` resolves rather than builds. Configuration
+# Seconds and no sandbox: `-t drv` resolves rather than builds. Configuration
 # A, blanket off. NN_COMPILE_DRIVER names a store directory holding
 # `bin/nix-ninja`, to run a driver cargo built (a mutant).
 #

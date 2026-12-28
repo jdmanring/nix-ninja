@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# WHERE A DECLARED HEADER IS MATERIALISED, UNDER THE EXACT /build MIRROR.
+# Where a declared header is materialised, under the exact /build MIRROR.
 #
-# The class is a CONJUNCTION OF THREE properties and no two of them
-# reproduce it: the header is PLACED AS A SYMLINK into the store; it carries
+# The class is a conjunction of three properties and no two of them
+# reproduce it: the header is placed as a symlink into the store; it carries
 # SYSTEM-HEADER STATUS, which CMake's generated precompiled-header wrapper
 # confers with `#pragma GCC system_header` and which everything it includes
-# inherits; and the includer is REACHED AS A QUOTED SIBLING of an already
+# inherits; and the includer is reached as a quoted sibling of an already
 # relocated header rather than named outright, since a relocated header's
 # siblings resolve from the store directory holding that one file. The `-I`
-# search path is NOT the mechanism: a header found through `-I` is opened at
+# search path is not the mechanism: a header found through `-I` is opened at
 # the path the search produced, so nothing relocates. The SPELLING is not a
 # term either.
 #
-# THE VERDICT IS NOT "THE COMPILE SUCCEEDED". A run that stages the tree some
+# The verdict is not "the compile succeeded". A run that stages the tree some
 # other way would pass without exercising placement, which is the shape of
 # pass this class has already produced twice. The gate makes the preprocessor
 # NAME the file it opened: a placed header quote-includes a sibling that
@@ -28,14 +28,14 @@
 #          captures whichever header the diagnostic names
 #   arm 3  all three conjuncts: a pragma-bearing wrapper
 #          names pch.h outright, pch.h reaches
-#          SymbolTable.h as a BARE SIBLING, and that one
-#          names ../Include/Common.h                       THE DISCRIMINATOR
+#          SymbolTable.h as a bare sibling, and that one
+#          names ../Include/Common.h                       the discriminator
 #
 #   PASS   every arm names its includer at a BUILD path
 #   FAIL   an includer is named at a store path, which is glslang's class
-#   exit 2 the derivation did not build, so NOTHING WAS MEASURED
+#   exit 2 the derivation did not build, so nothing was measured
 #
-# ARM 3 WAS INERT UNTIL THE MECHANISM WAS KNOWN, and that is why an earlier
+# ARM 3 was inert until the mechanism was known, and that is why an earlier
 # run of this gate returned the same green at the consumer's pin `37672a4`
 # as at HEAD: its wrapper carried no pragma and its chain reached every
 # header by a spelling resolved against the includer's own directory, so two
@@ -44,7 +44,7 @@
 # green taken before the pragma and the searched hop were added says
 # anything about placement.
 #
-# THE FIX IS AT `fab689a` (task binary), which places a header as a COPY, so
+# The fix is at `fab689a` (task binary), which places a header as a COPY, so
 # arm 3 must be controlled BELOW that revision to show it discriminating.
 #
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision

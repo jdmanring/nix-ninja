@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES EVERY CHANGELOG ROW CARRY ITS OWN VERSION, AND IS THE SEQUENCE SOUND?
+# Does every changelog row carry its own version, and is the sequence sound?
 #
 # A version number is hand-maintained, so nothing stops two rows carrying the
 # same one, or a row whose number is out of step with the row above it. Both
@@ -7,7 +7,7 @@
 # a deliverable up in, and neither changes any row's text. Two rows were
 # numbered the same in a single edit before this check existed.
 #
-# THE THREE CHECKS, each able to fail on its own:
+# The three checks, each able to fail on its own:
 #   unique    every row's version appears once, EXCEPT the upstream milestones
 #             whose one release is described by two rows
 #   ordered   the version sequence descends from the top of the table to the
@@ -21,14 +21,14 @@
 #             is the rule the changelog header states and nothing held until
 #             2026-11-18: three rows disagreed with their own commits
 #
-# THE MANIFEST IS COMPARED, and that is what makes the number mean something.
+# The manifest is compared, and that is what makes the number mean something.
 # The newest row and `Cargo.toml` carry the same version, so a reader who opens
 # the manifest learns where the tree is. The bump re-keys (the manifest is in
 # the task binary's fileset; measured GLOBAL RE-KEY), which is why it is batched,
 # not why it is skipped: an earlier version of this gate documented a split,
 # and the cost of that was a manifest that answered a reader wrongly.
 #
-# NO BUILD, NO DAEMON, NO MACHINE: seconds, safe during a round.
+# No build, no daemon, no machine: seconds, safe during a round.
 #
 #   PASS       every row's version is unique where it must be, ordered, and the
 #              point releases under the current milestone run 1..n

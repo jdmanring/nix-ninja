@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# IS THE DAEMON WORKING OR STUCK DURING A WATCHDOG GAP? Unprivileged.
+# Is the daemon working or stuck during a watchdog gap? Unprivileged.
 #
 # The client cannot tell a wedge from a very slow reply, and the natural
 # instrument - a stack sample of the worker - needs privileges. This asks a
 # weaker question that separates the same two states, from /proc, as any
 # user:
 #
-#   cumulative CPU RISING            the worker is doing work
+#   cumulative CPU rising            the worker is doing work
 #   CPU flat, vctx RISING            blocking and waking: waiting on
 #                                    something that keeps answering
 #   CPU flat, vctx FLAT              stuck on one wait, which is the wedge
 #
-# CUMULATIVE CPU, NOT %CPU. A worker asleep reads 0.0% and so does a worker
+# Cumulative CPU, not %CPU. A worker asleep reads 0.0% and so does a worker
 # that has been stuck for twenty minutes; `ps -o time=` is monotonic and
 # tells them apart. wchan is printed where the kernel exposes it and is
 # often `0`, which is not an error.

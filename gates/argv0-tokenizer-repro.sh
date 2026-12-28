@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# WHICH TOKEN DOES THE DRIVER TREAT AS THE COMMAND'S BINARY?
+# Which token does the driver treat as the command's binary?
 #
 # `task.rs` picks argv[0] with `cmdline.split_whitespace()` and a skip list
 # of shell no-ops (`:`, `&&`, `cd <dir>`). Three shapes defeat it, and they
 # are separate defects that a single fix may or may not cover:
 #
-#   A  EMPTY VARIABLE EXPANSION   `command = $cc -MMD -MF ...` where the
+#   A  empty variable expansion   `command = $cc -MMD -MF ...` where the
 #      variable is unset. gyp's ninja generator emits exactly this shape and
 #      nss failed 513 tasks on `Failed to find -MMD`. No quotes, no shell
 #      operators - just a leading token that is not there.
-#   B  LEADING ASSIGNMENT         `PYTHONPATH=../src python3 ...`, valid
+#   B  leading assignment         `PYTHONPATH=../src python3 ...`, valid
 #      /bin/sh, which is what ninja runs commands through.
-#   C  QUOTED VALUE WITH A SPACE  `-DSHLIB_SUFFIX="so ..."` split inside its
+#   C  quoted value with a space  `-DSHLIB_SUFFIX="so ..."` split inside its
 #      quotes (raptor2, 3 tasks).
 #
 # Each arm prints what the driver said, so a fix can be checked against all

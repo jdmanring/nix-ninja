@@ -5,16 +5,16 @@
 # deliver what its edge declares, so an absent output fails it by name, except
 # where the command shows which file it writes instead.
 #
-# raptor2's shape MUST succeed: the edge declares `turtle_parser.tab.c` and
+# raptor2's shape must succeed: the edge declares `turtle_parser.tab.c` and
 # runs `bison -o turtle_parser.c`, the next edge declares turtle_parser.c and
 # turtle_parser.h and rewrites the first in place, a third pair does the same
 # with a header flex writes undeclared, and the compile names the parser by
 # its absolute path. The compile fails unless it reads the REWRITTEN parser.
 #
-# The same absent output from a command that says nothing about it MUST fail
+# The same absent output from a command that says nothing about it must fail
 # with "declared output ... was not written by the command".
 #
-# The sibling shape that MUST succeed: a custom TARGET (cmake's stamp
+# The sibling shape that must succeed: a custom TARGET (cmake's stamp
 # output under CMakeFiles/) with a BYPRODUCT the command never writes.
 # doxygen's check_git_repository writes generated_src/git_state only on
 # a run that finds the previous run's product, and real ninja tolerates
@@ -24,15 +24,15 @@
 # target's phony, as CMake's install steps name a directory's `all`: that
 # orders it and reads nothing, so git_state stays tolerated.
 #
-# The third half MUST FAIL: hipify's shape, a custom target whose script
+# The third half must FAIL: hipify's shape, a custom target whose script
 # leaves unwritten a source a compile reads. An empty stand-in would let
 # the compile succeed on nothing, so the task refuses it by name.
 #
 # Configuration A, seconds. Needs a builder-rpc-v0 daemon.
 #   PASS    the raptor2 chain builds from the rewritten parser and header
-#           AND the plain edge fails with "declared output ... was not written"
-#           AND the custom-target edge builds with both outputs placed
-#           AND the hipify-shaped compile fails, its custom target naming
+#           and the plain edge fails with "declared output ... was not written"
+#           and the custom-target edge builds with both outputs placed
+#           and the hipify-shaped compile fails, its custom target naming
 #           the unwritten source a later step reads
 #   FAIL    any half (NN_GATE_SRC at a revision before the required-output
 #           list is the control for the third: its compile builds)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A POST-BUILD SYMLINK WHOSE cd SITS IN THE MIDDLE OF THE COMMAND, on
+# A post-build symlink whose cd sits in the middle of the command, on
 # configuration A.
 #
 # glslang 16.2.0 attaches `add_custom_command(TARGET glslang-standalone
@@ -11,7 +11,7 @@
 # with "declared output glslangValidator was not written by the command"
 # while the file sat one directory down.
 #
-# A LEADING cd IS THE GEOMETRY THAT ALREADY WORKED, and a first reduction
+# A leading cd is the geometry that already worked, and a first reduction
 # built for exactly that reason. The cd must follow the link command.
 #
 # Configuration A, seconds. Needs a builder-rpc-v0 daemon.

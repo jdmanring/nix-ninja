@@ -6,18 +6,18 @@
 #
 # `Path::parent` of a bare relative name answers `Some("")` rather than
 # `None`, and `read_dir("")` is ENOENT, so the sibling-import closure killed
-# the package before any task was named. The EMPTY PARENTHESES are the whole
+# the package before any task was named. The empty parentheses are the whole
 # signature: without reading them the error looks like a missing interpreter,
 # and searching the build graph for `python` returns nothing because the graph
 # is not the subject.
 #
-# `fbbced8` repaired ONE of four call sites that take a parent and hand it to a
+# `fbbced8` repaired one of four call sites that take a parent and hand it to a
 # directory read, and the package failed identically at the revision carrying
 # it. `e9eb4c3` routes all four through one function. This is the first
 # exercise of either: the entry has been UNVERIFIED on a package since it was
 # filed, and it was filed because reasoning about it was already wrong once.
 #
-# The script is named bare AND imports a sibling, so the closure has to walk a
+# The script is named bare and imports a sibling, so the closure has to walk a
 # directory it can only get from that parent.
 #
 #   gates/openh264-bare-python-repro.sh <driver-bin>

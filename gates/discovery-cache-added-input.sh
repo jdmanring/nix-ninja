@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# AN INPUT ADDED TO AN EDGE BETWEEN TWO DRIVER RUNS, WITH THE DISCOVERY CACHE
-# PRESENT, MUST CHANGE THE TASK DERIVATION, AND A CACHE HIT MUST EMIT THE
-# EXACTLY EQUAL DERIVATION TO THE FIRST RUN.
+# An input added to an edge between two driver runs, with the discovery cache
+# present, must change the task derivation, and a cache hit must emit the
+# exactly equal derivation to the first run.
 set -u
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)

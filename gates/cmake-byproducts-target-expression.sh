@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# WHY compiler-rt's .syms BYPRODUCTS DECLARATION DOES NOT COMPILE.
+# WHY compiler-rt's .syms BYPRODUCTS declaration does not compile.
 #
 # This gate asserts about CMAKE and not about this tree, so it is in neither
 # runner. It exists because the reason was guessed twice, in two sessions,
-# from the SHAPE OF THE ERROR, and both guesses named ordering: "the macro
+# from the shape of the error, and both guesses named ordering: "the macro
 # runs before its runtime target is created". That is false. The target is
 # created first here by construction, one line above, and the failure is
 # identical.
@@ -16,7 +16,7 @@
 #                                             that site, in that call
 #   3 BYPRODUCTS $<TARGET_FILE:foo>   FAILS   No target "foo"
 #   4 BYPRODUCTS composed plain path  builds  the remedy
-#   5 composed path == TARGET_FILE     equal   the remedy is the SAME file
+#   5 composed path == TARGET_FILE     equal   the remedy is the same file
 #
 # Arm 5 is the one that keeps arm 4 honest. A byproduct naming a path the
 # command does not write declares a file nothing produces, which fails at the
@@ -31,7 +31,7 @@
 # generator targets exist, while COMMAND and install(FILES) defer to
 # generate time. The `.syms` suffix is not a term: arm 3 fails bare.
 #
-# WHAT IT MEANS FOR THE PACKAGE: a declaration IS available at that site,
+# What it means for the package: a declaration is available at that site,
 # spelled without a target expression. compiler-rt has the pieces in scope,
 # `get_compiler_rt_output_dir` and `set_output_name`, both already used by
 # `add_compiler_rt_runtime`. The composed path has to equal TARGET_FILE

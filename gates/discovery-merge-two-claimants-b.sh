@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ONE BUILD PATH, TWO CLAIMANTS, MEETING IN THE LOCAL-MODE DISCOVERY MERGE.
+# One build PATH, two claimants, meeting in the local-mode discovery merge.
 #
 # The A twin (outer-rewrite-two-claimants-repro.sh) cannot reach this site:
 # it drives `-t drv`, which emits the STATIC input set and never runs
@@ -11,7 +11,7 @@
 # offers by hand. Nothing before this gate made the two claimants arrive
 # through the driver's own pipeline inside a recursive build.
 #
-# THE TWO CLAIMANTS ARE PRODUCED THE WAY virglrenderer PRODUCED THEM, in
+# The two claimants are produced the way virglrenderer produced them, in
 # the order its failing round recorded, which placed the site at the
 # local-mode merge. A configure-time `config.h` names
 # the outer output, so its declared upload is placeholder-rewritten and
@@ -29,7 +29,7 @@
 # refuses in sandbox setup; with it the declared claimant is kept, the offer
 # dropped, and the driver says so once on stderr.
 #
-# BOTH HALVES ARE ASSERTED, because each alone is a fake pass. A driver that
+# Both halves are asserted, because each alone is a fake pass. A driver that
 # never produced the first claimant builds the object and prints nothing;
 # that is why the LTO swap line is required before any verdict. A compile
 # with no Built input never enters the merge and also builds; that is why
@@ -37,7 +37,7 @@
 # offered and the merge, not the scanner, resolved it.
 #
 #   PASS       the object builds, the swap fired, the guard line printed
-#              EXACTLY ONCE (the scan offers config.h from the generated
+#              exactly once (the scan offers config.h from the generated
 #              seed; the merge drops it)
 #   FAIL       "Two files claim one build path" (the class), or the object
 #              did not build for a reason this gate names

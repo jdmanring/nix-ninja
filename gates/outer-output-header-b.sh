@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A PACKAGE THAT COMPILES AGAINST HEADERS IT STAGED INTO ITS OWN OUTPUT.
+# A package that compiles against headers it staged into its own output.
 #
-# DOES NOT COVER THE WRITE SIDE, and nss has one. This gate models a compile
+# Does not cover the write side, and nss has one. This gate models a compile
 # that READS `-I$out/private/nss`. nss's gyp build also sets
 # `-Dnss_dist_dir=$out`, so edges declare OUTPUTS inside the outer output, and
 # those are refused by `normalize_build_path` from the `outputs.push` in
@@ -15,7 +15,7 @@
 #
 #   AddToStore: remote error: path '...-nss-3.112.5' is not valid
 #
-# Read from the package's own build log. THE LOG NAMES NO LTO. An earlier
+# Read from the package's own build log. The log names no LTO. An earlier
 # fixture for this class asserted LTO in its own filename and could never
 # pass: it put the header in one place, and the arm meant to be its control
 # had that path placeholder-rewritten, so neither arm could open the header

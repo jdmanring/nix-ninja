@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# SEVERAL EXTERNALPROJECTS INSTALL INTO ONE DIRECTORY, AND A LATER STEP READS
-# ALL OF THEM, on configuration B (the consumer's route).
+# Several externalprojects install into one directory, and a later step reads
+# all of them, on configuration B (the consumer's route).
 #
-# curl-impersonate 2.1.1 (consumer nixpkgs a349d4b3, 2026-12-12): boringssl,
+# curl-impersonate 2.1.1 (consumer nixpkgs a349d4b3): boringssl,
 # zstd, ngtcp2 and the rest install into one `deps/install`, and curl's
 # configure step died `OpenSSL::SSL ... target was not found` with zstd read
-# as older than 1.0. Its task carried `deps/install` as ONE store tree
+# as older than 1.0. Its task carried `deps/install` as one store tree
 # holding ngtcp2's install alone: no install step reads the tree, so each
 # step's output holds only its own files, and the newest registration
 # replaced the others (`tree_heads_after`).

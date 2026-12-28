@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# LLVM'S VCSRevision.h EDGE, DRIVEN FROM THE REAL 22.1.8 SCRIPTS ON
-# CONFIGURATION B.
+# LLVM'S VCSRevision.h edge, driven from the real 22.1.8 scripts on
+# configuration B.
 #
 # `GenerateVersionFromVCS.cmake` reaches its sibling `VersionFromVCS.cmake`
 # by bare name: it derives its own directory from CMAKE_SCRIPT_MODE_FILE at
@@ -16,7 +16,7 @@
 # 3169 llvm tasks stood behind that one header. `cmake_script_included_modules`
 # resolves `include(<Name>)` beside the script, one level deep.
 #
-# WHAT IS REAL HERE AND WHAT IS NOT. The two cmake modules are copied
+# What is real here and what is not. The two cmake modules are copied
 # verbatim from the store's llvm-src-22.1.8, and the command line is the one
 # the consumer's failing task actually ran, taken from
 # `nix log /nix/store/lfif2pbz9yw7b5km7g36l2ms4cwiwrsb-ninja-build.drv`, not
@@ -28,12 +28,12 @@
 # Configuration B (ordinary recursive-nix, /build mirror), minutes, not in
 # run-all. Blanket off, so the reader is the only route that can supply the
 # module.
-# THE VERDICT IS THE BUILD, NOT AN INPUT COUNT. `-t drv` aborts on this
+# The verdict is the build, not an input count. `-t drv` aborts on this
 # edge ("a single derivation, but 2 targets were requested"), so its stdout
 # is empty and any grep over it counts zero whatever the driver carried. The
 # edge building and the header holding llvm's own two #undef lines is the
 # property that matters, and it is exactly what failed before the fix.
-#   PASS   the edge builds AND VCSRevision.h is written
+#   PASS   the edge builds and VCSRevision.h is written
 #   FAIL   otherwise
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision
 #                        (3301b15 is the last revision before the fix)

@@ -7,12 +7,8 @@
 
 ## The problem
 
-Many real-world build systems generate source files at build-time that introduce
-dependencies which cannot be known until after the generation step completes.
-This creates a fundamental challenge: how do you handle dependencies that only
-exist after a build step runs?
-
-For example, consider this typical pattern:
+Many builds generate source files. What such a file includes is not known until
+the step that writes it has run:
 
 ```build.ninja
 # Generate a C source file
@@ -35,9 +31,8 @@ const char* get_example_name() {
 }
 ```
 
-The dependency on `config.h` cannot be discovered until after `generated.c` is
-created. When one generates a derivation for `main.p/generated.c.o` that lacks
-the `config.h` input, the compilation will fail with  "config.h: No such file or
+A derivation for `main.p/generated.c.o` that is written before `generated.c`
+exists lacks `config.h`, and the compile fails with "config.h: No such file or
 directory".
 
 ### Prior art
@@ -50,9 +45,7 @@ nixNinjaExtraInputs = [
 ];
 ```
 
-This let us avoid the problem while more fundamental pieces were taking shape,
-but needed to be removed entirely when we had proper handling of dynamic
-dependencies.
+It is gone. The variable has no effect today.
 
 ## Architecture
 
@@ -81,9 +74,9 @@ its own, a **dynamic task derivation**, or in the driver.
 - The driver adds the discovered inputs to the task derivation before it hands
   the derivation to the daemon.
 
-### Key insight: when dynamic dependencies are needed
+### When a second phase is needed
 
-Dynamic dependency handling is triggered when **both** conditions are met:
+Both have to be true:
 1. The task wants discovery (`wants_dependency_discovery`), for any of three
    reasons: it carries `deps = gcc` or a declared `depfile` and is not a link;
    its command runs a C-family compiler with `-c`, whatever the edge declares;
@@ -112,8 +105,7 @@ Three functions in `crates/nix-ninja/src/task.rs` do the work:
 
 ## Example walkthrough
 
-Let's trace through how nix-ninja handles a build graph with dynamic
-dependencies:
+A build graph with one generated source:
 
 ```build.ninja
 # Generate source file at build-time

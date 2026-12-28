@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# AN INPUT ADDED TO AN EDGE BETWEEN TWO DRIVER RUNS, WITH THE RESOLVE CACHE
-# PRESENT, MUST CHANGE THE TASK DERIVATION.
+# An input added to an edge between two driver runs, with the resolve cache
+# present, must change the task derivation.
 #
-# Observed once on A (xkeyboard-config, 2026-09-05): a build.ninja edit
+# Observed once on A (xkeyboard-config): a build.ninja edit
 # adding three implicit inputs to one edge emitted the same task hash as
 # the run before it while .nix-ninja-resolve-cache.v1 was present, and a
 # different hash once that file was deleted. The cache memoises DIRECTORY

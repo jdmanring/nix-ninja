@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A CUSTOM TARGET THAT cd's TO THE BUILD DIR'S PARENT AND RUNS A SCRIPT
-# THERE BY ABSOLUTE PATH, on configuration A.
+# A custom target that cd's to the build dir's parent and runs a script
+# there by absolute PATH, on configuration A.
 #
 # shaderc's check-copyright target has WORKING_DIRECTORY at the source
 # dir, and the tree is configured at <src>/build, so CMake emits

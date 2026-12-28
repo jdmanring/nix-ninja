@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DOES gates/README.md LIST EVERY GATE, WITH WHAT EACH ONE NEEDS?
+# Does gates/README.md list every gate, with what each one needs?
 #
 # The table is written from the scripts, so it cannot name a gate that is gone
 # or miss one that arrived: the question is the script's own first sentence, and

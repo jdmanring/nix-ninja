@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A CROSS COMPILER NAMED BY STORE PATH UNDER ITS TARGET PREFIX.
+# A cross compiler named by store PATH under its target PREFIX.
 #
 # abduco-static on configuration B, the consumer's static musl set: autotools
 # configure compiles through the consumer's cc shim as a `deps = gcc` edge
@@ -13,14 +13,14 @@
 # PATH, and this task names a compiler or binutils program", though it asks
 # PATH for nothing.
 #
-# THE COMPILER IS A STUB in a store path this gate adds itself (a gate input
+# The compiler is a stub in a store path this gate adds itself (a gate input
 # must survive a collect): `<store>/bin/x86_64-unknown-linux-musl-gcc`, a
 # `/bin/sh` script writing `ran <its own path>` to its `-o` operand, which
 # the building arms read back, so a PASS means the task ran the named program
 # from its inputs and did not merely leave a file behind; a real
 # cross gcc would cost a toolchain build and decide nothing more.
 #
-# FOUR READINGS, no `cc` anywhere on PATH:
+# Four readings, no `cc` anywhere on PATH:
 #   subject   the absolute prefixed spelling BUILDS and writes the object.
 #   bare      the same name as the command's bare program, the stub's bin on
 #             the driver's PATH (a ninja cross build naming its compiler by
