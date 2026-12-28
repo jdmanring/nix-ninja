@@ -168,10 +168,16 @@ a pull request: a fix comes with a test that fails without it.
 | how a build step becomes a Nix build | `crates/nix-ninja` |
 | what runs inside a step | `crates/nix-ninja-task` |
 | how included headers are found | `crates/deps-infer` |
+| which other files a tool such as `protoc` or `moc` reads | `crates/nix-ninja/src/task/`, one file for each family of tools |
+| what is placed in the build directory at the end | `crates/nix-ninja/src/local.rs` |
 | how it talks to the Nix daemon | `crates/nix-builder-rpc-client` |
 | the package builders | `modules/flake/pkgs` |
 
 - An edit to `crates/nix-ninja-task` makes every user build everything again.
   Make one only where the change cannot be in `crates/nix-ninja`.
 - `vendor-n2` is another project's code, under its own license.
-- [The design notes](docs/design.md) explain the terms and how the parts meet.
+- [The path of a build](docs/design.md#the-path-of-a-build) names the function for
+  each step from the `build.ninja` to the finished file. The same page explains
+  the terms.
+- [The known faults](docs/ROADMAP.md#known-faults) are the list to compare a
+  failure with before you look for a new cause.
