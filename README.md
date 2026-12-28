@@ -1,277 +1,188 @@
-<div align="center">
-
 # nix-ninja
 
-**Every translation unit is a content-addressed Nix derivation.** A killed build
-keeps every object it finished. Editing one `.cpp` compiles one object and links
-again. Another store takes the objects it lacks from an ordinary binary cache.
-
-Incremental compilation of [Ninja build files][ninja-build] using
-[Nix Dynamic Derivations][dynamic-derivations]. Choosing ninja as the build
-graph representation lets us support any build system that outputs ninja like
-CMake, meson, premake, gn, etc.
-
-This tree is maintained here, alongside upstream rather than in place of
-it. See [Origins](#origins) for the lineage.
-
-[![Demo](docs/demo.gif)](https://asciinema.org/a/711344)
-
-*An incremental rebuild driven by nix-ninja. The recording is the project's
-original demonstration and shows an earlier layout;
-`nix build .#legacyPackages.x86_64-linux.example-hello` is the current
-equivalent.*
+nix-ninja builds C and C++ projects so that no finished work is lost: every
+compiled file is stored on its own, and is used again after an interruption, on
+the next build, or on another machine.
 
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jdmanring/nix-ninja)](https://github.com/jdmanring/nix-ninja/releases)
+[![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
-[Key features](#key-features) •
-[Getting started](#getting-started) •
-[Packaging](docs/packaging.md) •
-[Roadmap](docs/ROADMAP.md) •
-[Status](docs/STATUS.md) •
-[Release policy](docs/RELEASE_POLICY.md) •
-[Design notes][design notes] •
-[Ask a question](https://github.com/jdmanring/nix-ninja/discussions) •
-[Contributing](CONTRIBUTING.md)
+It is for people who use [Nix][nix], a package manager that builds each package
+in a sandbox, as one piece. nix-ninja reads the build plan that CMake or meson
+writes for the [Ninja][ninja-build] build tool, and makes each step a Nix build.
 
-</div>
+- **A stopped build goes on where it was.** Each finished step is kept.
+- **A small edit is a small build.** One changed source file compiles one file
+  and links again.
+- **Machines share finished files** through a Nix binary cache.
 
-## Key features
+**State:** under development. It builds real packages on Linux, with
+experimental features of Nix. It does not run on macOS.
 
-> [!IMPORTANT]
-> nix-ninja depends on experimental features of Nix: 2.36.0 is the oldest
-> release known to work, and the flake pins a newer revision.
-> The tree is under active development and the roadmap is in
-> [docs/ROADMAP.md](docs/ROADMAP.md).
+| You want to | Go to |
+|---|---|
+| know whether it fits | [When to use it](#when-to-use-it) |
+| try it | [Start](#start) |
+| repair a problem | [If it fails](#if-it-fails) |
+| build a project of your own | [Packaging](docs/packaging.md) |
+| let an AI assistant do it | [AGENTS.md](AGENTS.md) |
 
-> [!WARNING]
-> macOS: there is no macOS attribute to build. This flake declares
-> `systems = [ "x86_64-linux" "aarch64-linux" ]`, so `nix build .#example-hello` on a Mac fails
-> with `does not provide attribute 'packages.aarch64-darwin.example-hello'`, or
-> the `x86_64-darwin` form on an Intel Mac.
-> See [multi-arch support](docs/ROADMAP.md#the-next-concrete-work-item-by-item),
-> item 5, and [the destination](docs/ROADMAP.md#06-the-destination) for what is
-> deliberately outside the scope.
->
-> If you hit `experimental Nix feature '...' is disabled` while passing
-> `--extra-experimental-features`, that is a separate and not macOS-specific
-> problem: a multi-user daemon reads its own `/etc/nix/nix.conf`, so the
-> features must be listed there and the daemon restarted
-> (`sudo launchctl kickstart -k system/org.nixos.nix-daemon` on macOS). A
-> stock multi-user install leaves them out on any platform. Being in
-> `trusted-users` does not substitute for it.
+## When to use it
 
-- Parses `build.ninja` files and generates a derivation per compilation unit.
-- Stores build inputs & outputs in content-addressed derivations for granular
-  and Nix-native incrementality.
-- Compatible CLI for ninja, so if you set `$NINJA` to `nix-ninja` then meson
-  just works.
-- Supports running locally (which runs `nix build` on your behalf), or inside a
-  Nix derivation (which creates dynamic derivations).
+Use it for a C or C++ package that you build with Nix, when the package is large
+and you often stop, change or repeat its build.
 
-## Getting started
+Do not use it when:
 
-`dynamic-derivations` and `ca-derivations` are experimental and their interface
-moves, so the tree is developed against Nix master, which is what its `nix`
-flake input pins. [Project status](docs/STATUS.md#what-is-supported) says which
-releases have been tested. Enable the following experimental features:
+- **You do not use Nix.** Plain [Ninja][ninja-build] keeps its build directory
+  and is faster.
+- **The package is small.** From scratch, nix-ninja took 1.5 to 6.3 times as
+  long as Ninja on the three small projects that were measured.
+  [The comparison](docs/ROADMAP.md#07-the-comparison) has all numbers.
+- **You need macOS or Windows.** Only Linux is supported.
 
-```sh
-export NIX_CONFIG="experimental-features = flakes nix-command dynamic-derivations ca-derivations recursive-nix"
-```
+## Requirements
 
-Verify by running:
-```
-$ nix config show | grep experimental-features
-experimental-features = ca-derivations dynamic-derivations fetch-tree flakes nix-command recursive-nix
-```
+- Linux on `x86_64` or `aarch64`. Most testing is done on `x86_64`.
+- Nix 2.36.0 or newer. Version 2.35.6 does not work. `nix --version` shows
+  yours.
+- The right to change the configuration of Nix on that machine.
 
-Then you can try building the examples. The examples are dynamic derivations,
-so they are exposed under `legacyPackages` and only instantiate when
-`dynamic-derivations` is enabled:
+[The status page](docs/STATUS.md#what-is-supported) says what was tested, and
+with which version.
 
-```sh
-# Builds a basic main.cpp, which prints one line when run.
-nix build .#legacyPackages.x86_64-linux.example-hello
-/nix/store/*-example-hello-hello/hello      # prints: Hello dynamic derivations!
+## Start
 
-# Builds a basic main.cpp with dependency inference for its header.
-nix build .#legacyPackages.x86_64-linux.example-header
-/nix/store/*-example-header-hello/hello     # prints: Hello header example!
+1. Add these lines to `/etc/nix/nix.conf`. On NixOS, use
+   [the module](docs/packaging.md#the-host) in place of this step and the next.
 
-# The CMake route, end to end.
-nix build .#legacyPackages.x86_64-linux.example-cmake-hello
-/nix/store/*-example-cmake-hello-hello/hello  # prints: Hello dynamic derivations!
-```
+   ```
+   experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
+   extra-system-features = builder-rpc-v0 recursive-nix
+   ```
 
-To build a project of your own, read [Packaging with nix-ninja](docs/packaging.md).
-It covers the host's configuration, the three package builders and what each
-failure means.
+   If you have a file `~/.config/nix/nix.conf` with a line
+   `experimental-features`, write the same features there: it takes precedence.
 
-`example-nix`, which builds Nix itself per translation unit, is the largest
-example. It builds in DRV mode and its `nix --version` runs. It is too slow for
-a pull request, so CI builds it weekly.
+2. Restart the Nix daemon, the background program that runs the builds. On a
+   system with systemd:
 
-If a build fails with `does not provide attribute ... example-hello`, the
-experimental features are not enabled in the DAEMON's configuration; the
-`legacyPackages` set is empty without them.
+   ```sh
+   sudo systemctl restart nix-daemon
+   ```
 
-Without cloning, every attribute works through the flake URL
-(`nix build github:jdmanring/nix-ninja#legacyPackages.x86_64-linux.example-hello`);
-the clone form is used throughout because it is what a contributor runs.
+3. Download nix-ninja:
 
-To iterate without touching the system daemon, use the throwaway store
-(`contrib/devstore.sh selftest`, then `contrib/devstore.sh run -- <cmd>`);
-see [CONTRIBUTING](CONTRIBUTING.md). It builds against the repository's
-pinned nix and never syncs back to the global store.
+   ```sh
+   git clone https://github.com/jdmanring/nix-ninja
+   cd nix-ninja
+   ```
 
-You can also try running `nix-ninja` outside of Nix, but you'll need both
-`nix-ninja` and `nix-ninja-task` to be in your `$PATH`. Make sure
-`nix-ninja-task` is from the `/nix/store` as it is needed inside derivations
-`nix-ninja` generates.
+4. Build an example. The first time, this also builds nix-ninja.
 
-```sh
-export NIX_NINJA=$(nix build --print-out-paths)
-export PATH="${NIX_NINJA}/bin:$PATH"
-# Meson respects this environment variable and uses it as if its ninja.
-export NINJA="${NIX_NINJA}/bin/nix-ninja"
-```
+   ```sh
+   nix build --print-out-paths .#legacyPackages.x86_64-linux.example-hello
+   ```
 
-Point it at any project that emits a ninja file. The examples live under
-`modules/flake/examples/`. A few are ORDINARY derivations rather than dynamic
-ones, so they sit under `packages` and build without the feature-gated set:
+   It ends with one line, a path that starts with `/nix/store/`. A warning,
+   `Ignoring dynamic derivation`, is normal. On an `aarch64` machine, write
+   `aarch64-linux` in place of `x86_64-linux`, here and in the next step.
 
-```sh
-nix build .#example-fortran-module-recursive
-nix build .#example-dotdot-source-include
-```
+5. Run the program that was built. It is the file `hello` under that path:
 
-`modules/flake/packages.nix` names both sets, and the sources are under
-`modules/flake/examples/`. The two Fortran examples also have `-recursive`
-variants under `packages`: ninja's `dyndep` realises a file before it
-schedules, which DRV mode refuses and an ordinary recursive-nix build allows.
+   ```sh
+   "$(nix build --print-out-paths .#legacyPackages.x86_64-linux.example-hello)/hello"
+   ```
 
-## Documentation
+   You see:
 
-| to find out | read |
+   ```
+   Hello dynamic derivations!
+   ```
+
+`example-cmake-hello` is the same with CMake, and `example-header` has a header
+of its own. All examples are in `modules/flake/examples/`. For your own project,
+read [Packaging with nix-ninja](docs/packaging.md).
+
+## If it fails
+
+| You see | Why | Do this |
+|---|---|---|
+| `experimental Nix feature '...' is disabled` | The daemon has not read the features. It has its own configuration, so features on your command line do not reach it | Repeat steps 1 and 2 |
+| `does not provide attribute` and the name of the example | Without the experimental features the list of examples is empty. Nix also remembers the empty list | Repeat steps 1 and 2. Then add `--no-eval-cache` to the command in step 4 and in step 5 |
+| `platform mismatch` | The name in the command is that of another kind of processor, or the computer is a Mac | Use the name of your processor, on Linux |
+| `Operation 46 not allowed` | The project uses Fortran modules or C++20 modules, which two of the three package builders cannot build | Use [`mkRecursivePackage`](docs/packaging.md#which-builder) |
+
+[Packaging](docs/packaging.md) explains the other messages. For a failure that is
+not there, [open an issue](https://github.com/jdmanring/nix-ninja/issues/new/choose)
+with the output of `nix --version`, the failing derivation and its log. For a
+question, start a
+[discussion](https://github.com/jdmanring/nix-ninja/discussions).
+
+## Demo
+
+[![Recording of an incremental rebuild in a terminal](docs/demo.gif)](https://asciinema.org/a/711344)
+
+One source file is changed, and only that file is compiled again. The recording
+is the original demonstration of the project and shows an older folder layout.
+
+## Documents
+
+| To find out | Read |
 |---|---|
 | how to build a package, and what an error means | [Packaging](docs/packaging.md) |
 | what is supported and tested today | [Status](docs/STATUS.md) |
 | what a term such as re-key, knob or configuration B means | [Terms](docs/design.md#terms) |
-| how the driver works, and the variables it reads | [Design notes][design notes] |
+| how the driver works, and the variables it reads | [Design notes](docs/design.md) |
 | how headers of generated sources are found | [Dynamic dependency inference](docs/dynamic-deps.md) |
-| what a Nix dynamic derivation is | [Dynamic derivations][dynamic-derivations] |
-| whether it is faster than ninja, with the measurements | [The comparison](docs/ROADMAP.md#07-the-comparison) |
+| what a Nix dynamic derivation is | [Dynamic derivations](docs/dynamic-derivations.md) |
+| whether it is faster than Ninja, with the measurements | [The comparison](docs/ROADMAP.md#07-the-comparison) |
 | what is open, what comes next, and what `v0.4.0` waits for | [Roadmap](docs/ROADMAP.md#milestones-at-a-glance) |
 | what each version changed | [Changelog](CHANGELOG.md) |
 | what a version number promises | [Release policy](docs/RELEASE_POLICY.md) |
 | how an AI assistant should use or change this project | [AGENTS.md](AGENTS.md) |
-| which gate to run for a change, and how to add one | [The gates](gates/README.md) |
-| what a source tree you do not trust can do, and how to report a vulnerability | [Security policy](SECURITY.md) |
+| which test script to run for a change, and how to add one | [The gates](gates/README.md) |
+| what each benchmark record is | [Records](bench/records/README.md) |
 
 ## Contributing
 
-The work is tracked in [docs/ROADMAP.md](docs/ROADMAP.md), which states each
-milestone's exit criterion and the gate that says whether it is met. Bugs and
-questions have their own channels: [open an
-issue](https://github.com/jdmanring/nix-ninja/issues/new/choose) for a failure,
-with the failing derivation and its leaf log, or start a
-[discussion](https://github.com/jdmanring/nix-ninja/discussions) for a question
-or a wide design space before writing code.
+Pull requests are welcome and reviewed. [CONTRIBUTING.md](CONTRIBUTING.md) has
+the commands for build and tests, and a throwaway Nix store that leaves your
+system alone. [The design notes](docs/design.md) give the whole picture. For a
+large change, start a
+[discussion](https://github.com/jdmanring/nix-ninja/discussions) first.
 
-Pull requests are welcome and reviewed. Please read [CONTRIBUTING](CONTRIBUTING.md)
-and the [design notes] so you understand the big picture and prior art.
+| Folder | What is in it |
+|---|---|
+| `crates/nix-ninja` | the driver: reads the build plan and makes a Nix build of each step |
+| `crates/nix-ninja-task` | runs one step inside its Nix build |
+| `crates/deps-infer` | finds the headers that a source file includes |
+| `crates/nix-builder-rpc-client` | talks to the Nix daemon |
+| `vendor-n2/` | the parser for build plans, by Evan Martin; [VENDORING.md](vendor-n2/VENDORING.md) lists our changes |
+| `gates/` | test scripts, most of them for one repaired fault each |
+| `bench/` | benchmarks and their records |
+| `contrib/` | the throwaway store for development |
 
-## What works today
+## Security
 
-[docs/STATUS.md](docs/STATUS.md) says what is tested and what is refused.
-
-`0.1` and `0.2`, the two milestones this project inherited, are complete.
-
-`0.1` is correctness. A CMake project builds end to end through the driver.
-Phony aliases expand transitively, a phony over no file is tolerated, and a
-source file that the generator also marks as a phony output still reaches the
-task that needs it.
-
-`0.2` is performance. Benchmarks cover generation and end-to-end compilation,
-and a configure step can be cached in its own derivation. A task's depfile is a
-declared output that the driver reads back, so a compile reports the headers it
-opened and not only those a scanner inferred. Files are added to the store
-concurrently, and a file whose path, length and mtime are unchanged is not sent
-again. On a 345-task project that skipped 34,412 of 35,569 files;
-[the record](bench/records/README.md) has the run.
-
-`0.3`, building packages the driver was not written against, is in progress.
-
-## Beyond the inherited milestones
-
-Most of the work here came from driving real packages, which showed failures no
-roadmap had listed: headers a package stages into its own output, soname aliases
-whose targets never reach the sandbox, linker scripts written by one step and
-named by another, manifests that list their inputs in their own markup. Each is
-closed against a gate, a script that fails on the revision before the fix. The
-gates run both outside any derivation and inside an ordinary recursive-nix
-build, because a result on one says nothing about the other.
-
-Every task derivation is a cache key, so an edit to the driver costs nothing
-only when it emits the same bytes for work it was not aimed at. That is measured
-before a change lands.
-
-Both of this project's binaries are part of every task's key, although the same
-compile driven by two revisions of the task binary gives the same object, byte
-for byte. Three environment variables replace them in the key with a declared
-generation, so that an update of either binary rebuilds nothing until the
-generation moves. They need a matching `sandbox-paths` entry in the daemon's
-configuration; unset, nothing changes. The
-[design notes](docs/design.md#keying-a-task-on-a-generation-rather-than-on-the-builder)
-have the contract.
-
-## Layout
-
-- `crates/nix-ninja` is the driver. It reads a `build.ninja`, turns each edge
-  into a derivation, and drives the build.
-- `crates/nix-ninja-task` is the builder of those derivations. It materializes
-  inputs, runs the edge's command, and places outputs.
-- `crates/deps-infer` infers the headers a translation unit opens, which Nix
-  needs declared upfront.
-- `crates/nix-builder-rpc-client` speaks the daemon's `builder-rpc-v0` protocol.
-- `vendor-n2/` is n2, by Evan Martin, vendored rather than depended on. It
-  carries its own Apache-2.0 `LICENSE`, and `vendor-n2/VENDORING.md` records the
-  revision it was taken from and the changes made to it.
-- `gates/` holds the gate scripts. Most reproduce one driver defect each and
-  need Nix with the experimental features. Some run against a clone with nothing
-  installed, and CI runs those on every push. [gates/README.md](gates/README.md)
-  lists each one with what it asks. A few more stay private because they are
-  tied to one machine or to the consumer; the roadmap's work item 1 says which.
-- `bench/` holds the end-to-end and generation benchmarks, the comparison with
-  plain ninja, and the records they wrote. `bench/records/README.md` says what
-  each record is and which published figures have none.
-- `contrib/` holds a throwaway-store development script, which `CONTRIBUTING.md`
-  describes.
-
-The MIT license below covers the source developed for nix-ninja. It does not
-cover `vendor-n2/`, which is Apache-2.0 and carries its own license file.
+Report a security problem in private, as [SECURITY.md](SECURITY.md) says. That
+page also says what a source tree you do not trust can do.
 
 ## Origins
 
-nix-ninja was started by [PDT Partners][pdt] as
-[pdtpartners/nix-ninja][upstream], and this repository continues it independently.
-The original design, the `0.1` and `0.2` milestones, and the choice of n2 as the
-parser are theirs, and their MIT license is retained in `LICENSE` below.
-
-As of December 2026, upstream's main branch last moved in July 2026, when its
-newest commit landed (that commit's author date is May 2026). Development has
-continued independently here, where it is active. The lineage matters for the
-parts that were inherited; the roadmap and everything after `0.2` are this
-project's. The intention of this project is to provide progress back upstream if
-it is desired. Otherwise this fork will be maintained on its own.
+[PDT Partners][pdt] started nix-ninja as [pdtpartners/nix-ninja][upstream]. The
+original design, the milestones `0.1` and `0.2`, and the choice of the parser
+are theirs. This repository continues the project independently, and offers its
+progress back if it is wanted. The main branch there last moved in July 2026.
 
 ## License
 
-The source code developed for nix-ninja is licensed under MIT License.
+[MIT](LICENSE), with the copyright of PDT Partners. You may use nix-ninja in a
+product that you sell, as long as you keep the license text. The parser in
+`vendor-n2/` has its own license, Apache-2.0.
 
-[design notes]: docs/design.md
-[dynamic-derivations]: docs/dynamic-derivations.md
+[nix]: https://nixos.org/
+[ninja-build]: https://ninja-build.org/
 [pdt]: https://github.com/pdtpartners
 [upstream]: https://github.com/pdtpartners/nix-ninja
-[ninja-build]: https://ninja-build.org/

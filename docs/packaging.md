@@ -150,7 +150,10 @@ into the sandbox.
 ## When it fails
 
 - **`does not provide attribute`** for a name under `legacyPackages`: the
-  evaluating Nix lacks `dynamic-derivations`.
+  evaluating Nix lacks `dynamic-derivations`. It also remembers the answer for
+  that revision of the source: once the feature is on, evaluate with
+  `--no-eval-cache`, or the message stays. A user's own
+  `~/.config/nix/nix.conf` replaces the features of `/etc/nix/nix.conf`.
 - **`experimental Nix feature '...' is disabled`** although the client passes
   it: the daemon's own `nix.conf` lacks it.
 - **A required system feature is missing**, with `builder-rpc-v0` in the

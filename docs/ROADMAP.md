@@ -303,7 +303,7 @@ The same checks run on every push to `main` and every pull request, through
 commands directly, a `lint` job running `nix flake check` on x86, and on Arm one
 job per VM test.
 
-Four of the examples the README names were built and their outputs run:
+Four of the examples were built and their outputs run:
 `example-hello`, `example-header`, `example-cmake-hello` and
 `example-fortran-module-recursive` each produce a program that prints what the
 example is for. Four more run under the VM tests rather than as a local build,
@@ -857,8 +857,8 @@ The 0.084 s and 0.074 MiB figures come from the distribution builds recorded
 in `docs/todo.md`, which is a development note rather than a `bench/records/`
 run, so they are reproducible from this repository but not from a benchmark
 record. The qtwebengine figures come from the consumer's round logs, which
-this repository does not hold. The README says which of its own numbers
-trace to a record and which do not.
+this repository does not hold. `bench/records/README.md` says which published
+figures trace to a record and which do not.
 
 The inherited item on aarch64 hardware is item 5 above.
 
