@@ -47,3 +47,20 @@ jobs:
         run: NN_KILL_AFTER=8 bench/compare-resume.sh resume.json
       - name: Take one store's objects from a cache in another
         run: bench/compare-substitution.sh substitution.json
+
+  # The flake check reads the list of known faults that `flake.lock` pins, so
+  # its answer is as old as the lock: it stayed green over eight faults. This
+  # job asks the list of today.
+  known-faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Setup Nix
+        uses: ./.github/actions/setup-nix
+      - name: Check the locked crates against the current advisories
+        run: >-
+          nix build -L --no-link .#checks.x86_64-linux.nix-ninja-audit
+          --override-input advisory-db github:rustsec/advisory-db
