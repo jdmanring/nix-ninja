@@ -17,14 +17,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.186** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.187** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 186 says how much of `0.3`
+counts verified deliverables inside the milestone, so 187 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished. The full rule, with
 what a tag means and what is and is not a stable interface, is
@@ -60,8 +60,8 @@ Before it is tagged, at the revision to be tagged:
 
 The maintainer then tags it.
 
-The state of the tree today, class by class, is a table of 335 rows. It remains
-in the private development repository, and the gate inventory beyond the published 115 is still
+The state of the tree today, class by class, is a table of 336 rows. It remains
+in the private development repository, and the gate inventory beyond the published 116 is still
 being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
 marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
 publish the remaining self-contained gates first, then prepare fixtures for
@@ -191,7 +191,7 @@ binary had to learn:
   edge is a compile or a link, and the rpath a link carries.
 
 Each closed class has a recorded instrument or witness, but the detailed
-335-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
+336-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
 boundary for a public reader instead of restating the classes: it shows what a
 clone can check and says the class-by-class evidence is not here. Publishing the
 corpus, and turning private witnesses into public arms, remains work item 1 of
@@ -696,7 +696,7 @@ provide: what to open, and how to know the change is right.
 ### 1. Publish the wider corpus, cheapest group first
 
 The instrument that verifies every closed class is not in this repository. A
-triage over the whole corpus, measured rather than asserted, splits 131 gate
+triage over the whole corpus, measured rather than asserted, splits 132 gate
 scripts three ways:
 
 1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
@@ -711,7 +711,7 @@ scripts three ways:
    `glslang-sibling-local-repro.sh` is published for its fixture shape rather
    than as a runnable arm, and answers NO ANSWER until given a derivation of
    the reader's own.
-2. **Gates that are self-contained.** 120 scripts. A copy into the repository,
+2. **Gates that are self-contained.** 121 scripts. A copy into the repository,
    plus the one path assumption in the runner, which resolves its own directory
    and then expects the gates beside it.
 3. **Gates coupled to a private tree on the executable path.** 9 scripts,
@@ -720,13 +720,13 @@ scripts three ways:
    turned into a fixture first. Three read a consumer shim by design and report
    NO ANSWER when it is absent, which is correct and stays.
 
-The split is exact and exhaustive over the 131 paths: 2 + 120 + 9 = 131, and no
+The split is exact and exhaustive over the 132 paths: 2 + 121 + 9 = 132, and no
 script falls in two
 groups. The work is therefore almost entirely group 2, which is a copy and one
 runner assumption, and group 3, which is the real cost.
 
 **Publishing is a copy; running is the cost.** Measured over the same corpus,
-111 of the 131 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
+112 of the 132 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
 `nix-store --realise`). The other 20 do not invoke it themselves (`land-ready.sh`
 reaches `nix eval` through `roadmap-numbers.sh`), though 2 of those 20 query the
 store without building:
@@ -738,7 +738,7 @@ read files that only the private development tree carries, so they fail or
 answer NO ANSWER rather than proving their subject. The private reason list
 records that per script in the separate `local/` repository.
 
-6 of the 131 EXECUTE in a clean clone and are counted by the probe that derives
+6 of the 132 EXECUTE in a clean clone and are counted by the probe that derives
 this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
 `cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
 `status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
@@ -754,9 +754,9 @@ it answers `NO ANSWER` and exits 2, which the probe excludes, and with one it
 samples live workers and prints no verdict. It is published to run by hand
 during a watchdog gap.
 
-111 of 131 development-corpus paths are symlinked to published tools under
-`gates/`; the private repository holds 20 scripts of its own and those 111
-symlinks. `gates/` carries 115, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
+112 of 132 development-corpus paths are symlinked to published tools under
+`gates/`; the private repository holds 20 scripts of its own and those 112
+symlinks. `gates/` carries 116, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
 written in the public tree and have no private counterpart, and `emission-price-knob.sh` is
 published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
 private script.
@@ -1051,8 +1051,8 @@ might not, named so that a stall is visible as one rather than as slow progress.
   distribution. `0.9` names adoption by someone else as the mitigation, which is
   also its exit criterion, so this risk and that milestone are the same problem
   seen from two directions.
-- **The verification apparatus is private.** The 335-row class table and the
-  20 of the gate corpus's 131 scripts live outside this repository. `0.5` and
+- **The verification apparatus is private.** The 336-row class table and the
+  20 of the gate corpus's 132 scripts live outside this repository. `0.5` and
   work item 1 exist to publish them, and until they land, a claim that rests
   on them is checkable only by its author.
 - **The scale claim is a projection.** `0.8`'s two slopes are measured at small n
