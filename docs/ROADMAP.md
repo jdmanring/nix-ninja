@@ -20,7 +20,7 @@ and that work is on `0.3`, not that `0.3` is nearly done.
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
-| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: six known faults, and the last build of every package |
+| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: five known faults, and the last build of every package |
 | `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
 | `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, with the test scripts published | open: item 1 |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
@@ -52,11 +52,8 @@ The maintainer then tags it.
 ### Known faults
 
 Each of these builds with ninja and not, or not in the same way, with the
-driver. The first two can leave something out of a package without an error.
+driver. The first can leave something out of a package without an error.
 
-- **Several steps fill one installed directory.** The install copies a directory
-  that more than one command writes into. Only the files that those commands
-  declare are installed. The driver prints a line that names the directory.
 - **Qt's AUTOGEN and a generated header, with `mkMesonPackage` or
   `mkCMakePackage`.** AUTOGEN gets a header that another step writes, but not
   what that header includes in turn. Qt's `moc` says nothing about a header it

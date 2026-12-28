@@ -8,12 +8,13 @@
 # nowhere, and an empty directory. A second step copies `icons` by its command
 # line, and a third reads the undeclared file. Configure left `theme/conf`.
 # What CMake installs is held to what it installs after the commands themselves
-# ran. Where two steps write in one directory, as two protoc runs do, only what
-# they declare is installed; the driver has to say so.
+# ran. Where several steps fill one directory, as two protoc runs do, all of it
+# is installed, and a step that reads it has the files of those it depends on.
 #
 #   gates/filled-install-directory-repro.sh <driver-bin>
 #
 # CONTROL: the 0.3.185 driver fails (exit 1): `theme.sh` does not find `icons`.
+# The 0.3.187 driver fails at the directory that several steps fill.
 # NO ANSWER where the commands' own tree does not install the undeclared file.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
@@ -89,15 +90,47 @@ drive NIX_NINJA_MATERIALIZE_ALL=1
 installed ours > "$TOP/got"
 diff "$TOP/want" "$TOP/got" || { echo "FAIL: a directory a step filled is installed as another one"; exit 1; }
 
-tree several
-cat > build.ninja <<N
+# Two steps fill one directory, and `c` goes on from what `a` left. `one.txt` has
+# only the files of the step it depends on, whichever of the two ends first.
+several() {
+  tree "$1"
+  cat > build.ninja <<N
 rule gen
-  command = mkdir -p $PWD/theme && date > \$out && echo \$out > \$out.more
-build theme/x: gen ../../src/theme.sh
-build theme/y: gen ../../src/theme.sh | theme/x
-default theme/y
+  command = mkdir -p $PWD/theme && sleep \$wait && date > \$out && echo \$name > \$out.more
+rule look
+  command = ls $PWD/theme > \$out
+build theme/a: gen ../../src/theme.sh
+  name = a
+  wait = $2
+build theme/b: gen ../../src/theme.sh
+  name = b
+  wait = $3
+build theme/c: gen ../../src/theme.sh | theme/a
+  name = c
+  wait = 0
+build one.txt: look | theme/a
+build late.txt: look | theme/b theme/c
+default late.txt one.txt
 N
-drive
-grep -q '^nix-ninja: the install copies theme, which 2 steps name and write in' "$TOP/drive" \
-  || { cat "$TOP/drive"; echo "FAIL: nothing is said of a directory that two steps write in"; exit 1; }
+  echo "$1 $2 $3" > ../../src/theme.sh
+  echo "file(INSTALL DESTINATION \"$TOP/$1/out\" TYPE DIRECTORY FILES \"$PWD/theme\")" > cmake_install.cmake
+  drive
+  cp one.txt "$TOP/$1/one.first"
+  drive NIX_NINJA_MATERIALIZE_ALL=1
+  (cd "$TOP/$1/build" && "$CM/bin/cmake" -P cmake_install.cmake) > "$TOP/$1/log"
+  (cd "$TOP/$1/out/theme" && for f in *; do echo "$f $(grep -c . "$f")"; done; cat ./*.more) > "$TOP/$1/names"
+}
+several first 0 3
+several second 3 0
+printf '%s\n' 'a 1' 'a.more 1' 'b 1' 'b.more 1' 'c 1' 'c.more 1' 'conf 1' a b c > "$TOP/want"
+for d in first second; do
+  diff "$TOP/want" "$TOP/$d/names" || { echo "FAIL: $d: files of a directory that several steps fill are not installed"; exit 1; }
+  cmp "$TOP/$d/one.first" "$TOP/$d/build/one.txt" || { echo "FAIL: $d: a later run gives a step other files"; exit 1; }
+  if grep -qx 'b' "$TOP/$d/build/one.txt" || ! grep -qx 'a.more' "$TOP/$d/build/one.txt"; then
+    cat "$TOP/$d/build/one.txt"; echo "FAIL: $d: a step is given the files of another than the one it depends on"; exit 1
+  fi
+  grep -qx 'b.more' "$TOP/$d/build/late.txt" && grep -qx 'c.more' "$TOP/$d/build/late.txt" \
+    || { cat "$TOP/$d/build/late.txt"; echo "FAIL: $d: a step lacks files of a directory that two others fill"; exit 1; }
+done
+cmp "$TOP/first/build/one.txt" "$TOP/second/build/one.txt" || { echo "FAIL: what a step is given depends on which one ends first"; exit 1; }
 echo "PASS: a directory a step filled is installed as the command left it"

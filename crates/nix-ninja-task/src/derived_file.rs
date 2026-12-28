@@ -1252,9 +1252,16 @@ fn copy_tree_of<C>(
         if md.is_dir() {
             copy_tree_of(top, &from, &to, copy)?;
         } else {
-            copy(&from, &to).map_err(|e| {
-                anyhow::anyhow!("copy({} -> {}): {e}", from.display(), to.display())
-            })?;
+            // An input placed there is a link, and a copy through it would
+            // write in the store.
+            copy(&from, &to)
+                .or_else(|e| match to.is_symlink() {
+                    true => fs::remove_file(&to).and_then(|()| copy(&from, &to)),
+                    false => Err(e),
+                })
+                .map_err(|e| {
+                    anyhow::anyhow!("copy({} -> {}): {e}", from.display(), to.display())
+                })?;
             // The copy carries the source mode, and a generated header is
             // often 0444. A later task that has to overwrite it dies EACCES,
             // which is the same defect the duplicate-output fix already met.

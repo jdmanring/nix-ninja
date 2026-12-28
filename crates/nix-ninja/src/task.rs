@@ -2206,6 +2206,10 @@ pub struct Runner {
     /// Files an edge writes that only the install names
     /// (`install_sources::undeclared_writers`).
     installed_outputs: HashMap<BuildId, Vec<PathBuf>>,
+    /// The directories among them that several commands fill. Each command's
+    /// tree is reached through its declared outputs alone: a command that
+    /// names the directory would be given whichever tree was there first.
+    filled_dirs: HashSet<PathBuf>,
     adopted_seeds: HashSet<FileId>,
     /// No-op edges no producer is known to write for (`noop_edge_adoptions`),
     /// scheduled as phonies.
@@ -2465,6 +2469,7 @@ impl Runner {
             pch_sources: HashMap::default(),
             adopted_outputs: HashMap::default(),
             installed_outputs: HashMap::default(),
+            filled_dirs: HashSet::default(),
             adopted_seeds: HashSet::default(),
             noop_phonies: HashSet::default(),
             kept_outputs: HashSet::default(),
@@ -2772,6 +2777,12 @@ impl Runner {
             paths.retain(|p| !known.contains(p));
         }
         found.retain(|_, paths| !paths.is_empty());
+        let mut once = HashSet::default();
+        for path in found.values().flatten() {
+            if !once.insert(path) {
+                self.filled_dirs.insert(path.clone());
+            }
+        }
         self.installed_outputs = found;
         Ok(())
     }
@@ -4124,16 +4135,20 @@ impl Runner {
         // forwarding headers already travel - which is how they reach a
         // translation unit's input list today.
         let completion = result.is_completion();
+        // A directory that several steps fill tells none of them.
+        let shared =
+            |p: &PathBuf| result.undeclared_dirs.contains(p) || self.filled_dirs.contains(p);
         let writer_outs: Vec<PathBuf> = result
             .derived_files
             .iter()
-            .filter(|d| !result.undeclared_dirs.contains(&d.build_path))
+            .filter(|d| !shared(&d.build_path))
             .map(|d| d.build_path.clone())
             .collect();
         let mut fids: Vec<FileId> = Vec::new();
         let mut tree_fids: Vec<FileId> = Vec::new();
         for derived_file in result.derived_files {
-            let edited_tree = result.undeclared_dirs.contains(&derived_file.build_path);
+            let filled = self.filled_dirs.contains(&derived_file.build_path);
+            let edited_tree = filled || result.undeclared_dirs.contains(&derived_file.build_path);
             let is_tree = is_tree_path(&derived_file.build_path) || edited_tree;
             let rides = is_tree || result.undeclared_files.contains(&derived_file.build_path);
             let fid = self.add_derived_file(files, derived_file.clone());
@@ -4145,7 +4160,13 @@ impl Runner {
                     .tree_siblings
                     .remove(&derived_file.build_path)
                     .unwrap_or_default();
-                let kept = tree_heads_after(prev, siblings, &derived_file, &result.consumed_trees);
+                // Another step can depend on the writer of a tree that this
+                // one started from, and not on this one.
+                let consumed = match filled {
+                    true => &[][..],
+                    false => &result.consumed_trees,
+                };
+                let kept = tree_heads_after(prev, siblings, &derived_file, consumed);
                 if !kept.is_empty() {
                     self.tree_siblings
                         .insert(derived_file.build_path.clone(), kept);
@@ -4167,6 +4188,7 @@ impl Runner {
                 // an earlier edge wrote before this one rewrote it.
                 if let Some(abs) =
                     absolute_twin(files, &self.config.build_dir, &derived_file.build_path, fid)
+                        .filter(|_| !filled)
                 {
                     self.derived_files.insert(abs, derived_file.clone());
                 }
@@ -4220,7 +4242,8 @@ impl Runner {
         // never reached the tree (main.moc missing). The key
         // is only ever reached through co_outputs, so the marker changes
         // nothing but the lookup; the DerivedFile keeps its real path.
-        if is_tree_path(&derived_file.build_path) {
+        let filled = self.filled_dirs.contains(&derived_file.build_path);
+        if filled || is_tree_path(&derived_file.build_path) {
             path_str.push_str("/.nn-tree");
         }
         let fid = match files.lookup(&path_str) {
