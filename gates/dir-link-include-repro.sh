@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # A compile reads its tree through links to directories and through climbs.
 #
-# A step holds files, each at the place it is declared for. Six ways in which
+# A step holds files, each at the place it is declared for. Seven ways in which
 # that was another tree than the one real gcc reads, each compiled here and
-# each stopping the compile where the tree is not the same:
+# each but the last stopping the compile where the tree is not the same:
 #
 #   next    `-I../inc -I../a/linc -I../gen`, `a/linc` a link to `inc`. gcc leaves
 #           the link out as `inc` again, and `#include_next` goes on to `gen`.
@@ -21,12 +21,15 @@
 #           directory of another name.
 #   through a step makes the source, `"../empty/../z.h"`: nothing is read from
 #           `empty`, which was looked for beside the source's copy in the store.
+#   header  a header found through `-isystem` is a link itself: gcc goes on beside
+#           the file it names, since that path is the shorter one. The step had
+#           a copy, and read the other `beside.h` without a word.
 #
 #   gates/dir-link-include-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.179 driver fails five (exit 1, `failed: next climb twice
-# inside through`), 0.3.180 three (`failed: inside back through`) and 0.3.181
-# one (`failed: through`). gcc itself compiles each in the tree first, or this is NO ANSWER.
+# CONTROL: the 0.3.179 driver fails six (exit 1, `failed: next climb twice
+# inside through header`), 0.3.180 four (`failed: inside back through header`)
+# and 0.3.181 two (`failed: through header`). gcc itself compiles each in the tree first, or this is NO ANSWER.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
@@ -59,13 +62,22 @@ echo 'int src_own;' > src/own.h
 echo '#include "../src/own.h"' > gen/back.h
 printf '#include <back.h>\nint *p = &src_own;\n' > src/back.txt
 printf '#include "../empty/../z.h"\nint *p = &top_z;\n' > src/through.txt
+# A name longer than the real path of what is below it.
+long=$(printf 'l%.0s' {1..200})
+mkdir "$long" real
+echo '#include "beside.h"' > real/r.h
+echo '#define SIDE right' > real/beside.h
+echo '#define SIDE wrong' > "$long/beside.h"
+ln -s ../real/r.h "$long/l.h"
+printf '#include <l.h>\nint SIDE;\n' > src/header.c
 
 failed=
 cd src
-for u in next climb twice inside back through; do
+for u in next climb twice inside back through header; do
   dirs='-I../inc -I../a/linc -I../gen -Inest'
   # From a directory beside `src` its climb leads to the same file.
   [ "$u" != through ] || dirs=-Inest
+  [ "$u" != header ] || dirs="-isystem ../$long"
   cmd="$CC/bin/gcc $dirs -c $u.c -o $u.o"
   made=
   if [ -e "$u.txt" ]; then
@@ -73,6 +85,7 @@ for u in next climb twice inside back through; do
     made="rule copy\\n  command = cp \$in \$out\\nbuild $u.c: copy $u.txt\\n"
   fi
   ( PATH="$BU/bin:$CU/bin:$PATH" $cmd ) || { echo "NO ANSWER: gcc itself does not compile $u.c"; exit 2; }
+  [ "$u" != header ] || grep -q right "$u.o" || { echo "NO ANSWER: gcc itself goes on beside the link"; exit 2; }
   rm "$u.o"
   [ -z "$made" ] || rm "$u.c"
   printf 'rule cc\n  command = %s\n  deps = gcc\nbuild %s.o: cc %s.c\n' "$cmd" "$u" "$u" > "$TOP/.nn-cc/$u.ninja"
@@ -82,7 +95,7 @@ for u in next climb twice inside back through; do
     NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" \
     NIX_CONFIG="extra-experimental-features = $F" \
     NIX_NINJA_NO_BUILD_DIR_SCAN=1 \
-    "$NN" -f "$TOP/.nn-cc/$u.ninja" "$u.o" 2>&1) && [ -e "$u.o" ]; then
+    "$NN" -f "$TOP/.nn-cc/$u.ninja" "$u.o" 2>&1) && [ -e "$u.o" ] && ! grep -q wrong "$u.o"; then
     echo "$u: compiled"
   else
     failed="$failed $u"

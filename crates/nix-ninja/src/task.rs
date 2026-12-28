@@ -11318,14 +11318,6 @@ fn handle_derivation_result(
             );
             DYN_UPDATE_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-            // Known before is what the headers that are no step's climb. In a
-            // package's build the step runs where the build does.
-            if !config.build_dir.starts_with("/build/") {
-                let climb = |file: &DerivedFile| leading_parent_components(&file.build_path);
-                let climb = lines.iter().map(climb).max().unwrap_or(0);
-                mirror_build_dir(&mut drv, &config.build_dir, climb)?;
-            }
-
             if let (true, Some(cmd)) = (narrows, task.cmdline.as_deref()) {
                 crate::narrow::narrow_compile(
                     &mut drv,
@@ -11340,6 +11332,7 @@ fn handle_derivation_result(
             if task.is_gcc_task {
                 crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
             }
+            mirror_for(&mut drv, &lines, &config.build_dir)?;
             drop(one_look);
 
             let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
@@ -11377,6 +11370,7 @@ fn handle_derivation_result(
         if task.is_gcc_task {
             crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
         }
+        mirror_for(&mut drv, &lines, &config.build_dir)?;
         let trees = recorded_inputs(lines.write_to(&mut drv), &config.store_dir);
         name_built_inputs(rpc_client, config, task, &mut drv)?;
         let t_add = std::time::Instant::now();
@@ -11394,6 +11388,24 @@ fn handle_derivation_result(
         place_outer_stage_outputs(rpc_client, config, task, &drv_path)?;
         Ok(SingleDerivedPath::Opaque(drv_path))
     }
+}
+
+/// `mirror_build_dir` for the files of a step at the places they stay at, and
+/// its links, whose text comes back by the build directory's names. Known
+/// before is how far those climb that the first search found, at the names it
+/// found them by. In a package's build the step runs where the build does.
+fn mirror_for(drv: &mut Derivation, lines: &InputLines, build_dir: &Path) -> Result<()> {
+    if build_dir.starts_with("/build/") {
+        return Ok(());
+    }
+    let climb = |file: &DerivedFile| leading_parent_components(&file.build_path);
+    let files = lines.iter().map(climb).max().unwrap_or(0);
+    let links = drv.env.get(&b"NIX_NINJA_ALIASES"[..]);
+    let links = links.map(|links| String::from_utf8_lossy(links));
+    let links = nix_ninja_task::derived_file::split_encoded_list(links.as_deref().unwrap_or(""))
+        .map(|link| leading_parent_components(Path::new(link)))
+        .max();
+    mirror_build_dir(drv, build_dir, files.max(links.unwrap_or(0)))
 }
 
 /// Name the outputs a derivation takes from other steps by their store paths.
