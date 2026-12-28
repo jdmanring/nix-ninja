@@ -35,15 +35,10 @@ pub struct Cli {
     #[arg(short = 't')]
     pub tool: Option<String>,
 
-    /// `-t compdb -x`: expand rspfiles into the emitted command.
-    ///
-    /// Accepted rather than merely tolerated, because meson passes it. It
-    /// sends `-t compdb -x <rules>` to any ninja advertising >= 1.9
-    /// (`generate_compdb` in mesonbuild/backend/ninjabackend.py), and
-    /// `--version` answers 1.10.0, so every meson configure sends it. Until
-    /// 2026-08-30 clap rejected it with exit 2 - meson catches that, warns
-    /// "Could not create compilation database", and carries on with no file
-    /// at all. `subtool::compdb` expands the rspfile as ninja does.
+    /// With `-t compdb`: write the contents of response files into the commands
+    // meson sends `-t compdb -x <rules>` to every ninja from 1.9 on
+    // (`generate_compdb` in mesonbuild/backend/ninjabackend.py). When that
+    // fails it warns and goes on without a compilation database.
     #[arg(short = 'x', default_value = "false")]
     pub expand_rspfile: bool,
 
@@ -115,23 +110,11 @@ pub struct Cli {
     #[arg(short = 'w', hide = true)]
     pub warn_flag: Option<String>,
 
-    /// Show all command lines while building
-    ///
-    /// A build tool that accepts this has promised a generator something.
-    /// CMake's compiler ABI detection compiles a probe with `-v -Wl,-v` and
-    /// PARSES THE BUILD OUTPUT for the link line, which is the only source of
-    /// `CMAKE_<LANG>_IMPLICIT_LINK_LIBRARIES`. Accepted and unread, it recorded
-    /// an empty list and reported success, and every Fortran link then failed
-    /// for want of -lgfortran.
-    ///
-    /// A task's command runs inside its own derivation, so its output reaches
-    /// no stream of this process, and `builder-rpc-v0`'s success reply carries
-    /// a status and a set of realisations rather than the command's output.
-    /// An OUTPUT is the channel the derivation model guarantees, so under this
-    /// flag the edge declares one more, the task tees its command into it, and
-    /// it is materialized and printed with the depfiles. `task.rs` records what
-    /// was observed of the daemon's own log, which is the obvious alternative
-    /// and did not serve.
+    /// Show the command and the output of each step
+    // CMake compiles a probe with `-v -Wl,-v` and reads the output for the link
+    // line, its only source of `CMAKE_<LANG>_IMPLICIT_LINK_LIBRARIES`. A step
+    // runs in a derivation of its own, so its output reaches this process as
+    // one more declared output, printed when the step is placed.
     #[arg(short = 'v', long = "verbose", default_value = "false")]
     pub verbose: bool,
 
