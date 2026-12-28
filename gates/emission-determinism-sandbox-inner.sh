@@ -26,8 +26,8 @@ set -uo pipefail
 # THAT target, emit it again - cannot be used: `-t drv` for a target whose
 # output is already in the directory ABORTS, in both configurations and with
 # a different message in each (A: "parsing drv aterm: expected Derive( at
-# position 0"; B: "not in uploaded_drvs cache"). That is its own finding and
-# is recorded in CLAUDE.md; here it would have destroyed the subject.
+# position 0"; B: "not in uploaded_drvs cache"). That is its own
+# finding; here it would have destroyed the subject.
 # So the directory is grown by building `grow.o` and the SUBJECT is `main.o`,
 # which is never built. This is also nearer the consumer's shape, whose
 # varying `build_dir_inputs` are values across DIFFERENT tasks of one package.

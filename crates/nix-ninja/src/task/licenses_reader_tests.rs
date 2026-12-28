@@ -763,8 +763,8 @@ fn source_root_comes_from_the_script_two_levels_up() {
 }
 
 /// Byte-identity oracle. Read-only against NN_LICENSES_SOURCE; all
-/// outputs go under NN_LICENSES_OUT. Run from
-/// `local/gates/licenses-credits-identity.sh`, not by the normal suite.
+/// outputs go under NN_LICENSES_OUT. Run by
+/// hand with both set, not by the normal suite.
 ///
 /// The build dir is the GN out dir, which is also the command cwd,
 /// exactly as production runs it: the task log reads `Setup source

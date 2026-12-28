@@ -2787,8 +2787,7 @@ impl BuilderRpcClient {
         // it: driver RSS fell from 13,335 to 4,568 MiB between two 500-task
         // windows, and a monotonic map cannot exceed a resident size that
         // drops below it. The measured figure now is 16,020 MiB at 20,000
-        // tasks of qtwebengine, and the distribution that makes it large is
-        // in `local/pending/next-rekey-batch.md`.
+        // tasks of qtwebengine.
         if self.retain_drvs {
             UPLOADED_DRV_ENTRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             UPLOADED_DRV_BYTES.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);

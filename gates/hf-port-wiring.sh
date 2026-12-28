@@ -40,8 +40,8 @@ fail() { say "FAIL  $*"; FAILS=$((FAILS + 1)); }
 
 BASE_REV=${1:-d0d90286b922b2519fcbdc8145e607dcfc295de1}
 GATES=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# The tree this script lives in: walk up to Cargo.toml, so the published copy
-# (gates/) and the private symlink (local/gates/) both find the repository root.
+# The tree this script lives in: walk up to Cargo.toml, so the script
+# and a link to it from another directory both find the repository root.
 HEAD_TREE=${2:-$(cd "$GATES" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)}
 [ -f "$HEAD_TREE/Cargo.toml" ] || die "head tree $HEAD_TREE has no Cargo.toml"
 REPO=$(cd "$(git -C "$HEAD_TREE" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)

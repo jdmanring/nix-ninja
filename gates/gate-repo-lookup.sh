@@ -3,7 +3,7 @@
 #
 # This is the defect publishing itself introduced. Most gates under `gates/`
 # used to locate the repository as `dirname $0` plus two levels, which was
-# correct in the private corpus (`local/gates/`) and wrong here: from `gates/`
+# correct two directories down, where they lay, and wrong here: from `gates/`
 # that path is the PARENT of the repository. Every such gate died in a clean
 # clone with a nix error naming no flake, so the corpus was readable and not
 # runnable, and the same files worked in the tree that wrote them.

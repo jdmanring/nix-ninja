@@ -1,8 +1,7 @@
 //! Submit ONE derivation whose builder exits non-zero, through this crate,
 //! and report what the daemon said. Exists to answer whether the worker
-//! segfault recorded in local/audits/2026-09-07-daemonstalled-is-a-worker-
-//! crash-loop.md needs this client, a CA output, or neither. Every arm is
-//! chosen by argv so one binary serves all of them:
+//! segfault seen after a failed build needs this client, a CA output, or
+//! neither. Every arm is chosen by argv so one binary serves all of them:
 //!
 //!   failing_build <ca|ia> <bash-store-path> [<builder-path>]
 //!
@@ -12,7 +11,7 @@
 //! bash from the inputs, which is how a task derivation names its builder
 //! under the stable-builder knob: `/nn-task/bin/nix-ninja-task`, mounted by
 //! the daemon's `extra-sandbox-paths` and registered as no input at all.
-//! Run it INSIDE a recursive-nix derivation (see local/gates) to reach the
+//! Run it INSIDE a recursive-nix derivation (as gates/ does) to reach the
 //! same daemon flag the driver runs under; outside one it exercises the
 //! plain daemon socket.
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
@@ -367,8 +366,7 @@ fn mint_layer(
 }
 
 /// `fanin <bash-store-path> <N> <K> <S>`: one request for a task whose Built
-/// inputs are N earlier tasks' outputs (local/pending/daemon-worker-growth-
-/// fixture.md). With NN_FANIN_LEAVES_FIRST set, the leaves are realised first
+/// inputs are N earlier tasks' outputs. With NN_FANIN_LEAVES_FIRST set, the leaves are realised first
 /// in one request each, then the fan-in; otherwise only the fan-in is
 /// requested, so its unbuilt closure is built inside that request.
 ///
@@ -616,8 +614,8 @@ fn fanin_inner(mut args: impl Iterator<Item = String>) {
     std::fs::write(std::env::var("out").expect("$out"), "done\n").expect("write $out");
 }
 
-/// `serial <bash-store-path> <N> <K> <S>`: the daemon worker growth fixture
-/// (local/pending/daemon-worker-growth-fixture.md). Adds K text sources and
+/// `serial <bash-store-path> <N> <K> <S>`: the daemon worker growth fixture.
+/// Adds K text sources and
 /// mints N task derivations shaped like the driver's (floating CA NAR
 /// outputs, each task naming every source in its input sources, as a
 /// layer-1 task names its inputs, and carrying S bytes of `passAsFile`

@@ -11,8 +11,7 @@
 # once per `#if` arm where the compiler takes the first and the walk kept the
 # last. This fixture defines its macro ONCE, so there is no arm to lose. A
 # registered arm would therefore be a permanent false green, which is why
-# `local/gates/registered.sh` excludes it with this reason and CLAUDE.md lists it
-# as excluded rather than registered.
+# no runner has one.
 #
 # Before it can become an arm: declare the `#if` arms in the fixture, then drive
 # a real macro-class package on the branch and confirm the old driver fails it.

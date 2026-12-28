@@ -7,7 +7,7 @@
 //! times on `Failed to find -MMD: cannot find binary path` while CMake,
 //! whose build statements stay in the root file, was untouched.
 //!
-//! THE END-TO-END ARM IS `local/gates/argv0-tokenizer-repro.sh`, which
+//! THE END-TO-END ARM IS `gates/argv0-tokenizer-repro.sh`, which
 //! drives real builds through the driver and pins the failing shapes too.
 //! This file is the seconds-long half: it reads the expanded command out of
 //! the graph, so it says WHICH binding was lost rather than that a build

@@ -16,7 +16,7 @@
 # nothing and a discarded log answers nothing. Either reports `no stats` and
 # never `0`.
 #
-#   local/gates/example-arm-census.sh [--build]
+#   gates/example-arm-census.sh [--build]
 #
 # Without --build it reads `nix log` for what the store already knows, which
 # is seconds. With --build it builds every example first, which is minutes to

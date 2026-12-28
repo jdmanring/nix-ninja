@@ -58,7 +58,7 @@ fi
 [ -n "${NN_GATE_SRC:-}" ] && FLAKE=$NN_GATE_SRC
 
 # THE DEPENDENCY'S OWN CMakeLists IS INLINE, NOT A FILE IN THE PRIVATE TREE.
-# It used to be read from `local/gates/fixtures/`, which a clone does not
+# It used to be read from a directory that a clone does not
 # carry: the path reached `builtins.path` inside the derivation expression, so
 # a clone got a nix eval stack trace from constructing the expression, before
 # the NO ANSWER guard below could run. Measured 2026-11-18 by audit.

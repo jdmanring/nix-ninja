@@ -237,5 +237,5 @@ if [ "$fails" = 0 ]; then
   exit 0
 fi
 echo "$fails expectation(s) moved. If a KNOWN GAP now builds, class 22 or the"
-echo "argv0 picker changed: update this table and CLAUDE.md together."
+echo "argv0 picker changed: update this table."
 exit 1

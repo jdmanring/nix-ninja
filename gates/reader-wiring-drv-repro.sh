@@ -7,8 +7,8 @@
 # spelling. They do NOT prove the driver KEEPS it: a candidate goes through
 # `rebase_post_cd`, then two absolute-path filters (`starts_with(store_dir)`
 # and `!same_project_tree`), and an ABSOLUTE spelling is dropped in silence -
-# the reader looks fixed and the task still fails. CLAUDE.md names this as the
-# trap; until now no instrument exercised it.
+# the reader looks fixed and the task still fails. Until this
+# gate no instrument exercised that.
 #
 # WHAT THIS ASSERTS. Run the driver's `-t drv` over a fixture whose edge carries
 # only the declared file, and read NIX_NINJA_INPUTS on the emitted derivation.
@@ -77,8 +77,7 @@ QGN_TASK=${NN_QGN_TASK:-$(b "git+file://$REPO?rev=$QGN_REV#nix-ninja-task")}
 # five readers (tablegen, xinclude, rst, gresource, python -m), so none is
 # present. Arms 47, 49 and 50 use the pin pair, which predates theirs.
 # licenses.py has no arm here: `licenses_resolve` refuses any script whose
-# sha256 is not the measured one, so a fixture cannot drive it;
-# local/gates/licenses-credits-b.sh drives the real script instead.
+# sha256 is not the measured one, so a fixture cannot drive it.
 EAR_REV=$(git -C "$REPO" rev-parse "${NN_EAR_REV:-37e658c^}") || exit 2
 EAR_DRV=${NN_EAR_DRV:-$(b "git+file://$REPO?rev=$EAR_REV#nix-ninja")}
 EAR_TASK=${NN_EAR_TASK:-$(b "git+file://$REPO?rev=$EAR_REV#nix-ninja-task")}
@@ -583,7 +582,7 @@ printf 'rule gir\n  command = cd %s/src && %s/g-ir-scanner %s/build/out.gir app.
 # `Opaque` input, which lands in `inputs.srcs`, while `inputs.drvs` holds the
 # DYNAMIC derivation inputs and is EMPTY here. Reading `drvs` alone returned 0
 # against a derivation that carried the wrapper, which is the three-input-lists
-# trap CLAUDE.md records. Both fields are read, and the PATH entry is asserted
+# trap. Both fields are read, and the PATH entry is asserted
 # too, because a fix that supplied one without the other would still fail.
 G_CC=$(python3 -c "
 import json

@@ -25,7 +25,7 @@
 # environment, so the driver has nothing to forward and the pre-fix behaviour
 # is reproduced without a second driver.
 #
-#   local/gates/p11kit-xml-catalog-repro.sh <driver-bin>
+#   gates/p11kit-xml-catalog-repro.sh <driver-bin>
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)

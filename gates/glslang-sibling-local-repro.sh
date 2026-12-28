@@ -40,8 +40,7 @@ set -u
 # is a property of the consumer's pin at the time, not of this tree, so a
 # garbage collection makes this gate answer NO ANSWER rather than prove
 # anything. It is published for the fixture shape, not as a runnable arm; give
-# `NN_GLSLANG_DRV` a derivation of your own to use it. `local/gates/REASONS.md`
-# records why it is not registered.
+# `NN_GLSLANG_DRV` a derivation of your own to use it.
 DRV=${NN_GLSLANG_DRV:-/nix/store/547bxb2gri5ss5s0wcb79mci42z26f2p-ninja-build.drv}
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 [ -e "$DRV" ] || { echo "NO ANSWER: $DRV is not in the store"; exit 2; }

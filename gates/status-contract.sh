@@ -9,7 +9,7 @@
 # stale commit count, one level up: a document asserting a state nobody derives.
 #
 # THE PAGE IS ALSO THE LAST PUBLIC ARTIFACT WITH NO GATE AT ALL (measured
-# 2026-11-17: `grep -l STATUS.md gates/*.sh local/gates/*.sh` returned nothing).
+# 2026-11-17: `grep -l STATUS.md gates/*.sh` returned nothing).
 # Every other public document already had one: the roadmap has
 # roadmap-numbers.sh and the changelog has changelog-citations.sh. The status
 # page had a reader's trust.

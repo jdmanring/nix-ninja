@@ -4,8 +4,8 @@
 //! tools that really are no-ops here. `compdb` is not one of them: it is the
 //! only subtool besides `drv` whose whole purpose is to WRITE DATA to stdout,
 //! and returning `Ok(())` without printing gave every caller an empty
-//! `compile_commands.json` and an exit status of zero - the exact shape the
-//! logging contract in `CLAUDE.md` warns about, where silence reads as data.
+//! `compile_commands.json` and an exit status of zero, where
+//! silence reads as data.
 //!
 //! It had already cost a package a workaround: the nix example blanked out
 //! nix's `clean_compdb.py`, a meson postconf script that reads the database

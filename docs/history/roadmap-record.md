@@ -379,8 +379,7 @@ an input fails loudly through the discovery-cache gate
 (`discovery-cache-added-input.sh`: a hit emits the run-one derivation byte
 for byte, an added input re-keys, and the re-keyed run equals the
 cache-deleted run). Priced FREE by `emission-price.sh` (task `drvPath`
-unmoved, five shapes identical), price recorded in
-`local/pending/next-rekey-batch.md`. Passing the directory from the retry
+unmoved, five shapes identical). Passing the directory from the retry
 loop is consumer-side work.
 
 ### 12. Serialize link-phase tasks (qtwebengine priority)

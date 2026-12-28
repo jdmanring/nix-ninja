@@ -95,7 +95,7 @@ fn each_version_is_answered_by_its_own_option() {
 /// WHAT THIS DOES NOT PIN: that anything READS the value. The bridge to
 /// `NIX_NINJA_KEEP_GOING` sits inside `run`, past a daemon connection, so
 /// deleting it leaves this test green - the shape this tree has shipped five
-/// times. The wire belongs to `local/gates/ninja-flag-surface.sh`, which
+/// times. The wire belongs to `gates/ninja-flag-surface.sh`, which
 /// drives the binary; asserting it here would need `run` split for the test's
 /// benefit, which this project's notes refuse for a one-line decision.
 #[test]

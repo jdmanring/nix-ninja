@@ -24,8 +24,8 @@
 #
 # THIS REDUCTION DOES NOT REPRODUCE THE CLASS, AND THAT IS ITS RESULT. Run
 # against a9c7095, before the fix, it completes with no double-named add. So
-# it says nothing about whether ae7e6d1 removes the defect, and the prediction
-# in CLAUDE.md stays a prediction.
+# it says nothing about whether ae7e6d1 removes the defect, and that it
+# does stays a prediction.
 #
 # What it DOES bound, which is worth more than another attempt: a product that
 # the GRAPH KNOWS does not take the opaque-upload path at all. Materialized as
@@ -36,7 +36,7 @@
 # file in the build directory that is materialized and is NOT a graph output.
 # Do not build a third variant of this one.
 #
-#   local/gates/openblas-double-name-repro.sh <driver-bin>
+#   gates/openblas-double-name-repro.sh <driver-bin>
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)

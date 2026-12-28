@@ -11573,8 +11573,7 @@ fn recorded_inputs<'a>(mut build_paths: Vec<&'a str>, store_dir: &StoreDir) -> V
 ///
 /// LOCAL MODE ONLY, and that is a gap rather than a choice: on the output
 /// derivation path the driver runs inside the outer derivation and the same
-/// staging has nowhere to copy to. Recorded in
-/// local/pending/nss-outer-output-write.md.
+/// staging has nowhere to copy to.
 fn place_outer_stage_outputs(
     rpc_client: &Arc<BuilderRpcClient>,
     config: &RunnerConfig,
@@ -23506,8 +23505,8 @@ mod forced_include_seeds_tests;
 /// NOT `-Winvalid-pch`, which reads like the same signal and is not: meson
 /// puts it in the default warning set of EVERY C and C++ compile, so keying
 /// on it disabled the depfile read-back for every meson package in the
-/// distribution. Caught by `local/second-run.sh`, which is the gate that
-/// exists for exactly this feature.
+/// distribution. Caught by building one package twice and counting what the
+/// second run read back.
 ///
 /// Over-triggering costs a scan where a read-back would have done, which is
 /// the behavior that stood before the read-back existed. Under-triggering
@@ -24990,7 +24989,7 @@ pub fn discover_c_includes(
             // KEPT AS A CLIMB, NOT AS AN ABSOLUTE PATH. An absolute spelling
             // leaves this function and is then dropped by the wiring filters
             // (`starts_with(store_dir)`, `same_project_tree`) without a word,
-            // which is the trap the readers' section of CLAUDE.md names. A
+            // so the input is missing and nothing says so. A
             // `../clc/include` spelling resolves against the build dir (the
             // process cwd here) exactly as the compiler resolves it, and the
             // path the reader emits from it stays relative.
@@ -25198,7 +25197,6 @@ pub fn discover_c_includes(
             // sandbox can offer answers to that name. Carrying it
             // needs the include path rewritten to wherever the task
             // stages it, which is a larger change than this guard.
-            // Recorded in local/pending/next-rekey-batch.md.
             let outer = outer_objects
                 .iter()
                 .find(|(name, _)| *name == hash_path)
@@ -25632,7 +25630,7 @@ fn python_module_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
 /// it, and `Option.resolve` reopens `resolve().name` of any section entry that
 /// is a link. Links are listed as links (not followed): upstream's eight
 /// `symbols/` aliases must reach the task as link text. Measured on 2.48 with
-/// the real generator (local/tools/xkb-placement-arms.py): only copies with
+/// the real generator: only copies with
 /// the aliases as link text reproduce the plain tree's rules byte for byte.
 pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
     if !root.join("rules/generator/__init__.py").is_file() {

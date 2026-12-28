@@ -156,8 +156,7 @@ fn prepare_build_environment(store_dir: &StoreDir) -> Result<(PathBuf, HashMap<P
 ///
 /// 189 occurrences of the message in one round, 161 rdma-core and 28
 /// llvm-tblgen, counted by the consumer over round 19. That is a count of
-/// OCCURRENCES; CLAUDE.md's "185 task failures" is a count of TASKS and the
-/// two are not the same unit. The guard `4e591a0` added is an ancestor of
+/// OCCURRENCES, not of the tasks that failed. The guard `4e591a0` added is an ancestor of
 /// that round's pin, which is verified here; that the round WAS pinned
 /// there is the consumer's reading of their own lock.
 /// Every edition needs clang.

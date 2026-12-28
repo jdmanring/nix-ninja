@@ -3,9 +3,9 @@
 #
 # Class 19 is "an edge's other outputs are not placed". openfec and brotli
 # both PRODUCE a soname alias and consume it nowhere themselves, so their
-# arms assert placement and the round trip and stop. CLAUDE.md already says
-# what that leaves uncovered: "the failure needs a CONSUMER that takes the
-# alias as an input", and brotli was the one member of the class that could
+# arms assert placement and the round trip and stop. That
+# leaves uncovered a failure that needs a CONSUMER taking the alias as an
+# input, and brotli was the one member of the class that could
 # not exhibit it.
 #
 # onetbb is that consumer, reported live at addff59 - a pin carrying 93346c2,
