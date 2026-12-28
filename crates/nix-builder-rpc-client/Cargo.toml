@@ -15,7 +15,7 @@ harmonia-store-path = { workspace = true }
 harmonia-store-remote = { workspace = true }
 harmonia-utils-hash = { workspace = true }
 memchr = "2"
-nix-nar = "0.3"
+nix-nar = "0.6"
 rustc-hash = "1.1.0"
 thiserror = "1"
 tokio = { version = "1", features = ["rt", "io-util", "net", "sync", "macros"] }

@@ -23005,7 +23005,7 @@ fn walk_dir_capped_uncached(
 /// is fatal; an upload that succeeds never retries.
 /// DECIDED BY PRESENCE, NOT BY THE ERROR. A file gone between canonicalize
 /// and the NAR encoder's open comes back as `io::Error::other("IO error on
-/// <path>: ...")`: nix-nar 0.3.1 rebuilds every open error that way
+/// <path>: ...")`: nix-nar rebuilds every open error that way
 /// (`annotate_err_with_path`), so no `NotFound` survives to be matched.
 /// DEFER(a carried directory that a parallel job writes into on a stable
 /// graph): such a carry is timing-dependent with or without this; branch
