@@ -181,6 +181,9 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
     if links.found.is_empty() && headers.is_empty() {
         return;
     }
+    // The lines come in the order of a hash table, which is another one where
+    // they were put in differently.
+    headers.sort_by(|(a, _), (b, _)| a.build_path.cmp(&b.build_path));
     let had = text(drv, LINKS).unwrap_or_default();
     let mut pairs: Vec<String> = split_encoded_list(&had).map(str::to_string).collect();
     for (file, (real, says)) in headers {
@@ -319,16 +322,23 @@ mod tests {
                 "own.h"
             ]
         );
-        let mut links: Vec<_> = links.unwrap().lines().map(str::to_string).collect();
-        links.sort();
         assert_eq!(
-            links,
-            [
-                "../plain/again.h=../inc/sub/r.h",
-                "../plain/home.h=../b/own.h",
-                "../plain/l.h=../inc/sub/r.h"
-            ]
+            links.unwrap(),
+            "../plain/again.h=../inc/sub/r.h\n../plain/home.h=../b/own.h\n../plain/l.h=../inc/sub/r.h"
         );
+        // In one order, however many there are and in whatever order they came.
+        for n in 0..40 {
+            link("../inc/sub/r.h", &format!("plain/n{n}.h"));
+        }
+        let name = |n: usize| format!("n{n}.h");
+        let many = |ns: Vec<usize>| {
+            let file = |n: &usize| object(&name(*n), &format!("../plain/{}", name(*n)));
+            let files: Vec<_> = ns.iter().map(file).collect();
+            given(&files, "../plain").1.unwrap()
+        };
+        let links = many((0..40).collect());
+        assert!(links.lines().is_sorted() && links.lines().count() == 40);
+        assert_eq!(links, many((0..40).rev().collect()));
 
         // What was told of it before is not told beside that.
         let again = [object("again.h", "../plain/again.h")];
