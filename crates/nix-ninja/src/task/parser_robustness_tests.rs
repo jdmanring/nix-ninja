@@ -259,6 +259,7 @@ fn no_command_reader_panics_on_a_damaged_command() {
         names_named_toolchain_needs_path,
         names_only_absolute_toolchain,
         particleshadergen_writes(b),
+        python_cwd_files(b),
         qapi_gen_feature_writes(b, &outs),
         qrcalias_trees(b),
         qt_final_prl_paths(b),

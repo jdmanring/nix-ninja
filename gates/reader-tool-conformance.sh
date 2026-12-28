@@ -38,7 +38,7 @@ TASK=${NN_GATE_TASK:-$(b "$SRC#nix-ninja-task")} || { echo "NO ANSWER: the nix-n
 TOOLS=$(b --impure --expr "
   let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; s = builtins.currentSystem; p = f.inputs.nixpkgs.legacyPackages.\${s};
   in p.buildEnv { name = \"conformance-tools\"; pathsToLink = [ \"/bin\" \"/libexec\" ]; ignoreCollisions = true;
-    paths = map p.lib.getBin (with p; [ gcc coreutils bash gnugrep gnused m4 patchelf strace python3 perl cmake
+    paths = map p.lib.getBin (with p; [ gcc coreutils bash gnugrep gnused gnutar findutils m4 patchelf strace python3 perl cmake
       swig bison flex protobuf flatbuffers capnproto nasm sassc libxslt libxml2 ])
       ++ [ p.glib.dev p.qt6.qtdeclarative f.inputs.nix.packages.\${s}.default ]; }") || { echo "NO ANSWER: the tools did not build"; exit 2; }
 export NN TASK TOOLS F
@@ -171,6 +171,20 @@ case("shell-cwd", "cd ../s && sh $in ../b/o.txt", {
     "s/tools/run.sh": "# \xe9\ncat three.txt\n", "s/one.txt": "1\n", "s/sub/two.txt": "2\n", "s/three.txt": "3\n",
     "s/pages/p.txt": "p\n", "s/gtk/widgets/w": "w\n", "s/assets/a.svg": "a\n", "s/assets/in/b.svg": "b\n",
     "s/plain/c": "c\n", "s/no/x": "", "s/sub/no.txt": ""}, ["o.txt"])
+
+case("shell-pack", "cd ../s && sh $in ../b/o.txt", {
+    "s/g.sh": 'T=$(mktemp -d)\ntar -cf "$T/a.tar" packed\nfind found -type f -exec cat {} + > "$1"\nrm -rf "$T"\n',
+    "s/packed/in/a": "a\n", "s/found/b": "b\n", "s/no/c": ""}, ["o.txt"])
+case("shell-cd", "cd ../s && sh $in ../b/o.txt", {
+    "s/g.sh": 'o=$(pwd)/$1\ncat *.txt > "$o"\ncd "$(dirname "$0")/deep" && cat one.dat more/*.dat >> "$o"\n',
+    "s/a.txt": "a\n", "s/a.no": "", "s/deep/one.dat": "1\n", "s/deep/more/two.dat": "2\n", "s/deep/no.dat": ""}, ["o.txt"])
+case("python-cwd", "cd ../s && python3 $in ../b/o.txt", {
+    "s/g.py": 'import sys\n# open("no.txt")\ntext = open("data/one.txt").read() + open(\'./two.txt\').read()\nopen(sys.argv[1], "w").write(text)\n',
+    "s/data/one.txt": "1\n", "s/two.txt": "2\n", "s/no.txt": ""}, ["o.txt"])
+case("python-lists", "cd ../s && python3 $in ../b/o.txt", {
+    "s/g.py": 'import glob, os, sys\nnames = [os.path.join("all", n) for n in sorted(os.listdir("all"))] + glob.glob("some/*.txt")\n'
+              'open(sys.argv[1], "w").write("".join(open(n).read() for n in names))\n',
+    "s/all/a": "a\n", "s/some/b.txt": "b\n", "s/no/c.txt": ""}, ["o.txt"])
 
 case("qml", "$TOOLS/libexec/qmlcachegen -I none -I q -I alt -i q/org/app/qmldir --resource r.qrc --resource-path /m.qml -o m.cpp $in", {
     "s/m.qml": 'import QtQml; import org.lib as L\n// import org.no\nQtObject { property L.Thing t; function f(): int { return t.size } }\n',

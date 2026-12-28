@@ -4,7 +4,7 @@
 use super::{
     assembler_file_names, assembler_referenced_paths, cmake_file_reads, compile_search_roots,
     in_build_dir, own_output_spellings, py_computed_paths, py_path_expressions,
-    python_computed_carries, read_text, shell_script_paths, Scratch,
+    python_computed_carries, python_cwd_files, read_text, shell_script_paths, Scratch,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
@@ -152,6 +152,7 @@ fn a_shell_script_names_sources_from_the_directory_it_runs_in() {
         "four.txt",
         "gtk",
         "known",
+        "no.txt",
         "one.txt",
         "pages",
         "plain",
@@ -359,4 +360,25 @@ fn an_own_output_is_known_under_every_spelling() {
             assert_eq!(own_output_spellings(paths.iter(), &outs, build_dir), all);
         }
     }
+}
+
+/// Only what the script names from the command's directory, and only sources:
+/// a file of the build directory has its own rules.
+#[test]
+fn a_python_script_names_files_from_the_commands_directory() {
+    let d = Scratch::new(format!("nn-py-cwd-{}", std::process::id()));
+    let (s, b) = (d.join("s"), d.join("b"));
+    std::fs::create_dir_all(s.join("data")).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    for name in ["s/data/one.txt", "s/two.txt", "s/no.txt", "b/made.txt"] {
+        std::fs::write(d.join(name), "").unwrap();
+    }
+    let text = "open('data/one.txt')\n# open('no.txt')\nopen(\"./two.txt\")\n\
+                open('../b/made.txt'), 'data', 'gone.txt', 'g.py'\n";
+    std::fs::write(s.join("g.py"), text).unwrap();
+    let cmd = "cd ../s && /nix/store/x/bin/python3.13 g.py ../b/o";
+    let want = [s.join("data/one.txt"), s.join("two.txt")];
+    assert_eq!(*python_cwd_files(cmd, &b), want);
+    assert!(python_cwd_files("python3 ../s/g.py o", &b).is_empty());
+    assert!(python_cwd_files("cd ../s && cat g.py", &b).is_empty());
 }

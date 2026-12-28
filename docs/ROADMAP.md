@@ -20,7 +20,7 @@ and that work is on `0.3`, not that `0.3` is nearly done.
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
-| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: four known faults, and the last build of every package |
+| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: three known faults, and the last build of every package |
 | `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
 | `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, with the test scripts published | open: item 1 |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
@@ -54,10 +54,6 @@ The maintainer then tags it.
 Each of these builds with ninja and not, or not in the same way, with the
 driver. Two of them give no error, and say so.
 
-- **A script that reads files nobody declares.** The driver finds the files a
-  shell script names or copies with `cp`. It does not find a directory that is
-  copied with another tool, or a file that a Python script opens relative to the
-  directory it runs in. The step fails and names the file.
 - **A built file that the package replaces.** A package may write over a built
   file, for example to strip or sign it, and the next run has to keep that. It
   does inside a Nix build. Outside one, and for a file in a directory that one
@@ -77,6 +73,9 @@ driver. Two of them give no error, and say so.
 - **`mkMesonPackage` and `mkCMakePackage` cannot look into a generated file while
   they plan.** Fortran modules, C++20 modules, and lists such as a generated
   `.qrc` that name further inputs need `mkRecursivePackage`.
+- **The driver reads a script, it does not run it.** It finds files that a shell or
+  Python script names as they are written. One whose name is put together while
+  the script runs is missing in the step, which fails and names it. Declare it.
 - **A memory limit set on the builds is not seen from inside a build.** The
   sandbox has no `/sys/fs/cgroup`. Set `NIX_NINJA_HEAP_LIMIT_MIB`,
   `NIX_NINJA_PLACEMENT_WIDTH` and the number of jobs by hand.

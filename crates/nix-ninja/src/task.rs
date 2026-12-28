@@ -6200,7 +6200,9 @@ impl Runner {
             // Asked of the command as it is written: the rewritten one has
             // lost a `cd` to a directory above the build dir.
             let written = build.cmdline.as_deref().unwrap_or(cmdline);
-            for p in shell_script_paths(written, &self.config.build_dir) {
+            let mut named = shell_script_paths(written, &self.config.build_dir);
+            named.extend_from_slice(&python_cwd_files(written, &self.config.build_dir));
+            for p in named {
                 let rel = relative_from(&p, &self.config.build_dir).unwrap_or_default();
                 let rel = rel.to_string_lossy();
                 match source_dir_arg(&self.config.build_dir, Path::new(""), &rel, &[]) {
@@ -26637,7 +26639,7 @@ fn command_script(
 /// sources is read in the same shell, and one it runs in a shell of its own.
 ///
 /// So is a source file it names from the command's directory, and a source
-/// directory it copies or globs in. breeze-gtk 6.8.4's `build_theme.sh` ends
+/// directory it copies, packs or globs in. breeze-gtk 6.8.4's `build_theme.sh` ends
 /// with `cp -r assets/ "${INSTALL_TARGET}"`, no edge declares a file of
 /// `assets`, and its task died `cp: cannot stat 'assets/'` (B, task
 /// `8nh11gb7`).
@@ -26645,11 +26647,10 @@ fn command_script(
 /// Only what exists is named, so a branch the run does not take costs an
 /// input nobody needed. The directory the command or a script stands in is
 /// never one of them, nor one above it: that is where a copy goes as often as
-/// where it comes from.
-/// DEFER(a task that fails on a file its script globs beside itself): a glob
-/// in one of those directories is not expanded.
-/// DEFER(a task that fails on a file its script reads after a `cd`): a name
-/// is looked up from where the script starts.
+/// where it comes from. A glob there gives the files in it that it matches.
+///
+/// A name is looked up in each directory that a script has gone to by then,
+/// and not only in the last: whether a `cd` was in a subshell is not read.
 pub fn shell_script_paths(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     /// Stands before a path known to be spelled from the script.
     const KNOWN: char = '\u{1}';
@@ -26659,6 +26660,8 @@ pub fn shell_script_paths(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     struct Walk {
         /// Where the command runs.
         root: PathBuf,
+        /// That, and where a script goes with `cd`.
+        places: Vec<PathBuf>,
         build_dir: PathBuf,
         seen: Vec<(String, String)>,
         out: Vec<PathBuf>,
@@ -26778,8 +26781,22 @@ pub fn shell_script_paths(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
                     .split(|c: char| c.is_whitespace() || "'()<>=:,".contains(c))
                     .filter(|w| !w.is_empty())
                     .collect();
+                let runs = |names: [&str; 3]| {
+                    let name = |w: &&str| w.rsplit('/').next().is_some_and(|w| names.contains(&w));
+                    words.iter().any(name)
+                };
                 // A copy goes to its last word.
-                let copies = words.iter().any(|w| *w == "cp" || w.ends_with("/cp"));
+                let copies = runs(["cp", "rsync", "scp"]);
+                let packs = runs(["tar", "zip", "find"]);
+                if let ["cd", to, ..] = words[..] {
+                    let to = to.split_once(KNOWN).map_or(to, |(_, p)| p);
+                    let from = w.places.last().unwrap_or(&w.root);
+                    let at = normalize_build_path_lexical(&from.join(to));
+                    if at.is_dir() && !w.places.contains(&at) {
+                        w.places.push(at);
+                    }
+                    continue;
+                }
                 for (i, word) in words.iter().enumerate() {
                     let known = word.split_once(KNOWN).map(|(_, p)| p);
                     if known.is_none() && (word.starts_with(['/', '-']) || word.contains(OPAQUE)) {
@@ -26787,53 +26804,137 @@ pub fn shell_script_paths(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
                     }
                     let p = known.unwrap_or(word);
                     let glob = p.find(['*', '?', '[']);
-                    let p = match glob {
-                        Some(i) => p[..i].rsplit_once('/').map_or("", |(dir, _)| dir),
-                        None => p,
+                    let (p, pattern) = match glob {
+                        Some(i) => p[..i]
+                            .rsplit_once('/')
+                            .map_or(("", p), |(dir, _)| (dir, &p[dir.len() + 1..])),
+                        None => (p, ""),
                     };
-                    let p = lexical_join(Path::new(""), Path::new(p));
-                    let at = normalize_build_path_lexical(&w.root.join(&p));
-                    let made_here = at.starts_with(&w.build_dir);
-                    let named = if at.is_dir() {
-                        let script = normalize_build_path_lexical(&w.root.join(here));
-                        let stands_in = [&w.root, &w.build_dir, &script];
-                        (glob.is_some() || (copies && i + 1 < words.len()))
-                            && !made_here
-                            && !stands_in.iter().any(|d| d.starts_with(&at))
-                    } else {
-                        glob.is_none() && at.is_file() && (known.is_some() || !made_here)
-                    };
-                    if !named {
-                        continue;
-                    }
-                    if !w.out.contains(&at) {
+                    for place in w.places.clone() {
+                        let p = lexical_join(Path::new(""), Path::new(p));
+                        let at = normalize_build_path_lexical(&place.join(&p));
+                        let made_here = at.starts_with(&w.build_dir);
+                        let named = if at.is_dir() {
+                            let script = normalize_build_path_lexical(&w.root.join(here));
+                            let mut stands_in = w.places.iter().chain([&w.build_dir, &script]);
+                            if stands_in.any(|d| d.starts_with(&at)) {
+                                if glob.is_some() && !made_here {
+                                    w.out.extend(files_matching(&at, pattern));
+                                }
+                                false
+                            } else {
+                                let copied = copies && i + 1 < words.len();
+                                (glob.is_some() || packs || copied) && !made_here
+                            }
+                        } else {
+                            glob.is_none() && at.is_file() && (known.is_some() || !made_here)
+                        };
+                        if !named {
+                            continue;
+                        }
+                        // As the script spells it, or in full from another place.
+                        let p = if place == w.root { p } else { at.clone() };
                         w.out.push(at);
-                    }
-                    let p = p.to_string_lossy();
-                    if i > 0 && matches!(words[i - 1], "." | "source") {
-                        walk(w, zero, &p, vars);
-                    } else if p.ends_with(".sh") {
-                        walk(w, &p, &p, &mut HashMap::default());
+                        let p = p.to_string_lossy();
+                        if i > 0 && matches!(words[i - 1], "." | "source") {
+                            walk(w, zero, &p, vars);
+                        } else if p.ends_with(".sh") {
+                            walk(w, &p, &p, &mut HashMap::default());
+                        }
                     }
                 }
             }
         }
     }
 
+    /// The files of `dir` that `pattern` can match: by what stands before its
+    /// first wildcard and after its last.
+    fn files_matching(dir: &Path, pattern: &str) -> Vec<PathBuf> {
+        let wild = ['*', '?', '[', ']'];
+        let (first, last) = (pattern.find(wild), pattern.rfind(wild));
+        let (Some(first), Some(last)) = (first, last) else {
+            return Vec::new();
+        };
+        let (start, end) = (&pattern[..first], &pattern[last + 1..]);
+        let mut found: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(start) && name.ends_with(end)
+            })
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        found.sort();
+        found
+    }
+
     let Some((script, cd)) = command_script(cmdline, ".sh", |n| matches!(n, "sh" | "bash")) else {
         return Vec::new();
     };
     let script = script.to_string_lossy().into_owned();
+    let root = normalize_build_path_lexical(&build_dir.join(cd.unwrap_or_default()));
     let mut w = Walk {
-        root: normalize_build_path_lexical(&build_dir.join(cd.unwrap_or_default())),
+        places: vec![root.clone()],
+        root,
         build_dir: normalize_build_path_lexical(build_dir),
         seen: Vec::new(),
         out: Vec::new(),
     };
     walk(&mut w, &script, &script, &mut HashMap::default());
     let script = normalize_build_path_lexical(&w.root.join(script));
-    w.out.retain(|p| *p != script);
+    let mut seen = HashSet::default();
+    w.out.retain(|p| *p != script && seen.insert(p.clone()));
     w.out
+}
+
+/// The source files that a Python script an edge runs names, in a string, from
+/// the directory the command runs in: `cd <src> && python3 gen.py` where the
+/// script has `open("data/names.txt")`. In a script that lists directories, a
+/// directory it names is one of them, or the one its glob is in. A name with a
+/// space is not read.
+pub fn python_cwd_files(cmdline: &str, build_dir: &Path) -> Arc<Vec<PathBuf>> {
+    type Memo = std::sync::Mutex<HashMap<PathBuf, Arc<Vec<PathBuf>>>>;
+    static MEMO: LazyLock<Memo> = LazyLock::new(Default::default);
+    let Some((script, cd)) = command_script(cmdline, ".py", |n| n.starts_with("python")) else {
+        return Default::default();
+    };
+    let root = normalize_build_path_lexical(&build_dir.join(cd.unwrap_or_default()));
+    let script = normalize_build_path_lexical(&root.join(script));
+    // One script is run by many edges, nearly always from one place.
+    let key = root
+        .join("\u{1}")
+        .join(script.strip_prefix("/").unwrap_or(&script));
+    if let Some(known) = MEMO.lock().unwrap().get(&key) {
+        return Arc::clone(known);
+    }
+    let text = read_text(&script).unwrap_or_default();
+    let lists = ["listdir", "scandir", "iterdir", "glob", "walk", "copytree"];
+    let lists = lists.iter().any(|call| text.contains(call));
+    let mut out: Vec<PathBuf> = Vec::new();
+    for name in docs::py_string_literals(&text) {
+        let spelled = lists || name.contains(['.', '/']);
+        if !spelled || name.starts_with('/') || name.contains(char::is_whitespace) {
+            continue;
+        }
+        let name = match name.find(['*', '?', '[']) {
+            Some(i) => name[..i].rsplit_once('/').map_or("", |(dir, _)| dir),
+            None => name,
+        };
+        let at = normalize_build_path_lexical(&root.join(name));
+        let source = !at.starts_with(build_dir) && at != script;
+        let listed =
+            || lists && at.is_dir() && !root.starts_with(&at) && !build_dir.starts_with(&at);
+        if source && !out.contains(&at) && (at.is_file() || listed()) {
+            out.push(at);
+        }
+    }
+    let out = Arc::new(out);
+    MEMO.lock().unwrap().insert(key, Arc::clone(&out));
+    out
 }
 
 /// The build-tree files a shell script an edge runs names with a `./`
