@@ -4986,10 +4986,10 @@ fn remember_nar_stamp(map: &Stamps, key: &Path, stamp: Option<(u64, u128)>, sp: 
 ///
 /// - cgroup race: nix's `destroyCgroup` checks that a build cgroup and its
 ///   files exist and then uses them, and a worker can lose that window to
-///   another worker tearing down the same cgroup (libxcrypt under make -j,:
-///  ENOENT opening `cgroup.kill`). Its mirror is a create
-///   that finds a cgroup a dying worker has not yet removed (fftw,:
-///  EEXIST). `cgroup_race` lists every step nix master
+///   another worker tearing down the same cgroup (libxcrypt under make -j:
+///   ENOENT opening `cgroup.kill`). Its mirror is a create
+///   that finds a cgroup a dying worker has not yet removed (fftw:
+///   EEXIST). `cgroup_race` lists every step nix master
 ///   (2984107c2527) can lose it at and how nix words each.
 /// - user-lock euid race: "the Nix user should not be a member of
 ///   'nixbld'" from SimpleUserLock::acquire's sanity check

@@ -306,7 +306,7 @@ fn bfs_parse_includes_with_defines(
             // The canonical path is where the content is read (a virtual or
             // symlinked file resolves to its real bytes); the path as queued
             // is where the compiler stands when it resolves the file's quoted
-            // includes, so resolution must run from the spelled parent. nspr,:
+            // includes, so resolution must run from the spelled parent. nspr:
             // canonicalizing before the scan collapsed
             // dist/include/nspr/prtypes.h (a symlink) to its source location,
             // so its "obsolete/protypes.h" was declared only at the source

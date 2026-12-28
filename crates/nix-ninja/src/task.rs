@@ -5662,7 +5662,7 @@ impl Runner {
                     // loop, so cmake's `-D INPUT_FILE=/build/...` arrives
                     // here respelled relative and matched nothing - the
                     // task then ran with the script uploaded (a bare -P
-                    // arg) and its input absent (svt-av1's EbVersion.h,,
+                    // arg) and its input absent (svt-av1's EbVersion.h,
                     // reproduced minimally before the fix).
                     if let Some((_, v)) = arg.split_once('=') {
                         let rel = rebase_post_cd(&cd_dir, v);
@@ -14745,7 +14745,7 @@ struct Ki18nRun {
 /// every catalog below `-DPO_DIR` into `-DCOPY_TO`. `ki18n_install` runs both
 /// from custom targets that declare neither directory, and installs the tree
 /// with `install(DIRECTORY)`, which accepts the empty one configure made: the
-/// build succeeds and the package ships no translations (kwin 6.8.4, B,:
+/// build succeeds and the package ships no translations (kwin 6.8.4, B:
 /// 0 inputs, the stamp the only output).
 ///
 /// `None` also where the directory holds nothing the script converts. Most
@@ -24813,7 +24813,7 @@ pub(crate) fn tree_reached_headers(
 /// The miss walk's file list: the seeds plus every scanned include, first
 /// occurrence first, store paths left out. Membership is a set, order is
 /// the vec: the walk feeds a 25k-file blink jumbo closure, and
-/// `Vec::contains` made this dedup quadratic in that (round qwe-...,:
+/// `Vec::contains` made this dedup quadratic in that (round qwe-...:
 /// tasks 15000-18000 resolved at ~1 s each and climbing,
 /// discover 91 s -> 3096 s, ticks 15-30 min apart reading as a stuck
 /// resolve while no slow resolve fired because every resolve completed).
