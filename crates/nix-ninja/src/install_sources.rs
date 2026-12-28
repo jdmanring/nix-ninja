@@ -22,6 +22,8 @@ pub struct Sources {
     /// CMake skips those when they are absent.
     files: HashSet<PathBuf>,
     dirs: HashSet<PathBuf>,
+    /// Those of `dirs` that may be absent.
+    optional: HashSet<PathBuf>,
     /// Each path something is copied to, as the script spells it, with what is.
     copies: Vec<(PathBuf, PathBuf)>,
 }
@@ -81,7 +83,10 @@ pub fn sources(build_dir: &Path) -> Sources {
                 if let Some(dest) = dest {
                     out.copies.push((Path::new(dest).join(name), from.clone()));
                 }
-                into.insert(from);
+                into.insert(from.clone());
+                if at("OPTIONAL").is_some() {
+                    out.optional.insert(from);
+                }
             }
         }
     }
@@ -117,12 +122,36 @@ fn named_paths(cmdline: &str, build_dir: &Path) -> HashSet<PathBuf> {
 /// both), named by this command and by no other. Two commands naming one file
 /// do not say which writes it: zstd copies `zstd.1` with a command that names
 /// only its source and links to it with two that name the copy.
+///
+/// And the directories it copies: the one command known to write in it, if it
+/// names it, or the one that names it where no command is known to and nothing
+/// was left there. `within` answers who writes something in a directory, each
+/// command once, and whether configure left something. That a step names an
+/// OPTIONAL one does not say that it writes there. One inside another that the
+/// command is given comes with it. breeze-gtk 6.8.4 declares two files of a
+/// theme, `build_theme.sh -t <build>/Breeze-Dark` writes all of it, and the
+/// install took the directory with the two.
+/// DEFER(a package whose installed directory lacks files that a step wrote):
+/// where several commands write in one and name it, as two `protoc` runs can,
+/// only what they declare is installed, and a line says so. Each one's tree
+/// would hold what the others had written when it ran, and a step that reads
+/// one of them would be given whichever ended first. A command that does not
+/// name the directory it writes in is not known by it.
 pub fn undeclared_writers<'a, K: Copy + Eq + Hash>(
     commands: impl Iterator<Item = (K, &'a str)>,
     build_dir: &Path,
     held: impl Fn(&Path) -> bool,
+    within: impl Fn(&Path) -> (Vec<K>, bool),
 ) -> HashMap<K, Vec<PathBuf>> {
-    let mut wanted = sources(build_dir).files;
+    let Sources {
+        files,
+        mut dirs,
+        optional,
+        ..
+    } = sources(build_dir);
+    // The build directory itself is every command's.
+    dirs.retain(|d| !d.as_os_str().is_empty() && !files.contains(d));
+    let mut wanted: HashSet<PathBuf> = files.union(&dirs).cloned().collect();
     wanted.retain(|p| !held(p));
     let mut out: HashMap<K, Vec<PathBuf>> = HashMap::default();
     if wanted.is_empty() {
@@ -147,8 +176,31 @@ pub fn undeclared_writers<'a, K: Copy + Eq + Hash>(
         }
     }
     for (path, keys) in by_path {
-        if let [key] = keys[..] {
-            out.entry(key).or_default().push(path);
+        let (writers, left) = match dirs.contains(&path) {
+            true => within(&path),
+            false => (Vec::new(), false),
+        };
+        let writer = match writers[..] {
+            [] if !left && !optional.contains(&path) => &keys[..],
+            [_] => &writers,
+            _ => &[],
+        };
+        let several = writers.iter().filter(|w| keys.contains(w)).count();
+        if several > 1 {
+            eprintln!(
+                "nix-ninja: the install copies {}, which {several} steps name and write in; \
+                 a file there that none of them declares is not installed",
+                path.display()
+            );
+        }
+        let [key] = writer else { continue };
+        if !keys.contains(key) {
+            continue;
+        }
+        let given: &mut Vec<PathBuf> = out.entry(*key).or_default();
+        // In order, a directory comes before what is in it.
+        if !given.iter().any(|g| path.starts_with(g)) {
+            given.push(path);
         }
     }
     out
@@ -266,6 +318,7 @@ mod tests {
                 cmds.iter().enumerate().map(|(i, c)| (i, c.as_str())),
                 &bd,
                 held,
+                |_| (Vec::new(), false),
             )
         };
         assert_eq!(
@@ -280,6 +333,56 @@ mod tests {
         assert_eq!(got.keys().collect::<Vec<_>>(), [&0]);
         // A relative setting that happens to spell an installed path.
         assert!(!named_paths("cmake -DNAME=a.pc", &bd).contains(Path::new("a.pc")));
+        fs::remove_dir_all(&bd).unwrap();
+    }
+
+    #[test]
+    fn a_command_naming_an_installed_directory_fills_it() {
+        let bd = tree("filler");
+        let b = bd.display();
+        let run = |cmds: &[String], writers: &[usize], left: bool| {
+            let cmds = cmds.iter().enumerate().map(|(i, c)| (i, c.as_str()));
+            let within = |_: &Path| (writers.to_vec(), left);
+            let mut got: Vec<usize> = undeclared_writers(cmds, &bd, |_| false, within)
+                .into_iter()
+                .map(|(key, paths)| {
+                    assert_eq!(paths, [PathBuf::from("sub/locale")]);
+                    key
+                })
+                .collect();
+            got.sort();
+            got
+        };
+        let theme = format!("cd /s && {b}/theme.sh -t {b}/sub/locale");
+        let one = [theme.clone()];
+        assert_eq!(run(&one, &[], false), [0]);
+        assert_eq!(run(&one, &[0], true), [0]);
+        // It only reads what configure or another step put there.
+        assert!(run(&one, &[], true).is_empty());
+        assert!(run(&one, &[7], false).is_empty());
+        let two = [theme.clone(), theme];
+        assert_eq!(run(&two, &[1], false), [1]);
+        assert!(run(&two, &[0, 1], false).is_empty());
+        assert!(run(&two, &[], false).is_empty());
+        let script = format!(
+            "file(INSTALL DESTINATION \"/x\" TYPE DIRECTORY FILES \"{b}/sub\" \"{b}/sub/locale\")\n"
+        );
+        fs::write(bd.join("cmake_install.cmake"), script).unwrap();
+        let both = format!("/x/gen {b}/sub/locale {b}/sub");
+        let within = |_: &Path| (Vec::new(), false);
+        let got = undeclared_writers([(0, both.as_str())].into_iter(), &bd, |_| false, within);
+        assert_eq!(got[&0], [PathBuf::from("sub")]);
+        // The step can leave it out.
+        let script = format!(
+            "file(INSTALL DESTINATION \"/x\" TYPE DIRECTORY OPTIONAL FILES \"{b}/sub/locale\")\n"
+        );
+        fs::write(bd.join("cmake_install.cmake"), script).unwrap();
+        assert!(run(&one, &[], false).is_empty());
+        assert_eq!(run(&one, &[0], false), [0]);
+        // Every command can name the build directory, installed or not.
+        let script = format!("file(INSTALL DESTINATION \"/x\" TYPE DIRECTORY FILES \"{b}/\")\n");
+        fs::write(bd.join("cmake_install.cmake"), script).unwrap();
+        assert!(run(&[format!("/x/gen {b}")], &[], false).is_empty());
         fs::remove_dir_all(&bd).unwrap();
     }
 

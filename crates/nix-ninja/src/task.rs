@@ -2651,15 +2651,40 @@ impl Runner {
             .builds
             .all_ids()
             .filter_map(|b| Some((b, graph.builds[b].cmdline.as_deref()?)));
-        let mut found = crate::install_sources::undeclared_writers(commands, bd, held);
+        let outs = |build: &graph::Build| -> Vec<PathBuf> {
+            let name = |f: &FileId| PathBuf::from(&graph.files.by_id[*f].name);
+            build.outs().iter().map(name).collect()
+        };
+        // What each command writes, a file a rule knows it by among that.
+        let writes = std::cell::LazyCell::new(|| -> Vec<(PathBuf, BuildId)> {
+            let mut all = Vec::new();
+            for bid in graph.builds.all_ids() {
+                let build = &graph.builds[bid];
+                let Some(cmdline) = build.cmdline.as_deref() else {
+                    continue;
+                };
+                let mut paths = outs(build);
+                paths.extend(undeclared_outputs(&paths, Some(cmdline), bd));
+                all.extend(paths.into_iter().map(|p| (p, bid)));
+            }
+            all
+        });
+        let within = |dir: &Path| {
+            let into = |p: &Path| p.starts_with(dir) || dir.starts_with(p);
+            let writers = writes.iter().filter(|(p, _)| into(p)).map(|(_, b)| *b);
+            let mut writers: Vec<BuildId> = writers.collect();
+            // The paths of one command follow each other.
+            writers.dedup();
+            let left = match &recorded {
+                Some(r) => r.files.iter().any(|f| Path::new(f).starts_with(dir)),
+                None => bd.join(dir).exists(),
+            };
+            (writers, left)
+        };
+        let mut found = crate::install_sources::undeclared_writers(commands, bd, held, within);
         for (bid, paths) in &mut found {
             let build = &graph.builds[*bid];
-            let outs: Vec<PathBuf> = build
-                .outs()
-                .iter()
-                .map(|f| PathBuf::from(&graph.files.by_id[*f].name))
-                .collect();
-            let known = undeclared_outputs(&outs, build.cmdline.as_deref(), bd);
+            let known = undeclared_outputs(&outs(build), build.cmdline.as_deref(), bd);
             paths.retain(|p| !known.contains(p));
         }
         found.retain(|_, paths| !paths.is_empty());
@@ -5572,7 +5597,14 @@ impl Runner {
                                 source_aliases.extend(links);
                                 new_opaque_files(&self.rpc_client, at, rest)?
                             }
-                            r => r?,
+                            r => {
+                                let at = &self.config.build_dir;
+                                let (links, empty) = links_and_empty_dirs(at, &dir)?;
+                                let carried = not_through(&links, r?);
+                                source_aliases.extend(links);
+                                qrc_make_dirs.extend(empty);
+                                carried
+                            }
                         };
                         for input in carried {
                             self.add_derived_file(files, input.clone());
@@ -6010,12 +6042,15 @@ impl Runner {
                 let rel = rel.to_string_lossy();
                 match source_dir_arg(&self.config.build_dir, Path::new(""), &rel, &[]) {
                     Some(dir) => {
-                        for input in
-                            upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &dir)?
-                        {
+                        let carried =
+                            upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &dir)?;
+                        let (links, empty) = links_and_empty_dirs(&self.config.build_dir, &dir)?;
+                        for input in not_through(&links, carried) {
                             self.add_derived_file(files, input.clone());
                             input_set.put(input);
                         }
+                        source_aliases.extend(links);
+                        qrc_make_dirs.extend(empty);
                     }
                     None => referenced.push(p.to_string_lossy().into_owned()),
                 }
@@ -22765,6 +22800,37 @@ fn python_import_names_uncached(pkg: &Path) -> Result<Vec<String>> {
         }
     }
     Ok(names.into_iter().collect())
+}
+
+/// What a copy of the directory `dir` takes besides its files: each link that
+/// leads to another place in it, dangling ones included, as a path from the
+/// build directory and a text, and each directory that holds nothing.
+#[allow(clippy::type_complexity)]
+fn links_and_empty_dirs(
+    build_dir: &Path,
+    dir: &Path,
+) -> Result<(Vec<(String, String)>, Vec<String>)> {
+    let top = normalize_build_path_lexical(&build_dir.join(dir));
+    let name = |p: &Path| Some(relative_from(p, build_dir)?.to_str()?.to_owned());
+    let (mut links, mut empty) = (Vec::new(), Vec::new());
+    for e in walkdir::WalkDir::new(&top).min_depth(1).sort_by_file_name() {
+        let e = e.with_context(|| format!("reading the directory {}", top.display()))?;
+        if e.path_is_symlink() {
+            let text = nix_ninja_task::derived_file::text_inside(&top, e.path());
+            let text = text.and_then(|t| Some(t.to_str()?.to_owned()));
+            links.extend(name(e.path()).zip(text));
+        } else if e.file_type().is_dir() && fs::read_dir(e.path())?.next().is_none() {
+            empty.extend(name(e.path()));
+        }
+    }
+    Ok((links, empty))
+}
+
+/// The files that a walk did not find at one of `links` or through one.
+fn not_through(links: &[(String, String)], files: Vec<DerivedFile>) -> Vec<DerivedFile> {
+    let links: HashSet<&Path> = links.iter().map(|(l, _)| Path::new(l)).collect();
+    let through = |f: &DerivedFile| f.build_path.ancestors().any(|p| links.contains(p));
+    files.into_iter().filter(|f| !through(f)).collect()
 }
 
 /// What the names in `declared` leave out of the directory `dir`: its files,
