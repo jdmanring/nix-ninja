@@ -15,7 +15,8 @@
 # ordinary recursive-nix derivation rooted at /build, with
 # NIX_NINJA_NO_BUILD_DIR_SCAN=1. Emission is read from `-t drv`, then the
 # object is built.
-#   PASS   inputs carry include/ccan/str.h AND ../ccan/str.h, object built
+#   PASS   the task has ../ccan/str.h, and include/ccan/str.h as a file or as
+#          the link to it (since 0.3.182), object built
 #   FAIL   either spelling missing or the compile failed
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision
 #                        (a control at 41de370 or earlier shows the class)
@@ -60,7 +61,7 @@ if [ $? -ne 0 ] || [ -z "$OUT" ]; then
   echo "FAIL: the derivation did not build, so NOTHING WAS MEASURED. Tail:"; tail -20 "$log" | sed 's/^/  /'; exit 2
 fi
 rm -f "$log"
-spelled=$(grep -c ':include/ccan/str\.h:' "$OUT/drv.json"); spelled=${spelled:-0}
+spelled=$(grep -cE ':include/ccan/str\.h:|include/ccan/str\.h=\.\./\.\./\.\./ccan/str\.h' "$OUT/drv.json"); spelled=${spelled:-0}
 canon=$(grep -c ':\.\./ccan/str\.h:' "$OUT/drv.json"); canon=${canon:-0}
 verdict=$(cat "$OUT/verdict")
 if [ "$spelled" -gt 0 ] && [ "$canon" -gt 0 ] && [ "$verdict" = built ]; then
