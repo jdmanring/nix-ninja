@@ -98,6 +98,37 @@ derivation that does not exist until the build runs, which `nix flake check`
 does not accept under `packages`. A `mkRecursivePackage` result is an ordinary
 derivation and can go under either.
 
+## Without a package
+
+To use the driver in a source tree of your own, as you would use ninja, open a
+shell that has both of its programs and the tools of the build. Run this in the
+clone of nix-ninja:
+
+```sh
+nix shell .#nix-ninja .#nix-ninja-task \
+  nixpkgs#{bash,coreutils,patchelf,binutils,gcc,meson}
+export NINJA=nix-ninja
+```
+
+Then build the project, here with meson:
+
+```sh
+meson setup build
+meson compile -C build
+```
+
+For CMake, take `cmake` in place of `meson`, and name the driver when you
+configure:
+
+```sh
+cmake -G Ninja -DCMAKE_MAKE_PROGRAM=nix-ninja -B build
+cmake --build build
+```
+
+Every tool has to come from the Nix store, `nix` itself among them. For another
+the driver stops with `resolved to a path outside the Nix store`. A tool that is
+not there at all gives `cannot find binary path`.
+
 ## Arguments
 
 All three pass what they do not use on to `stdenv.mkDerivation`, so
