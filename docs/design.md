@@ -33,6 +33,43 @@ The documents, the changelog and the gates use these words in one sense each.
 | gate | A script that prints PASS, FAIL or NO ANSWER. Most fail on the revision before a fix. An arm is one case of a gate. |
 | leaf log | `nix log` of the derivation that failed, as opposed to the logs of those that only depended on it. |
 
+## The path of a build
+
+What the driver does, in order, and where that is in the code. Look for the name:
+line numbers change. Files without a folder are in `crates/nix-ninja/src/`.
+
+| step | what happens | where |
+|---|---|---|
+| 1 | The command line is read, and `-t` tools are handled. | `cli.rs` |
+| 2 | n2 reads the `build.ninja` into a graph of steps and files. | `build` in `build.rs`; `vendor-n2/` |
+| 3 | Steps whose inputs are ready are started, as many as the job budget allows. | `Scheduler::run` in `build.rs`; `JobPermits` in `task.rs` |
+| 4 | For each step, the driver collects what its command reads: the declared inputs, and what the readers find. | `new_task` in `task.rs`; readers for single tools in `task/` |
+| 5 | A compile gets the headers its source includes. | `discover_c_includes` in `task.rs`; `crates/deps-infer` |
+| 6 | Files a command writes and does not declare become outputs. | `undeclared_outputs` in `task.rs`; `install_sources.rs` |
+| 7 | The task is written as a derivation and added to the store. | `build_task_derivation` and `handle_derivation_result` in `task.rs`; `crates/nix-builder-rpc-client` |
+| 8 | Nix builds it. Inside, the inputs are put in place, the command runs, and the outputs are copied out. | `crates/nix-ninja-task`: `main.rs`, `derived_file.rs`, `patchelf.rs` |
+| 9 | At the end the results are placed in the build directory. | `symlink_derived_files` in `local.rs` |
+
+What is kept from one driver to another:
+
+| what | where |
+|---|---|
+| the derivation of each step, so that an install phase can use it again | `configure_state.rs` |
+| the files ninja itself would leave: `.ninja_log`, `.ninja_deps` | `ninja_state.rs` |
+| headers found, for the retry of a killed build | `discovery_cache.rs` |
+| what was read and uploaded, outside a build | `resolve_cache.rs` |
+| headers scanned and tools found, for the many drivers of one build | `kept_scans.rs` in `crates/deps-infer`; `found_on_path.rs` |
+
+Two parts belong to one mode only. In DRV mode a task whose inputs are not known
+yet is finished by `subtool/dynamic_task.rs`, and `collect.rs` puts several
+results into one directory. In local mode a few commands that run a build system
+of their own are run by the driver itself (`local_edge.rs`).
+
+To add a reader for a tool, start from one in `task/`, and see where `new_task`
+calls it. A name it returns relative to the build directory is carried into the
+task. An absolute name in the store is taken for a package and not for a file of
+the project.
+
 ## Why ninja
 
 I really liked what LSP did for the editor ecosystem in that it standardized
@@ -405,7 +442,7 @@ build src/libutil/libnixutil.so.p/archive.cc.o: cpp_COMPILER ../src/libutil/arch
 ```
 
 In `$ARGS`, we find `-I/nix/store/47zbszclyyy55nb5z7dvpcki4x5g99v4-libarchive-3.7.7-dev/include`
-which needs to be added as a derivation `inputSrc`, otherwise it the path will
+which needs to be added as a derivation `inputSrc`, otherwise the path will
 be missing inside the Nix sandbox. For that we're using a regex and scan
 through the evaluated `cmdline` to extract any `/nix/store` paths. Just check
 that the path exists before you add it to `inputSrc`.
@@ -599,7 +636,7 @@ rule STATIC_LINKER
  description = Linking static target $out
 ```
 
-In the example above `ar` comes a store path that `meson` found in `$PATH`,
+In the example above `ar` comes from a store path that `meson` found in `$PATH`,
 so we need to `shell_words::split` and attempt to `which::which`
 each one to construct the derivation's `$PATH` variable.
 

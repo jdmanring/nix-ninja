@@ -102,8 +102,8 @@ commit citation fails before it lands. `gates/daemon-gap-cpu-probe.sh` is a
 diagnostic, not a gate: it samples running nix-daemon workers and prints no
 verdict, so it is run by hand.
 
-The gates that stay private are tied to one machine or to the consumer; the
-roadmap's work item 1 says which.
+The gates that stay private need the consumer's tree or the maintainer's
+machine. Item 1 of [the roadmap] is to publish the rest.
 
 To add a gate:
 

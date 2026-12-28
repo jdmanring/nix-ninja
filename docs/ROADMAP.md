@@ -1,388 +1,253 @@
 # Roadmap
 
-The path from a driver that builds one project correctly to the best resumable
-build system in the world. Nine milestones. `0.1` through `0.5` ask whether the
-driver is right, `0.6` whether a stranger can run it, `0.7` whether it is worth
-choosing, `0.8` whether it holds at scale and across machines, and `0.9` whether
-anything depends on it. Each has an exit criterion, the work that satisfies it,
-and the instrument that says whether it is met. No dates: a milestone ships when
-its criterion is met and the named gate says so on a clean tree. A gate prints
-its verdict and exits 0 for PASS, 1 for FAIL and 2 for NO ANSWER, meaning it
-could not reach its subject; only a PASS meets a criterion. Configuration A, B
-and C, the consumer, re-key and the other words used in one fixed sense are
-defined in [the design notes](design.md#terms).
+What is open in nix-ninja, in which order it is done, and what has to be true
+before a version may claim it. There are no dates here: a milestone is met when
+the check named for it passes.
 
-`0.1` and `0.2` are upstream's; they came with the project and both are
-complete. From `0.3` on, the numbering is this project's own, and is written
-here rather than proposed: it records how the work since has been organized, not
-a plan awaiting ratification.
-
-The tree is at **0.3.187** (`Cargo.toml`, and the newest row of
-[the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
-the row equal, and `status-contract.sh` the status page and the manifest). The first two
-numbers name the milestone the work is currently toward, and they advance when
-the milestone before is met and a gate says so, never because time passed. So
-`0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
-what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 187 says how much of `0.3`
-is done and never that it is complete. A reader should not take any part of the
-number as a claim that the milestone it names is finished. The full rule, with
-what a tag means and what is and is not a stable interface, is
-[the release policy](RELEASE_POLICY.md).
+The words with one fixed meaning (task, driver, configuration A, B and C, the
+consumer, re-key, gate) are defined in [the design notes](design.md#terms).
+What is supported today is on [the status page](STATUS.md), and what each
+version changed is in [the changelog](../CHANGELOG.md).
 
 ## Milestones at a glance
 
-Each row's state carries the date it was read. The criteria under each
-milestone's heading are the contract; this table is the summary, and where the
-two disagree the heading is right and the table is stale.
+The first two numbers of a version name the milestone in progress, and the third
+counts what was delivered in it. So 0.3.187 means that `0.1` and `0.2` are met
+and that work is on `0.3`, not that `0.3` is nearly done.
+[The release policy](RELEASE_POLICY.md) has the full rule.
 
-| version | milestone | the question it answers | the gate that decides it | state, 2026-12-25 |
-|---|---|---|---|---|
-| `0.1` | Correctness (upstream) | does a CMake project build end to end through the driver | the VM tests in `nix flake check` | met |
-| `0.2` | Performance (upstream) | is the store-add path off the critical path, and is configure cached | `bench/e2e.sh`, with its record in `bench/records/` | met |
-| `0.3` | Real-package resilience | does the driver build packages it was not written against | `run-all.sh` on configurations A and B (private, item 1), and one configuration B build of each package the consumer routes around the driver | no class open (item 2); criterion 3 is read again at the revision to be tagged |
-| `0.4` | The cost of a change | does an edit that emits nothing new leave banked outputs alone | `emission-price.sh`, `emission-price-b.sh` and `emission-price-knob.sh` | evidence recorded, not declared: the stable-builder knob (`6dc5137`, `1f97de2`) and its pricer exist; a milestone is declared only after the one before it |
-| `0.5` | Verification | is a regression caught by something a reader of this repository can run | `nix flake check` on a clean clone, with the corpus published | open: item 1 |
-| `0.6` | The destination | can someone who is not this project adopt it from the repository alone | the `0.5` checks on a stranger's clone, every closed class an arm | open: one distribution builds through the driver, and only by its author |
-| `0.7` | The comparison | is it worth choosing, measured on four axes | a harness in `bench/` per axis | open: all four read on three small projects; large ones, `ccache`, `distcc` and a second machine are owed |
-| `0.8` | Scale | does it hold at distribution size and across machines | `0.7`'s axes on a real distribution over two machines | open: item 9 is its first measurement |
-| `0.9` | The ecosystem | does anyone else depend on it | an adopter outside this project, checkable by a third party | open |
+| version | the question | how it is decided | state on 2026-12-28 |
+|---|---|---|---|
+| `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
+| `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
+| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: six known faults, and the last build of every package |
+| `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
+| `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, with the test scripts published | open: item 1 |
+| `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
+| `0.7` The comparison | is it worth choosing | four measurements, each with a script in `bench/` | open: three small projects measured |
+| `0.8` Scale | does it hold for a distribution, on more than one machine | the `0.7` measurements there | open |
+| `0.9` The ecosystem | does anyone else depend on it | an adopter outside this project | open |
 
-`v0.4.0` is the release that declares `0.3` met, not one that finishes `0.4`.
-Before it is tagged, at the revision to be tagged:
+`0.1` and `0.2` came with the project from
+[pdtpartners/nix-ninja](https://github.com/pdtpartners/nix-ninja). The numbering
+from `0.3` on is this project's own.
 
-1. every package that the consumer routes around the driver is built through it
+`v0.4.0` is the release that declares `0.3` met. Before it is tagged, at the
+revision to be tagged:
+
+1. every package that the consumer builds without the driver is built through it
    on configuration B, and its files are compared with those of the same package
    built with ninja;
-2. a failure that shows a defect of the driver is fixed, with a gate, and what
-   the fix touches is built again;
-3. the corpus passes on configurations A and B.
+2. a difference or failure that is the driver's fault is fixed, with a gate, and
+   what the fix touches is built again;
+3. the test scripts pass on configurations A and B.
 
 The maintainer then tags it.
 
-The state of the tree today, class by class, is a table of 336 rows. It remains
-in the private development repository, and the gate inventory beyond the published 116 is still
-being published. [`STATUS.md`](STATUS.md) summarizes the public checkout and
-marks private-only evidence explicitly. Work item 1 of milestone 0.5 is to
-publish the remaining self-contained gates first, then prepare fixtures for
-those coupled to private trees.
+`1.0` is not a further milestone. It is the version for the time when `0.6` to
+`0.9` are met and a release has passed without a new kind of fault.
 
-## Contents
+## What does not work today
 
-The milestones, in order, each with its claim and exit criterion:
+### Known faults
 
-- [0.1 CORRECTNESS (upstream)](#01-correctness-upstream) and
-  [0.2 PERFORMANCE (upstream)](#02-performance-upstream), both MET
-- [0.3 REAL-PACKAGE RESILIENCE](#03-real-package-resilience), the milestone in
-  progress
-- [0.4 THE COST OF A CHANGE](#04-the-cost-of-a-change)
-- [0.5 VERIFICATION](#05-verification)
-- [0.6 THE DESTINATION](#06-the-destination)
-- [0.7 THE COMPARISON](#07-the-comparison)
-- [0.8 SCALE](#08-scale)
-- [0.9 THE ECOSYSTEM](#09-the-ecosystem), after which [`1.0`](#06-the-destination)
-  is a state rather than further work
+Each of these builds with ninja and not, or not in the same way, with the
+driver. The first two can leave a file out of a package.
 
-And the supporting sections:
+- **Several steps fill one installed directory.** The install copies a directory
+  that more than one command writes into. Only the files that those commands
+  declare are installed. The driver prints a line that names the directory.
+- **Qt's AUTOGEN with a moved build directory.** The driver knows the files that
+  AUTOGEN writes by CMake's usual directory names. Where a project sets
+  `AUTOGEN_BUILD_DIR`, it does not keep the files that AUTOGEN does not declare,
+  and a second run takes the first run's files for sources. No package is known
+  to do this.
+- **A script that reads files nobody declares.** The driver finds the files a
+  shell script names or copies with `cp`. It does not find a directory that is
+  copied with another tool, or a file that a Python script opens relative to the
+  directory it runs in. The step fails and names the file.
+- **A built file that the package replaces.** A package may write over a built
+  file, for example to strip or sign it, and the next run has to keep that. It
+  does inside a Nix build. Outside one, and for a file in a directory that one
+  step writes as a whole, the driver still builds it again.
+- **Outside a Nix build, a header found by another name.** Of 30,720 compiles in
+  random source trees, 7 failed and 4 took another header than gcc does. All of
+  the 15,360 at the place where a package is built were right.
+- **Outside a Nix build, a header that climbs out and comes back.** A header in a
+  directory that a step gets as a whole, and that includes a file through the
+  build directory's own name (`../../../src/own.h`), stops the compile with an
+  error. No package is known to do this.
 
-- [What does not work today](#what-does-not-work-today), the open list
-- [Open decisions](#open-decisions), each with what it blocks
-- [The order of work](#the-order-of-work), which items come next and why
-- [The next concrete work, item by item](#the-next-concrete-work-item-by-item),
-  18 items with a first action each; a finished one is short here and has its
-  section in [the roadmap record](history/roadmap-record.md)
-- [What could stop this](#what-could-stop-this), the risks
-- [How a milestone ships](#how-a-milestone-ships)
-- [Changing this file](#changing-this-file)
+### Limits
 
-## Where this file comes from
+- **It is slower than ninja on every small project measured**, from scratch and
+  after an edit. [The comparison](#07-the-comparison) has the numbers.
+- **`mkMesonPackage` and `mkCMakePackage` cannot look into a generated file while
+  they plan.** Fortran modules, C++20 modules, and lists such as a generated
+  `.qrc` that name further inputs need `mkRecursivePackage`.
+- **A memory limit set on the builds is not seen from inside a build.** The
+  sandbox has no `/sys/fs/cgroup`. Set `NIX_NINJA_HEAP_LIMIT_MIB`,
+  `NIX_NINJA_PLACEMENT_WIDTH` and the number of jobs by hand.
+- **The driver's memory grows with the number of steps.** The largest graph so
+  far has 23,428 steps (qtwebengine), and one reading there was 8.2 GiB. Item 6
+  has what is known.
+- **Nothing has been built on two machines.** Nix should provide it, but nobody
+  has tried (item 9).
+- **`example-nix` is built once a week and not for a pull request.** It is too
+  large.
 
-This project continues `pdtpartners/nix-ninja`: the tree is
-more than 2000 commits past the upstream commit it forked from, and the
-milestone numbering above two is new. [Inherited issues](todo.md) records the state
-of the issues that came with the project; this file is what comes after them.
+## The order of work
 
-## What this project is not trying to do
+1. **Finish `0.3`.** Fix the faults above, each with a gate that fails without
+   the fix. Then build and compare all packages at the version to be tagged. The
+   consumer's next full build waits for this.
+2. **Item 1**, publish the remaining test scripts.
+3. **Item 17**, run more of the slow checks on a schedule.
+4. **Item 9**, one build on two machines.
+5. **Item 7**, the comparison on large projects, and then what it shows to be
+   worth fixing.
+6. **Item 18**, split the largest source file.
 
-Named so a reader does not infer them, and so that a proposal in one of these
-directions can be answered by pointing here rather than by argument.
+Items 6, 8 and 10 advance when a large build gives new numbers. Item 5 waits for
+a machine.
 
-- **It is not a new build system.** The input is a ninja file. Anything that
-  emits one works, and anything that does not is out of scope. A cargo backend
-  is named in `0.9` as an open question, not as a commitment.
-- **It is not a replacement for ninja.** Real ninja runs the parts the driver
-  cannot serve, and the drop-in routes to it rather than reimplementing it.
-- **It is not a package manager or a distribution.** It builds packages; what
-  goes into them is the consumer's decision.
-- **It does not vendor or fork Nix.** It depends on experimental features and
-  tracks Nix master through its own flake input. Where a defect is in Nix, the
-  fix belongs in Nix, and the project says so rather than patching around it.
-- **It is not a remote-execution protocol.** Distribution is expected to come
-  from Nix's own builders and binary caches rather than from an implementation of
-  `REAPI`, which `0.8` tests rather than builds.
+## Work items
 
-## 0.1 CORRECTNESS (upstream)
+The numbers are fixed, because other documents cite them. Items 2, 3, 4 and 11
+to 16 are finished; [the roadmap record](history/roadmap-record.md) has them.
 
-A CMake project builds end to end through the driver. Phony targets are
-supported past the original scope: aliases expand transitively, a phony over no
-file is tolerated, and a source file the generator also marks as a phony output
-still reaches the task that needs it. MET.
+| item | what | first action |
+|---|---|---|
+| 1 | Publish the test scripts that are still private | make a fixture for one that needs a private tree |
+| 5 | Real packages on `aarch64` | build dtc on configuration B there |
+| 6 | Three inherited questions without a diagnosis | a heap profile of the header search |
+| 7 | The comparison on large projects | qtbase or LLVM against ninja |
+| 8 | The driver's time and memory for each step | the same as item 6 |
+| 9 | One build on two machines | a real build with a `builders` line |
+| 10 | Less work in a second run | a profile of the driver in the second pass |
+| 17 | Slow checks on a schedule | add the gates that need Nix |
+| 18 | Split `task.rs` | one group of functions, moved without an edit |
 
-The criterion is upstream's, stated in its README; the milestone is this
-project's to mark MET, and the phony work that finished the last of it landed
-here in September.
+### 1. Publish the test scripts
 
-## 0.2 PERFORMANCE (upstream)
+`gates/` has most of the scripts that check this project. 20 more are private,
+with the table of faults they belong to. Some of them are about the consumer or
+one machine and stay private. The others need a small project of their own in
+place of the private tree they read.
 
-Benchmarks exist for generation and end-to-end compilation; a configure step is
-cached in its own derivation; a task's depfile is a declared output the driver
-reads back. The store-add path left the critical path: uploads run concurrently,
-a NAR streams, and a stamp map skips a file already known. MET, with its
-measurement in `CHANGELOG.md` and the run it came from in `bench/records/`.
+### 5. Real packages on `aarch64`
 
-Same reading as `0.1`: the criterion is upstream's, and the depfile work that
-satisfies it landed here.
+CI builds the driver, runs its tests and passes the VM tests on `aarch64`. No
+larger package has been built there. It needs a machine that is free for hours.
 
-## 0.3 REAL-PACKAGE RESILIENCE
+### 6. Inherited questions
 
-THE CLAIM: the driver builds packages it was not written against, and every
-failure becomes a class closed against an instrument that fails on the revision
-before its fix.
+- **Should the driver remember its derivations between runs outside a build?**
+  It derives them again each time. Decide first whether that route is worth it:
+  a package build does not use it.
+- **Where the time of a large build goes.** On qtwebengine, the header search
+  took 80 percent of the driver's time for the steps and adding derivations 4.6
+  percent. About 5,500 s of the search was outside every timer; there are timers
+  for it now, and no large build has been read with them.
+- **What the driver keeps in memory.** One cause was found and fixed. What holds
+  the rest is not known.
 
-This is where the project's work actually sits. Driving real packages is what
-generated it. The classes fall into families, by what the driver or the task
-binary had to learn:
+[The record](history/roadmap-record.md#6-open-in-the-inherited-issue-list) has
+the measurements, and [the inherited issues](todo.md) the list they come from.
 
-- **Build-graph and target resolution.** What ninja's own graph says: scope,
-  phony targets, the build-dir walk, and which pass owns a placed product.
-- **Include and header resolution.** What the compiler reads, found from the
-  command: generated headers, PCH, sibling-directory prefixes, macro arms that
-  resolve to a file. The macro-arm reader has four axes and all four are closed:
-  the delimiter a body is spelled with, the count of arms a macro has, an arm
-  that sits above the build directory, and a define that lives in the
-  translation unit's own body rather than in a header it includes.
-- **Undeclared reads.** A file a COMMAND reads and no edge declares, so the
-  sandbox stages nothing. The largest family, and the one still growing:
-  `cmake -P` scripts and the modules they include, `cmake -E cmake_autogen`
-  plans, XInclude, TableGen, rst includes, msgfmt ITS, swig `%include`, the
-  `g-ir-scanner` filelist, protoc imports, valac `--pkg`, python `-m`, the
-  `glib-mkenums` template-and-header arguments, and `glib-genmarshal`'s
-  positional list. Every member is the same shape and is settled the same way: the
-  CMake rule naming the command declares a dependency on none of the files that
-  command reads, because the convention assumes a shared filesystem, so the
-  test is never whether a `DEPENDS` exists. It is whether real ninja succeeds
-  while the sandbox stages nothing, which puts the line in the driver.
-- **Output placement and aliases.** Getting a produced artifact to the path the
-  build expects: co-outputs, symlinks stored as link text, `DT_NEEDED`, a
-  byproduct nobody declared, one path claimed by two spellings.
-- **ExternalProject.** A build system inside a build system, whose steps write
-  trees no edge declares. With a drop-in `ninja` the steps of a
-  project on Ninja run in the package's sandbox and its files are built one by
-  one; the readers of those trees serve every other route.
-- **Outer-output machinery.** An output declared inside the outer output is
-  staged and restored, and the placeholder must not survive into a real output.
-- **Task-binary walls.** A directory both received and declared, build-dir
-  deepening, four encoded lists each unbounded in the size of the package, the
-  store-name cap.
-- **Emitted PATH and environment.** What a task must be able to exec: a tool
-  named by bare name, the compiler for an unnamed `dtrace`, and the variables
-  forwarded into the environment.
-- **Compiler and linker resolution.** Which compiler, which flags, whether an
-  edge is a compile or a link, and the rpath a link carries.
+### 10. Less work in a second run
 
-Each closed class has a recorded instrument or witness, but the detailed
-336-row class ledger is still private. [`STATUS.md`](STATUS.md) states that
-boundary for a public reader instead of restating the classes: it shows what a
-clone can check and says the class-by-class evidence is not here. Publishing the
-corpus, and turning private witnesses into public arms, remains work item 1 of
-milestone 0.5.
-The trap that recurs is still worth stating: a reader emitting an absolute
-spelling is dropped in silence by the wiring filters, so a fix can look active
-and change nothing.
+An install phase that runs the driver again uses the derivations of the first
+run. On qtbase it used all 2,150. What a second run still costs, most expensive
+first:
 
-EXIT CRITERION, all four:
+- the driver's own processor time;
+- headers that a compile gets and does not read.
+  `NIX_NINJA_NARROW_COMPILE_INPUTS` removes them. The results were the same files
+  in every package compared. It is off, because switching it on builds
+  everything once more;
+- placing finished files in the build directory.
 
-1. The corpus passes on both configurations, A and B, with the machine to
-   itself.
-2. Every class carries a gate arm, a named reason it cannot, or a witness on a
-   real package. THE THIRD FORM IS NOT THE FIRST, and the rows in it are the
-   conversion work still owed: a package witness is evidence about the
-   package, while an arm is evidence about the revision before the fix, which
-   is what survives the next change.
-3. Every package the consumer routes around the driver's ninja route builds on
-   configuration B at the revision to be tagged, or its entry names a reason
-   outside the driver (an autotools or cargo build with no ninja graph). This
-   criterion was missing until 2026-12-20, and its absence is how the class
-   count read zero while five such packages failed: a class table counts what
-   has been found, and a reroute is a failure the consumer stopped looking at.
-4. No class is open in item 2.
+[The record](history/roadmap-record.md#10-what-a-second-pass-still-costs) has the
+measurements.
 
-Gate: `run-all.sh` for criteria 1 and 2, one `generator-edge-execution-b.sh`
-build per rerouted package for criterion 3, and `roadmap-numbers.sh`, which
-derives item 2's open count from the bullets not marked CLOSED, for
-criterion 4. All three are in the private development repository until item 1
-publishes them. Criterion 4 counts classes, not packages, because a class can
-be found outside criterion 3's sweep: the packed-source class of 0.3.167 came
-from a configuration C build.
+### 17. Slow checks on a schedule
 
-## 0.4 THE COST OF A CHANGE
+`example-nix` and two of the comparison scripts run every week. The gates that
+need Nix can join them.
 
-THE CLAIM: an edit that does not change what the driver emits does not re-key
-the outputs of work already done.
+### 18. Split `task.rs`
 
-Everything in a nix-ninja build is a cache key, so the question stopped being
-"is it correct" and became "what does a change cost". Two axes, and both are
-measured before anything lands:
+`crates/nix-ninja/src/task.rs` has more than 28,000 lines. It holds how a step
+becomes a derivation, most of the readers, the job budget and the placement of
+results. Some readers already have files of their own in `task/`. The rest
+follows, one group at a time, and each move has to leave every derivation as it
+was. This comes after `v0.4.0`.
 
-- **The fileset axis.** An edit inside the task fileset moves the task binary,
-  which is the builder of every plain task derivation, and re-keys every banked
-  compile. An edit to the driver alone moves the dynamic derivations, which
-  embed the plain one.
-- **The emission axis.** A driver-only edit is free only if it does not change
-  what the driver emits: `drv.inputs`, the emitted `$PATH`, `passAsFile`, the
-  forwarded environment, the discovered input set. Seven shapes are priced
-  on both configurations because one cannot answer it: a plain compile, a
-  `deps = gcc` compile, a link, a generator, an app, a discovering compile with
-  a generated input, and an LTO compile. All seven are emitted without building
-  anything, which stops short of the merge where a discovering compile's inputs
-  become final, so configuration B also drives one discovering compile for real
-  and prices the derivation it records after that merge.
+## 0.3 Real packages
 
-Both binaries sit in every task derivation as the builder string and again among
-the inputs, while neither is an ingredient of the result. A knob takes both out
-by mapping them to stable mount paths and keying on a declared generation
-instead, as nix maps `/bin/sh` through `sandbox-paths`. Unset, every emitted
-derivation is unchanged.
+The driver builds packages it was not written against. Ninja runs every command
+in one shared directory, where it can read anything. A Nix build gives a step
+only what it was told to give. So the work is to find what a command reads and
+writes without saying so: a script that includes another, a tool that writes a
+second file, a link to a library.
 
-EXIT CRITERION, both:
+It is met when:
 
-1. A rebuild or rename of either binary costs the banked outputs nothing while
-   its generation is unchanged.
-2. A change that alters what a task WRITES moves the generation and pays once,
-   deliberately.
+1. the test scripts pass on configurations A and B;
+2. every fault that was fixed has a gate, a written reason why it cannot have
+   one, or a package that shows it;
+3. every package that the consumer builds without the driver builds through it
+   on configuration B at the revision to be tagged, or the reason is outside the
+   driver, such as a build that uses no ninja file;
+4. no fault is open in [the list above](#known-faults).
 
-Gate: `emission-price-knob.sh` for both. Its subject reading answers criterion
-1, and its ABI-change control, which must move before the subject's reading
-counts, answers criterion 2.
+## 0.4 The cost of a change
 
-State, 2026-12-20: the knob's task half landed in `6dc5137` and its driver half
-in `1f97de2`, both on 2026-09-06, and the `0.3.107` bump priced free under it
-(the release policy gives the reading). That is evidence toward both criteria,
-not a declaration. `0.4` cannot be declared before `0.3`; whether it is
-declared at the same revision, by running these gates again there, is an open
-decision below.
+A new version of nix-ninja does not make everyone compile everything again. The
+name of a finished step contains all that went into it, and by default that
+includes the two programs of nix-ninja.
+[Three variables](design.md#keying-a-task-on-a-generation-rather-than-on-the-builder)
+put a number there in their place.
 
-## 0.5 VERIFICATION
+It is met when:
 
-THE CLAIM: a change that breaks a closed class is caught before it lands, by
-something a reader of this repository can run.
+1. an update that does not change what a step writes costs no finished step;
+2. an update that does change it moves that number, and is paid for once.
 
-What you can run today, from a clone, with nothing else installed:
+`gates/emission-price-knob.sh` decides both.
 
-    nix flake check
+## 0.5 Verification
 
-That runs the Rust test suite under `cargo-nextest`, deps-infer's tests again
-with its libclang scanner enabled, the format, clippy and
-dependency checks, and sixteen NixOS VM tests that exercise dynamic-derivation
-builds end to end, one per example shape: hello, header, multi-source,
-shared-lib, generated-header, CMake order-only header, the dotdot source
-include, dynamic deps, a run script, the Fortran module example, CMake
-collect, CMake install, a CMake try_compile with a named target (configured
-in the build and in a cached configure), Fortran/C interface detection and
-meson install. `example-nix` has no VM test (below). Some closed
-classes also carry a unit test here, and those are the ones that survive a
-refactor; publishing the instruments of the rest is work item 1.
+A change that brings back an old fault is caught by something that a reader of
+this repository can run:
 
-The counts, measured on a clean tree rather than stated: 26 checks, of which 16
-are VM tests (`roadmap-numbers.sh` derives both), and 1444 Rust tests across the
-workspace, all passing, a count read on 2026-12-27 that no gate derives. A reader who
-wants a different number can run the same command and get it.
+```sh
+nix flake check
+```
 
-The same checks run on every push to `main` and every pull request, through
-`.github/workflows/ci.yml`: a `build` job running the format, clippy and test
-commands directly, a `lint` job running `nix flake check` on x86, and on Arm one
-job per VM test.
+It runs the Rust tests, the format and lint checks, and builds the examples in
+NixOS virtual machines: 26 checks, of which 16 are virtual machines. Those need
+`/dev/kvm`. The Nix daemon needs the experimental features that
+[the README](../README.md#start) lists. CI runs the same on every push.
 
-Four of the examples were built and their outputs run:
-`example-hello`, `example-header`, `example-cmake-hello` and
-`example-fortran-module-recursive` each produce a program that prints what the
-example is for. Four more run under the VM tests rather than as a local build,
-and `example-nix` is built by the weekly job alone (below).
+It is met when that passes on a clean clone, and each test script is published or
+has a written reason why it is not.
 
-Two things to know before running it. The sixteen VM checks boot a NixOS machine, so
-they need `/dev/kvm` and take a while; on a host without it they fail for that
-reason and not because the tree is broken. And `nix flake check` needs the
-experimental features the README lists, in the DAEMON's configuration as well as
-the client's, or it fails with a message that blames the client.
+## 0.6 Adoption
 
-The public current-state summary is `docs/STATUS.md`. Detailed class evidence
-and the per-class gate records remain in the private `local/` repository while
-work item 1 publishes the corpus. The status page says so rather than implying
-that a reader can audit a class from this repository today.
+Someone who is not part of this project uses nix-ninja from the repository alone,
+for a distribution. One distribution is built with it today, by the maintainer.
 
-EXIT CRITERION, both:
+It is met when, on a stranger's clone, `nix flake check` and the test scripts
+pass, and every fixed fault has a gate there.
 
-1. `nix flake check` passes on a clean clone.
-2. The wider corpus is in the repository, or each class not ported carries a
-   dated reason it is not.
+## 0.7 The comparison
 
-Gate: `nix flake check` for criterion 1, run by CI on every push; for criterion
-2, `roadmap-numbers.sh`'s corpus triage, which derives the published, held-back
-and coupled counts in item 1 from the two trees.
-
-## 0.6 THE DESTINATION
-
-`0.1` through `0.5` answer whether the driver is right. This one answers whether
-someone else can adopt it.
-
-THE CLAIM: someone who is not this project adopts nix-ninja from the published
-repository alone, and points it at a distribution.
-
-One distribution is built through the driver, a derivation for each translation
-unit, and only by its author. How far each of its editions has got is recorded
-there and not here.
-
-A stranger cannot reach the same place yet.
-They would have the driver but not the whole corpus, the failure signatures or
-the record of what is already known to break.
-
-The route is the 18 items below, which is where each one's first action lives.
-What belongs here is the criterion they add up to.
-
-EXIT CRITERION, all three, on a clone of this repository with nothing installed
-but an experimental Nix:
-
-1. `nix flake check` passes.
-2. The wider corpus passes.
-3. Every closed class carries a gate arm rather than a package witness.
-
-Gate: the `0.5` gates run on that clone, by someone other than this project's
-author, with the run recorded.
-
-Two things are deliberately outside it, each named with what blocks it rather
-than left to be assumed: real packages on `aarch64` wait on hardware (item 5), and a
-second backend on whether the Nix data structures can come from `snix` at all,
-which is an open question, not scheduled work.
-
-`1.0` is not a further milestone. It is the version this project takes once
-`0.6` has held across a release with no new class appearing, `0.7` has numbers on
-all four axes, `0.8` has held at distribution scale across two machines, and
-`0.9` has an adopter who is not the consumer. It is the marker for the state
-where the remaining work is maintenance rather than development: the first moment
-the claim describes the project rather than the last round of work, and the first
-moment someone chooses it rather than reaching for it out of curiosity.
-
-## 0.7 THE COMPARISON
-
-THE CLAIM: nix-ninja is competitive with other resumable build systems, and the
-comparison is measured rather than asserted.
-
-Each axis has a harness under `bench/` and a reading on three small CMake
-projects, taken on 2026-12-22 on one machine (24 threads, 8 jobs a side) and
-kept in `bench/records/`. On all three an edit compiled one object on either
-side and linked again. The clock goes to ninja in every row but one, the
-restart of draco. The machine was doing other work, so a time is worth less
-than a count and the records give its load.
+nix-ninja is measured against other ways to resume a build. Each row below has a
+script in `bench/`, and its readings are in `bench/records/`. They were taken on
+2026-12-22 with three small CMake projects on one machine (24 threads, 8 jobs a
+side). The machine had other work, so the counts mean more than the times.
 
 | | zlib | yaml-cpp | draco |
 |---|---|---|---|
@@ -395,716 +260,81 @@ than a count and the records give its load.
 | **3. a second store, one file edited:** built, fetched | 3, 14 | 2, 31 | 2, 102 |
 | **4. from scratch:** median of five | 11.4 s; ninja 1.8 s (6.3 times) | 11.4 s; ninja 5.4 s (2.1 times) | 31.8 s; ninja 20.7 s (1.5 times) |
 
-On axis 1 ninja keeps its build directory, while the driver's package runs
-unpack and configure again, as a Nix package does. On axes 2 and 4 both sides
-are packages in a Nix sandbox; the driver's counts there include links and
-ninja's do not. On axis 2 the kill comes when the driver has
-started a number of tasks and ninja has finished as many compiles, so ninja is
-further along when it dies. CMake names its configure probes at random, so
-a Nix build repeats them every time: on zlib they are 17 of the 20 tasks an
-edit builds. The consumer's route gives them to real ninja.
+How to read it:
 
-What is still owed: a project of a thousand files or more, where fixed costs
-stop deciding the clock; `ccache` and `distcc` on axis 4; and a second machine
-on axis 3, which here is two stores on one. A ninja that keeps its build
-directory also resumes after a kill, so axis 2 is a claim about builds in a
-sandbox, not about ninja.
+- In row 1 ninja keeps its build directory. The driver's package unpacks and
+  configures again, as a Nix package does.
+- In rows 2 and 4 both sides are packages in a Nix sandbox. A ninja that keeps
+  its build directory also resumes after a kill, so row 2 is about builds in a
+  sandbox and not about ninja.
+- The driver's counts in rows 2 and 4 include links, and ninja's do not. In row 2
+  ninja is further along when it is killed.
+- CMake gives its probes random names, so a Nix build repeats them every time. On
+  zlib they are 17 of the 20 tasks that an edit builds.
 
-Four claims, each measured on its own axis, each against a named baseline,
-because one number cannot answer "is it better".
+Still to be measured: a project with a thousand files or more, `ccache` and
+`distcc` in row 4, and a second machine in row 3.
 
-- **A source edit rebuilds one translation unit.** Against plain ninja on the
-  same tree, same machine. This is the mechanism's central claim: one edge
-  changed, one task re-keyed, the rest substituted from the Nix store. It is also
-  the one most likely to hold, since the granularity is per edge by construction.
-- **A killed build resumes without redoing completed work.** Against a restart
-  from zero. A completed task is a valid store path, so only the tasks in
-  flight at the kill are lost.
-- **A compiled object substitutes across machines and users.** Through an
-  ordinary Nix binary cache, with no remote-execution protocol to implement.
-  The reading above has one machine and one user.
-  This is the capability that is genuinely hard to match without reimplementing
-  `REAPI`, and the most distinctive thing here if it holds.
-- **Total wall clock from scratch.** Against plain ninja, `distcc` and `ccache`.
-  No claim of speed stands without this one. It is
-  also the axis most likely to lose, because a derivation per translation unit
-  adds driver and store overhead that a plain `ninja` does not pay.
+It is met when each of the four has a number against its rival, made by a script
+in this repository, with the machine and the package written beside it. A
+measurement that nix-ninja loses is published like the others.
 
-EXIT CRITERION, all three:
+## 0.8 Scale
 
-1. Each of the four axes carries a recorded number against its named baseline.
-2. Each number was produced by a harness in this repository, with the machine,
-   the package and the store state recorded beside it. A number from a machine
-   nobody else has is evidence about that machine, and the harness is what makes
-   it evidence about the project.
-3. An axis that loses is published as a loss.
+nix-ninja builds a distribution of the size of a desktop, without the driver
+being what slows it down, and on more than one machine. Three things stand in the
+way today: the driver's time for each step, the memory it keeps (both item 6),
+and Nix itself, which answers the questions of one build one at a time.
 
-Gate: one harness per axis under `bench/` (`compare-incremental.sh`,
-`compare-resume.sh`, `compare-substitution.sh`, `compare-cold.sh`), and a record
-per run in `bench/records/`. The second and third also fail when their claim
-does, and run weekly (item 17).
+It is met when a real distribution builds without the driver using up the
+machine, and when the same build completes on two machines with finished files
+fetched and not compiled again.
 
-This milestone is placed before the two that follow, and it is the
-one most likely to change the others: a measured loss on total wall clock does
-not invalidate `0.3`, but it would change what the README should claim.
+## 0.9 The ecosystem
 
-## 0.8 SCALE
+Somebody other than the maintainer depends on nix-ninja: another distribution, or
+a build system that does not write ninja files. The checks have to be public
+enough that a third party can confirm it.
 
-`0.7` asks whether the driver is competitive at the size of a package. This one
-asks whether it is competitive at the size of a build farm, which is where a
-resumable builder either becomes the best in the world or stays a clever local
-tool.
+## What this project is not trying to do
 
-Three measured facts say the current answer is no. Each is carried with its
-numbers in item 6 below, and is named here without them so that the figures
-live in one place:
-
-- **Where the wall clock goes.** Most of a campaign's time is unaccounted for by
-  the driver's own instruments, and the term that holds it is a daemon round trip
-  the driver could batch or memoize.
-- **Retained memory.** The driver holds a little more per task than it releases,
-  linearly. It runs outside the build cgroup, so no limit on the builds bounds
-  it; `NIX_NINJA_HEAP_LIMIT_MIB` stops a run past half the machine's memory,
-  which is a refusal and not a cure.
-- **The daemon's serialization point.** Nix's `LocalStore` keeps its SQLite
-  connection behind one mutex and holds it for each query. Inside a build, which
-  is how a distribution runs the driver, Nix serves every connection of that
-  build from one store object, so all of them take turns at one mutex however
-  wide the driver runs. Outside a build the host's daemon gives each connection
-  a process and a mutex of its own, and they meet only at SQLite's write lock.
-  The driver opens one connection for each job, up to one for each GiB of free
-  memory, either way.
-
-THE CLAIM: nix-ninja builds a distribution the size of a desktop, or larger,
-without the driver becoming the bottleneck, and it does so across more than one
-machine.
-
-Three axes, and the third is the one that separates this from every local
-incremental builder:
-
-- **The driver stops being the bottleneck.** Both measured slopes have to be
-  explained before they can be fixed, and neither is diagnosed. This is the same
-  first action item 6 already names: read the timers on a real build, profile the
-  retention, then decide. A batch and a memo are different shapes and this
-  project has twice tuned the wrong one by picking first.
-- **A build survives the daemon's serialization point.** The mutex is in libstore
-  and is not this project's to remove. What the driver decides is how many
-  queries it causes: every path in a task's closure and every realise call is
-  one.
-  Which queries to drop is a measurement before it is a design.
-- **A build runs on more than one machine.** Nix already distributes ordinary
-  derivations to remote builders and substitutes them through a binary cache,
-  and every task here IS an ordinary derivation, so this capability should be
-  inherited rather than built. Whether it is, at per-translation-unit
-  granularity, is unmeasured. If it works, this is the claim no other
-  per-translation-unit builder can make without implementing `REAPI`, and if it
-  does not, the reason is a defect worth finding.
-
-EXIT CRITERION, both, recorded as numbers on the axes `0.7` defines rather than
-as a demonstration:
-
-1. A real distribution builds through the driver with the machine's own
-   resources never saturated by the driver.
-2. The same build completes across two machines, with objects substituted
-   rather than recompiled.
-
-Gate: the `0.7` harnesses run on the distribution, and for criterion 2 a count
-of objects the second machine substituted against those it built.
-
-This milestone is where the project stops being a faster local build and becomes
-infrastructure. It comes after `0.7` because there is no point scaling a build
-whose per-unit cost is unmeasured.
-
-## 0.9 THE ECOSYSTEM
-
-`0.8` makes the builder fast and distributed. This one makes it something other
-people build on, which is the difference between a good tool and the standard.
-
-THE CLAIM: this project is depended on by someone who is not its author, and the
-apparatus that makes its claims checkable by a stranger is public.
-
-Nothing here is required for the driver to be excellent, which is why it is last
-and why each part is separately declinable. It is what "the best resumable build
-system in the world" means beyond this repository's own numbers.
-
-- **A second frontend.** The driver reads ninja files, so it already serves every
-  build system that emits one. A build system that does NOT emit ninja is
-  unreachable, and the open question is whether that set matters. `cargo` and
-  `go` are the two whose scale would matter most.
-- **A public cache.** Substitution is the mechanism's whole advantage and it
-  currently depends on a cache the consumer runs. What it takes to offer one, and
-  whether it is this project's to run, is a question before it is work.
-- **The failure corpus, published.** `0.5` tracks this. It is the instrument that
-  makes the claims here checkable by someone else, and until it is in the
-  repository the wider corpus is evidence this project has and a reader does not.
-- **Adoption by a distribution that is not the consumer's.** The strongest
-  verification available, and the only one that tests the documents rather than
-  the code, since a stranger has to follow them without the author present.
-
-EXIT CRITERION, both:
-
-1. At least one build system outside ninja, or one distribution outside the
-   consumer's, depends on this project.
-2. The corpus is public enough that a third party can run the check that says
-   so.
-
-Gate: that third party's run of the `0.6` gates against the adopter's build,
-recorded where the adopter can cite it.
-
-There is no milestone after this one. A project that is correct, verified,
-competitive, scalable, distributed and adopted is finished in the sense that the
-next work is maintenance, and `1.0` is the marker for that state.
-
-## What does not work today
-
-The known gaps, each with the item that carries it where there is one.
-
-- **`example-nix` builds, and no pull request runs it.** Item 17 has it built on
-  a schedule. It builds Nix itself per
-  translation unit and is the largest example. At `0.3.162` it builds in
-  configuration C and the `nix` it produces prints its version; three defects
-  stood in the way, each fixed in that release: a bison grammar with its own
-  location type, configure headers reached only through a produced header, and
-  a library placed as a copy giving a linked binary a build-directory RPATH.
-  The abort `ABORTED: submitting outer output`, a daemon refusal of a
-  duplicate output named `out`, recurred in 0.3.163 under nixos-26.11: meson
-  1.12 hands its ninja to the CMake it runs for a dependency lookup, and
-  CMake's `cmTC_*` try-compile submitted the outer output first. That cause is
-  established and fixed in 0.3.163; whether the earlier occurrence had the
-  same cause is not. No VM test or flake check
-  builds it.
-- **The driver is slower than ninja on every small project measured.** From
-  scratch and after an edit alike (`0.7` has the table). What it gives in
-  return is measured too: no finished work is lost to a kill, and another store
-  fetches what it would have compiled. No project of distribution size has been
-  compared.
-- **No open class in `0.3`, and `0.3` is not declared.** This line said the
-  same before 2026-12-20, when the packages the consumer routes around the
-  driver were built on configuration B against `0.3.166` and showed fifteen
-  classes; `0.3.167` closed them. The class table counted what had been found,
-  and nothing counted the reroutes. `0.3`'s
-  third criterion now does, and it has to be read again, every rerouted
-  package built, at the revision to be tagged. Item 6 carries
-  **three inherited items** with no diagnosis.
-- **DRV mode cannot read a generated file while it resolves an edge.** Inside
-  `builder-rpc-v0` the driver may not build anything, so an input it could
-  learn only from the CONTENT of a generated file is not declared: the headers
-  a generated gir header includes, the modules of a generated Rust crate root, the members
-  of a generated `.grd` or `.qrc`. The task then fails in its own sandbox,
-  naming the file. Configuration B builds the generated file first and reads
-  it. No package has met this in DRV mode. A compile whose source is generated
-  is the exception: it waits for every generated header it could include, among
-  those the target needs, in the source's directory or one its command line
-  names (`332a33f`); a directory named only in a response file is not read.
-- **The driver has not been run at 30,000 translation units.** Its largest
-  graph so far is qtwebengine's QtWebEngineCore, 23,428 edges, driven
-  repeatedly on the consumer's route (the logs are the consumer's and are not
-  in this repository). There `dyn` cost 0.64 s of thread time per resolved
-  task, against the 0.084 s that smaller builds gave, and one reading of the
-  driver's peak resident memory was 8.2 GiB; item 6 carries both. `0.8` states what has to be true
-  at 30,000; nothing here has tested that size.
-- **Nothing here has ever been built on more than one machine.** The capability
-  is expected to come free from Nix, and an expectation is not a measurement.
-  Item 9 is the one build that settles it.
-- **A qtwebengine retry starts cold. OPEN.** The resolve memo is off inside a
-  build by design and the NAR stamp file sits in the build's temporary
-  directory, which goes with the failed derivation, so a retry of the outer
-  derivation pays the `discover_c_includes` walk again. Item 11's cache is in
-  the driver and stays off unless `NIX_NINJA_DISCOVERY_CACHE_DIR` names a
-  directory. The consumer's build does not set it, so the cache has served
-  no round.
-- **A memory-cgroup kill can end a long recursive build with no task failed.
-  CLOSED on the condition below.** One qtwebengine round ended this way: the kernel killed a daemon
-  process and the client reported a daemon disconnect. What grew it was then
-  measured on a later round: one placement request over a closure that was not
-  yet built took a daemon worker to about six times that request's input
-  derivation bytes, and the driver's watchdog re-sent the request while the
-  first copy still ran. The driver now waits on a silent realise instead of
-  re-sending it (`ecbe9d9`), and places outputs in waves by graph depth so
-  each request covers a closure already built (`5edf8d6`). The class was held
-  open until a round reached placement with both. A qtwebengine round with
-  both changes in the driver has since placed all 80,267 of its outputs in
-  235 waves and gone on to the final link, and none of the six newest
-  qtwebengine round logs records a kill or a daemon disconnect. A round that
-  ends in a kill reopens it.
-- **The driver cannot see a memory limit from inside a build. OPEN.**
-  `NIX_NINJA_MEMORY_CGROUP` names a directory the sandbox does not have, so on
-  the route a package takes the setting is without effect (item 15).
-- **Heavy links could exhaust the box.** Final link steps admitted alongside
-  compiles with no deterministic isolation, so a bounded round still met
-  a cgroup kill. Item 12 serializes them, now landed.
+- **It is not a new build system.** It reads the files that CMake, meson and
+  others write for ninja.
+- **It does not replace ninja.** For a small project, or without Nix, ninja is
+  the better tool.
+- **It is not a package manager or a distribution.**
+- **It does not change Nix.** A defect of Nix is to be fixed in Nix.
+- **It has no protocol of its own for building on other machines.** Nix has
+  remote builders and binary caches.
 
 ## Open decisions
 
-Each is the maintainer's unless it says otherwise, and each names what it
-blocks. A decision taken moves to the section it governs, with its date.
-
-| decision | blocks | where it stands, 2026-12-20 |
-|---|---|---|
-| tagging `v0.4.0` | the consumer's next full build | waits on `0.3`'s four criteria |
-| whether `0.4` is declared at the same revision as `0.3`, by running its gates again there | the version after `0.4.0` | open |
-| turning header narrowing (`NIX_NINJA_NARROW_COMPILE_INPUTS`, item 10) on by default | the input-count term in item 10's follow-ons | it re-keys every banked compile, so it is taken at a boundary; the consumer holds no banked compiles at this date |
-| moving the consumer's two drop-in shims into this repository | the coupled gates of item 1 that read them | open |
-| whether a local drive is worth a derivation cache (item 6) | nothing scheduled | open; the consumer's route never sees it |
-| whether a check builds `example-nix` | item 17 | taken 2026-12-22: weekly and on request, never on a pull request |
-| a public binary cache, and whose it is | `0.9` | an open question before it is work |
-| a second frontend for a build system that emits no ninja (`cargo`, `go`) | `0.9` | an open question before it is work |
-| a second architecture | item 5 | tested in CI; real packages wait on hardware, not on a decision |
-| a minimum supported Rust version | the release policy's toolchain statement | not measured for the workspace; CI builds with the nixpkgs toolchain the flake locks, and `vendor-n2` declares n2's own `1.81.0` |
-
-## The order of work
-
-The items below are numbered in the order they were written, which is not the
-order to do them. Eight are finished: 3, 4, and 11 to 16. Each keeps its
-number here as a short entry; its full section moved to
-[the roadmap record](history/roadmap-record.md). Item 10's goal, an install
-pass that reuses the build pass, is met, and its section lists the follow-ons
-that measurement opened. The rest, in the order that unblocks the most:
-
-1. **Every boundary is priced and then run.** Driver work reaches the consumer
-   only when the consumer moves its pin, and the move re-keys whatever the
-   batch re-keys. So changes are batched to a boundary, each is priced by the
-   pricers of item 4 before it lands, and the corpus passes on both
-   configurations, with the machine to itself, before the consumer is told the
-   boundary is ready. This is the standing rhythm the rest happens inside.
-2. **`0.3`'s exit.** It comes first because the consumer's next full build
-   waits on that declaration. The rerouted packages are built on B again at the
-   head to be tagged, and a class one of them shows is closed in item 2 before
-   the tag, with a gate arm that fails on the revision before its fix.
-3. **Item 1, publishing the corpus.** `0.3` exits on arms rather than package
-   witnesses, and `0.5` on a corpus a stranger can run; both are this work. It
-   also retires the risk that only the author can check a claim here.
-4. **Item 17**, small and next to item 1: the slow checks on a schedule.
-5. **Item 9, a remote builder.** One build on two machines. It also turns item
-   7's substitution reading, two stores on one machine, into the claim `0.7`
-   makes.
-6. **Item 7's larger subjects**, then what they show to be worth fixing.
-   Configure is the first candidate: CMake's probes are 17 of the 20 tasks that
-   an edit to zlib builds.
-7. **Item 18**, once item 1 has the gates that would catch a bad move.
-8. **Items 6 and 8, and item 10's follow-ons**, are read from real
-   qtwebengine rounds as they happen rather than scheduled: the inherited
-   issues, the two measured slopes, and the re-check costs item 10 ranked by
-   measured saving. Item 5 waits on hardware.
-
-## The next concrete work, item by item
-
-Each item names the artifact it changes and the first action that makes it
-checkable. This is the part a contributor needs and an exit criterion does not
-provide: what to open, and how to know the change is right.
-
-### 1. Publish the wider corpus, cheapest group first
-
-The instrument that verifies every closed class is not in this repository. A
-triage over the whole corpus, measured rather than asserted, splits 132 gate
-scripts three ways:
-
-1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
-   the spelling in their code rather than by whether the path exists, since a
-   collection changes the second and not the first; synthetic fixture paths
-   (`aaaa…-fixture-1.0`) are excluded by their hash.
-   `round-intercept-sweep.sh` reads the build log of a retained round's leaf
-   derivation, which is NOT derivable (resolving the same subject by
-   attribute returns a different derivation). The derivation has since been
-   collected, but nix keeps build logs apart from the store, so the self-test
-   the corpus runs still reads it and passes; it fails loud if the log goes.
-   `glslang-sibling-local-repro.sh` is published for its fixture shape rather
-   than as a runnable arm, and answers NO ANSWER until given a derivation of
-   the reader's own.
-2. **Gates that are self-contained.** 121 scripts. A copy into the repository,
-   plus the one path assumption in the runner, which resolves its own directory
-   and then expects the gates beside it.
-3. **Gates coupled to a private tree on the executable path.** 9 scripts,
-   judged on the code rather than on a comment, since a gate that merely
-   mentions a consumer path in a comment is not coupled. Each needs its subject
-   turned into a fixture first. Three read a consumer shim by design and report
-   NO ANSWER when it is absent, which is correct and stays.
-
-The split is exact and exhaustive over the 132 paths: 2 + 121 + 9 = 132, and no
-script falls in two
-groups. The work is therefore almost entirely group 2, which is a copy and one
-runner assumption, and group 3, which is the real cost.
-
-**Publishing is a copy; running is the cost.** Measured over the same corpus,
-112 of the 132 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
-`nix-store --realise`). The other 20 do not invoke it themselves (`land-ready.sh`
-reaches `nix eval` through `roadmap-numbers.sh`), though 2 of those 20 query the
-store without building:
-`round-intercept-sweep.sh` reads `nix derivation show` and `nix log`, and
-`qt-cmake-script-census.sh` reads `nix path-info` and `nix derivation show`, so
-each needs a nix client and resident derivations. Some of the 20 still cannot
-run in a public clone: several
-read files that only the private development tree carries, so they fail or
-answer NO ANSWER rather than proving their subject. The private reason list
-records that per script in the separate `local/` repository.
-
-6 of the 132 EXECUTE in a clean clone and are counted by the probe that derives
-this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
-`cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
-`status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
-assert about this source tree: stdout behavior and duplicate predicates. Four
-are public tools: the CMake target-expression check, the documentation citation
-check, the status page's own contract check, and the changelog version
-sequence. Five print a `PASS`-shaped verdict and CI asserts those five by
-verdict text; the duplicate-predicate sweep exits non-zero on purpose because
-its pairs are a candidate set to read, so it is asserted on a different pattern.
-
-`daemon-gap-cpu-probe.sh` is NOT in that count and is not a gate: with no daemon
-it answers `NO ANSWER` and exits 2, which the probe excludes, and with one it
-samples live workers and prints no verdict. It is published to run by hand
-during a watchdog gap.
-
-112 of 132 development-corpus paths are symlinked to published tools under
-`gates/`; the private repository holds 20 scripts of its own and those 112
-symlinks. `gates/` carries 116, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
-written in the public tree and have no private counterpart, and `emission-price-knob.sh` is
-published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
-private script.
-
-A script is published unless its code names a consumer path, a home path, a
-private-run path or a store path that has been collected. Naming a package is no
-reason to hold one back. `emission-price-knob.sh` is published as a copy that
-requires its base revision; the private file is a wrapper that keeps this
-machine's lock on Nix work and supplies the consumer's pin. The private corpus
-holds a link to each of the others it runs, so there is one copy of it.
-
-The coupled scripts that remain are about the consumer or one
-machine by design, so a fixture would change their subject: two test the
-consumer's own drop-ins, one drives a package through the consumer's ninja
-drop-in, three read the consumer's pin or the daemon's sandbox mapping on
-the machine that runs them, one checks the instructions file against
-its private mirror, and one is the knob pricer's wrapper, which supplies
-the consumer's pin. Those stay private.
-
-Do them in that order: the first group proves the corpus can run outside its
-original environment before the second depends on it.
-
-### 2. Close the open classes (none open)
-
-A class is named by what the driver has to learn, then by the package that
-showed it. Real ninja builds each of these packages, because it reads and
-writes one shared tree; that is what puts the fix in the driver rather than the
-package. [The roadmap record](history/roadmap-record.md#2-closed-classes) has
-each closed class with its evidence. Members are found by building real
-packages, and a new one is added here.
-
-None is open: `0.3.176` closed the last two, both about an output path that the
-compiler cut into pieces.
-
-One reading is owed, which is not a class: the static musl set, witnessed by one
-build of the consumer's wired static package.
-
-### 3. Narrow the configure derivation's source
-
-LANDED (`dc3ec7c`): the configure derivation takes a stub source, so a source
-edit leaves `meson setup` cached. The record of how it was built and priced is in
-[the roadmap record](history/roadmap-record.md#3-narrow-the-configure-derivations-source).
-
-### 4. The cost-of-a-change instruments
-
-LANDED as instruments: the five pricers are in `gates/`. Their blind spots are
-the open part, and each is closed by a fixture of the shape production has. The
-record is in [the roadmap record](history/roadmap-record.md#4-the-cost-of-a-change-instruments).
-
-### 5. Multi-arch
-
-The flake lists `aarch64-linux` since `78a34bd`, and on every push CI builds the
-driver, runs its tests and passes the same VM tests on an `aarch64` runner,
-which build the small examples there. What is left is real packages: no corpus
-run, price or nixpkgs build has been made on `aarch64`, and that needs a
-machine the project can use for hours. The first action is one configuration B
-build of dtc on such a machine.
-
-### 6. Open in the inherited issue list
-
-None of these is a milestone item, because none has a diagnosis. They are
-carried here so that the inherited list is not the only record of them.
-
-- **Local-mode derivation caching.** A local drive re-derives instead of
-  reading a persisted graph, so it adopts neither n2's database nor ninja's
-  deps log, and the scheduler does no mtime dirtying. First action: decide
-  whether the local route is worth a cache at all, since the consumer's route
-  is inside a derivation and never sees it.
-- **Where a campaign's wall clock goes.** In the distribution builds recorded
-  in `docs/todo.md`, `dyn` read 82 percent of it and its
-  instrument named none of that, because three `add_drv_to_store` call sites
-  were untimed. The timers now exist and print `plain adddrv` and
-  `sandbox adddrv`, and one qtwebengine round on the consumer's route has
-  read them (a graph of 23,428 edges; the log is the consumer's and is not in
-  this repository). The figures are summed thread time, not wall clock: of
-  15,542 s of `dyn`, the three `add_drv_to_store` sites took 713 s, about 4.6
-  percent, and dependency discovery took 12,474 s, 80 percent. On that build
-  neither the memo nor the batch is the lever. About 5,500 s of the discovery
-  time fell outside every timer that round carried. Timers for the deferral
-  search, the deferral confirmation and the per-include classification were
-  added after that round, so the first round that carries them is the first
-  to measure that remainder; naming it comes before designing anything.
-  The 0.084 s per task figure comes from the distribution builds and remains
-  an elimination there.
-- **Driver memory that is retained and never released.** Measured at a clean
-  0.074 MiB per task, linear, on the distribution builds, which projected to
-  about 2.2 GiB at 30,000 translation units. QtWebEngineCore went far past
-  that projection: a live heap of 14.82 GiB at about 21,000 tasks. Profiling
-  found one holder, a Python import-closure memo that walked each nested
-  package once per nesting level, fixed in `15a67d4`. On the newest round one
-  reading of the process's peak resident memory was 8.2 GiB at about 24,000
-  resolved tasks; resident memory is not live heap, so that figure and the
-  14.82 GiB above are different instruments and do not make a trend. Growth
-  coincides with the discovery phase; what holds the rest is not identified. First action: a heap profile of the discovery phase, not
-  another named candidate.
-
-The 0.084 s and 0.074 MiB figures come from the distribution builds recorded
-in `docs/todo.md`, which is a development note rather than a `bench/records/`
-run, so they are reproducible from this repository but not from a benchmark
-record. The qtwebengine figures come from the consumer's round logs, which
-this repository does not hold. `bench/records/README.md` says which published
-figures trace to a record and which do not.
-
-The inherited item on aarch64 hardware is item 5 above.
-
-### 7. Build the comparison harness
-
-The four harnesses exist and have readings on three small projects (`0.7`).
-The next step is a large one: qtbase or LLVM, where the first question is
-whether the ratio on axis 4 goes on falling as the graph grows, and then
-`ccache` and `distcc` beside ninja there. The order was:
-
-1. Incremental edit, against plain ninja. A small change to one source file,
-   both builders, wall clock and the count of translation units actually
-   rebuilt. The mechanism predicts one; the measurement is whether the driver
-   adds overhead that eats it.
-2. Resume after interruption. Kill a build partway, restart it, and count work
-   redone rather than resumed.
-3. Substitution. Build in one store, build an edited copy in another through a
-   binary cache, and count what is fetched and what is built. Two machines are
-   item 9.
-4. Total wall clock from scratch, the axis most likely to lose, and so far it
-   does.
-
-The rule from `0.3` applies unchanged: a measurement needs a baseline that can
-fail to differ from it. A plain-ninja run and a driver run that both took the
-same wall clock because neither did any work is not a comparison, and the
-harness has to be able to tell that apart from a real tie.
-
-### 8. Diagnose the two measured slopes, then fix them
-
-`0.8` states the claim and both limits are already measured as numbers, and both
-are carried in item 6. Neither has a cause, and the first action is the same for
-both: read what the instruments already print on a real build before designing
-anything. The two entries are not restated here, so that a figure that moves
-moves in one place; item 6 is the record.
-
-### 9. Establish whether a remote builder already works
-
-The cheapest and most valuable measurement in `0.8`, and it may be a measurement
-rather than work. Nix distributes ordinary derivations to remote builders and
-substitutes them through a binary cache; every task here is an ordinary
-derivation; so the capability is either already present or blocked by something
-specific. First action: run one real build with a `builders` line naming a second
-machine and read whether the tasks are scheduled there or refused. The answer
-decides whether `0.8`'s
-third axis is a feature to build or a claim to verify.
-
-### 10. Make an install pass reuse the build pass, then cut the re-check
-
-The first half is met. When a package's install phase runs the driver a second
-time, that pass reuses the derivation the first one recorded for each edge, and
-derives again only what changed in between. On qtbase 6.11.2 the install pass
-reused all 2150 of its tasks. Every later pass prints how many it reused,
-derived and found stale. How it was found and built is in
-[the roadmap record](history/roadmap-record.md#10-make-an-install-pass-reuse-the-build-pass).
-Not covered: a file written between phases that a command names directly, and a
-pass that places only its targets can hide a hook's edit to a file it journals.
-
-What a second pass still costs, in order of measured saving. Each is measured
-before it is designed:
-
-- Driver CPU during emission (about one core): a flat profile of the second
-  pass puts 28% in lossy UTF-8 path conversion and 7% in
-  `discover_c_includes`; the call graph that names the callers is owed.
-- Input narrowing to what a compile reads. Measured on one qtwebengine
-  round: a heavy compile carries up to 32,677 inputs and its own depfile
-  lists a few hundred of them, and in end-of-run placement the daemon's cost
-  per build rose with the input count (inputs up 5.1 times from one wave to
-  the next, cost up 4.5 times). Two gates were run against that round's own
-  derivations. The driver's include scan covered every file the compiler
-  read in 1,494 of 1,494 compiles (a random 1,500 of the round's 14,491
-  built tasks, 6 of them not compiles). Compiling with only what the scan
-  reaches gave byte-identical objects in all 47 compiles measured, 8 chosen
-  for carrying over 5,000 inputs and 39 drawn at random; those 8 kept a
-  median of about one input in 24. Narrowing headers alone, keeping every
-  other input, was identical in 8 more heavy compiles and kept 25 to 57
-  percent of their inputs. One
-  hazard the gates found: a header missing from a task can compile silently
-  against a copy elsewhere on the include path (a store abseil), so a scan
-  miss would not always fail loudly. It re-keys every banked compile, so it
-  is decided at a boundary. Header narrowing on the local discovery route is
-  implemented behind `NIX_NINJA_NARROW_COMPILE_INPUTS` (0.3.150), off by
-  default; turning it on is that boundary decision. Measured on one package
-  (kcoreaddons, 0.3.151), 57 of 60 compiles narrow with identical output.
-  On qemu's `qemu-img` target (0.3.176, 1,032 steps on a host drive) 705 of
-  705 compiles narrow, each carrying 354 inputs fewer, and the 706 objects
-  are the same bytes; before that version all 705 were kept whole, for one
-  include of a macro in a header every compile reaches. The step program
-  then takes 28 ms around a compile's command where it took 84. The whole
-  package with every target, on configuration B (0.3.180): 5,030 compiles
-  narrow and five are kept whole. nss narrows 844 of its 852 compiles, where
-  0.3.176 narrowed 66; kwin narrows 1,048 and keeps none whole. For those
-  three and for mbedtls, libcamera and z3, every file of every output is the
-  same with and without the switch apart from the output's own hash and what
-  follows from it. The static route and unread non-header inputs remain.
-- Materialization into the build tree: its share of a re-check, and whether
-  placement can be lazy or use hard links (`copy_not_link` names what must
-  stay a copy; hard links across the store are EXDEV).
-- The driver's serial work and a persistent per-edge derivation cache: in
-  the qtbase build pass, resolution is 6.5 s and derivation adds 36 s of
-  thread time against 456 s of daemon realise, so the cache is a small win.
-- A width the consumer can change while a driver runs. n2's `Runner` reads
-  `parallelism` on every scheduling tick. The task binary's fileset keeps
-  only n2's manifest, `src/lib.rs` and benches, so a knob in n2's `Runner`
-  no longer moves the task binary, unless it touches `lib.rs`. n2 has no
-  jobserver client. Measure first whether the daemon's
-  `max-jobs` on the inner connection also binds.
-
-### 11. Cache discovery outputs across retries (qtwebengine priority)
-
-LANDED: a fingerprint-keyed discovery cache in `NIX_NINJA_DISCOVERY_CACHE_DIR`.
-Passing the directory from a retry loop is the consumer's side. Record:
-[the roadmap record](history/roadmap-record.md#11-cache-discovery-outputs-across-retries-qtwebengine-priority).
-
-### 12. Serialize link-phase tasks (qtwebengine priority)
-
-LANDED: a link is admitted by the bytes it links, and a link-time optimized
-one runs alone (`task_admission_weight`). Record:
-[the roadmap record](history/roadmap-record.md#12-serialize-link-phase-tasks-qtwebengine-priority).
-
-### 13. Make a signal-9 retry resume instead of restart (qtwebengine priority)
-
-LANDED: a retry after a kill reuses the killed attempt's recorded derivations
-through the same directory as item 11. Record:
-[the roadmap record](history/roadmap-record.md#13-make-a-signal-9-retry-resume-instead-of-restart-qtwebengine-priority).
-
-### 14. Build-phase progress heartbeat for consumer spin detection
-
-LANDED: `nix-ninja: progress completed=C total=T active=A idle_for_s=S` on
-stderr. Record:
-[the roadmap record](history/roadmap-record.md#14-build-phase-progress-heartbeat-for-consumer-spin-detection).
-
-### 15. Admit under the cgroup ceiling and name the kills (qtwebengine priority)
-
-LANDED, for a driver that runs outside a derivation: admission and the heap
-default honor `NIX_NINJA_MEMORY_CGROUP`, and failures name the kills. Record:
-[the roadmap record](history/roadmap-record.md#15-admit-under-the-cgroup-ceiling-and-name-the-kills-qtwebengine-priority).
-
-Inside a derivation it does nothing. The sandbox has no `/sys/fs/cgroup`, so
-the driver warns once and goes by the host's free memory, which says nothing
-about a limit set on the builds. A build with such a limit sets its job count,
-`NIX_NINJA_HEAP_LIMIT_MIB` and `NIX_NINJA_PLACEMENT_WIDTH` by hand. The unit tests use a
-directory of made-up counters; no drive under a real limit has been recorded.
-
-### 16. Enable a NixOS host from this flake
-
-LANDED (`113b256`): `nixosModules.default` sets the experimental and system
-features and takes the Nix this flake pins, the VM tests boot a machine
-configured with it and nothing else, and [Packaging](packaging.md) describes the
-three builders.
-
-Two additions wait until someone needs them: the stable-builder mapping (an
-`extra-sandbox-paths` entry for each of the two binaries, as in
-[the design notes](design.md#keying-a-task-on-a-generation-rather-than-on-the-builder))
-as an option of the module, and a Home Manager or nix-darwin form.
-
-### 17. Run the slow verification on a schedule
-
-`example-nix` is the largest graph in the repository and too slow for a pull
-request. Since `a0cbe58` it is built every week in CI and on request, with the
-resume and substitution harnesses of item 7 beside it, because those two print a
-verdict as well as a number. A red run is read before the next release and does
-not block a push.
-
-What is left is to add the gates in `gates/` that need Nix, by the groups of
-item 1: first those that need no fixture beyond their own file.
-
-### 18. Split `task.rs`
-
-`crates/nix-ninja/src/task.rs` is about 26,000 lines. It holds how an edge
-becomes a derivation, most of the readers for one tool or another, the governor
-that admits work, and placement. The readers for Qt, GObject, Rust, Sass,
-TypeScript and a few more already have modules of their own under `task/`. The rest follows one group at a time,
-as moves with no edit in them: each is priced, and each must emit the same
-bytes for every shape. It waits on item 1, since a move is only safe where
-something fails when it goes wrong. `gates/duplicate-predicate-sweep.sh` says
-which questions the tree answers in two places.
-
-## What could stop this
-
-Every milestone above assumes the project keeps moving. These are the ways it
-might not, named so that a stall is visible as one rather than as slow progress.
-
-- **The dependency is experimental and moves under the project.** `0.4` exists
-  because an edit anywhere can re-key everything, and a change in Nix can do the
-  same without the project's say. It has happened: a boost patch in Nix and
-  nixpkgs blocked every VM check from 2026-08-29 until the nixpkgs pin moved in
-  October ([the last entry](todo.md#done)). The hedge is to follow Nix master
-  closely, and to look for the cause of such a failure outside this tree first.
-- **The bus factor is one.** There is one developer and one consumer
-  distribution. `0.9` names adoption by someone else as the mitigation, which is
-  also its exit criterion, so this risk and that milestone are the same problem
-  seen from two directions.
-- **The verification apparatus is private.** The 336-row class table and the
-  20 of the gate corpus's 132 scripts live outside this repository. `0.5` and
-  work item 1 exist to publish them, and until they land, a claim that rests
-  on them is checkable only by its author.
-- **The scale claim is a projection.** `0.8`'s two slopes are measured at small n
-  and extrapolated to 30,000 translation units. A linear fit over a small range is
-  the classic way to be wrong, and the failure would appear first as a build that
-  is merely slow rather than broken, which is the hardest kind to notice.
-- **The comparison may lose.** `0.7` says so in advance. If total wall clock is
-  worse than plain ninja, the response is to publish it and re-aim the
-  claim at substitution and resumability, not to stop measuring.
-
-## How a milestone ships
-
-1. The work lands on `main` and the class it closes gains a gate that FAILS on
-   the revision before the fix.
-2. The gate joins the corpus on the configuration it can reach, and its
-   registration names its verdict text.
-3. The corpus passes on both configurations with the machine to itself.
-4. A row is added to `CHANGELOG.md` pinning the commit and naming the gate.
-5. The version moves only when its criterion is met, and never on its own while
-   a re-key would land on a running build.
-6. A milestone's declaration is tagged (`v0.4.0` for `0.3` met), as
-   [the release policy](RELEASE_POLICY.md) says, and the row for that
-   milestone in [the table at the top](#milestones-at-a-glance) gains the
-   version and the date.
-
-## Changing this file
-
-A change to a milestone's criteria is a change to what "done" means. Make it in
-one commit, with the evidence that justifies it, and say in the criterion's own
-text when it was added and why, as `0.3`'s third criterion does. A decision
-taken moves out of [Open decisions](#open-decisions) into the section it
-governs. A finished work item keeps its number here as a short entry, and its
-section moves to [the roadmap record](history/roadmap-record.md), so that a
-number cited elsewhere still resolves.
-
-The numbers in this file that describe the tree (commits past the fork point,
-the work items, the open classes, the class table, the flake checks, the
-corpus split) are derived and compared by `roadmap-numbers.sh`, a private gate
-that `land-ready.sh` runs before anything lands; it reads this file and
-`docs/*.md`, not `docs/history/`. Any other number carries the date it was
-read.
-
-## How this file is organized
-
-The milestones run from whether the driver is right (`0.1` to `0.5`) to whether
-anyone else can use it (`0.6` to `0.9`). From `0.3` on, each states a claim,
-its exit criteria as a numbered list, and the gate that decides them; `0.1`
-and `0.2` are upstream's and keep upstream's prose criteria. The table at the top
-summarizes their state with a date; the open list, the decisions and the work
-items follow, then the risks and the shipping rule.
-
-It carries no dates promised for anything, no effort estimates in time, and no
-milestone marked met that a gate cannot show is met. The finished work and the
-closed classes live in [the roadmap record](history/roadmap-record.md), so this
-file describes what is open.
+The maintainer takes them.
+
+| decision | what waits for it |
+|---|---|
+| tagging `v0.4.0` | the consumer's next full build |
+| whether `0.4` is declared at the same revision as `0.3` | the version after `v0.4.0` |
+| whether unread headers are removed by default (item 10) | less work in a second run; it builds everything once more |
+| whether the consumer's stand-ins for `cc` and `ninja` move into this repository | the private test scripts that read them |
+| a public binary cache, and who runs it | `0.9` |
+| support for a build system that writes no ninja file, such as cargo or go | `0.9` |
+| the oldest Rust version that is supported | a promise in the release policy; today it is the one that `flake.lock` pins |
+
+## Risks
+
+- **Nix's features are experimental and change.** A change there can break this
+  project or make everything build again. The project follows Nix's main branch
+  closely, to find out early.
+- **One developer, one user.** `0.9` is the answer to that.
+- **Part of the evidence is private.** Until item 1 is done, a reader cannot
+  check every claim.
+- **The scale is a projection.** The largest build had 23,428 steps. What happens
+  at several times that is not known.
+
+## Changing this page
+
+A change to what a milestone needs is a commit of its own, with the reason. A
+finished item keeps its number, and its text moves to
+[the roadmap record](history/roadmap-record.md). An open fault stays in the list
+until its gate passes.

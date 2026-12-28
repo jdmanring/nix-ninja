@@ -463,3 +463,234 @@ stderr only, so emission-free by construction and proved by
 `emission-price.sh df404f1` (task `drvPath` `sgx22gc5` unmoved, five shapes
 identical). Unit tests pin the ceiling readers, the min, the bail and the
 drain reset; `logging-contract-repro.sh` holds the stderr contract.
+
+## As the roadmap had it at `c8bd78c`
+
+The sections below left the roadmap when it was shortened. The roadmap has what
+is still to be done in each; here is the detail and the measurements.
+
+### 1. Publish the wider corpus, cheapest group first
+
+The instrument that verifies every closed class is not in this repository. A
+triage over the whole corpus, measured rather than asserted, splits 132 gate
+scripts three ways:
+
+1. **Gates whose subject is a store-path literal.** 2 scripts, decided by
+   the spelling in their code rather than by whether the path exists, since a
+   collection changes the second and not the first; synthetic fixture paths
+   (`aaaa…-fixture-1.0`) are excluded by their hash.
+   `round-intercept-sweep.sh` reads the build log of a retained round's leaf
+   derivation, which is NOT derivable (resolving the same subject by
+   attribute returns a different derivation). The derivation has since been
+   collected, but nix keeps build logs apart from the store, so the self-test
+   the corpus runs still reads it and passes; it fails loud if the log goes.
+   `glslang-sibling-local-repro.sh` is published for its fixture shape rather
+   than as a runnable arm, and answers NO ANSWER until given a derivation of
+   the reader's own.
+2. **Gates that are self-contained.** 121 scripts. A copy into the repository,
+   plus the one path assumption in the runner, which resolves its own directory
+   and then expects the gates beside it.
+3. **Gates coupled to a private tree on the executable path.** 9 scripts,
+   judged on the code rather than on a comment, since a gate that merely
+   mentions a consumer path in a comment is not coupled. Each needs its subject
+   turned into a fixture first. Three read a consumer shim by design and report
+   NO ANSWER when it is absent, which is correct and stays.
+
+The split is exact and exhaustive over the 132 paths: 2 + 121 + 9 = 132, and no
+script falls in two
+groups. The work is therefore almost entirely group 2, which is a copy and one
+runner assumption, and group 3, which is the real cost.
+
+**Publishing is a copy; running is the cost.** Measured over the same corpus,
+112 of the 132 scripts invoke nix (`build`, `eval`, `develop`, `shell`, or
+`nix-store --realise`). The other 20 do not invoke it themselves (`land-ready.sh`
+reaches `nix eval` through `roadmap-numbers.sh`), though 2 of those 20 query the
+store without building:
+`round-intercept-sweep.sh` reads `nix derivation show` and `nix log`, and
+`qt-cmake-script-census.sh` reads `nix path-info` and `nix derivation show`, so
+each needs a nix client and resident derivations. Some of the 20 still cannot
+run in a public clone: several
+read files that only the private development tree carries, so they fail or
+answer NO ANSWER rather than proving their subject. The private reason list
+records that per script in the separate `local/` repository.
+
+6 of the 132 EXECUTE in a clean clone and are counted by the probe that derives
+this number: `stdout-contract-sweep.sh`, `duplicate-predicate-sweep.sh`,
+`cmake-byproducts-target-expression.sh`, `changelog-citations.sh`,
+`status-contract.sh` and `changelog-versions.sh`. Two are corpus arms that
+assert about this source tree: stdout behavior and duplicate predicates. Four
+are public tools: the CMake target-expression check, the documentation citation
+check, the status page's own contract check, and the changelog version
+sequence. Five print a `PASS`-shaped verdict and CI asserts those five by
+verdict text; the duplicate-predicate sweep exits non-zero on purpose because
+its pairs are a candidate set to read, so it is asserted on a different pattern.
+
+`daemon-gap-cpu-probe.sh` is NOT in that count and is not a gate: with no daemon
+it answers `NO ANSWER` and exits 2, which the probe excludes, and with one it
+samples live workers and prints no verdict. It is published to run by hand
+during a watchdog gap.
+
+112 of 132 development-corpus paths are symlinked to published tools under
+`gates/`; the private repository holds 20 scripts of its own and those 112
+symlinks. `gates/` carries 116, because `gate-repo-lookup.sh`, `doc-paths.sh` and `inventory.sh` were
+written in the public tree and have no private counterpart, and `emission-price-knob.sh` is
+published with a private wrapper rather than a symlink. Its `REASONS.md` has one row per
+private script.
+
+A script is published unless its code names a consumer path, a home path, a
+private-run path or a store path that has been collected. Naming a package is no
+reason to hold one back. `emission-price-knob.sh` is published as a copy that
+requires its base revision; the private file is a wrapper that keeps this
+machine's lock on Nix work and supplies the consumer's pin. The private corpus
+holds a link to each of the others it runs, so there is one copy of it.
+
+The coupled scripts that remain are about the consumer or one
+machine by design, so a fixture would change their subject: two test the
+consumer's own drop-ins, one drives a package through the consumer's ninja
+drop-in, three read the consumer's pin or the daemon's sandbox mapping on
+the machine that runs them, one checks the instructions file against
+its private mirror, and one is the knob pricer's wrapper, which supplies
+the consumer's pin. Those stay private.
+
+Do them in that order: the first group proves the corpus can run outside its
+original environment before the second depends on it.
+
+### 6. Open in the inherited issue list
+
+None of these is a milestone item, because none has a diagnosis. They are
+carried here so that the inherited list is not the only record of them.
+
+- **Local-mode derivation caching.** A local drive re-derives instead of
+  reading a persisted graph, so it adopts neither n2's database nor ninja's
+  deps log, and the scheduler does no mtime dirtying. First action: decide
+  whether the local route is worth a cache at all, since the consumer's route
+  is inside a derivation and never sees it.
+- **Where a campaign's wall clock goes.** In the distribution builds recorded
+  in `docs/todo.md`, `dyn` read 82 percent of it and its
+  instrument named none of that, because three `add_drv_to_store` call sites
+  were untimed. The timers now exist and print `plain adddrv` and
+  `sandbox adddrv`, and one qtwebengine round on the consumer's route has
+  read them (a graph of 23,428 edges; the log is the consumer's and is not in
+  this repository). The figures are summed thread time, not wall clock: of
+  15,542 s of `dyn`, the three `add_drv_to_store` sites took 713 s, about 4.6
+  percent, and dependency discovery took 12,474 s, 80 percent. On that build
+  neither the memo nor the batch is the lever. About 5,500 s of the discovery
+  time fell outside every timer that round carried. Timers for the deferral
+  search, the deferral confirmation and the per-include classification were
+  added after that round, so the first round that carries them is the first
+  to measure that remainder; naming it comes before designing anything.
+  The 0.084 s per task figure comes from the distribution builds and remains
+  an elimination there.
+- **Driver memory that is retained and never released.** Measured at a clean
+  0.074 MiB per task, linear, on the distribution builds, which projected to
+  about 2.2 GiB at 30,000 translation units. QtWebEngineCore went far past
+  that projection: a live heap of 14.82 GiB at about 21,000 tasks. Profiling
+  found one holder, a Python import-closure memo that walked each nested
+  package once per nesting level, fixed in `15a67d4`. On the newest round one
+  reading of the process's peak resident memory was 8.2 GiB at about 24,000
+  resolved tasks; resident memory is not live heap, so that figure and the
+  14.82 GiB above are different instruments and do not make a trend. Growth
+  coincides with the discovery phase; what holds the rest is not identified. First action: a heap profile of the discovery phase, not
+  another named candidate.
+
+The 0.084 s and 0.074 MiB figures come from the distribution builds recorded
+in `docs/todo.md`, which is a development note rather than a `bench/records/`
+run, so they are reproducible from this repository but not from a benchmark
+record. The qtwebengine figures come from the consumer's round logs, which
+this repository does not hold. `bench/records/README.md` says which published
+figures trace to a record and which do not.
+
+The inherited item on aarch64 hardware is item 5 above.
+
+### 10. What a second pass still costs
+
+What a second pass still costs, in order of measured saving. Each is measured
+before it is designed:
+
+- Driver CPU during emission (about one core): a flat profile of the second
+  pass puts 28% in lossy UTF-8 path conversion and 7% in
+  `discover_c_includes`; the call graph that names the callers is owed.
+- Input narrowing to what a compile reads. Measured on one qtwebengine
+  round: a heavy compile carries up to 32,677 inputs and its own depfile
+  lists a few hundred of them, and in end-of-run placement the daemon's cost
+  per build rose with the input count (inputs up 5.1 times from one wave to
+  the next, cost up 4.5 times). Two gates were run against that round's own
+  derivations. The driver's include scan covered every file the compiler
+  read in 1,494 of 1,494 compiles (a random 1,500 of the round's 14,491
+  built tasks, 6 of them not compiles). Compiling with only what the scan
+  reaches gave byte-identical objects in all 47 compiles measured, 8 chosen
+  for carrying over 5,000 inputs and 39 drawn at random; those 8 kept a
+  median of about one input in 24. Narrowing headers alone, keeping every
+  other input, was identical in 8 more heavy compiles and kept 25 to 57
+  percent of their inputs. One
+  hazard the gates found: a header missing from a task can compile silently
+  against a copy elsewhere on the include path (a store abseil), so a scan
+  miss would not always fail loudly. It re-keys every banked compile, so it
+  is decided at a boundary. Header narrowing on the local discovery route is
+  implemented behind `NIX_NINJA_NARROW_COMPILE_INPUTS` (0.3.150), off by
+  default; turning it on is that boundary decision. Measured on one package
+  (kcoreaddons, 0.3.151), 57 of 60 compiles narrow with identical output.
+  On qemu's `qemu-img` target (0.3.176, 1,032 steps on a host drive) 705 of
+  705 compiles narrow, each carrying 354 inputs fewer, and the 706 objects
+  are the same bytes; before that version all 705 were kept whole, for one
+  include of a macro in a header every compile reaches. The step program
+  then takes 28 ms around a compile's command where it took 84. The whole
+  package with every target, on configuration B (0.3.180): 5,030 compiles
+  narrow and five are kept whole. nss narrows 844 of its 852 compiles, where
+  0.3.176 narrowed 66; kwin narrows 1,048 and keeps none whole. For those
+  three and for mbedtls, libcamera and z3, every file of every output is the
+  same with and without the switch apart from the output's own hash and what
+  follows from it. The static route and unread non-header inputs remain.
+- Materialization into the build tree: its share of a re-check, and whether
+  placement can be lazy or use hard links (`copy_not_link` names what must
+  stay a copy; hard links across the store are EXDEV).
+- The driver's serial work and a persistent per-edge derivation cache: in
+  the qtbase build pass, resolution is 6.5 s and derivation adds 36 s of
+  thread time against 456 s of daemon realise, so the cache is a small win.
+- A width the consumer can change while a driver runs. n2's `Runner` reads
+  `parallelism` on every scheduling tick. The task binary's fileset keeps
+  only n2's manifest, `src/lib.rs` and benches, so a knob in n2's `Runner`
+  no longer moves the task binary, unless it touches `lib.rs`. n2 has no
+  jobserver client. Measure first whether the daemon's
+  `max-jobs` on the inner connection also binds.
+
+### Entries of "What does not work today"
+
+- **`example-nix` builds, and no pull request runs it.** Item 17 has it built on
+  a schedule. It builds Nix itself per
+  translation unit and is the largest example. At `0.3.162` it builds in
+  configuration C and the `nix` it produces prints its version; three defects
+  stood in the way, each fixed in that release: a bison grammar with its own
+  location type, configure headers reached only through a produced header, and
+  a library placed as a copy giving a linked binary a build-directory RPATH.
+  The abort `ABORTED: submitting outer output`, a daemon refusal of a
+  duplicate output named `out`, recurred in 0.3.163 under nixos-26.11: meson
+  1.12 hands its ninja to the CMake it runs for a dependency lookup, and
+  CMake's `cmTC_*` try-compile submitted the outer output first. That cause is
+  established and fixed in 0.3.163; whether the earlier occurrence had the
+  same cause is not. No VM test or flake check
+  builds it.
+- **DRV mode cannot read a generated file while it resolves an edge.** Inside
+  `builder-rpc-v0` the driver may not build anything, so an input it could
+  learn only from the CONTENT of a generated file is not declared: the headers
+  a generated gir header includes, the modules of a generated Rust crate root, the members
+  of a generated `.grd` or `.qrc`. The task then fails in its own sandbox,
+  naming the file. Configuration B builds the generated file first and reads
+  it. No package has met this in DRV mode. A compile whose source is generated
+  is the exception: it waits for every generated header it could include, among
+  those the target needs, in the source's directory or one its command line
+  names (`332a33f`); a directory named only in a response file is not read.
+- **A memory-cgroup kill can end a long recursive build with no task failed.
+  CLOSED on the condition below.** One qtwebengine round ended this way: the kernel killed a daemon
+  process and the client reported a daemon disconnect. What grew it was then
+  measured on a later round: one placement request over a closure that was not
+  yet built took a daemon worker to about six times that request's input
+  derivation bytes, and the driver's watchdog re-sent the request while the
+  first copy still ran. The driver now waits on a silent realise instead of
+  re-sending it (`ecbe9d9`), and places outputs in waves by graph depth so
+  each request covers a closure already built (`5edf8d6`). The class was held
+  open until a round reached placement with both. A qtwebengine round with
+  both changes in the driver has since placed all 80,267 of its outputs in
+  235 waves and gone on to the final link, and none of the six newest
+  qtwebengine round logs records a kill or a daemon disconnect. A round that
+  ends in a kill reopens it.
