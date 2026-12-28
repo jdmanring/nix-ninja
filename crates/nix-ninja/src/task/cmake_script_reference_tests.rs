@@ -60,7 +60,7 @@ foreach(DEP IN LISTS DEPS)
 endforeach()
 "#;
 
-/// The reader chain `new_task` runs on a `cmake -P` edge, from the ORIGINAL
+/// The reader chain `new_task` runs on a `cmake -P` edge, from the original
 /// command line: `rewrite_cmdline`, the split, the command's directory,
 /// `cmake_p_references`, then `referenced_file_rel`. Returns the
 /// build-dir-relative files the task would be handed, normalized.
@@ -86,14 +86,14 @@ fn args(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
 }
 
-/// FREERDP'S OWN SHAPE: the manpage edge's argv from task `gpy1sk9l`
-/// (KDE round 2026-10-17) and freerdp 3.32.1's `GenerateManpages.cmake`
+/// Freerdp's own shape: the manpage edge's argv from task `gpy1sk9l`
+/// (KDE round) and freerdp 3.32.1's `GenerateManpages.cmake`
 /// verbatim. The section `.in` files sit in a sibling tree the elements
 /// climb into, named by no argument.
 #[test]
 fn a_foreach_over_a_split_definition_recovers_each_section() {
-    // THE SDL3 MANPAGES OF THE SAME FREERDP RELEASE: the edge's argv
-    // from task `gpy1sk9l` (KDE round 2026-10-17) and the release's
+    // The SDL3 MANPAGES of the same freerdp release: the edge's argv
+    // from task `gpy1sk9l` (KDE round) and the release's
     // `GenerateManpages.cmake` verbatim. `client/SDL/SDL3/man` owns
     // two of the eight section `.in` files, the rest climb into
     // sibling `man` trees; a DEP whose `.in` sits beside the edge's
@@ -114,8 +114,8 @@ fn a_foreach_over_a_split_definition_recovers_each_section() {
     }
 }
 
-/// THE X11 MANPAGES OF THE SAME FREERDP RELEASE: the edge's argv from
-/// task `z0lihmjr` (X11 round 2026-10-17) and the release's
+/// The X11 MANPAGES of the same freerdp release: the edge's argv from
+/// task `z0lihmjr` (X11 round) and the release's
 /// `GenerateManpages.cmake` verbatim. `client/X11/man` owns three of
 /// the seven section `.in` files, the rest climb into
 /// `client/common/man`; a DEP whose `.in` sits beside the edge's own
@@ -190,7 +190,7 @@ endforeach()
             "{want} not recovered; got {got:?}"
         );
     }
-    // A .in that ships NOWHERE is a candidate the reader still tests
+    // A .in that ships nowhere is a candidate the reader still tests
     // and finds nothing; what it recovers must not pretend to exist.
     // xfreerdp-global-links.1.in is not among the X11-owned set.
     assert!(
@@ -200,7 +200,7 @@ endforeach()
     );
 }
 
-/// ONETBB'S OWN SHAPE, taken from the failing edge and the script it
+/// Onetbb's own shape, taken from the failing edge and the script it
 /// runs rather than from a reduction. The composed path is what no
 /// argument names and no pairing of argument values produces, because
 /// `integration/` exists only inside the script.
@@ -226,12 +226,12 @@ fn the_composed_template_path_is_recovered() {
         got.contains(&"/build/source/integration/linux/env/vars.sh.in".to_string()),
         "the template the sweep cannot reach: {got:?}"
     );
-    // AND THE PAIRING THAT LOOKS LIKE IT WOULD WORK DOES NOT, which is
+    // And the pairing that looks like it would work does not, which is
     // why this needs the script at all.
     assert!(!got.contains(&"/build/source/linux/env/vars.sh.in".to_string()));
 }
 
-/// An unresolvable reference is DROPPED, never half-expanded. A path
+/// An unresolvable reference is dropped, never half-expanded. A path
 /// with a `${` still in it names nothing and stat-ing it is noise.
 #[test]
 fn an_unknown_reference_yields_nothing_rather_than_a_partial_path() {
@@ -260,7 +260,7 @@ fn definitions_are_read_in_every_spelling_cmake_accepts() {
     assert_eq!(d.get("D").map(String::as_str), Some(""));
 }
 
-/// `set` INSIDE ANOTHER WORD IS NOT A CALL. `unset(` and `offset(` both
+/// `set` inside another word is not a call. `unset(` and `offset(` both
 /// end in the same three letters, and a comment naming set() is prose.
 /// Reading either as an assignment invents a variable and can only
 /// mislead the expansion that follows.
@@ -278,7 +278,7 @@ fn only_real_set_calls_are_read() {
     );
 }
 
-/// A value set EARLIER in the file is available to a later one, which is
+/// A value set earlier in the file is available to a later one, which is
 /// how a script builds a path in two steps.
 #[test]
 fn a_name_set_by_the_script_feeds_the_next_one() {
@@ -291,7 +291,7 @@ fn a_name_set_by_the_script_feeds_the_next_one() {
     );
 }
 
-/// LLVM'S OWN SHAPE: `GenerateVersionFromVCS.cmake` puts its own
+/// LLVM'S own shape: `GenerateVersionFromVCS.cmake` puts its own
 /// directory on the module path and includes a sibling by bare name.
 /// The edge's DEPENDS names the script only.
 #[test]
@@ -388,7 +388,7 @@ fn a_composed_include_follows_what_earlier_includes_set() {
 }
 
 /// qtwebengine 6.11.2's gn ExternalProject configure (task `h7h6s56r`,
-/// KDE round 2026-10-19): the source root comes from a REALPATH
+/// KDE round): the source root comes from a REALPATH
 /// component whose mode sits in a variable, `.cmake.conf` is included
 /// from it and `FindNinja.cmake` is found on the module path it
 /// appends. Text is the head of the real `src/gn/CMakeLists.txt`.
@@ -724,7 +724,7 @@ fn a_non_path_value_is_not_offered() {
     assert!(got.is_empty(), "{got:?}");
 }
 
-/// opencv's `opencv4.pc` edge from task `w8yfcxbv` (2026-10-17): the
+/// opencv's `opencv4.pc` edge from task `w8yfcxbv`: the
 /// helper the `-D` definition names is a configure-time file in the
 /// build dir, and the module the script's second `include` composes
 /// from a variable the helper sets sits in the SOURCE tree one climb
@@ -822,7 +822,7 @@ fn a_composed_include_without_a_setting_helper_recovers_nothing_beyond_the_helpe
             .any(|g| g == &helper.to_string_lossy().into_owned()),
         "the helper must ride the recovery; got {got:?}"
     );
-    // The module is NOT reached: the variable that composes it is set by
+    // The module is not reached: the variable that composes it is set by
     // nothing the walk reads.
     assert!(
         got.iter()
@@ -831,9 +831,9 @@ fn a_composed_include_without_a_setting_helper_recovers_nothing_beyond_the_helpe
     );
 }
 
-/// THE REAL EDGE, NOT ITS ARGV: freerdp's manpage task (`z0lihmjr`, KDE
+/// The real edge, not its ARGV: freerdp's manpage task (`z0lihmjr`, KDE
 /// round r8) still died `Missing manpage section` with the foreach reader
-/// mounted, because production reads the REWRITTEN command, in which
+/// mounted, because production reads the rewritten command, in which
 /// `CURRENT_SOURCE_DIR` is a climb from `client/X11/man`, and the reader
 /// kept only absolute values. This runs the original command line through
 /// the same chain `new_task` does, against a tree shaped like the sandbox.
@@ -891,7 +891,7 @@ fn the_manpage_edge_stages_every_section_through_the_rewritten_argv() {
 /// opencv 4.13.0's pkg-config edge (`w8yfcxbv`, KDE round r8): line 116
 /// includes `${OpenCV_SOURCE_DIR}/cmake/OpenCVUtils.cmake`, a name the
 /// helper included on line 115 sets. The rewritten argv names the helper
-/// BARE, and the walk read only absolute includes, so the helper was
+/// bare, and the walk read only absolute includes, so the helper was
 /// staged and never read. Same chain as `new_task`; the control is the
 /// same edge with a helper that sets nothing.
 #[test]
@@ -1121,7 +1121,7 @@ fn a_gtkdoc_edge_carries_its_doc_dir_and_source_header_dirs() {
     touch(&src.join("doc/reference/flatpak-sections.txt"), "");
     std::fs::create_dir_all(build.join("subprojects/libglnx")).unwrap();
     let s = src.display();
-    // `--cflags` is ONE quoted argument, as meson writes it.
+    // `--cflags` is one quoted argument, as meson writes it.
     let cmdline = format!(
             "/nix/store/wks9ln3yjvpymilzgw8yjj18p1n69qyb-meson-1.12.1/bin/meson --internal gtkdoc \
              --sourcedir={s} --builddir={s}/build --subdir=doc/reference \
@@ -1210,7 +1210,7 @@ fn a_gtkdoc_edge_carries_its_doc_dir_and_source_header_dirs() {
 ///
 /// Controls, each a way the fix could be too wide: the build-tree spelling
 /// of the same relative name is not carried, an entry that exists in
-/// NEITHER tree is not carried, and an absolute entry keeps its own meaning
+/// neither tree is not carried, and an absolute entry keeps its own meaning
 /// rather than being joined with the source root.
 #[test]
 fn a_relative_gtkdoc_headerdir_resolves_against_the_source_root() {

@@ -10,7 +10,7 @@ fn over_the_cap_refuses_rather_than_truncating() {
     assert_eq!(closure_step(true, 65, 64), ClosureStep::Refuse);
 }
 
-/// THE ORDERING THAT WAS WRONG. A directory already walked is skipped
+/// The ordering that was wrong. A directory already walked is skipped
 /// because it is a duplicate, and that answer must not depend on how
 /// full the set is - a repeat arriving after the cap is still a repeat,
 /// not a reason to fail the build.

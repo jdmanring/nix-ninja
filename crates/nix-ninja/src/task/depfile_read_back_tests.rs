@@ -12,7 +12,7 @@ fn set_mtime(p: &Path, t: std::time::SystemTime) {
 
 #[test]
 fn fresh_stale_and_empty() {
-    // REMOVED FIRST. The name is only per-process, and a pid is reused:
+    // Removed first. The name is only per-process, and a pid is reused:
     // a leftover `linked.o.d` from an earlier run made the symlink below
     // fail with EEXIST, intermittently and only under the full suite.
     let d = super::Scratch::new(format!("nndf{}", std::process::id()));
@@ -20,21 +20,21 @@ fn fresh_stale_and_empty() {
     std::fs::write(&src, "int x;\n").unwrap();
     let dep = d.join("a.o.d");
     std::fs::write(&dep, "a.o: a.c \\\n hdr/one.h\n").unwrap();
-    // THE HEADER HAS TO EXIST for the answer to be usable, and the
+    // The header has to exist for the answer to be usable, and the
     // fixture did not create it. A depfile records what the compiler
-    // OPENED, so every path in a real one was present when it was
+    // opened, so every path in a real one was present when it was
     // written; a fixture naming a file that never existed describes a
     // depfile no compiler produces.
     std::fs::create_dir_all(d.join("hdr")).unwrap();
     std::fs::write(d.join("hdr/one.h"), "#pragma once\n").unwrap();
-    // THE ORDER OF THE WRITES IS NOT THE ORDER OF THE TIMES, so the
+    // The order of the writes is not the order of the times, so the
     // freshness the first assertion needs is set rather than assumed.
     // Written this way the test passed everywhere it was run by hand and
     // failed once inside the build sandbox, where nothing distinguishes a
     // genuine regression from the ambient clock; a fixture for a
     // comparison of two timestamps has to own both of them.
     //
-    // The racer is the HEADER, not the source. It is created after the
+    // The racer is the header, not the source. It is created after the
     // depfile, a header newer than the depfile is exactly what invalidates
     // a read-back, and the two times differed by whatever the filesystem
     // resolved between two adjacent writes - so the assertion was decided
@@ -63,11 +63,11 @@ fn fresh_stale_and_empty() {
         None
     )
     .is_none());
-    // A HEADER newer than the depfile is stale too, and checking only
+    // A header newer than the depfile is stale too, and checking only
     // the TUs missed it: editing a header to add an include does not
     // touch the .c file. This is the D2 regression.
     //
-    // The fixture has to put the depfile BETWEEN the source and the
+    // The fixture has to put the depfile between the source and the
     // header in time, or the sources loop returns None first and this
     // asserts nothing - which is exactly what the first version of this
     // test did.
@@ -100,7 +100,7 @@ fn fresh_stale_and_empty() {
         .is_some(),
         "with everything older than the depfile the read-back must fire"
     );
-    // Only the HEADER moves, and the source is untouched.
+    // Only the header moves, and the source is untouched.
     set(&hdr, t2);
     assert!(
         depfile_read_back(
@@ -115,7 +115,7 @@ fn fresh_stale_and_empty() {
     );
     std::fs::remove_file(&hdr).unwrap();
 
-    // A DEPFILE THAT RESOLVES INTO THE STORE IS REFUSED OUTRIGHT.
+    // A depfile that resolves into the store is refused outright.
     // Store files carry mtime 1, so comparing against one is not a
     // freshness test at all - it silently answers "stale" forever, which
     // is how the whole read-back was inert for a day. Faked with a
@@ -138,7 +138,7 @@ fn fresh_stale_and_empty() {
         .is_none(),
         "a depfile resolving into the store must be refused, not compared"
     );
-    // ...and the SAME file, not in the store, is read normally. Without
+    // ...and the same file, not in the store, is read normally. Without
     // this half the assertion above would also pass if the function
     // simply never worked.
     assert!(

@@ -62,7 +62,7 @@ pub fn placement_waves(
 /// Realise a placement set in waves, shallowest first, so every request goes
 /// in over inputs an earlier wave already made valid: through a build's
 /// socket a request over an unbuilt closure holds about twice the daemon
-/// memory of the same request over a valid one (fan-in fixture, 2026-12-03),
+/// memory of the same request over a valid one (fan-in fixture),
 /// and stage 3's largest request stopped the round that way. The realised
 /// paths land in the client's memo, so the placement batch after this sends
 /// nothing for them. A failed wave ends the waves and leaves the failure to
@@ -178,7 +178,7 @@ pub fn symlink_derived_files(
     // A placed link needs its target beside it, and the target may be an
     // output nobody requested (openfec: `all` names the alias phony, the
     // installer copies through it, and the library it pointed at was never
-    // placed; configuration B, 2026-09-04). Realise, read the links, add
+    // placed; configuration B). Realise, read the links, add
     // their targets, and go round until nothing new appears.
     loop {
         let derived_paths: Vec<_> = derived_files[scanned..]
@@ -187,7 +187,7 @@ pub fn symlink_derived_files(
             .collect();
         match rpc_client.build_paths(store_dir, &derived_paths, Patience::Escalating) {
             Ok(got) => store_paths.extend(got),
-            // UNDER KEEP-GOING ONE FAILED OUTPUT IS THAT OUTPUT'S FAILURE, not
+            // Under keep-going one failed output is that output's failure, not
             // the run's. The batch realise is where a local build's tasks are
             // actually built, so one failure there aborted the run and named
             // only the batch: no FAILED line, no count, and every other
@@ -270,17 +270,17 @@ fn place_realised(
         )?;
     }
 
-    // PLACEHOLDER -> REAL OUTER PATH, by COPY, and NEVER exposed as the
+    // Placeholder -> real outer path, by copy, and never exposed as the
     // placeholder first. A task output that names an outer output path
     // carries the placeholder (task.rs outer_rewrite_map); the build tree
     // needs the real one, and a store file is read-only, so such an output
     // is materialized as a rewritten copy. The first version symlinked
-    // everything and THEN replaced the placeholder-carrying ones - a window
+    // everything and then replaced the placeholder-carrying ones - a window
     // in which a parallel consumer reads the placeholder. Restore-needing
     // outputs are now written to a temp name and renamed into place, so
     // every visible state is post-restore; everything else stays a
     // symlink, created afterwards.
-    // THE WINDOW WAS REAL AND WAS NOT bison's CAUSE. This comment first
+    // The window was real and was not bison's cause. This comment first
     // credited the temp-and-rename with fixing bison's 698-of-744
     // installcheck failure (PKGDATADIR left as the placeholder); the
     // failure recurred 2026-08-24 with the window closed, because a slim
@@ -315,7 +315,7 @@ fn place_realised(
         .iter()
         .zip(store_paths)
         .map(|(df, store_path)| {
-            // A derived file with a `rel_path` points INTO a store directory, so
+            // A derived file with a `rel_path` points into a store directory, so
             // the store path itself is not a file and the restore was skipped;
             // build_derived_files joins it for exactly this reason.
             let target = store_path.to_absolute_path(store_dir);
@@ -409,13 +409,13 @@ enum Restored {
 
 /// The output at `target` with its placeholders swapped for the outer paths.
 ///
-/// A PLACEHOLDER THE WHOLE-PATH AND WHOLE-HASH SWAPS COULD NOT REACH IS
-/// REFUSED, neither guessed at nor built again. The driver used to re-run
+/// A placeholder the whole-path and whole-hash swaps could not reach is
+/// refused, neither guessed at nor built again. The driver used to re-run
 /// itself with every task keyed to the real outer paths, which rebuilt the run
 /// a second time (a whole package on the ninja route), and then to swap the
 /// hash's surviving pieces in place, which compiler output proved cannot be
 /// done from the bytes alone (a piece's edge matches its neighbor by chance).
-/// A file still carrying it is NOT placed: it is wrong in a way nothing
+/// A file still carrying it is not placed: it is wrong in a way nothing
 /// downstream detects.
 fn restored_output(target: &Path, restore: &[(String, String)]) -> Result<Restored> {
     // A link's own text can name an outer output (`alias_link_target`),
@@ -468,14 +468,14 @@ impl std::fmt::Display for PlaceholderResidue {
 impl std::error::Error for PlaceholderResidue {}
 
 /// Places one built file as bytes of its own with a time of its own, because
-/// `make` stats THROUGH a symlink and nix gives every store file mtime 1.
+/// `make` stats through a symlink and nix gives every store file mtime 1.
 /// False, and nothing done, for a directory.
 ///
-/// A symlink into the store is right for IDENTITY and wrong for anything
+/// A symlink into the store is right for identity and wrong for anything
 /// `make` will stat: the object reads as older than every source, so the
 /// whole tree is out of date on every pass. Measured across one round -
-/// guile 135 objects compiled ONCE, gnutar 199 compiled TWICE, bison 166
-/// compiled FOUR times, uniform within each package and tracking how many
+/// guile 135 objects compiled once, gnutar 199 compiled twice, bison 166
+/// compiled four times, uniform within each package and tracking how many
 /// passes that package's build makes. guile is the control: a package walked
 /// once shows no repetition.
 ///
@@ -485,7 +485,7 @@ impl std::error::Error for PlaceholderResidue {}
 /// tree `make` is still rebuilding and fails broadly with a perfectly good
 /// binary. One cause at two widths.
 ///
-/// SETTING THE SYMLINK'S OWN TIME CANNOT WORK, which is the obvious cheaper
+/// Setting the symlink's own time cannot work, which is the obvious cheaper
 /// fix: `utimensat` with `AT_SYMLINK_NOFOLLOW` sets the link, and `stat`
 /// follows. Measured - `lstat` reads the new time and `stat` still reads 1.
 ///
@@ -494,18 +494,18 @@ impl std::error::Error for PlaceholderResidue {}
 /// the store path stays the identity per-TU resumability rests on. Falls back
 /// to a real copy across devices (`EXDEV`) or on a filesystem without it.
 ///
-/// The time must be NOW rather than a sentinel. A sentinel above 1 satisfies
+/// The time must be now rather than a sentinel. A sentinel above 1 satisfies
 /// the comparison against store sources at mtime 1 and fails against a
-/// GENERATED source carrying a real time; `make`'s treatment of equal
+/// generated source carrying a real time; `make`'s treatment of equal
 /// timestamps also varies, so a fix that lands equal rather than newer takes
 /// four passes to two and reads as a partial success. The acceptance test is
-/// bison reaching ONE, with guile as the floor.
+/// bison reaching one, with guile as the floor.
 ///
 /// `bytes` is the content where it is not the store file's own (a restored
 /// placeholder). The file is written beside `dest` and renamed over it, a link
 /// a run before left there included, so no reader sees part of it.
 ///
-/// The mode is the store file's PLUS owner write. The store's mode alone
+/// The mode is the store file's plus owner write. The store's mode alone
 /// leaves a read-only file in a writable build tree, so a later step cannot
 /// replace it; a new file's mode alone drops the execute bit of a generated
 /// script.
@@ -558,8 +558,8 @@ fn place_file(src: &Path, dest: &Path, bytes: Option<&[u8]>) -> std::io::Result<
     })
 }
 
-/// Gives the files of every placed TREE what `place_file` gives a file.
-/// `create_symlinks` links a directory input's CONTENTS rather than the
+/// Gives the files of every placed tree what `place_file` gives a file.
+/// `create_symlinks` links a directory input's contents rather than the
 /// directory, and each of those links reads as mtime 1. Left so, an autogen or
 /// syncqt tree is older than every source and is made again on every pass.
 ///
@@ -583,7 +583,7 @@ fn refresh_placed_mtimes(
 /// per-file links `create_symlinks` wrote for it.
 ///
 /// The links point into the store object, so each one answers
-/// `placement_is_ours` on its own; a file the BUILD TREE already held was
+/// `placement_is_ours` on its own; a file the build tree already held was
 /// skipped at placement and is a real file rather than a link, so it is
 /// skipped here too and keeps the time it has.
 fn refresh_tree_mtimes(src: &Path, dest: &Path) -> std::io::Result<()> {
@@ -607,7 +607,7 @@ fn refresh_tree_mtimes(src: &Path, dest: &Path) -> std::io::Result<()> {
 ///
 /// A versioned shared library is the case that makes the distinction real:
 /// `libfoo.so` and `libfoo.so.1` are aliases of `libfoo.so.1.2.3` pointing at
-/// a SIBLING. Replacing those with content loses the soname relationship,
+/// a sibling. Replacing those with content loses the soname relationship,
 /// freezes each copy at the bytes it held when the copy was taken, and makes
 /// CMake's install-time RPATH rewrite skip them, because CMake believes it
 /// created a link there and a link has no RPATH of its own to rewrite. Three
@@ -617,10 +617,10 @@ fn refresh_tree_mtimes(src: &Path, dest: &Path) -> std::io::Result<()> {
 /// So the target is asked where it actually points rather than the caller's
 /// list being trusted. An alias resolves to a sibling and is left alone.
 fn placement_is_ours(dest: &Path, src: &Path) -> bool {
-    // THE SOURCE IS ASKED FIRST, AND THE CANONICAL COMPARISON BELOW CANNOT
-    // ANSWER THIS. A link edge declares all three of `libfoo.so.1.2.3`,
+    // The source is asked first, and the canonical comparison below cannot
+    // answer this. A link edge declares all three of `libfoo.so.1.2.3`,
     // `libfoo.so.1` and `libfoo.so` as outputs, so each is a `DerivedFile` and
-    // the two aliases are stored as SYMLINKS. Placing one and then copying it
+    // the two aliases are stored as symlinks. Placing one and then copying it
     // resolves both sides of that comparison to the same real library, so the
     // comparison says yes and the alias becomes a third copy - which is the
     // defect, not a case the comparison excludes.
@@ -686,7 +686,7 @@ const COPY_FRESH: u64 = 8 * 1024 * 1024;
 const COPY_SMALL: u64 = 4 * 1024;
 
 /// Drop from a placed ELF file's runpath every absolute entry that repeats
-/// the expansion of an EARLIER `$ORIGIN` entry against `dir`, the directory
+/// the expansion of an earlier `$ORIGIN` entry against `dir`, the directory
 /// the file is placed in.
 ///
 /// The task binary resolves a needed library through a `$ORIGIN` climb into
@@ -1325,21 +1325,21 @@ mod refresh_tree_mtimes_tests {
         d
     }
 
-    /// A placed TREE gets the same treatment as a placed file, and nothing
+    /// A placed tree gets the same treatment as a placed file, and nothing
     /// else in the directory does.
     ///
-    /// `make` stats THROUGH a symlink and every store file reads as mtime 1,
+    /// `make` stats through a symlink and every store file reads as mtime 1,
     /// so a link left under an autogen tree is older than every source and
-    /// the tree rebuilds on every pass. The two things that must NOT be
+    /// the tree rebuilds on every pass. The two things that must not be
     /// touched are in the same directory: a file the build tree already held
     /// (a real file, never a placement) and a link the build itself made to a
     /// sibling, which is a NAME rather than a product.
     #[test]
     fn a_placed_tree_is_refreshed_and_the_build_s_own_files_are_not() {
-        // THROUGH refresh_placed_mtimes, NOT through the tree walk it calls.
+        // Through refresh_placed_mtimes, not through the tree walk it calls.
         // Written the direct way first, this passed with the call site
         // deleted - the fourth inert test in this tree, and the rule that
-        // keeps being relearned is to pin the WIRING.
+        // keeps being relearned is to pin the wiring.
         let d = dir("tree");
         let store_root = d.join("store");
         let hash = "1ccccccccccccccccccccccccccccccc";
@@ -1349,7 +1349,7 @@ mod refresh_tree_mtimes_tests {
         std::fs::create_dir_all(&build).unwrap();
         std::fs::write(store.join("moc_a.cpp"), b"generated").unwrap();
         std::fs::write(store.join("sub/moc_b.cpp"), b"generated deeper").unwrap();
-        // BOTH NEGATIVES MUST LIE INSIDE THE STORE TREE, because that is what
+        // Both negatives must lie inside the store tree, because that is what
         // the walk reads. Placed only in the build tree they are unreachable
         // and their assertions hold whatever the guard does: mutating the
         // guard to `true` leaves them green, so a negative outside the walked
@@ -1363,7 +1363,7 @@ mod refresh_tree_mtimes_tests {
         std::os::unix::fs::symlink(store.join("sub/moc_b.cpp"), build.join("sub/moc_b.cpp"))
             .unwrap();
         // The build tree's own file, which link_tree skipped at placement
-        // because it was already there, so it is a REAL FILE rather than a
+        // because it was already there, so it is a real file rather than a
         // placement and must not be overwritten by the store's copy. And the
         // build's own alias to a sibling, which is a NAME rather than a
         // product: `placement_is_ours` must refuse it.
@@ -1433,7 +1433,7 @@ mod placed_mode_tests {
     use super::place_file;
     use std::os::unix::fs::PermissionsExt;
 
-    /// PER TEST, not per process. Both tests removed the shared directory on
+    /// Per test, not per process. Both tests removed the shared directory on
     /// the way out, so whichever finished first deleted the other's file and
     /// the suite failed intermittently - only under the full run, because
     /// that is what schedules them together.
@@ -1447,7 +1447,7 @@ mod placed_mode_tests {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
 
-    /// THE REGRESSION. A store object is read-only, and an executable one is
+    /// The regression. A store object is read-only, and an executable one is
     /// 0555. The restored copy must still be executable, or a generated
     /// script lands unrunnable.
     #[test]
@@ -1482,10 +1482,10 @@ mod placed_mode_tests {
     }
 }
 
-/// UPSTREAM #17: materialize collected depfiles as COPIES, not symlinks.
+/// Upstream #17: materialize collected depfiles as copies, not symlinks.
 ///
 /// `symlink_derived_files` is right for build products - a symlink into the
-/// store costs nothing and the store path is the identity. It is WRONG for a
+/// store costs nothing and the store path is the identity. It is wrong for a
 /// depfile, and getting that wrong made the whole read-back inert for a day:
 /// nix gives every store file mtime 1, `fs::metadata` follows the symlink, so
 /// `depfile_read_back`'s freshness guard saw a file older than every source
@@ -1506,15 +1506,15 @@ pub fn copy_derived_files(
         .iter()
         .map(|df| df.derived_path.clone())
         .collect();
-    // PATIENCE IS THE CALLER'S TO CHOOSE AND THE TWO CALLERS DIFFER, which
+    // PATIENCE is the caller's to choose and the two callers differ, which
     // one Single here got wrong. The depfile pass is best effort by its own
-    // contract - a miss costs a rescan. The `-v` transcript is NOT: CMake's
-    // compiler ABI detection PARSES it for CMAKE_<LANG>_IMPLICIT_LINK_
-    // LIBRARIES, so an empty one configures a project that records an empty
+    // contract - a miss costs a rescan. The `-v` transcript is not: CMake's
+    // compiler ABI detection parses it for CMAKE_<LANG>_IMPLICIT_LINK_
+    // libraries, so an empty one configures a project that records an empty
     // implicit-link list and every later Fortran link fails, three steps
     // from the cause. That is this tree's liblapack blocker 4, and giving
     // the transcript one allowance re-armed it.
-    // UNPINNED BY ANY TEST, said rather than faked: which patience each call
+    // UNPINNED by any test, said rather than faked: which patience each call
     // site passes needs a daemon that stalls on demand to exercise, and a
     // test reading the source back would pass whatever the code did.
     let store_paths = rpc_client.build_paths(store_dir, &derived_paths, patience)?;
@@ -1541,8 +1541,8 @@ pub fn copy_derived_files(
 
 /// A hidden sibling of `dest` to write before renaming into place.
 ///
-/// UNIQUE PER PROCESS AND PER CALL. The first version used `with_extension`,
-/// which REPLACES the extension rather than appending, so `a.o` and `a.c`
+/// Unique per process and per call. The first version used `with_extension`,
+/// which replaces the extension rather than appending, so `a.o` and `a.c`
 /// both produced `a.nn-restore-tmp` and two writes into one directory raced
 /// on a single file. The name is kept whole and the discriminator appended.
 pub(crate) fn unique_sibling(dest: &Path) -> PathBuf {
@@ -1560,11 +1560,11 @@ mod copied_depfile_tests {
     use super::place_file;
     use std::os::unix::fs::PermissionsExt;
 
-    /// THE MUTANT THE FIRST TEST DID NOT KILL. A plain `fs::copy` onto the
+    /// The mutant the first test did not kill. A plain `fs::copy` onto the
     /// destination, with no temp and no pre-removal, survives a failure
     /// induced at `open` - so it had to be separated from atomicity by a
     /// case only the rename can pass. A store depfile is read-only, and a
-    /// previous run leaves one here: copying ONTO it fails with EACCES,
+    /// previous run leaves one here: copying onto it fails with EACCES,
     /// while renaming over it succeeds because the directory is writable.
     #[test]
     fn a_read_only_destination_is_replaced() {
@@ -1603,7 +1603,7 @@ mod copied_depfile_tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// THE REGRESSION. A copy that fails must leave what was there. The
+    /// The regression. A copy that fails must leave what was there. The
     /// previous form removed the destination and then wrote in place, so a
     /// failure part way through left either nothing or a truncated file
     /// carrying a fresh mtime - and a fresh mtime is exactly what makes the
@@ -1646,7 +1646,7 @@ mod copied_depfile_tests {
         d
     }
 
-    /// THE REGRESSION. Reverting to a symlink is what made the depfile
+    /// The regression. Reverting to a symlink is what made the depfile
     /// read-back inert: a symlinked destination reads its TARGET's mtime.
     #[test]
     fn the_destination_is_a_real_file_not_a_link() {
@@ -1664,7 +1664,7 @@ mod copied_depfile_tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// A previous run's symlink into a read-only store must be REPLACED, not
+    /// A previous run's symlink into a read-only store must be replaced, not
     /// written through - writing through it fails, or worse, succeeds against
     /// something that is not ours.
     #[test]
@@ -1711,7 +1711,7 @@ mod unique_sibling_tests {
     use super::unique_sibling;
     use std::path::Path;
 
-    /// THE REGRESSION. `with_extension` replaced the extension, so two files
+    /// The regression. `with_extension` replaced the extension, so two files
     /// differing only in suffix collided on one temp name.
     #[test]
     fn two_names_differing_only_in_extension_do_not_collide() {
@@ -1722,7 +1722,7 @@ mod unique_sibling_tests {
         assert!(b.to_string_lossy().contains("a.c"));
     }
 
-    /// And two calls for the SAME name must differ, or two writes race.
+    /// And two calls for the same name must differ, or two writes race.
     #[test]
     fn two_calls_for_one_name_do_not_collide() {
         let p = Path::new("/b/a.o");
@@ -1734,8 +1734,8 @@ mod unique_sibling_tests {
 mod placed_mtime_tests {
     use super::{place_file, placement_is_ours};
 
-    /// THE CASE THE FIRST GUARD MISSED, and it is the one brotli actually
-    /// has. When the alias is ITSELF a declared output, both sides of a
+    /// The case the first guard missed, and it is the one brotli actually
+    /// has. When the alias is itself a declared output, both sides of a
     /// canonical comparison resolve to the same real library, so comparing
     /// resolved paths says yes and the alias is copied anyway. Only the
     /// source's own type distinguishes a name from a product.
@@ -1777,7 +1777,7 @@ mod placed_mtime_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// THE ALIAS CASE, which is a regression this guard exists to prevent.
+    /// The alias case, which is a regression this guard exists to prevent.
     /// Without it every versioned shared library in a placed tree becomes
     /// three real files, and the two that should be links keep whatever RPATH
     /// they had before the install rewrite.
@@ -1788,13 +1788,13 @@ mod placed_mtime_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // The alias: libfoo.so -> libfoo.so.1.2.3, a SIBLING.
+        // The alias: libfoo.so -> libfoo.so.1.2.3, a sibling.
         let real = dir.join("libfoo.so.1.2.3");
         std::fs::write(&real, b"elf").unwrap();
         let alias = dir.join("libfoo.so");
         std::os::unix::fs::symlink("libfoo.so.1.2.3", &alias).unwrap();
         // `src` is the store object this placement would have copied, and it
-        // is NOT what the alias points at.
+        // is not what the alias points at.
         let store_obj = dir.join("store-object.o");
         std::fs::write(&store_obj, b"obj").unwrap();
         assert!(
@@ -1818,7 +1818,7 @@ mod placed_mtime_tests {
 
     /// A placed product must not read as older than a source, and the check
     /// is `stat` rather than `lstat` because that is what `make` calls.
-    /// Pinning the SYMLINK case too: setting the link's own time leaves
+    /// Pinning the symlink case too: setting the link's own time leaves
     /// `stat` reading 1, so a fix that only touched the placement would pass
     /// an `lstat` assertion and change nothing about the rebuild.
     #[test]

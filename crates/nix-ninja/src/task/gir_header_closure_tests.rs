@@ -28,7 +28,7 @@ fn a_header_the_scanned_source_includes_is_carried() {
     let got = gir_header_closure(&cmd, &build, std::slice::from_ref(&bg), None);
     assert_eq!(got, vec![thumb.to_string_lossy().into_owned()], "{got:?}");
 
-    // THE CONTROL: without the include path the header is not reached,
+    // The control: without the include path the header is not reached,
     // so the arm above cannot pass on a walk that returns every file.
     let bare = gir_header_closure("g-ir-scanner --filelist=x", &build, &[bg], None);
     assert!(bare.is_empty(), "{bare:?}");
@@ -59,7 +59,7 @@ fn a_header_another_edge_produces_is_reached_before_it_exists() {
         .into_iter()
         .collect();
     let got = gir_header_closure(&cmd, &build, std::slice::from_ref(&gck), Some(produced));
-    // THE CONTROL: without the map the unwritten header is not reached.
+    // The control: without the map the unwritten header is not reached.
     let bare = gir_header_closure(&cmd, &build, &[gck], None);
     let _ = fs::remove_dir_all(&d);
     assert_eq!(
@@ -93,7 +93,7 @@ fn a_produced_seed_is_read_from_its_realised_copy_beside_its_tree_place() {
     );
     let mapped: HashMap<PathBuf, PathBuf> = [(seed.clone(), real.clone())].into_iter().collect();
     let got = gir_header_closure(&cmd, &build, std::slice::from_ref(&seed), Some(mapped));
-    // THE CONTROL: the seed mapped to itself (not realised) reads nothing.
+    // The control: the seed mapped to itself (not realised) reads nothing.
     let unrealised: HashMap<PathBuf, PathBuf> =
         [(seed.clone(), seed.clone())].into_iter().collect();
     let bare = gir_header_closure(&cmd, &build, &[seed], Some(unrealised));
@@ -135,7 +135,7 @@ fn a_produced_header_reached_by_the_walk_is_read_from_its_realised_copy() {
         .collect()
     };
     let got = gir_header_closure(&cmd, &build, std::slice::from_ref(&seed), Some(map(real)));
-    // THE CONTROL: unrealised, the produced header is declared and not read.
+    // The control: unrealised, the produced header is declared and not read.
     let bare = gir_header_closure(&cmd, &build, &[seed], Some(map(macros.clone())));
     let _ = fs::remove_dir_all(&d);
     let s = |p: &PathBuf| p.to_string_lossy().into_owned();

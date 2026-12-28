@@ -2,7 +2,7 @@ use super::*;
 
 /// A meson `ExecutableSerialisation` pickle in the opcode sequence of
 /// task `r1y3wwf7`'s `.dat` (protocol 4, read with `pickletools`): the
-/// object header, `cmd_args` as one APPENDS batch, then `env`, whose
+/// object header, `cmd_args` as one appends batch, then `env`, whose
 /// tuples (`t`) end the walk. `body` is the batch's items, as opcodes.
 fn pickle(body: &[u8]) -> Vec<u8> {
     pickle_keyed("cmd_args", body, true)
@@ -64,7 +64,7 @@ fn the_scanner_argv_is_read_from_the_pickle() {
     );
 }
 
-/// NEGATIVE CONTROLS: a batch still open where the walk stopped, a list
+/// Negative controls: a batch still open where the walk stopped, a list
 /// holding a non-string, and a pickle with no `cmd_args` read nothing
 /// rather than a partial or foreign list.
 #[test]
@@ -161,7 +161,7 @@ fn a_cargo_build_behind_mesons_exe_wrapper_is_seen() {
 /// scanner is handed `../girepository/gitypes.h`, which includes
 /// `<giversionmacros.h>` through the pickle's
 /// `-I<src>/gir/../girepository`. Read from the pickle, the walk reaches
-/// the header; read from meson's own command line (the CONTROL, what the
+/// the header; read from meson's own command line (the control, what the
 /// driver did before), it reaches nothing.
 #[test]
 fn a_pickled_scanner_carries_what_its_sources_include() {

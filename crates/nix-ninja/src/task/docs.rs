@@ -31,7 +31,7 @@ pub(super) fn doxyfile_tag_value(text: &str, tag: &str) -> Option<String> {
 /// next edge's `xsltproc -o ClientAPI-combined.xml combine.xslt index.xml`
 /// reads those through `document()`. Undeclared, they stayed in the task's
 /// sandbox and the package built with its Client and Server API appendices
-/// reduced to headers (B, 2026-12-10). The pair is doxygen's XML signature,
+/// reduced to headers (B). The pair is doxygen's XML signature,
 /// which no other generator writes together, so the directory holding both
 /// is declared as a tree and rides their co-outputs; an edge declaring one of
 /// them alone, or the pair at the build root or outside it, moves nothing.
@@ -55,7 +55,7 @@ pub(super) fn doxygen_xml_trees(declared: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// The HTML tree a `doxygen` stamp edge writes but declares only its stamp.
-/// kdsoap-ws-discovery-client 0.4.0 (KDE round 2026-10-18): `doxygen_add_docs
+/// kdsoap-ws-discovery-client 0.4.0 (KDE round): `doxygen_add_docs
 /// (docs ... ALL USE_STAMP_FILE)` runs `cmake -E make_directory <out> &&
 /// doxygen <Doxyfile> && cmake -E touch docs.stamp` with the source dir as
 /// its working directory; the task runs rc=0, the stamp is stored, the html
@@ -64,7 +64,7 @@ pub(super) fn doxygen_xml_trees(declared: &[PathBuf]) -> Vec<PathBuf> {
 /// family as the copy reader's openblas header and the stamp script's
 /// freerdp man pages; the Doxyfile names the tree the way their scripts do.
 ///
-/// GATED ON A STAMP OUTPUT AND A RESOLVABLE DOXYFILE, so an ordinary cmake
+/// Gated on A stamp output and a resolvable DOXYFILE, so an ordinary cmake
 /// task moves nothing: `GENERATE_HTML=NO` and an unresolvable config refuse,
 /// and a directory at or above the build root is refused with them. Only the
 /// stamp shape is read; a `doxygen_add_docs` without `USE_STAMP_FILE` has no
@@ -209,7 +209,7 @@ pub(super) fn doxygen_run(cmdline: &str, build_dir: &Path) -> Option<(PathBuf, P
 /// the run dies on `failed to load external entity
 /// "../doc/adg/pam_start.xml"`. linux-pam pulls about twenty that way.
 ///
-/// A name is relative to the DOCUMENT THAT CARRIES IT, which is XML's base
+/// A name is relative to the document that carries it, which is XML's base
 /// URI rule and is why this walks from each document's own directory rather
 /// than from one root; one absent there is looked up by its last component in
 /// each `--path` directory, as xsltproc does. Transitive, because a part may
@@ -311,10 +311,10 @@ fn xml_system_id(decl: &str) -> Option<String> {
 }
 
 /// Whether a name can be a file beside its document. A fragment, an absolute
-/// URI and an absolute path are each refused HERE rather than left to the
+/// URI and an absolute path are each refused here rather than left to the
 /// caller's `is_file` check: the first two would join to a nonsense path that
 /// happens not to exist, so relying on the caller makes the refusal
-/// untestable, and an ABSOLUTE name joins to a real file and would be
+/// untestable, and an absolute name joins to a real file and would be
 /// uploaded.
 fn xml_names_a_part(name: &str) -> bool {
     !(name.is_empty() || name.starts_with(['#', '/']) || name.contains("://"))
@@ -336,7 +336,7 @@ pub(super) fn xml_href_of(tag: &str) -> Option<String> {
 /// pull option fragments from `<build>/infiniband-diags/man/common/`, a
 /// directory of configure-time links into the source tree, and a build
 /// directory over the blanket's limit delivered none of them (configuration
-/// B, 2026-09-04, `InputError: No such file or directory: ...opt_G.rst`).
+/// B, `InputError: No such file or directory: ...opt_G.rst`).
 pub(super) fn rst_invocation(args: &[String]) -> Option<Vec<PathBuf>> {
     if !args
         .iter()
@@ -410,7 +410,7 @@ pub(super) fn sphinx_invocation(args: &[String]) -> Option<(PathBuf, PathBuf)> {
 /// `ab4302f`). Its man-page edges declare their pages in the output directory
 /// and gain nothing. None for a directory outside the build tree.
 ///
-/// ponytail: a stamp declared INSIDE the output directory gains nothing
+/// ponytail: a stamp declared inside the output directory gains nothing
 /// either, and the pages beside it are lost; declare each file when a package
 /// does that.
 pub(super) fn sphinx_output_tree(
@@ -537,7 +537,7 @@ fn sphinx_run(args: &[String]) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
 /// - a qapi schema's `'include'` pragmas, from each file found.
 ///
 /// The source dir itself is not returned: the command line carries it.
-/// MEASURED against an strace of qemu 11.1.2's manual build: 88 files
+/// Measured against an strace of qemu 11.1.2's manual build: 88 files
 /// outside `docs/`, every non-python one of them returned here.
 pub(super) fn sphinx_referenced_files(
     build_dir: &Path,
@@ -551,7 +551,7 @@ pub(super) fn sphinx_referenced_files(
     if !same_project_tree(build_dir, &src) || !same_project_tree(build_dir, &conf) {
         return Vec::new();
     }
-    // In the tree by its spelling AND by where it leads: the caller's
+    // In the tree by its spelling and by where it leads: the caller's
     // upload follows links, so an in-tree link to a host file must stop here.
     let regular = |p: &Path| -> Option<PathBuf> {
         let p = resolved_lexical(p);
@@ -718,10 +718,10 @@ pub(super) fn py_string_literals(text: &str) -> impl Iterator<Item = &str> {
 /// every file the TOML's `[extra]` table names: `content_files`,
 /// `content_images` and `urlmap_file`, each resolved against the
 /// `--content-dir` list in order and against the cwd when none is given
-/// (`utils.find_extra_content_file`). MEASURED 2026-10-17 on libgweather
+/// (`utils.find_extra_content_file`). Measured on libgweather
 /// 4.6.0 (task `zdrin8s7`): meson's edge declared the TOML and the two
 /// markdown pages and the run died `Content file libgweather-logo.svg not
-/// found in any content directory`. Keyed on the tool AND the `generate`
+/// found in any content directory`. Keyed on the tool and the `generate`
 /// subcommand: `gi-docgen check` reads the gir alone.
 pub(super) fn gi_docgen_invocation(args: &[String]) -> Option<(PathBuf, Vec<PathBuf>)> {
     let tool = args
@@ -876,8 +876,8 @@ pub(super) const DOXYFILE_PATH_TAGS: [&str; 15] = [
 ];
 
 /// Every path a Doxyfile names under `DOXYFILE_PATH_TAGS`, resolved against
-/// `cwd`, the directory the doxygen command runs in. MEASURED on rapidjson
-/// (consumer ledger 2026-09-26, task `1yyv38wq`): `HTML_HEADER =
+/// `cwd`, the directory the doxygen command runs in. Measured on rapidjson
+/// (consumer ledger, task `1yyv38wq`): `HTML_HEADER =
 /// ./doc/misc/header.html` with `cd /build/source && doxygen
 /// <build>/doc/Doxyfile` resolved against the cwd and failed `header file
 /// './doc/misc/header.html' does not exist` with 29 inputs and none under
@@ -900,7 +900,7 @@ pub(super) fn doxygen_referenced_paths(
     doxyfile: &Path,
     run_dirs: &[PathBuf],
 ) -> Vec<PathBuf> {
-    // The Doxyfile comes from the DISCOVERY argv, which `rewrite_cmdline`
+    // The Doxyfile comes from the discovery argv, which `rewrite_cmdline`
     // has respelled build-root relative and stripped of a `cd` above the
     // build dir (`cd /build/source && doxygen /build/source/build/doc/Doxyfile`
     // reaches here as `doxygen doc/Doxyfile`), so the cwd alone names a file

@@ -251,7 +251,7 @@ fn the_extract_scripts_source_dir_is_an_output() {
         v.contains(&PathBuf::from("deps/src/boringssl")),
         "SOURCE_DIR must be an output: {v:?}"
     );
-    // THE SHAPE CMAKE ACTUALLY EMITS: a RELATIVE `cd` and script paths
+    // The shape CMAKE actually emits: a relative `cd` and script paths
     // relative to it. The first version joined the script onto the
     // build dir, read nothing, and passed the absolute-path case above.
     let rel = "cd deps/src && cmake -P ../../boringssl-prefix/src/boringssl-stamp/verify-boringssl.cmake && cmake -P ../../boringssl-prefix/src/boringssl-stamp/extract-boringssl.cmake && cmake -E touch ../../boringssl-prefix/src/boringssl-stamp/boringssl-download";
@@ -262,7 +262,7 @@ fn the_extract_scripts_source_dir_is_an_output() {
     );
     // `filename` is the archive, not the destination; it must not leak.
     assert!(!v.iter().any(|p| p.ends_with("x.zip")), "{v:?}");
-    // THE PATCH STEP MUTATES SOURCE_DIR IN PLACE, so it must also carry
+    // The patch step MUTATES SOURCE_DIR in place, so it must also carry
     // the tree out: real ninja leaves the patched files for configure
     // and build, a sandboxed task discards them. Measured on B: with
     // only the download step declaring the tree, patch then built the
@@ -278,7 +278,7 @@ fn the_extract_scripts_source_dir_is_an_output() {
         v.contains(&PathBuf::from("deps/src/boringssl")),
         "the patch step's tree must be an output: {v:?}"
     );
-    // NEGATIVE CONTROL: the build step cd's to BINARY_DIR and touches a
+    // Negative control: the build step cd's to BINARY_DIR and touches a
     // stamp in the same stamp dir. It reads the source tree, it does not
     // write it, and declaring it there would make two outputs claim it.
     let build = format!(
@@ -290,7 +290,7 @@ fn the_extract_scripts_source_dir_is_an_output() {
     assert!(!v.contains(&PathBuf::from("deps/src/boringssl")), "{v:?}");
 }
 
-/// The CONFIGURE step writes BINARY_DIR, and nothing declared it. The
+/// The configure step writes BINARY_DIR, and nothing declared it. The
 /// command below is curl-impersonate 2.1.1's nghttp2 configure verbatim
 /// from drv `2jsckba5`, trimmed to the flags that matter: an absolute `cd`
 /// into the binary dir it is about to write, `-GNinja`, the separated
@@ -299,7 +299,7 @@ fn the_extract_scripts_source_dir_is_an_output() {
 fn the_configure_steps_binary_dir_is_an_output() {
     let cmd = "cd /build/source/build/deps/build/nghttp2 && /nix/store/x-cmake/bin/cmake -DCMAKE_BUILD_TYPE=Release -GNinja -S /build/source/build/deps/src/nghttp2 -B /build/source/build/deps/build/nghttp2 && /nix/store/x-cmake/bin/cmake -E touch /build/source/build/nghttp2-prefix/src/nghttp2-stamp/nghttp2-configure";
     let bd = Path::new("/build/source/build");
-    // THE STEP SHAPE IS AN INPUT NOW (the reader is gated on it), so the
+    // The step shape is an input now (the reader is gated on it), so the
     // declared output is the step's stamp, exactly as the real edge has.
     let step = [PathBuf::from(
         "nghttp2-prefix/src/nghttp2-stamp/nghttp2-configure",
@@ -309,7 +309,7 @@ fn the_configure_steps_binary_dir_is_an_output() {
         v.contains(&PathBuf::from("deps/build/nghttp2")),
         "the configure step's BINARY_DIR must be an output: {v:?}"
     );
-    // A RELATIVE -B, and the JOINED spelling, both resolve the same way.
+    // A relative -B, and the joined spelling, both resolve the same way.
     let v = undeclared_outputs(
         &step,
         Some("cmake -GNinja -S deps/src/x -B deps/build/x"),
@@ -318,7 +318,7 @@ fn the_configure_steps_binary_dir_is_an_output() {
     assert!(v.contains(&PathBuf::from("deps/build/x")), "{v:?}");
     let v = undeclared_outputs(&step, Some("cmake -GNinja -Sdeps/src/x -Bdeps/build/x"), bd);
     assert!(v.contains(&PathBuf::from("deps/build/x")), "{v:?}");
-    // NEGATIVE CONTROL, and it is the one that keeps a linker search path
+    // Negative control, and it is the one that keeps a linker search path
     // from being declared as a tree: `-B` with no `-S` is not a configure
     // invocation. A link naming `-B/opt/foo` must add nothing.
     let v = undeclared_outputs(
@@ -330,8 +330,8 @@ fn the_configure_steps_binary_dir_is_an_output() {
     // And a destination outside the build tree is still not this task's.
     let v = undeclared_outputs(&step, Some("cmake -GNinja -S x -B /elsewhere/bin"), bd);
     assert_eq!(v, Vec::<PathBuf>::new(), "{v:?}");
-    // THE GATE ITSELF, and it is the control the shipped commit lacked:
-    // the SAME command on a task that is NOT an ExternalProject step must
+    // The gate itself, and it is the control the shipped commit lacked:
+    // the same command on a task that is not an ExternalProject step must
     // declare nothing. CMake emits this pair on the REGENERATE edge of
     // every CMake+Ninja project, so without the gate an ordinary cmake
     // package's regenerate task declares the binary dir as its own output
@@ -343,20 +343,20 @@ fn the_configure_steps_binary_dir_is_an_output() {
         !v.iter().any(|p| p == Path::new("deps/build/x")),
         "a REGENERATE edge on a non-step task must not declare a tree: {v:?}"
     );
-    // And WITH the step shape the same command DOES declare it, so the
+    // And with the step shape the same command does declare it, so the
     // gate keys on the step and not on the command spelling.
     let v = undeclared_outputs(&step, Some(regen), bd);
     assert!(
         v.iter().any(|p| p == Path::new("deps/build/x")),
         "the same command on a step task must declare the tree: {v:?}"
     );
-    // THE NEGATIVE CONTROL ABOVE IS NOT ENOUGH, and that is the lesson this
-    // test was written to record: it gives a `-B` with NO `-S`, so it never
+    // The negative control above is not enough, and that is the lesson this
+    // test was written to record: it gives a `-B` with no `-S`, so it never
     // exercises `-S` ALONGSIDE a non-cmake `-B`. `-S` is also gcc's
     // compile-to-assembly flag and `-B` is also a gcc search prefix, so a
     // real compile can carry both and the reader would declare a junk
     // tree. The first version of this reader did exactly that; the guard
-    // is now that the command NAMES CMake.
+    // is now that the command names CMake.
     for c in [
         "/nix/store/y-gcc/bin/gcc -S -Bstatic a.c -o a.s",
         "/nix/store/y-gcc/bin/gcc -S -Bprefix a.c -o a.s",

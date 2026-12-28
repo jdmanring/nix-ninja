@@ -10,10 +10,10 @@ fn drv() -> SingleDerivedPath {
     )
 }
 
-/// AN OUTPUT ABOVE THE BUILD DIRECTORY IS THE FEATURE, NOT THE DEFECT,
+/// An output above the build directory is the feature, not the defect,
 /// and refusing a climbing path - the obvious repair - refuses the
 /// package the `.nn-up` mapping was written for. openfec's link edge
-/// declares its library in a SIBLING of the build directory, so this
+/// declares its library in a sibling of the build directory, so this
 /// must be accepted while `/etc/passwd` above is not.
 #[test]
 fn an_output_in_a_sibling_of_the_build_directory_is_kept() {
@@ -45,13 +45,13 @@ fn ordinary_outputs_all_come_back() {
     assert_eq!(got.len(), 2);
 }
 
-/// THE REGRESSION. An output that cannot be placed under the build
-/// directory used to be logged and SKIPPED, so the task reported success
+/// The regression. An output that cannot be placed under the build
+/// directory used to be logged and skipped, so the task reported success
 /// with that output missing from its DerivedFiles and every consumer of
 /// it resolved against nothing.
 ///
-/// THE BUILD DIRECTORY IS ABSOLUTE HERE BECAUSE THE DRIVER'S IS, and
-/// this arm asserted the refusal against a RELATIVE one for as long as
+/// The build directory is absolute here because the driver's is, and
+/// this arm asserted the refusal against a relative one for as long as
 /// it existed. `relative_from` hands an absolute path straight back when
 /// the base is relative, so the fixture reached the error by a route no
 /// task takes; with the real shape the output relativized to a climbing
@@ -79,7 +79,7 @@ fn an_output_that_cannot_be_placed_fails_the_whole_task() {
     );
 }
 
-/// A PARTIAL SET IS THE SAME DEFECT WITH A SMALLER NUMBER, so the good
+/// A partial set is the same defect with a SMALLER number, so the good
 /// outputs before the bad one must not be returned either.
 #[test]
 fn no_partial_output_set_is_returned() {

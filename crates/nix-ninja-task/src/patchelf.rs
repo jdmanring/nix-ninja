@@ -10,7 +10,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Where the input placed as a COPY at `placed`, a canonical path in the build
+/// Where the input placed as a copy at `placed`, a canonical path in the build
 /// dir, lives in the store.
 ///
 /// A library with an `$ORIGIN`-relative loader path is placed as a copy
@@ -40,19 +40,19 @@ pub fn fix_rpaths(
     outputs: &[DerivedFile],
     copied: impl Fn(&Path) -> Option<PathBuf>,
 ) -> Result<()> {
-    // ONE LINE PER TASK, not per output. This printed a line for every ELF
+    // One line per task, not per output. This printed a line for every ELF
     // it touched, and a task whose output is a tree (Qt's syncqt, cmake
     // custom targets) has hundreds - so the log of a link-heavy target was
     // mostly this message. The count is the part worth reading: it says how
     // many of the task's outputs were dynamic ELF at all.
     let mut fixed = 0usize;
     for output in outputs {
-        // AN ALIAS RESOLVES TO A SIBLING OUTPUT, which is patched under its
+        // An alias resolves to a sibling output, which is patched under its
         // own name. Following the link here would rewrite the same library
         // once per name it has, and `copy_outputs_to_placeholders` stores
         // the link rather than its target, so there is nothing at this path
         // for an RPATH to belong to.
-        // A DECLARED OUTPUT THE COMMAND NEVER WROTE fails here first, and
+        // A declared output the command never wrote fails here first, and
         // the message must say so: raptor2's CMake declares
         // `turtle_parser.tab.c` as the OUTPUT of a bison rule whose command
         // writes `turtle_parser.c`, and `canonicalize(...): No such file`
@@ -213,7 +213,7 @@ fn relative_dir(from: &Path, to: &Path) -> PathBuf {
 /// file with no dynamic section, so a static tool among a task's outputs
 /// failed the task.
 pub fn is_elf_dynamic(path: &Path) -> Result<bool> {
-    // A DIRECTORY OUTPUT IS NOT AN ELF AND READING ONE IS AN ERROR, not a
+    // A directory output is not an ELF and reading one is an error, not a
     // false. Since the driver can declare a whole tree as an output - the
     // syncqt include directory, whose contents ninja never names - this is
     // reached with a directory, and `fs::read` returns EISDIR:
@@ -368,24 +368,24 @@ fn rpath_and_needed(elf_path: &Path) -> Result<(String, Vec<String>)> {
 /// directories its NEEDED libraries resolved to. `None` means nothing was
 /// added and the binary should be left alone.
 ///
-/// PURE, AND SEPARATE FROM THE ELF READING, so the rule can be pinned where
+/// Pure, and separate from the ELF reading, so the rule can be pinned where
 /// it is actually applied: `compute_new_rpath` shells out to patchelf against
 /// a real ELF, and for as long as the retention rule lived in a helper of its
 /// own, nine tests covered the helper and nothing covered the fact that this
 /// function called it.
 ///
-/// THE FILTER THAT USED TO STAND HERE IS THE DEFECT NOW, which is the reverse
+/// The filter that used to stand here is the defect now, which is the reverse
 /// of what this comment said for a week. It dropped empty entries to keep a
 /// current-directory search out of a store output, and empty entries are also
 /// how CMake reserves space for its own install-time rewrite.
 pub fn assemble_rpath(current_rpath: &[String], needed_dirs: &[String]) -> Option<Vec<String>> {
-    // EVERY ENTRY THE BINARY CARRIED SURVIVES, EMPTY ONES INCLUDED, and the
+    // Every entry the binary carried survives, empty ones included, and the
     // empty ones are the reason this is not a filter.
     //
     // CMake reserves room for its install-time rewrite by padding the
-    // build-time RPATH with a run of EMPTY entries sized to the install
+    // build-time RPATH with a run of empty entries sized to the install
     // value, and `file(RPATH_CHANGE)` records the padding as part of
-    // `OLD_RPATH`. It edits the string in place, so that reservation IS the
+    // `OLD_RPATH`. It edits the string in place, so that reservation is the
     // allocation: drop the padding and the install refuses, either because
     // the recorded sequence is no longer in the file or because the
     // replacement no longer fits. Measured, one CMake project, three arms:
@@ -486,7 +486,7 @@ fn resolve_needed(lib_name: &str, rpath: &[PathBuf], store_dir: &Path) -> Result
         //
         // PRE-EXISTING and untouched by this week's changes, flagged during
         // the 2026-08-29 audit so it is on the record rather than rediscovered:
-        // this returns on the FIRST rpath entry that is store-prefixed,
+        // this returns on the first rpath entry that is store-prefixed,
         // without checking the library actually exists there. For an rpath of
         // `/nix/store/a/lib:/build/out/lib`, a library that lives only in the
         // second entry is skipped. Not fixed here because nothing has been
@@ -555,12 +555,12 @@ mod tests {
         assert_eq!(parse_rpath(":"), vec!["", ""]);
     }
 
-    // The WRITE side. Every entry survives, and each of these records WHY,
+    // The write side. Every entry survives, and each of these records why,
     // because two of them assert the opposite of what this file asserted
     // before and a bare expectation leaves the next reader unable to tell a
     // deliberate reversal from a regression.
 
-    /// CMAKE'S PADDING, AND THE CASE THAT TOOK TWO PACKAGES OUT OF A ROUND.
+    /// CMAKE'S padding, and the case that took two packages out of a round.
     /// The run of empty entries is sized to the install-time value and
     /// `file(RPATH_CHANGE)` records it as part of `OLD_RPATH`; dropping it
     /// removes the allocation the rewrite is edited into.
@@ -581,7 +581,7 @@ mod tests {
             ],
             "the padding is CMake's byte reservation, not a library search"
         );
-        // The appended directory goes AFTER the padding, so the recorded
+        // The appended directory goes after the padding, so the recorded
         // sequence is still present with a colon after it - which is the
         // boundary CMake requires.
         let raw = got.join(":");
@@ -601,7 +601,7 @@ mod tests {
         );
     }
 
-    /// `$ORIGIN` STAYS, and for a different reason than the empties: it names
+    /// `$ORIGIN` stays, and for a different reason than the empties: it names
     /// the binary's own directory, which in a store output is the store path,
     /// and it is what CMake keeps as its record. abseil-cpp could not install
     /// a library we had rewritten because `file(RPATH_CHANGE)` looks for

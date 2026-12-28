@@ -1,7 +1,7 @@
 //! Ninja `dyndep` support: dependencies a build edge cannot declare until
 //! another edge has run.
 //!
-//! WHY THIS EXISTS. Fortran expresses compile ORDER through `.mod` files -
+//! Why this exists. Fortran expresses compile order through `.mod` files -
 //! compiling `mymodule.f90` produces `mymodule.mod`, and any sibling with
 //! `use mymodule` must be compiled after it. Nothing in `build.ninja` can
 //! say so, because the module graph is only known once the sources have
@@ -13,11 +13,11 @@
 //! per translation unit, and a derivation's inputs are fixed when it is
 //! written. An edge whose real inputs are only in the dyndep file gets a
 //! derivation that is missing them, so the compile fails inside the sandbox
-//! with `Cannot open module file 'mymodule.mod'` - measured 2026-08-26 on
+//! with `Cannot open module file 'mymodule.mod'` - measured on
 //! liblapack, which blocked the whole server closure.
 //!
-//! DYNDEP IS NECESSARY AND WAS NOT SUFFICIENT, and the other half is not in
-//! this file. A Fortran project has to CONFIGURE before any of this runs, and
+//! Dyndep is necessary and was not sufficient, and the other half is not in
+//! this file. A Fortran project has to configure before any of this runs, and
 //! CMake learns `CMAKE_Fortran_IMPLICIT_LINK_LIBRARIES` by compiling a probe
 //! with `-v -Wl,-v` and parsing the build output. A task's command runs inside
 //! its own derivation, so ninja's `-v` had nothing to show; CMake recorded an
@@ -29,10 +29,10 @@
 //! So a reader who fixes dyndep alone and finds Fortran still broken has not
 //! found a dyndep bug.
 //!
-//! WHY IT IS PARSED HERE RATHER THAN IN n2. n2's loader drops the `dyndep`
+//! Why it is parsed here rather than in n2. n2's loader drops the `dyndep`
 //! binding, and adding a field to `graph::Build` would be the obvious fix.
 //! It is not available: `nix-ninja-task`'s `src` fileset in
-//! `modules/flake/overlays.nix` globs `vendor-n2/**/*.rs`, so ANY edit
+//! `modules/flake/overlays.nix` globs `vendor-n2/**/*.rs`, so any edit
 //! under `vendor-n2/` re-keys `nix-ninja-task` and with it every banked
 //! per-TU output in the store (~136,000 on the day this was written).
 //! `crates/nix-ninja/` is outside that fileset, so everything here is free.
@@ -106,7 +106,7 @@ pub fn parse_dyndep(bytes: &[u8]) -> Result<HashMap<String, DyndepEntry>> {
         // in `parser.vars` rather than arriving as a statement. It has to
         // be checked as soon as it appears and before any build statement
         // is trusted: a future format we cannot read would otherwise be
-        // parsed as if it were version 1 and silently produce a WRONG
+        // parsed as if it were version 1 and silently produce a wrong
         // dependency set, which is worse than refusing the file.
         if !saw_version {
             // Top-level bindings are stored already evaluated, unlike the
@@ -231,7 +231,7 @@ pub fn scan_bindings(root: &Path, text: &str) -> Result<HashMap<String, String>>
                 .into()
         };
 
-        // The precheck is applied PER FILE rather than once at the root,
+        // The precheck is applied per file rather than once at the root,
         // because the root of a GN build mentions neither and every real
         // build statement is in a subninja. A file that pulls in others
         // still has to be parsed even when it has no dyndep of its own.
@@ -250,7 +250,7 @@ pub fn scan_bindings(root: &Path, text: &str) -> Result<HashMap<String, String>>
                         continue;
                     };
                     let dd = binding.evaluate(&[]);
-                    // `//` IS A HOLE WHERE A VARIABLE WAS. This refusal
+                    // `//` is a hole where a variable was. This refusal
                     // lived only in a byte-slice copy of this scanner that
                     // the tests drove and nothing called, so the arm
                     // asserting it passed while the shipping scanner
@@ -370,7 +370,7 @@ mod tests {
         scan_bindings(root, &n2::scanner::read_file_with_nul(root)?)
     }
 
-    // GROUND TRUTH, not invented. Both fixtures are verbatim copies of
+    // GROUND truth, not invented. Both fixtures are verbatim copies of
     // files written by cmake 4.3.4 + ninja 1.13.2 building
     // `share/cmake-4.3/Modules/FortranCInterface`, the probe that blocked
     // liblapack. That reference build succeeds (52/52), so these are the
@@ -381,7 +381,7 @@ mod tests {
     // build - the failure mode `modules/flake/overlays.nix` already warns
     // about for the vendor dir.
 
-    /// The PRODUCER side: declares the `.mod` files as implicit OUTPUTS.
+    /// The producer side: declares the `.mod` files as implicit OUTPUTS.
     const MYFORT_DD: &str = "\
 ninja_dyndep_version = 1.0
 build CMakeFiles/myfort.dir/mysub.f.o: dyndep
@@ -395,7 +395,7 @@ build CMakeFiles/myfort.dir/my_module.f90.o | my_module.mod: dyndep
   restat = 1
 ";
 
-    /// The CONSUMER side: declares the `.mod` files as implicit INPUTS.
+    /// The consumer side: declares the `.mod` files as implicit inputs.
     /// This is the edge whose missing inputs produced
     /// `Cannot open module file 'mymodule.mod'`.
     const CONSUMER_DD: &str = "\
@@ -417,7 +417,7 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
         assert!(m.implicit_ins.is_empty());
         assert!(m.restat);
 
-        // An edge with no additions still has to be PRESENT: its absence
+        // An edge with no additions still has to be present: its absence
         // and "this edge needs nothing" are different facts, and only the
         // first is an error worth reporting.
         let plain = &e["CMakeFiles/myfort.dir/mysub.f.o"];
@@ -476,7 +476,7 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
     }
 
     /// Writes `files` into a scratch directory and scans through the
-    /// PRODUCTION entry point. The tests drove a byte-slice copy of this
+    /// production entry point. The tests drove a byte-slice copy of this
     /// scanner for as long as it existed, so the file queue that follows
     /// `include` and `subninja` - the whole reason the file-reading form
     /// exists - was covered by nothing, and the two copies had already
@@ -534,8 +534,8 @@ build CMakeFiles/FortranCInterface.dir/call_mod.f90.o: dyndep | my_module.mod my
         for (name, body) in files {
             std::fs::write(dir.join(name), body).unwrap();
         }
-        // The scanner resolves an included path against the WORKING
-        // DIRECTORY, matching n2's loader, so the scan has to run in the
+        // The scanner resolves an included path against the working
+        // directory, matching n2's loader, so the scan has to run in the
         // fixture's directory rather than name it.
         (dir.clone(), dir.join(files[0].0))
     }
@@ -709,15 +709,15 @@ build a.o: cc a.c b.h || order.stamp
         assert!(apply_entry(&mut g, b, &e).is_err());
     }
 
-    /// THE QUEUE IS THE WHOLE REASON THE FILE-READING FORM EXISTS, and it
+    /// The queue is the whole reason the file-reading form exists, and it
     /// was driven by no test. GN and gyp keep every build statement in a
     /// subninja, so a scan that reads only the root finds nothing and reads
     /// as "this project has no dyndep" - the reassuring direction. Class 22
     /// is the same file-scope shape one layer down.
     ///
-    /// THE INCLUDED PATH IS SPELLED ABSOLUTELY HERE, and the reason is a
+    /// The included path is spelled absolutely here, and the reason is a
     /// property of the scanner rather than convenience: it resolves an
-    /// included path against the PROCESS WORKING DIRECTORY, matching n2's
+    /// included path against the process working directory, matching n2's
     /// loader, so a relative spelling in a scratch directory resolves
     /// against wherever the test binary happens to run. Production is
     /// correct because the driver's working directory is the build
@@ -752,8 +752,8 @@ build a.o: cc a.c b.h || order.stamp
         assert_eq!(got.get("a.o").map(String::as_str), Some("a.dd"));
     }
 
-    /// A ROOT THAT MENTIONS NEITHER `dyndep` NOR AN INCLUDE IS SKIPPED
-    /// WHOLE, which is what makes the feature free for projects that have
+    /// A root that mentions neither `dyndep` nor an include is skipped
+    /// whole, which is what makes the feature free for projects that have
     /// none - and it must not skip a root whose only content is the include
     /// that leads to one.
     #[test]
@@ -761,7 +761,7 @@ build a.o: cc a.c b.h || order.stamp
         assert!(scan_files(&[("build.ninja", "build a.o: cc a.c\n")]).is_empty());
     }
 
-    /// A BINDING WITH A HOLE IN IT IS REFUSED. `//` is where a variable
+    /// A binding with a hole in it is refused. `//` is where a variable
     /// failed to expand, and reading a dyndep file from that spelling is
     /// the defect this module exists to fix. The refusal lived only in the
     /// copy the tests drove.

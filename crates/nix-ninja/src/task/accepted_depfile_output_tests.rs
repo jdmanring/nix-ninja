@@ -11,8 +11,8 @@ fn a_compile_edge_with_a_relative_depfile_is_accepted() {
     );
 }
 
-/// THE MESON-PYTHON CASE. meson's cython rule carries `depfile =
-/// $out.dep` and NO `deps` line; the command is `cython -M $ARGS $in -o
+/// The MESON-PYTHON case. meson's cython rule carries `depfile =
+/// $out.dep` and no `deps` line; the command is `cython -M $ARGS $in -o
 /// $out`, which writes `<out>.dep`, and real ninja reads that file from
 /// disk on every check. Refusing it here left the file out of the task's
 /// outputs, so it was never placed and the edge could not be recorded:
@@ -55,8 +55,8 @@ fn an_empty_depfile_path_is_refused() {
     assert_eq!(accepted_depfile_output_of(Some(""), Some(CC), None), None);
 }
 
-/// THE libvmaf REGRESSION. meson's nasm rule is `deps = gcc` with
-/// `-MQ <target> -MF <path>` and NO generation flag. nasm writes nothing,
+/// The libvmaf REGRESSION. meson's nasm rule is `deps = gcc` with
+/// `-MQ <target> -MF <path>` and no generation flag. nasm writes nothing,
 /// exits 0, and declaring the depfile an output fails the task on an
 /// output the command never produces. `-MF` names a destination; it does
 /// not ask for a depfile.
@@ -71,7 +71,7 @@ fn nasm_naming_a_depfile_without_asking_for_one_is_refused() {
     );
 }
 
-/// And the same command WITH a generation flag is accepted, so the fix
+/// And the same command with a generation flag is accepted, so the fix
 /// narrows the gate rather than closing it.
 #[test]
 fn the_same_command_with_a_generation_flag_is_accepted() {

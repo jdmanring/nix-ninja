@@ -82,7 +82,7 @@ fn a_build_tree_scripts_build_tree_interpreter_is_carried() {
     );
     // qemu's docs edge (B at `ad9c4b4`): the script behind meson's
     // absolute `env` and an assignment. Control: a program merely
-    // NAMED like env is the program.
+    // named like env is the program.
     std::fs::write(
         bin.join("sphinx-build"),
         format!("#!{}\nimport sys\n", py.display()),
@@ -183,7 +183,7 @@ fn a_gir_filter_script_in_the_tree_is_carried_and_nothing_else_is() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// THE PRODUCTION-SHAPE ARM: the argv read VERBATIM from the failing
+/// The production-shape arm: the argv read VERBATIM from the failing
 /// derivation `85mh8cgmszj3295m0q9vsh978ji03kbv-ninja-build.drv`, program
 /// behind a `cd` prologue at index 3, sources positional right after it.
 #[test]
@@ -214,7 +214,7 @@ fn a_gir_edge_names_its_sources_positionally() {
     );
 }
 
-/// THE NEGATIVE CONTROL: a `--filelist` edge has NO positional sources,
+/// The negative control: a `--filelist` edge has no positional sources,
 /// so this trigger must stay silent and leave that arm to its own reader.
 /// A trigger that fires on both spellings would double-declare and a test
 /// that only drives one spelling cannot see it.
@@ -330,7 +330,7 @@ fn a_gir_positional_name_resolves_against_the_commands_own_directory() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The locating rule is the ONLY place the `.its` name appears, so the
+/// The locating rule is the only place the `.its` name appears, so the
 /// reader has to take it from there rather than assume a name.
 #[test]
 fn a_locating_rule_names_its_target() {
@@ -346,7 +346,7 @@ fn a_rule_without_a_target_contributes_nothing() {
     assert!(its_rule_targets("<locatingRule pattern=\"x\"/>").is_empty());
 }
 
-/// BOTH spellings of the flag, because meson emits the joined one and a
+/// Both spellings of the flag, because meson emits the joined one and a
 /// hand-written edge emits the separated one.
 #[test]
 fn msgfmt_datadirs_is_read_in_both_spellings() {
@@ -365,7 +365,7 @@ fn msgfmt_datadirs_is_read_in_both_spellings() {
     assert_eq!(msgfmt_invocation(&sep), two);
 }
 
-/// THE TRIGGER IS THE PROGRAM, not a coincidental flag: a command that
+/// The trigger is the program, not a coincidental flag: a command that
 /// merely mentions `--datadirs` without running the helper is not one.
 #[test]
 fn a_command_that_is_not_msgfmthelper_is_not_an_invocation() {
@@ -376,7 +376,7 @@ fn a_command_that_is_not_msgfmthelper_is_not_an_invocation() {
     assert_eq!(swig_invocation(&["gcc".into(), "x.i".into()]), None);
 }
 
-/// The `.i` is named by a POSITIONAL argument, and a flag value that
+/// The `.i` is named by a positional argument, and a flag value that
 /// happens to end in `.i` is not one.
 #[test]
 fn swig_names_its_input_file_positionally() {
@@ -414,8 +414,8 @@ fn swig_takes_every_include_spelling_in_order() {
     );
 }
 
-/// THE EMITTED SPELLING, which the trigger tests above cannot see. A reader
-/// that emits an ABSOLUTE path is dropped by the two filters downstream of
+/// The emitted spelling, which the trigger tests above cannot see. A reader
+/// that emits an absolute path is dropped by the two filters downstream of
 /// `referenced` and its fix lands in silence, which is a control whose arms
 /// cannot differ. So the spelling is part of the contract and is pinned
 /// here: libnvme's real geometry, an `.i` under `../libnvme/` naming
@@ -524,7 +524,7 @@ fn a_swig_angle_name_falls_back_to_the_including_files_directory() {
     );
 }
 
-/// A `%include` naming a file that is NOT there contributes nothing. The
+/// A `%include` naming a file that is not there contributes nothing. The
 /// guard is what keeps the worst case at "an input nobody needed" rather
 /// than a path that fails a read. The `.i` itself is placed where the
 /// reader looks, so this exercises the include guard and not the
@@ -541,7 +541,7 @@ fn a_swig_include_that_does_not_exist_is_dropped() {
     assert!(got.is_empty(), "carried {got:?}");
 }
 
-/// THE TRIGGER IS THE PROGRAM, behind whatever wrapper the generator
+/// The trigger is the program, behind whatever wrapper the generator
 /// emits: chromium's GN runs `gn_run_binary.py host/flatc`, so the
 /// token `host/flatc` must match by basename. A separated `-I` takes the
 /// next token as its root whatever it looks like, as flatc does.
@@ -576,10 +576,10 @@ fn flatc_names_its_schema_and_roots() {
     assert_eq!(flatc_invocation(&["gcc".into(), "x.fbs".into()]), None);
 }
 
-/// THE EMITTED SPELLING, which the trigger test above cannot see. The
+/// The emitted spelling, which the trigger test above cannot see. The
 /// qtwebengine geometry: the top schema sits deep under the source
 /// tree, the `-I` root climbs out of the build dir, and the include
-/// must come back as the RELATIVE join of the two or the wiring drops
+/// must come back as the relative join of the two or the wiring drops
 /// it in silence.
 #[test]
 fn a_flatc_include_is_emitted_as_the_cwd_resolves_it() {
@@ -618,7 +618,7 @@ fn a_flatc_include_is_emitted_as_the_cwd_resolves_it() {
     );
 }
 
-/// An `include` naming a file that is NOT there contributes nothing.
+/// An `include` naming a file that is not there contributes nothing.
 /// The top schema itself is placed where the reader looks, so this
 /// exercises the include guard and not the absent-schema early return.
 #[test]
@@ -633,7 +633,7 @@ fn a_flatc_include_that_does_not_exist_is_dropped() {
     assert!(got.is_empty(), "carried {got:?}");
 }
 
-/// AN INCLUDE OF AN INCLUDE: flatc parses each included schema as a
+/// An include of an include: flatc parses each included schema as a
 /// source of its own, so the second level is opened as surely as the
 /// first. A cycle (`b` includes `a` back) must terminate.
 #[test]
@@ -648,7 +648,7 @@ fn a_flatc_include_closure_is_followed_and_terminates() {
     std::fs::write(d.join("src/top.fbs"), "include \"a/a.fbs\";\n").unwrap();
     std::fs::write(d.join("src/a/a.fbs"), "include \"b/b.fbs\";\n").unwrap();
     std::fs::write(d.join("src/b/b.fbs"), "include \"a/a.fbs\";\n").unwrap();
-    // ON A THREAD WITH A DEADLINE: without the `seen` guard the walk
+    // On A thread with a deadline: without the `seen` guard the walk
     // cycles a, b, a forever, and a hang is not a failing outcome.
     let (tx, rx) = std::sync::mpsc::channel();
     let bd2 = bd.clone();
@@ -669,7 +669,7 @@ fn a_flatc_include_closure_is_followed_and_terminates() {
     );
 }
 
-/// LIX'S CAPNP EDGE, AS PRODUCTION PASSES IT: `capnpc_wrapper ... -I..
+/// Lix's capnp edge, as production passes it: `capnpc_wrapper ... -I..
 /// ../lix/libstore/build/hook-instance.capnp`, whose schema imports
 /// `/lix/libutil/logging.capnp`, which imports `/lix/libutil/types.capnp`.
 /// Both levels are carried through the root; `/capnp/c++.capnp` is
@@ -874,7 +874,7 @@ fn capnp_invocation_takes_every_root_spelling() {
     );
 }
 
-/// THE DIRECTIVE IS A TOKEN, NOT A WORD FOLLOWED BY A SPACE: flatc lexes
+/// The directive is a token, not a word followed by a space: flatc lexes
 /// `include"x"` as two tokens, while `includes` and `include_x` are
 /// identifiers. A comment line names nothing.
 #[test]
@@ -888,7 +888,7 @@ fn a_flatc_include_directive_is_read_as_flatc_lexes_it() {
     );
 }
 
-/// TWO BUILD-TREE SPELLINGS, ONE STORE FILE: in local mode both are
+/// Two build-tree spellings, one store file: in local mode both are
 /// symlinks to one content-addressed path, and both are inputs the
 /// command reads. Keying `seen` on the canonical file carried one.
 #[cfg(unix)]
@@ -912,7 +912,7 @@ fn two_flatc_includes_linked_to_one_file_are_both_carried() {
     assert_eq!(got, vec!["x/one.fbs".to_string(), "x/two.fbs".to_string()]);
 }
 
-/// flatc RESOLVES BESIDE THE INCLUDER FIRST, then through the roots. With
+/// flatc resolves beside the includer first, then through the roots. With
 /// one name in both places the reader must carry the one flatc opens.
 #[test]
 fn a_flatc_include_beside_its_includer_wins_over_a_root() {
@@ -929,7 +929,7 @@ fn a_flatc_include_beside_its_includer_wins_over_a_root() {
     assert_eq!(got, vec!["s/dup.fbs".to_string()]);
 }
 
-/// A LEADING `cd`: the spellings stay as the post-`cd` cwd sees them,
+/// A leading `cd`: the spellings stay as the post-`cd` cwd sees them,
 /// and `referenced_file_rel` rebases them once. Existence is asked of
 /// that cwd, not the build dir.
 #[test]
@@ -961,7 +961,7 @@ fn sorted(mut v: Vec<String>) -> Vec<String> {
     v
 }
 
-/// THE PRODUCTION ARGV, read from gtk 3.24.52's failing theme edge, plus
+/// The production ARGV, read from gtk 3.24.52's failing theme edge, plus
 /// the separated, attached and `--load-path=` root spellings, a `:`
 /// list split, and a value-taking flag whose
 /// value looks like a source.
@@ -1007,7 +1007,7 @@ fn a_sassc_invocation_reads_its_sources_and_load_roots() {
     );
 }
 
-/// THE DIRECTIVE AS LIBSASS PARSES IT: several names per directive and
+/// The directive as libsass parses it: several names per directive and
 /// across lines, both quotes, comments removed, the indented syntax's
 /// unquoted name, and every plain-CSS form skipped.
 #[test]
@@ -1037,7 +1037,7 @@ fn a_sassc_import_directive_is_read_as_libsass_parses_it() {
     );
 }
 
-/// THE WIRING, not just the reader: a production-shaped command with a
+/// The wiring, not just the reader: a production-shaped command with a
 /// leading `cd`, rewritten and split as the driver does, its candidates
 /// passed through `referenced_file_rel`. Each must survive as the
 /// build-dir-relative path of the partial, the `../` climb included.
@@ -1085,7 +1085,7 @@ fn a_sassc_import_survives_the_cd_rebase_into_build_relative_inputs() {
 
 /// gtk 3.24.52's geometry: the top stylesheet imports a partial beside it
 /// and one in `../Adwaita/`, and that one imports `colors`, which libsass
-/// resolves beside IT (Adwaita), not beside the top file. Spellings stay
+/// resolves beside it (Adwaita), not beside the top file. Spellings stay
 /// relative and lexically clean, or the wiring drops them in silence.
 #[test]
 fn a_sassc_import_closure_resolves_each_partial_beside_its_importer() {
@@ -1122,7 +1122,7 @@ fn a_sassc_import_closure_resolves_each_partial_beside_its_importer() {
     );
 }
 
-/// libsass's ROOT ORDER: beside the importer first, then the load roots
+/// libsass's root order: beside the importer first, then the load roots
 /// in the order given, stopping at the first root with a match; every
 /// match within that root is kept. The `index` form applies only when no
 /// other form exists.
@@ -1251,7 +1251,7 @@ fn a_swig_include_only_a_root_holds_is_carried_through_the_cd() {
         vec!["../shared/obs-scripting/obspython/local.h".to_string()]
     );
 
-    // An ABSOLUTE in-tree root under a `cd` must not be spelled from the
+    // An absolute in-tree root under a `cd` must not be spelled from the
     // build dir: the wiring would rebase that under the `cd` again.
     let abs_root = vec![src.join("libobs").to_string_lossy().into_owned()];
     let got: Vec<_> = swig_referenced_paths(&bd, &cd_dir, &files, &abs_root)
@@ -1297,8 +1297,8 @@ fn a_swig_include_that_resolves_today_ignores_the_roots() {
 }
 
 /// The `.loc` and the `.its` it names, both relative to the build dir and
-/// both RELATIVE spellings for the same reason as the swig arm. colord's
-/// data dir is named by `--datadirs`; the `.its` name appears ONLY inside
+/// both relative spellings for the same reason as the swig arm. colord's
+/// data dir is named by `--datadirs`; the `.its` name appears only inside
 /// the locating rule, which is why the reader has to open the `.loc`.
 #[test]
 fn msgfmt_emits_the_loc_and_the_its_it_names() {
@@ -1332,7 +1332,7 @@ fn msgfmt_emits_the_loc_and_the_its_it_names() {
     );
 }
 
-/// EVERY import qualifier, and the list is the point: this test named
+/// Every import qualifier, and the list is the point: this test named
 /// two of the three in use and the third (`import option`, the
 /// `edition = "2024"` spelling, 33 occurrences in protobuf 36.2's own
 /// tree) was dropped in silence, which is the 162-task KDE failure at
@@ -1593,8 +1593,8 @@ fn protoc_wrapper_roots_are_include_roots_and_rebase_the_protos() {
     );
 }
 
-/// THE DEFECT ITSELF: a sibling import resolves through `-I` and is
-/// carried at a RELATIVE spelling; the import closure recurses; an
+/// The defect itself: a sibling import resolves through `-I` and is
+/// carried at a relative spelling; the import closure recurses; an
 /// unresolvable import drops. Fixture is upb's shape: the positional
 /// proto sits under the same root an `-I` names.
 #[test]
@@ -1689,17 +1689,17 @@ fn a_valac_package_is_resolved_against_its_vapidir() {
     assert_eq!(dirs, vec!["/x/umockdev-0.19.3/src".to_string()]);
 }
 
-/// The reader emits the RELATIVE spelling the wiring keeps, and drops a
+/// The reader emits the relative spelling the wiring keeps, and drops a
 /// package that resolves to nothing rather than inventing a path.
 ///
-/// THE GEOMETRY IS THE PRODUCTION ONE, and getting it wrong is what this
+/// The geometry is the production one, and getting it wrong is what this
 /// test would otherwise do: umockdev builds in `/build/umockdev-0.19.3/build`
 /// and its source sits at `/build/umockdev-0.19.3/src`, so the `--vapidir`
-/// the command carries is `../src`, ONE level up, not a path that names the
+/// the command carries is `../src`, one level up, not a path that names the
 /// package directory. A fixture that put the build dir outside the package
 /// would pass while modelling a spelling no real edge emits.
 ///
-/// THE NEGATIVE CONTROL IS THE SECOND HALF, and it carries the PAIR the
+/// The negative control is the second half, and it carries the pair the
 /// guard needs: the same argv with `--vapidir` and `--pkg` pointing at a
 /// directory that holds no such vapi. Without it the first assertion could
 /// be satisfied by a reader that carried any name it was handed.
@@ -1738,7 +1738,7 @@ fn a_valac_package_that_resolves_is_carried_and_one_that_does_not_is_dropped() {
         "an absolute candidate is dropped silently by starts_with(store_dir)"
     );
 
-    // The negative control: the SAME call with the vapidir pointing
+    // The negative control: the same call with the vapidir pointing
     // somewhere the file is not. A reader that carried the name anyway
     // would pass the arm above and fail here.
     let none = valac_referenced_paths(
@@ -1753,7 +1753,7 @@ fn a_valac_package_that_resolves_is_carried_and_one_that_does_not_is_dropped() {
     );
 }
 
-/// BOTH SPELLINGS of `--template`, because CMake emits the separated one
+/// Both spellings of `--template`, because CMake emits the separated one
 /// and a hand-written edge emits the joined one. The positional arguments
 /// are the headers and are carried as spelled.
 #[test]
@@ -1784,7 +1784,7 @@ fn glib_mkenums_names_its_template_in_both_spellings() {
     );
 }
 
-/// THE ARGV SHAPE PRODUCTION ACTUALLY PASSES, which is NOT the bare one the
+/// The ARGV shape production actually passes, which is not the bare one the
 /// arms above build. Every CMake custom command arrives with a `cd` prologue
 /// (`task.rs` reads `cd <dir> &&` to rebase the rest), so the program token
 /// sits at index 3, not index 0, and a reader that skipped a fixed index
@@ -1820,10 +1820,10 @@ fn the_argv_shape_production_passes_names_the_template() {
     );
 }
 
-/// THE SECOND PROGRAM IN THE FAMILY, from the round's own command line.
+/// The second program in the family, from the round's own command line.
 /// `glib-genmarshal` takes the `.list` it reads POSITIONALLY after
 /// `--header`, not as a `--template` value, so a reader keyed on the flag
-/// alone carries nothing here. Measured 2026-10-14: 10 task drvs, the
+/// alone carries nothing here. Measured: 10 task drvs, the
 /// round's largest single cause at that point.
 #[test]
 fn a_glib_genmarshal_run_names_its_list_positionally() {
@@ -1852,7 +1852,7 @@ fn a_glib_genmarshal_run_names_its_list_positionally() {
     );
 }
 
-/// THE TRIGGER IS THE PROGRAM, not a coincidental flag: a command that
+/// The trigger is the program, not a coincidental flag: a command that
 /// merely mentions `--template` without running `glib-mkenums` is not one.
 #[test]
 fn a_command_that_is_not_glib_mkenums_is_not_an_invocation() {
@@ -1862,11 +1862,11 @@ fn a_command_that_is_not_glib_mkenums_is_not_an_invocation() {
     );
 }
 
-/// THE EMITTED SPELLING IS THE CONTRACT, and this is the reader's real
+/// The emitted spelling is the contract, and this is the reader's real
 /// geometry rather than a convenient one: ayatana-ido's edge runs
 /// `cd /build/source/src && glib-mkenums --template idotypebuiltins.h.template
-/// idorange.h ...` while the BUILD DIR is `/build/source/build`. The names
-/// resolve against the CWD, one directory up from the build dir, so the
+/// idorange.h ...` while the build dir is `/build/source/build`. The names
+/// resolve against the cwd, one directory up from the build dir, so the
 /// spelling that comes back is the `../src/...` climb. A reader that
 /// resolved against the build dir instead would find nothing and carry
 /// nothing, which is the state the round was in.
@@ -1882,9 +1882,9 @@ fn a_glib_mkenums_name_resolves_against_the_commands_own_directory() {
     ));
     let bd = tmp.join("source/build");
     let cwd = tmp.join("source/src");
-    // BOTH directories exist and are known to be different, so a name can
+    // Both directories exist and are known to be different, so a name can
     // only resolve under the one that actually holds it. The build dir is
-    // created EMPTY: if it ever held these names the arms below could not
+    // created empty: if it ever held these names the arms below could not
     // tell which directory the reader used, which is the whole question.
     std::fs::create_dir_all(&bd).unwrap();
     std::fs::create_dir_all(&cwd).unwrap();
@@ -1918,7 +1918,7 @@ fn a_glib_mkenums_name_resolves_against_the_commands_own_directory() {
         "an absolute candidate is dropped silently by starts_with(store_dir)"
     );
 
-    // The negative control: the SAME names resolved against the BUILD DIR
+    // The negative control: the same names resolved against the build dir
     // resolve to nothing, which is exactly the reading that made this the
     // dominant failure of the round. A reader that ignored its `cwd`
     // argument would pass the arm above and fail here.
@@ -1950,7 +1950,7 @@ fn a_glib_mkenums_name_resolves_against_the_commands_own_directory() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// A `cd` INTO the build dir (CMake's default working directory) keeps its
+/// A `cd` into the build dir (CMake's default working directory) keeps its
 /// prologue through the rewrite, so `referenced_file_rel` rebases every
 /// relative candidate under it. Both production shapes, read through their
 /// own invocation parsers and handed to the real consumer: each file must
@@ -1968,7 +1968,7 @@ fn a_cwd_named_candidate_survives_a_cd_into_the_build_dir() {
         std::fs::write(cwd.join(f), b"x\n").unwrap();
     }
     let store = StoreDir::new(Path::new("/nix/store")).unwrap();
-    // The REWRITTEN argv: `rewrite_cmdline` makes an in-tree `cd` target
+    // The rewritten argv: `rewrite_cmdline` makes an in-tree `cd` target
     // relative, which is what `rewritten_cd_dir` reads.
     let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
     let gir = argv(&[
@@ -2026,7 +2026,7 @@ fn a_cwd_named_candidate_survives_a_cd_into_the_build_dir() {
 /// subdir `referenced_file_rel` rebased them under the `cd` a second time
 /// and dropped them with the file present.
 ///
-/// Production reaches valac's absolute branch with a SIBLING tree under
+/// Production reaches valac's absolute branch with a sibling tree under
 /// the same top-level dir (`/build/b` beside `/build/a/build`), which the
 /// ancestor rewrite leaves absolute; an in-tree one two or more levels
 /// below `/` arrives relative. That is checked on those literal paths,
@@ -2161,7 +2161,7 @@ fn filelist_and_node_candidates_survive_a_cd_into_the_build_dir() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A reader that spells a STORE hit relative to its cwd hands
+/// A reader that spells a store hit relative to its cwd hands
 /// `referenced_file_rel` a climb out of the tree, which the absolute
 /// arm's store filter never sees: protoc under `-I <store>/include` and
 /// valac under `--vapidir <store>/vapi` both did. The climb is judged by

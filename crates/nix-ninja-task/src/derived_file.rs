@@ -92,10 +92,10 @@ pub struct DerivedFile {
     pub rel_path: Option<PathBuf>, // Where file appears within derived path (None for opaque)
 }
 
-/// The separator between ENTRIES of an encoded list.
+/// The separator between entries of an encoded list.
 ///
 /// `NIX_NINJA_INPUTS`, `NIX_NINJA_OUTPUTS`, `NIX_NINJA_ALIASES` and
-/// `NIX_NINJA_MAKE_DIRS` carry one entry per element and EVERY element
+/// `NIX_NINJA_MAKE_DIRS` carry one entry per element and every element
 /// contains a build path. Joined on a space, a build path containing a space
 /// split one entry into two: meson names a target directory after its target,
 /// so libepoxy 1.5.10 has `test/khronos typedefs.p`, and the tail arrived at
@@ -105,12 +105,12 @@ pub struct DerivedFile {
 /// a whole server edition with them.
 ///
 /// A newline cannot occur in a path ninja can express, where a space routinely
-/// does. THE SHIM'S ESCAPING FIX IS WHAT EXPOSED THIS: while the build
+/// does. The shim's escaping fix is what exposed this: while the build
 /// statement was malformed ninja split the path first and the driver never saw
 /// a name with a space in it, so the defect was recorded as the shim's and was
 /// correctly recorded at the time.
 ///
-/// The FIELD separator inside one entry is still `:`, and a build path
+/// The field separator inside one entry is still `:`, and a build path
 /// containing a colon would mis-split the three fields the same way. No such
 /// path has been observed. DEFER(a build path carrying a colon is reported):
 /// length-prefix the fields or escape the separator.
@@ -170,7 +170,7 @@ impl DerivedFile {
                 .ok_or_else(|| anyhow!("Missing build path in encoded derived file: {encoded}"))?,
         );
         let rel_path = parts.next().filter(|s| !s.is_empty()).map(PathBuf::from);
-        // A LOCATION INSIDE ITS STORE PATH, so it may neither be absolute nor
+        // A location inside its store path, so it may neither be absolute nor
         // climb: `absolute_path` joins it, and `Path::join` replaces the base
         // on an absolute path and walks up on `..`, so an output encoded
         // that way was written outside the output. The driver maps `..` to
@@ -232,32 +232,32 @@ impl fmt::Display for DerivedFile {
 /// A link edge declares `libfoo.so.1.2.3`, `libfoo.so.1` and `libfoo.so` as
 /// three outputs, and its command - `cmake -E cmake_symlink_library`, or
 /// meson's equivalent - writes one library and two links to it. Storing those
-/// by copying THROUGH the link gives three real files of identical size: the
+/// by copying through the link gives three real files of identical size: the
 /// soname relationship is lost, each copy is frozen at the bytes it held, and
 /// CMake's install-time RPATH rewrite skips a path it believes is a link, so
 /// the alias ships with its build-tree RPATH intact. brotli failed nixpkgs'
 /// forbidden-reference audit exactly that way.
 ///
-/// ONLY A TARGET CONFINED TO THE LINK'S OWN DIRECTORY. Each output is its own
+/// Only a target confined to the link's own directory. Each output is its own
 /// store object, so the text can only be recreated where the sibling exists,
 /// which is the build directory. A relative target carrying a separator
 /// could name something outside the build tree that nothing recreates, and
 /// is stored as content as before.
 ///
-/// AN ABSOLUTE TARGET IN THE LINK'S OWN DIRECTORY IS THE SAME SIBLING, and
+/// An absolute target in the link's own directory is the same sibling, and
 /// is stored as its bare name. mesa 26.3.2 links each dril driver name with
 /// `ln -sf <build>/src/gallium/targets/dril/libdril_dri.so <name>_dri.so`
 /// without declaring the library, so copying through the link found
 /// nothing and the task failed (B at `ad9c4b4`, `rcar-du_dri.so`). Only a
-/// target ABSENT from the task is respelled: a sibling the task has (an
+/// target absent from the task is respelled: a sibling the task has (an
 /// input placed beside the link) was copied through before and still is,
 /// so a consumer that carries the link alone keeps its bytes.
 ///
-/// A STORE PATH THE TASK DOES NOT HAVE is kept as the text it is. It is most
+/// A store path the task does not have is kept as the text it is. It is most
 /// often the package's own output, which exists only once the package is
 /// installed: plasma-workspace 6.8.4 links `lookandfeeltool` to
 /// `$out/bin/plasma-apply-lookandfeel` for the install to copy, and copying
-/// through it failed `No such file or directory` (B, 2026-12-23). Any other
+/// through it failed `No such file or directory` (B). Any other
 /// absolute target is stored as content.
 pub fn alias_link_target(build_path: &Path) -> Option<PathBuf> {
     if !fs::symlink_metadata(build_path).is_ok_and(|md| md.file_type().is_symlink()) {
@@ -286,20 +286,20 @@ pub fn alias_link_target(build_path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(target.file_name()?))
 }
 
-/// WHAT COUNTS AS A HEADER, for every question in this workspace that needs
+/// What counts as a header, for every question in this workspace that needs
 /// to ask. The driver filters a translation unit's closure with it and the
 /// placement below decides a copy with it, and those two answers must be the
 /// same answer: when they were written separately they diverged, the copy
 /// rule listing four spellings against the driver's eleven, and a compile
 /// naming an `.inl` includer failed while the same chain in `.h` built.
 ///
-/// THE LIST IS THE RISK, NOT THE POLARITY. Inverting it is wrong: the filter
-/// exists to keep a closure from swallowing generated OBJECTS and SOURCES
+/// The list is the risk, not the polarity. Inverting it is wrong: the filter
+/// exists to keep a closure from swallowing generated objects and SOURCES
 /// when a phony is expanded, so "drop what is not provably a header" is the
 /// intended direction. What can go wrong is a spelling nobody listed, and
 /// the cost is an input dropped and a compile dying on its own include.
 ///
-/// `.hxx` is the one that mattered: it is CMake's OWN spelling for a
+/// `.hxx` is the one that mattered: it is CMake's own spelling for a
 /// generated precompiled header (`cmake_pch.hxx`). `.H`, `.tcc` and `.inl`
 /// are the other conventions in wide use; `.h++` and `.hp` complete the set.
 pub fn header_like(p: &Path) -> bool {
@@ -344,36 +344,36 @@ fn dir_of(p: &Path) -> Option<&Path> {
     }
 }
 
-/// Whether an input is a BUILD-TREE EXECUTABLE whose loader search path is
-/// `$ORIGIN`-relative, and so must be placed as a COPY rather than a symlink
+/// Whether an input is a build-tree executable whose loader search path is
+/// `$ORIGIN`-relative, and so must be placed as a copy rather than a symlink
 /// into the store.
 ///
-/// THE SAME SHAPE AS THE `.py` AND `node_modules` ARMS ABOVE, one level down:
+/// The same shape as the `.py` and `node_modules` arms above, one level down:
 /// those exist because a script that realpaths itself lands in the store where
 /// its data siblings are not. An ELF with a `$ORIGIN` entry in its RUNPATH has
-/// the identical problem, because `$ORIGIN` is the directory of the RESOLVED
+/// the identical problem, because `$ORIGIN` is the directory of the resolved
 /// executable. A symlink into the store therefore makes `$ORIGIN/../orc` mean
-/// the STORE's `orc/`, which does not exist, while the sibling library sits in
+/// the store's `orc/`, which does not exist, while the sibling library sits in
 /// the build tree's `orc/` the whole time.
 ///
-/// MEASURED 2026-10-14 on orc 0.4.44, and proven by difference on the real
+/// Measured on orc 0.4.44, and proven by difference on the real
 /// binary in one directory: `tools/orc`'s `orcc` (RUNPATH
-/// `$ORIGIN/../orc`) RUNS as a real file beside `orc/liborc-0.4.so.0`, and
+/// `$ORIGIN/../orc`) runs as a real file beside `orc/liborc-0.4.so.0`, and
 /// dies `error while loading shared libraries: liborc-0.4.so.0` as a symlink
 /// into the store. Five task derivations failed this way in the round.
 ///
-/// A REAL-NINJA DIVERGENCE, which is what makes it the driver's: in a real
-/// build dir the tool IS a real file, so `$ORIGIN` means the build tree and
+/// A REAL-NINJA divergence, which is what makes it the driver's: in a real
+/// build dir the tool is a real file, so `$ORIGIN` means the build tree and
 /// ninja succeeds. Only this placement breaks it.
 ///
-/// NARROW BY CONSTRUCTION. It asks for a `$ORIGIN` entry specifically, so a
+/// Narrow by construction. It asks for a `$ORIGIN` entry specifically, so a
 /// tool with an absolute RUNPATH - every compiler wrapper - keeps its symlink
 /// and no task gains a copy it did not need. The alternative, copying every
 /// ELF input, would copy whole toolchains into every task.
 fn origin_relative_executable(source_path: &Path) -> bool {
-    // READ THE DYNAMIC SECTION DIRECTLY RATHER THAN SHELLING OUT TO patchelf.
+    // Read the dynamic section directly rather than SHELLING out to patchelf.
     // The first version called `patchelf --print-rpath`, which needs patchelf
-    // on PATH - true inside a task, so it would have worked in production, BUT
+    // on PATH - true inside a task, so it would have worked in production, but
     // the predicate answers `false` whenever the command is missing, so a task
     // without it would silently place a tool as a symlink and the orc failure
     // would return with no diagnostic. Its own test caught exactly that: the
@@ -526,7 +526,7 @@ impl Made {
     }
 }
 
-/// `create_symlinks` with the EXTRA copy list a task computes from its own
+/// `create_symlinks` with the extra copy list a task computes from its own
 /// command line. Split rather than given a default argument because Rust has
 /// none, and the local-mode caller (`local.rs`) drives a build dir with no
 /// command line, so it passes the empty set by using the name above. Returns
@@ -538,7 +538,7 @@ pub fn create_symlinks_with<'a>(
     overwrite: bool,
     copy_required: &std::collections::HashSet<std::path::PathBuf>,
 ) -> Result<Made> {
-    // DIRECTORY INPUTS LAST. A tree and an individually declared file can
+    // Directory inputs last. A tree and an individually declared file can
     // name the same build path from the same rule - the tree output carries
     // a copy of every public forwarding header, and each is also its own
     // output. Whichever is linked first wins, and the second is then a
@@ -568,19 +568,19 @@ pub fn create_symlinks_with<'a>(
         dest_path.push(prefix);
         dest_path.push(&input.build_path);
 
-        // Create parent directories if they don't exist. An ABSOLUTE
+        // Create parent directories if they don't exist. An absolute
         // build_path silently discards `prefix` in the join above (Rust
         // Path::join semantics) and escapes the build dir, so name the
         // path in the error - a bare EACCES here cost a diagnosis cycle.
         make_parent(&mut made, &dest_path, input)?;
 
-        // AN ALIAS OUTPUT IS DANGLING IN ITS OWN STORE PATH, AND THAT IS THE
-        // CORRECT STATE RATHER THAN A BROKEN INPUT. `exists()` follows the
+        // An alias output is dangling in its own store path, and that is the
+        // correct state rather than a broken input. `exists()` follows the
         // link, so it answers no about exactly the object `alias_link_target`
-        // stores: a relative link naming a sibling that lives in a DIFFERENT
+        // stores: a relative link naming a sibling that lives in a different
         // store object, because each declared output of an edge is its own.
         //     ninja-build-lib-libgtest.so/lib/libgtest.so -> libgtest.so.1.17.0
-        // The placement below recreates that TEXT, and the sibling is placed
+        // The placement below recreates that text, and the sibling is placed
         // beside it because the driver expands an edge's co-outputs into any
         // consumer's inputs, so the link resolves in the build directory.
         // Asking `symlink_metadata` asks whether the LINK is there, which is
@@ -597,11 +597,11 @@ pub fn create_symlinks_with<'a>(
             ));
         };
 
-        // A TREE OUTPUT IS NEVER REMOVED WHOLE: it is linked file by file
+        // A tree output is never removed whole: it is linked file by file
         // below, over whatever the directory already holds (in the outer
         // build dir that is CMake's configure-time content), and the
         // per-file links inside overwrite on their own. `remove_file` on
-        // it is EISDIR (materialize-all, qtsvg, 2026-08-23). A dangling
+        // it is EISDIR (materialize-all, qtsvg). A dangling
         // placement is one to remove as well.
         if overwrite {
             match fs::remove_file(&dest_path) {
@@ -612,7 +612,7 @@ pub fn create_symlinks_with<'a>(
             }
         }
 
-        // Python scripts are COPIED, not symlinked: a script that takes
+        // Python scripts are copied, not symlinked: a script that takes
         // realpath(__file__) - Chromium's version.py does, to find its
         // sibling LASTCHANGE.dummy - resolves a symlink into the store,
         // where its data siblings do not exist. A copy keeps __file__
@@ -628,20 +628,20 @@ pub fn create_symlinks_with<'a>(
         // before resolving its relative imports, so a symlinked
         // eslint.config.mjs resolved ../../third_party/... from inside
         // /nix/store and landed on /third_party (measured).
-        // AN ALIAS IS EXCLUDED FIRST, AND A HEADER IS WHERE THAT BITES. A
-        // store object that is itself a symlink carries link TEXT naming a
+        // An alias is excluded first, and a header is where that BITES. A
+        // store object that is itself a symlink carries link text naming a
         // sibling in another store object, so it is dangling in its own store
-        // path BY DESIGN and `fs::copy` on it is ENOENT. Every extension this
+        // path by design and `fs::copy` on it is ENOENT. Every extension this
         // rule covered before headers was a script, and no build system makes
         // an alias of one; syncqt's forwarding headers are exactly that
-        // shape. Asked BEFORE the list rather than appended to it, because
+        // shape. Asked before the list rather than appended to it, because
         // `&&` binds tighter than `||`: appended, the exclusion applied to
         // the `node_modules` clause alone, compiled, and left every header
         // copying an alias.
-        // A HEADER JOINS FOR THE SAME REASON WITH A DIFFERENT CONSUMER.
+        // A header joins for the same reason with a different consumer.
         // Under `#pragma GCC system_header`, which CMake's generated
         // precompiled-header wrapper confers on everything it includes, a
-        // header reached as a QUOTED SIBLING of an already relocated header
+        // header reached as a quoted sibling of an already relocated header
         // resolves its own siblings from the store directory holding that
         // single file. The includer's reported path does not move, which is
         // why an earlier wording here, that a searched header is recorded at
@@ -654,9 +654,9 @@ pub fn create_symlinks_with<'a>(
         // eleven, and `.inl`, `.inc`, `.ipp` and `.tcc` failed this class
         // while `.h` built.
         //
-        // A SHADER AND AN ICON JOIN FOR THE SAME REASON WITH TWO MORE
-        // CONSUMERS. qsb's glslang includer resolves `#include
-        // "../effectlib/x.glsllib"` against the shader's RESOLVED directory,
+        // A shader and an icon join for the same reason with two more
+        // consumers. qsb's glslang includer resolves `#include
+        // "../effectlib/x.glsllib"` against the shader's resolved directory,
         // so a linked shader looks for its include in the store and every
         // qtquick3d shader with an include failed `Failed to find include
         // file` (a replay of the kept task: linked exit 1, copied exit 0).
@@ -666,10 +666,10 @@ pub fn create_symlinks_with<'a>(
         // a link as an alias, so with every `.svg` placed as a link they
         // processed none.
         //
-        // AN EXECUTABLE WITH AN `$ORIGIN` SEARCH PATH IS THE SAME CLASS ONE
-        // LEVEL DOWN, and it is asked LAST because it costs a read of the
+        // An executable with an `$ORIGIN` search path is the same class one
+        // level down, and it is asked last because it costs a read of the
         // file rather than a test on its name. Those arms exist because a
-        // consumer that RESOLVES A PATH lands in the store where its siblings
+        // consumer that resolves a path lands in the store where its siblings
         // are not; `$ORIGIN` is the loader doing exactly that with the
         // executable's own directory. orc 0.4.44's `orcc` carries
         // `$ORIGIN/../orc` and died on `liborc-0.4.so.0` at exit 127 across
@@ -686,11 +686,11 @@ pub fn create_symlinks_with<'a>(
         let placed = if copy_not_link {
             copy_input(&source_path, opened, &source, &dest_path, &mut bytes)
         } else if source.is_symlink() {
-            // A STORE OBJECT THAT IS ITSELF A SYMLINK CARRIES A NAME, NOT A
-            // PLACE. `copy_outputs_to_placeholders` stores an alias output as a
+            // A store object that is itself a symlink carries a name, not a
+            // place. `copy_outputs_to_placeholders` stores an alias output as a
             // link whose target is a bare sibling filename, because each output
             // is its own store object and a resolved path would point at a
-            // directory the sibling is not in. Recreating the TEXT here is what
+            // directory the sibling is not in. Recreating the text here is what
             // makes it resolve: in the build directory the sibling is the
             // library it names. Pointing at the store object instead would give
             // a link to a link to nothing.
@@ -709,12 +709,12 @@ pub fn create_symlinks_with<'a>(
         }
     }
 
-    // A DIRECTORY INPUT IS LINKED FILE BY FILE, NOT AS A DIRECTORY.
+    // A directory input is linked file by file, not as a directory.
     // The syncqt include tree arrives as one store path, and symlinking
     // the directory itself makes it read-only: the rule's individually
     // declared public headers then have nowhere to land, and any task
     // that writes into the tree dies EACCES inside the store. Linking the
-    // CONTENTS leaves the directory a real, writable one and lets the
+    // contents leaves the directory a real, writable one and lets the
     // per-file links for the declared outputs sit beside the undeclared
     // ones. First writer wins, and a file already present is left alone -
     // it is the same content by construction, since both spellings came
@@ -835,25 +835,25 @@ const COPY_IN_ONE: usize = 256 * 1024;
 /// An input whose name in the build directory is taken: nothing to do where
 /// what is there is this input, and an error where it is not.
 ///
-/// TWO INPUTS CAN NAME ONE DESTINATION, and when they name the same
+/// Two inputs can name one destination, and when they name the same
 /// SOURCE that is a duplicate rather than a conflict. The driver keys
-/// its input set by the build path as SPELLED, so one file discovered
+/// its input set by the build path as spelled, so one file discovered
 /// by two routes arrives twice - once relative to the build dir and
 /// once as a `../` climb that resolves back to it. Measured on qtsvg
-/// 6.11.1, 2026-08-22: `src/svg/.../Qt6SvgPrivateTargets.cmake` and
+/// 6.11.1: `src/svg/.../Qt6SvgPrivateTargets.cmake` and
 /// `../../../build/src/build/src/svg/.../Qt6SvgPrivateTargets.cmake`,
 /// same store path, same destination.
 /// The second symlink then fails EEXIST, and the message names a real
 /// store path and a real destination, so it reads as a collision
 /// between two different files.
 /// Skip when the link already points where this one would; refuse
-/// when it points somewhere else, because that IS a conflict and
+/// when it points somewhere else, because that is a conflict and
 /// silently keeping the first would be a wrong build with no symptom.
 fn already_placed(source_path: &Path, dest_path: &Path, copied: bool) -> Result<()> {
     let dest = fs::symlink_metadata(dest_path)
         .map_err(|e| anyhow!("symlink_metadata({}): {e}", dest_path.display()))?;
-    // COMPARE AGAINST WHAT A PLACEMENT WOULD HAVE WRITTEN, NOT AGAINST
-    // THE STORE PATH. An alias output is placed as its link TEXT, so a
+    // Compare against what a placement would have written, not against
+    // the store path. An alias output is placed as its link text, so a
     // second input naming the same alias object finds the destination
     // pointing at `libfoo.so.1.2.3` while `source_path` is the store path
     // - unequal, and the arm below then calls one object a conflict with
@@ -864,12 +864,12 @@ fn already_placed(source_path: &Path, dest_path: &Path, copied: bool) -> Result<
     // The two routes are the co-output expansion handing a consumer both
     // the versioned library and the alias, which is correct; placing the
     // alias twice is idempotent and must read as a duplicate.
-    // A genuine collision - two DIFFERENT objects claiming one build path
+    // A genuine collision - two different objects claiming one build path
     // - still compares unequal and still aborts, because their texts
     // differ too.
     if dest.is_symlink() {
         match fs::read_link(dest_path) {
-            // ONE ARM, DELIBERATELY. `placement_link_text` returns
+            // One arm, deliberately. `placement_link_text` returns
             // `source_path` unchanged for any source that is not a
             // symlink, so this already covers every legitimate case. A
             // second arm comparing the raw `source_path` would uniquely
@@ -879,8 +879,8 @@ fn already_placed(source_path: &Path, dest_path: &Path, copied: bool) -> Result<
             // carry it silently across an upgrade.
             Ok(existing) if existing == placement_link_text(source_path) => return Ok(()),
             Ok(existing) => {
-                // THE MESSAGE STATES WHAT IT MEASURED. It used to assert
-                // the claimants were DIFFERENT without opening either,
+                // The message states what it measured. It used to assert
+                // the claimants were different without opening either,
                 // and in both witnessed instances (dav1d's
                 // `vcs_version.h`, dtc's `version_gen.h`) they held
                 // identical bytes: the store paths differ because one is
@@ -933,9 +933,9 @@ fn already_placed(source_path: &Path, dest_path: &Path, copied: bool) -> Result<
             dest_path.display()
         ));
     }
-    // THE CHECK ABOVE ASKS ONLY ABOUT LINKS, and a copied
+    // The check above asks only about links, and a copied
     // header is not one. The driver keys its input set by the build
-    // path as SPELLED, so one file discovered by two routes arrives
+    // path as spelled, so one file discovered by two routes arrives
     // twice, once relative and once as a `../` climb resolving back
     // to the same destination; qtsvg measured that shape. While
     // every placement was a symlink the second arrival compared link
@@ -958,12 +958,12 @@ fn already_placed(source_path: &Path, dest_path: &Path, copied: bool) -> Result<
 /// plain-file cases are decided here so a test outside this crate's
 /// fileset can run the same step the task binary runs.
 pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
-    // A DIRECTORY OUTPUT IS THE ONLY WAY TO CARRY WHAT A RULE DOES NOT
-    // DECLARE. syncqt writes hundreds of forwarding headers whose names
-    // ninja never knows, so the driver declares the TREE and this copies
+    // A directory output is the only way to carry what a rule does not
+    // declare. syncqt writes hundreds of forwarding headers whose names
+    // ninja never knows, so the driver declares the tree and this copies
     // whatever is in it. fs::copy is file-to-file and would fail with
     // EISDIR here, which reads as a permissions problem.
-    // AN OUTPUT THAT IS A SYMLINK IS A NAME, AND `fs::copy` FOLLOWS IT.
+    // An output that is a symlink is a name, and `fs::copy` follows it.
     // A link edge declares `libfoo.so.1.2.3`, `libfoo.so.1` and
     // `libfoo.so` as three outputs, and the command - `cmake -E
     // cmake_symlink_library` - writes one library and two links to it.
@@ -973,7 +973,7 @@ pub fn store_output(build_path: &Path, target_path: &Path) -> Result<()> {
     // shipped the alias with its build-tree RPATH intact. brotli failed
     // nixpkgs' forbidden-reference audit that way.
     //
-    // The LINK TEXT is what is stored, not a resolved path. Each output
+    // The link text is what is stored, not a resolved path. Each output
     // is its own store object, so a target naming a sibling resolves
     // against the build directory and nowhere else - which is where
     // `create_symlinks` recreates it. Same reasoning as the
@@ -1110,7 +1110,7 @@ pub fn materialize_store_links(store_dir: &Path, root: &Path) -> Result<usize> {
             if !kind.is_symlink() {
                 continue;
             }
-            // WHERE THE LINK ITSELF POINTS decides an alias, not where its
+            // Where the link itself points decides an alias, not where its
             // chain ends: `libgreet.so.0 -> libgreet.so.0.1.0` is an alias
             // even while its target is still a link into the store, and
             // reading the whole chain made the outcome depend on which of
@@ -1208,7 +1208,7 @@ fn copy_tree_of<C>(
         let from = entry.path();
         let to = dst.join(entry.file_name());
         // metadata() follows the link; file_type() would not.
-        // A TOOL'S OWN INCREMENTAL-STATE DIRECTORY MUST NOT BE CAPTURED.
+        // A tool's own INCREMENTAL-STATE directory must not be captured.
         // syncqt writes `.syncqt_staging` beside the headers it generates
         // and reads it to decide the sync is already done. Copying it into
         // the tree output makes it an INPUT on the next run, syncqt then
@@ -1218,14 +1218,14 @@ fn copy_tree_of<C>(
         // three of them staging, and no private forwarding headers ever.
         // Dot-directories generally, because this is what tools use for the
         // purpose and none of them belongs in a declared output.
-        // EXCEPT `.syncqt_staging` ITSELF, since 2026-08-23: Qt's install
-        // rule installs the module's public headers FROM that directory
+        // EXCEPT `.syncqt_staging` itself, since 2026-08-23: Qt's install
+        // rule installs the module's public headers from that directory
         // (`file(INSTALL ... include/QtSvg/.syncqt_staging)`), so a tree
         // without it installs a library with no headers. The short circuit
         // the exclusion guarded against is closed at its cause instead: the
         // syncqt branch in main() deletes any staging dir that arrived as an
         // input before the tool runs, so syncqt never finds a sync "done".
-        // DIRECTORIES ONLY. A dot FILE is content: mdbook's `.nojekyll` in
+        // Directories only. A dot FILE is content: mdbook's `.nojekyll` in
         // wayland 1.25.0's `book` tree was dropped while the plain build
         // ships it.
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -1244,7 +1244,7 @@ fn copy_tree_of<C>(
         }
         let md = match fs::metadata(&from) {
             Ok(m) => m,
-            // A DANGLING LINK IS NOT AN ERROR HERE. A build tree carries
+            // A dangling link is not an error here. A build tree carries
             // links to inputs that were materialized for a different task;
             // failing on one would turn a complete output into no output.
             Err(_) => continue,
@@ -1275,7 +1275,7 @@ mod link_tree_tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// UPSTREAM #5's second half is this function.
+    /// Upstream #5's second half is this function.
     ///
     /// The issue asks that, in local mode, a phony target's contents be
     /// walked and each file symlinked back into the build directory "to have
@@ -1505,7 +1505,7 @@ mod link_tree_tests {
         let dst = tmp.path().join("build");
         link_tree(&src, &dst, false, &mut Vec::new()).unwrap();
 
-        // Files arrive as symlinks pointing INTO the source tree, and a header
+        // Files arrive as symlinks pointing into the source tree, and a header
         // as a copy: gcc looks beside the real path of one it relocates.
         let object = Path::new("include/qt/QObject");
         assert_eq!(fs::read_link(dst.join(object)).unwrap(), src.join(object));
@@ -1518,7 +1518,7 @@ mod link_tree_tests {
         );
         assert_eq!(fs::read(dst.join("alias.svg")).unwrap(), b"icon");
 
-        // Directories are REAL directories, not symlinks. This is the whole
+        // Directories are real directories, not symlinks. This is the whole
         // reason the tree is walked rather than linked whole: a symlinked
         // directory is read-only store, so a later declared output has
         // nowhere to land and any task writing into it dies EACCES.
@@ -1547,7 +1547,7 @@ mod link_tree_tests {
 
         link_tree(&src, &dst, false, &mut Vec::new()).unwrap();
 
-        // create_symlinks sorts directory inputs LAST so the individually
+        // create_symlinks sorts directory inputs last so the individually
         // declared file is already in place; the tree must then fill only
         // what is missing rather than overwrite it.
         assert_eq!(fs::read(dst.join("shared.h")).unwrap(), b"declared output");
@@ -1617,8 +1617,8 @@ mod link_tree_tests {
     }
 
     /// The skip guard has two halves, `exists()` and `is_symlink()`, and
-    /// the arm above pre-places a REGULAR file, which the first half alone
-    /// rejects. An alias output is placed as a DANGLING link, for which
+    /// the arm above pre-places a regular file, which the first half alone
+    /// rejects. An alias output is placed as a dangling link, for which
     /// `exists()` answers no; only `is_symlink()` keeps link_tree from
     /// failing with EEXIST on top of it. Reverting that half fails here.
     #[test]
@@ -1673,7 +1673,7 @@ pub fn outer_link<'a>(pair: &'a str, store: &Path) -> Option<(PathBuf, &'a str)>
     (inside && Path::new(target).is_absolute()).then(|| (link.to_path_buf(), target))
 }
 
-/// Whether a RELATIVE directory spelling may be created against `cwd`.
+/// Whether a relative directory spelling may be created against `cwd`.
 ///
 /// A compile resolves `-I../subprojects/gvdb` literally, so the directory has
 /// to exist at that exact climbing path and cannot be remapped the way
@@ -1681,7 +1681,7 @@ pub fn outer_link<'a>(pair: &'a str, store: &Path) -> Option<(PathBuf, &'a str)>
 /// stood here before was the reason glib could not build: the driver names
 /// both spellings and only the build-tree one was ever carried.
 ///
-/// LEXICAL ON PURPOSE, no `canonicalize`. Resolving through symlinks would
+/// Lexical on purpose, no `canonicalize`. Resolving through symlinks would
 /// let a link placed between the check and the `create_dir_all` move the
 /// target out of the tree, and the check has to describe the path that is
 /// actually created.
@@ -1748,11 +1748,11 @@ mod confined_relative_dir_tests {
         assert!(!confined_relative_dir(cwd, Path::new("../../")));
         // A climb that comes back down inside the tree is fine.
         assert!(confined_relative_dir(cwd, Path::new("../build/gen")));
-        // THE FLOOR IS LOAD BEARING AND THE OTHER ESCAPE CASES DO NOT SHOW
-        // IT. Each of those pops to nothing and then pushes one component,
+        // The floor is load bearing and the other escape cases do not show
+        // it. Each of those pops to nothing and then pushes one component,
         // so the closing length test refuses them whether or not the floor
         // is checked, and a mutant deleting the floor survived them all.
-        // This one climbs PAST the root and descends far enough to end up
+        // This one climbs past the root and descends far enough to end up
         // longer than the floor, so only the in-loop check refuses it.
         assert!(!confined_relative_dir(
             cwd,
@@ -1766,9 +1766,9 @@ mod confined_relative_dir_tests {
 mod encoded_list_tests {
     use super::{split_encoded_list, ENCODED_LIST_SEP};
 
-    // THE BOUNDARY IS THE SUBJECT, NOT THE TRIPLE. A test that encodes one
+    // The boundary is the subject, not the triple. A test that encodes one
     // path with a space and decodes it passes under the old separator too,
-    // because nothing crosses an entry boundary. libepoxy's failure needs TWO
+    // because nothing crosses an entry boundary. libepoxy's failure needs two
     // entries with the space in the first, which is the only shape where a
     // space-joined list hands the second entry's parser the first entry's
     // tail. A mutant restoring `" "` fails this and passes a single-entry
@@ -1796,20 +1796,20 @@ mod encoded_list_tests {
         assert_eq!(split_encoded_list("").count(), 0);
     }
 
-    /// THE PREDICATE THAT DECIDES A PLACEMENT, against REAL store ELFs rather
+    /// The predicate that decides a placement, against real store ELFs rather
     /// than fixtures: this crate has no dev-dependencies on purpose (see the
     /// note in `link_tree_tests`), and a hand-built ELF would be a fixture
     /// whose bytes drift from what the loader actually reads.
     ///
     /// orc 0.4.44's `orcc` carries `$ORIGIN/../orc` in its RUNPATH, which is
-    /// the shape that must be COPIED. A compiler wrapper carries absolute
-    /// store paths and must stay a SYMLINK, and it is the negative control: a
+    /// the shape that must be copied. A compiler wrapper carries absolute
+    /// store paths and must stay a symlink, and it is the negative control: a
     /// predicate that simply answered true would copy whole toolchains into
     /// every task.
     ///
-    /// THE FIXTURE IS DERIVED FROM WHAT THIS CRATE ALWAYS HAS, not from a
+    /// The fixture is derived from what this crate always has, not from a
     /// store path a build sandbox may not see. The first version named orcc's
-    /// path and ASSERTED it present, which broke this crate's OWN derivation:
+    /// path and asserted it present, which broke this crate's own derivation:
     /// `nix build .#nix-ninja-task` runs these tests in a sandbox where that
     /// path is not an input, so the fix could not build at all. The version
     /// before that used `if path.exists()` and would have passed while proving
@@ -1820,7 +1820,7 @@ mod encoded_list_tests {
         use super::origin_relative_executable;
         use std::path::Path;
 
-        // THE TASK BINARY ITSELF IS THE NEGATIVE CONTROL: it carries an
+        // The task binary itself is the negative control: it carries an
         // absolute RUNPATH, and it is present wherever this test runs.
         let self_path = std::env::current_exe().expect("current_exe");
         assert!(
@@ -1828,14 +1828,14 @@ mod encoded_list_tests {
             "the task binary has an absolute RUNPATH and must keep its symlink"
         );
 
-        // A NON-ELF AND A MISSING FILE both answer false, so the predicate is
+        // A NON-ELF and a missing file both answer false, so the predicate is
         // not simply true for every path the test can reach.
         assert!(!origin_relative_executable(Path::new("/etc/hostname")));
         assert!(!origin_relative_executable(Path::new("/nonexistent/nope")));
 
-        // THE SUBJECT: orcc carries `$ORIGIN/../orc`, which is the shape that
-        // must be COPIED. It is exercised when the store holds it and the arm
-        // SAYS SO when it does not, because a fixture that cannot run must be
+        // The subject: orcc carries `$ORIGIN/../orc`, which is the shape that
+        // must be copied. It is exercised when the store holds it and the arm
+        // says so when it does not, because a fixture that cannot run must be
         // loud rather than silently green - but it must not FAIL the build for
         // a path the sandbox cannot see. The end-to-end check is the gate, not
         // this test.

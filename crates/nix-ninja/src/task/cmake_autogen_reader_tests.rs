@@ -27,7 +27,7 @@ fn an_autogen_plan_names_its_header_and_source_files() {
     assert!(cmake_autogen_referenced_files(r#"{"HEADERS": [["rel.h", "Mu"], "x"]}"#).is_empty());
 }
 
-/// THE REAL PLAN, reduced to the lists that matter, from qtbase 6.11.2's
+/// The real plan, reduced to the lists that matter, from qtbase 6.11.2's
 /// `Core_autogen.dir/AutogenInfo.json`. The directories are what cmake
 /// expands to find its headers, and `forkfd` is the one it died on.
 #[test]
@@ -51,8 +51,8 @@ fn an_autogen_plan_names_the_directories_its_headers_live_in() {
     );
 }
 
-/// THE NEGATIVE CONTROLS. A plan that is not JSON, one with no lists, and
-/// one whose entries are RELATIVE all contribute nothing: the caller
+/// The negative controls. A plan that is not JSON, one with no lists, and
+/// one whose entries are relative all contribute nothing: the caller
 /// resolves these against a build dir it owns, and a relative path here
 /// would be a guess.
 #[test]

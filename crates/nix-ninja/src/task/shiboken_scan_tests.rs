@@ -46,7 +46,7 @@ fn a_binding_edge_walks_through_its_include_paths() {
     let prev = std::env::current_dir().unwrap();
     std::env::set_current_dir(&build).unwrap();
     let walked = c_include_parser::retrieve_c_includes_checked(&scan, seeds.clone(), None);
-    // THE CONTROL: the same walk with no roots cannot reach the header.
+    // The control: the same walk with no roots cannot reach the header.
     let bare = c_include_parser::retrieve_c_includes_checked("shiboken", seeds, None);
     std::env::set_current_dir(prev).unwrap();
     let _ = std::fs::remove_dir_all(&root);

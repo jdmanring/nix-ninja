@@ -1,6 +1,6 @@
 use super::{tablegen_include_closure, tablegen_invocation};
 
-/// THE CLOSURE IS THE DELIVERABLE, NOT THE SEED'S DIRECT INCLUDES.
+/// The closure is the DELIVERABLE, not the seed's direct includes.
 /// TableGen aborts at the first include it cannot open, so a round's log
 /// names one missing file however many are missing - llvm's second one
 /// appears zero times in 208M of log because nothing got past the first.
@@ -48,12 +48,12 @@ fn the_tablegen_closure_is_transitive() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// ONE ENTRY PER FILE, NOT PER OCCURRENCE, and the fixture is a diamond
+/// One entry per file, not per occurrence, and the fixture is a diamond
 /// because that is the shape llvm has: two files including one third.
 /// Every entry becomes its own upload, and a re-add of one path takes a
 /// fresh bind mount in the task's namespace - failure class 18's
 /// multiplier, which exhausted `fs/mount-max` once already. A set at
-/// the caller dedupes the RESULT and not the add.
+/// the caller dedupes the result and not the add.
 #[test]
 fn a_file_included_twice_is_declared_once() {
     let d = std::env::temp_dir().join(format!(
@@ -88,11 +88,11 @@ fn a_file_included_twice_is_declared_once() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// THE RESOLUTION ORDER IS TABLEGEN'S AND IT IS NOT THE PREPROCESSOR'S.
+/// The resolution order is tablegen's and it is not the preprocessor's.
 /// `SourceMgr::OpenIncludeFile` tries the name verbatim against the
-/// working directory, then each `-I` directory. The INCLUDING FILE'S OWN
-/// DIRECTORY IS NEVER SEARCHED, so a sibling named without its directory
-/// must NOT resolve - reading it as a C quoted include would declare a
+/// working directory, then each `-I` directory. The including file's own
+/// directory is never searched, so a sibling named without its directory
+/// must not resolve - reading it as a C quoted include would declare a
 /// file the tool cannot open and hide the real absence.
 #[test]
 fn a_sibling_named_bare_does_not_resolve() {
@@ -116,7 +116,7 @@ fn a_sibling_named_bare_does_not_resolve() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// THE TOOL IS NOT THE FIRST TOKEN, and reading it there made the
+/// The tool is not the first token, and reading it there made the
 /// reader decline every real invocation. CMake emits custom commands as
 /// `cd <subdir> && <tool> ...` and llvm's tblgen edges are custom
 /// commands, so a positional read answers `cd`. The fixture that
@@ -132,7 +132,7 @@ fn a_cd_prefixed_custom_command_is_still_recognised() {
     assert_eq!(got.1, vec!["/build/llvm-src/llvm/include".to_string()]);
 }
 
-/// The key is the TOOL. A command carrying a `.td` argument that is not
+/// The key is the tool. A command carrying a `.td` argument that is not
 /// a tblgen run reads nothing, because a broad key would have every edge
 /// in a graph opening files.
 #[test]

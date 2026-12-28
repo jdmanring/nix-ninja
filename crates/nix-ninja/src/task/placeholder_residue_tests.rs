@@ -6,12 +6,12 @@ fn placeholder_residue(data: &[u8], restore: &[(String, String)]) -> Option<Stri
         .or_else(|| super::residue_in(&super::compressed_sections(data), restore))
 }
 
-/// THE SHAPE pkg-config 0.29.2 SHIPPED (2026-10-09): a placeholder that
+/// The shape pkg-config 0.29.2 shipped: a placeholder that
 /// exists only inside a zlib-compressed debug section. The fixture is
 /// `tests/fixtures/zlib_debug_placeholder.rs`, a `gcc -g3 -O2 -gz=zlib`
 /// build whose macro lands in `.debug_macro` and never in code or
-/// data, so a raw scan cannot see it. The CONTROL is that raw scan: it
-/// must MISS, or the fixture does not model the defect and the main
+/// data, so a raw scan cannot see it. The control is that raw scan: it
+/// must miss, or the fixture does not model the defect and the main
 /// assertion proves nothing.
 #[test]
 fn a_placeholder_inside_a_compressed_debug_section_is_residue() {
@@ -30,7 +30,7 @@ fn a_placeholder_inside_a_compressed_debug_section_is_residue() {
         Some(restore[0].0.as_str()),
         "the inflated debug section carries it and must be reported"
     );
-    // A SECTION THAT DOES NOT INFLATE cannot be read for one, and is
+    // A section that does not inflate cannot be read for one, and is
     // refused as if it held one: every zlib stream's first bytes broken.
     let mut broken = obj.to_vec();
     let starts: Vec<usize> = broken
@@ -211,8 +211,8 @@ fn a_split_placeholder_survives_the_whole_hash_swap() {
     );
 }
 
-/// THE OUTER-STAGE COPY IS THE SECOND PLACEHOLDER PATH AND IT RESTORED
-/// NOTHING. These pin the restore, the refusal and the file mode; the
+/// The outer-stage copy is the second placeholder path and it restored
+/// nothing. These pin the restore, the refusal and the file mode; the
 /// first fails outright if `copy_restoring` is reverted to `fs::copy`.
 mod copy_restoring_tests {
     use super::super::copy_restoring;
@@ -250,7 +250,7 @@ mod copy_restoring_tests {
     fn a_whole_placeholder_is_restored_into_the_outer_output() {
         let (d, src) = store_object("whole", format!("prefix={FAKE}/bin\n").as_bytes());
         let dst = d.join("out-header.h");
-        // THE COUNTER MUST BE ABLE TO LEAVE ZERO, or a round reporting
+        // The counter must be able to leave zero, or a round reporting
         // `outer_stage_restored: 0` is the instrument rather than the
         // population, which is the reading this whole pair exists to
         // replace. Compared before and after rather than to a literal,

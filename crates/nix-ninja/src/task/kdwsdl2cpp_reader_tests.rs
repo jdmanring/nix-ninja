@@ -37,7 +37,7 @@ fn the_import_root_is_carried_from_behind_the_cd() {
     let cd_dir = rewritten_cd_dir(&args);
     let dirs = kdwsdl2cpp_invocation(&args).expect("a kdwsdl2cpp edge");
 
-    // THE PREMISE: the rewrite spells the root from the cd target, and
+    // The PREMISE: the rewrite spells the root from the cd target, and
     // the generic directory arm, which asks the build dir (the driver's
     // cwd) without rebasing, finds nothing there. That is the defect.
     assert_eq!(cd_dir, Path::new("src"));
@@ -56,7 +56,7 @@ fn the_import_root_is_carried_from_behind_the_cd() {
     ));
 }
 
-/// Each root EXISTS, so only its guard can drop it: the store root shares
+/// Each root exists, so only its guard can drop it: the store root shares
 /// the build dir's first component, and `/etc` is outside the project.
 #[test]
 fn a_store_or_host_root_and_another_program_are_not_carried() {

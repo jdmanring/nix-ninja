@@ -1,10 +1,10 @@
 use super::{is_cmake_depend_info, rewrite_to_sandbox_build_dir, TASK_SANDBOX_BUILD_DIR};
 use std::path::Path;
 
-/// THE DEFECT. `cmake -E cmake_ninja_dyndep` follows `linked-target-dirs`
+/// The defect. `cmake -E cmake_ninja_dyndep` follows `linked-target-dirs`
 /// to a sibling target's module info, and those entries are host
 /// absolute. Inside the sandbox only the build tree is mirrored, so the
-/// open failed on a file that WAS an input and WAS materialized - at its
+/// open failed on a file that was an input and was materialized - at its
 /// build-dir relative path.
 #[test]
 fn a_sibling_target_dir_is_moved_into_the_sandbox() {
@@ -16,7 +16,7 @@ fn a_sibling_target_dir_is_moved_into_the_sandbox() {
     );
 }
 
-/// THE SAME CASE INSIDE A DERIVATION, which is the one that shipped
+/// The same case inside a derivation, which is the one that shipped
 /// broken. A configure-time sub-project builds in a SUBDIRECTORY of the
 /// package's build tree, so the task's build directory is
 /// `<build>/CMakeFiles/FortranCInterface` while the constant names
@@ -44,7 +44,7 @@ fn a_sub_project_keeps_its_own_directory_segment() {
         );
 }
 
-/// AND IT MUST STAY ABSOLUTE. Rewriting the build directory to a
+/// And it must stay absolute. Rewriting the build directory to a
 /// relative path, the way the command line gets it, is refused outright:
 /// "--tdi= file has no absolute dir-cur-bld".
 #[test]
@@ -55,7 +55,7 @@ fn the_result_is_still_an_absolute_path() {
     assert!(!got.contains(r#""dir-cur-bld":"."#), "went relative: {got}");
 }
 
-/// A SOURCE PATH IN THE STORE IS NOT THE BUILD TREE and must survive: it
+/// A source path in the store is not the build tree and must survive: it
 /// is mounted at that exact path inside the sandbox.
 #[test]
 fn a_store_path_is_untouched() {

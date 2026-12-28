@@ -1,6 +1,6 @@
 use super::{named_dirs_to_create, plan_build_dir_walk, Scratch};
 
-/// A LINK A HOOK CHANGES BETWEEN PHASES is followed as configure left
+/// A link a hook changes between phases is followed as configure left
 /// it: replaced by a directory, retargeted, or a directory replaced by a
 /// link, every spelling through it answers as on the first pass.
 #[test]
@@ -28,7 +28,7 @@ fn a_link_changed_between_phases_is_followed_as_configure_left_it() {
     assert_eq!(named_dirs_to_create(cmd, &bd, Some(&record)), first);
 }
 
-/// A BUILD DIR REACHED THROUGH A SYMLINK climbs from where it really is,
+/// A build dir reached through a symlink climbs from where it really is,
 /// as the kernel does: `../build/sub` from `blink -> x/build` is the
 /// tree's own `sub`, which a hook made between phases.
 #[test]
@@ -44,7 +44,7 @@ fn a_climb_from_a_linked_build_dir_starts_where_it_really_is() {
     assert_eq!(named_dirs_to_create(cmd, &bd, Some(&record)), first);
 }
 
-/// EVERY -I SPELLING ANSWERS ON A LATER PASS AS ON THE FIRST. Pass 1
+/// Every -I spelling answers on A later pass as on the first. Pass 1
 /// asks the disk as configure left it; a later pass asks the record,
 /// after a hook made directories between phases. Spellings of up to four
 /// components over plain dirs, `.`, `..`, a relative link, an absolute
@@ -66,7 +66,7 @@ fn every_include_spelling_answers_as_pass_one() {
     ln("..", "up");
     ln("nothing", "dangling");
     ln("real/inner", "deep");
-    // A link OUTSIDE the tree that leads back into it.
+    // A link outside the tree that leads back into it.
     std::os::unix::fs::symlink(bd.join("real"), d.join("inlink")).unwrap();
     let words = [
         "gen", "real", "alias", "abslink", "out", "up", "dangling", "deep", "inner", "sub", "new",
@@ -150,7 +150,7 @@ fn rec(bd: &std::path::Path, dirs: &[&str]) -> crate::configure_state::Configure
     }
 }
 
-/// A LATER PASS ASKS CONFIGURE'S RECORD, NOT THE DISK. `gen/sub` exists
+/// A later pass asks configure's record, not the disk. `gen/sub` exists
 /// because something wrote there after configure (placement, a hook);
 /// carrying it would emit what the first pass did not. With no record
 /// (the first pass) the disk answers and both are carried.
@@ -199,7 +199,7 @@ fn a_later_pass_carries_only_directories_configure_made() {
     assert_eq!(first, vec!["alias"]);
     std::fs::create_dir_all(bd.join("real/sub")).unwrap();
     assert_eq!(named_dirs_to_create(cmd, &bd, Some(&configure)), first);
-    // A climb OUT OF the link: the kernel resolves `link/../gen` from the
+    // A climb out of the link: the kernel resolves `link/../gen` from the
     // link's target (`ext/gen`, absent), while the lexical spelling lands
     // on the build dir's own `gen`. Every pass answers as the first.
     let cmd = "cc -Ilink/../gen -c a.c -o a.o";
@@ -217,7 +217,7 @@ fn a_later_pass_carries_only_directories_configure_made() {
     assert_eq!(named_dirs_to_create(cmd, &bd, Some(&configure)), first);
 }
 
-/// THE EXISTENCE GUARD. A directory no part of the tree holds is a typo
+/// The existence guard. A directory no part of the tree holds is a typo
 /// or a stale flag, and creating it turns a missing header into a silent
 /// search miss rather than a diagnostic.
 #[test]
@@ -229,12 +229,12 @@ fn a_directory_that_is_not_in_the_tree_is_not_created() {
     assert!(got.is_empty(), "carried {got:?}");
 }
 
-/// THE CONFINEMENT GUARD, with its own positive control beside it: a
+/// The confinement guard, with its own positive control beside it: a
 /// sibling of the build directory is admitted and an escape is not, so a
 /// mutant deleting the guard cannot pass by refusing everything.
 ///
-/// THE CLIMB IS COUNTED FROM THE TREE, NOT WRITTEN AS A LITERAL. The
-/// guard's floor is the build directory's FIRST component, so how many
+/// The climb is counted from the tree, not written as a literal. The
+/// guard's floor is the build directory's first component, so how many
 /// `..` reach it is a property of where the scratch directory happens to
 /// sit, and a literal is a statement about the caller's TMPDIR instead of
 /// about the guard. Measured: with `TMPDIR=/tmp` (a build dir five
@@ -246,7 +246,7 @@ fn a_directory_that_is_not_in_the_tree_is_not_created() {
 ///
 /// What is asserted is the contract, and it holds at any depth: a climb
 /// that reaches the floor is refused, and a climb that stops inside the
-/// tree is admitted. Both spellings resolve to directories that EXIST, so
+/// tree is admitted. Both spellings resolve to directories that exist, so
 /// the refusal below is the guard's and not the existence filter's.
 #[test]
 fn an_escape_is_refused_while_a_sibling_is_admitted() {
@@ -260,7 +260,7 @@ fn an_escape_is_refused_while_a_sibling_is_admitted() {
         .count();
     assert!(depth >= 3, "the fixture needs a build dir to climb out of");
 
-    // ONE STEP SHORT OF THE FLOOR: lands on the root, which exists and is
+    // One step short of the floor: lands on the root, which exists and is
     // still refused, because popping the first component leaves the tree.
     let to_floor = vec![".."; depth - 1].join("/");
     assert!(
@@ -275,7 +275,7 @@ fn an_escape_is_refused_while_a_sibling_is_admitted() {
     );
     assert_eq!(got, vec!["../src"], "a climb to the floor is an escape");
 
-    // AND THE POSITIVE CONTROL: one step less stops inside the tree and is
+    // And the positive control: one step less stops inside the tree and is
     // admitted, so a mutant refusing every climb cannot pass by refusing
     // everything.
     let inside = vec![".."; depth - 2].join("/");

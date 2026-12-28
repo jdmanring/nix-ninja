@@ -73,8 +73,8 @@ pub use licenses::*;
 #[derive(Clone)]
 pub struct Tools {
     pub bash: StorePath,
-    /// `cc` IS RESOLVED LAZILY, and the Option is the whole fix. Resolution
-    /// used to be eager and fallible in `new()`, so a package with ZERO
+    /// `cc` is resolved lazily, and the Option is the whole fix. Resolution
+    /// used to be eager and fallible in `new()`, so a package with zero
     /// compile targets - hicolor-icon-theme is the one that bit us - died on
     /// `cc: command not found` before doing any work, having asked for a tool
     /// it was never going to use.
@@ -83,7 +83,7 @@ pub struct Tools {
     pub cc: Option<StorePath>,
     pub coreutils: StorePath,
     pub nix: StorePath,
-    /// THE TWO BINARIES ARE RESOLVED ONLY WHERE THEY ARE KEYED. Under a
+    /// The two binaries are resolved only where they are keyed. Under a
     /// stable builder (`NIX_NINJA_TASK_BUILDER`, `NIX_NINJA_DRIVER_BUILDER`)
     /// the binary is mounted by `sandbox-paths` and its store path is neither
     /// the builder nor an input, so requiring it on PATH made a caller keep
@@ -92,15 +92,15 @@ pub struct Tools {
     pub nix_ninja: Option<StorePath>,
     pub nix_ninja_task: Option<StorePath>,
     pub patchelf: StorePath,
-    /// THE TEXT FILTERS A GENERATOR EDGE EXECS, resolved lazily and absent
+    /// The text filters a generator edge execs, resolved lazily and absent
     /// without complaint. See `SCRIPT_TOOLS`.
     pub script_tools: Vec<StorePath>,
 }
 
-/// Tools a build's own SCRIPTS exec, as opposed to the tools a compile or a
+/// Tools a build's own scripts exec, as opposed to the tools a compile or a
 /// link execs.
 ///
-/// THE SANDBOX `$PATH` WAS BOUNDED BY THE WRONG MEASUREMENT. It was closed at
+/// The sandbox `$PATH` was bounded by the wrong measurement. It was closed at
 /// two members by an `strace -f -e trace=execve` over a real LINK, which is
 /// sound about links and blind to generator edges: no link runs a shell
 /// script, so no amount of tracing one enumerates what a script execs. The
@@ -109,49 +109,49 @@ pub struct Tools {
 ///
 /// p11-kit is the specimen. A generator edge runs `gen-pkcs11-gnu.sh`, which
 /// execs `sed` twice and nothing else. With no `sed` on `$PATH` the script
-/// writes a header with correct structure and NO CONTENT, then exits 0, and
+/// writes a header with correct structure and no content, then exits 0, and
 /// three translation units later fail on `expected identifier or '(' before
 /// '}' token` in a file nobody wrote. The tool is named nowhere in the error,
 /// the exit status is a success, and the same shape had already been seen
 /// with `xxd` in libvmaf.
 ///
-/// UNCONDITIONAL, NOT GATED ON A PREDICATE. An allowlist is safe when it
+/// Unconditional, not gated on A predicate. An allowlist is safe when it
 /// gates something the build merely carries and unsafe when it gates
 /// something required for correctness: a task that guesses wrong here cannot
 /// run, and it fails silently. That polarity is the one this project already
 /// paid for with the object-suffix allowlist, where an unrecognised suffix
 /// meant no dependency discovery and a task that could not compile.
 ///
-/// THREE OF THESE ARE MEASURED AND FOUR ARE JUDGEMENT. `sed` is p11-kit's,
+/// Three of these are measured and four are JUDGEMENT. `sed` is p11-kit's,
 /// `xxd` is libvmaf's; `awk`, `grep` and `m4` are what a generated script
 /// reaches for next, and nothing has bounded that. Each is a small store
 /// path already in almost every build's closure.
 ///
 /// `nm` and `readelf` are meson's, and they arrived by the DEFER trigger
 /// below rather than by anyone reporting them. meson's link rule runs
-/// `symbolextractor`, which reaches `print_tool_warning` ONLY when it
+/// `symbolextractor`, which reaches `print_tool_warning` only when it
 /// cannot find one of them; it then dies writing
 /// `meson-private/symbolextractor_tool_warning_printed`, a directory no
 /// task stages. `nixos-test-nix-build-shared-lib` had been red on `main`
 /// for it. Where that directory happens to exist the same absence is
-/// SILENT and costs symbol extraction, so every meson shared library
+/// silent and costs symbol extraction, so every meson shared library
 /// relinks in full where it could have been skipped, which is a defect
 /// nobody would ever report because the build succeeds. Both resolve to
 /// binutils, already in the closure of anything carrying a compiler.
 ///
-/// `ldd` IS THAT SAME DEFER TRIGGER FIRING, and it sits UPSTREAM of the whole
+/// `ldd` is that same DEFER trigger firing, and it sits upstream of the whole
 /// introspection toolchain. `g-ir-scanner`'s `giscanner/shlibs.py`
 /// `_resolve_non_libtool` runs `subprocess.check_output(['ldd', ...])` to
 /// resolve a library's dependencies, so a task with no `ldd` on PATH dies
 /// `FileNotFoundError: [Errno 2] No such file or directory: 'ldd'`. Measured
 /// 2026-10-13 from the failing tasks' own leaf logs: colord's
 /// `lib-colord-colord.vapi` and libgweather's `libgweather/GWeather-4.0.gir`
-/// are the SAME failure, one line, and accountsservice's `AccountsService-1.0.gir`
+/// are the same failure, one line, and accountsservice's `AccountsService-1.0.gir`
 /// behind them. It resolves to glibc's `-bin` output, already in the closure of
 /// anything carrying a compiler.
 ///
-/// HOW MANY OF THESE ACTUALLY RESOLVE IS A PROPERTY OF THE STDENV, NOT OF
-/// THIS LIST, so the length of the array is not a claim about the sandbox.
+/// How many of these actually resolve is a property of the stdenv, not of
+/// this list, so the length of the array is not a claim about the sandbox.
 /// Under this flake's own devShell, three resolve into the store (`sed` ->
 /// gnused, `awk` -> gawk, `grep` -> gnugrep) and `m4` and `xxd` fall through
 /// to the host, where `in_store` rejects them and they contribute
@@ -257,16 +257,16 @@ struct Task {
     // RunnerConfig::emit_only: the walk realises nothing under a query.
     emit_only: bool,
     outputs: Vec<PathBuf>,
-    // Outputs this edge declares INSIDE the outer derivation's own output,
+    // Outputs this edge declares inside the outer derivation's own output,
     // as (the path the graph declared, the staged build-relative path the
     // task writes instead). Empty for every edge of every package that does
     // not write into its own `$out` mid-build, which is what keeps this off
     // every other task's emission.
     //
-    // IT IS ALSO THE PREDICATE, and that is the reason it is carried rather
+    // It is also the predicate, and that is the reason it is carried rather
     // than recomputed. The command's outer-output spelling must be sent to
     // the stage directory wherever an OUTPUT moved there, and only there: a
-    // command that merely READS from the outer output (nss carries
+    // command that merely reads from the outer output (nss carries
     // `-I$out/private/nss` on every compile) is the population the include
     // staging already serves, and re-routing those commands would put a
     // verified half back in play to reach this one.
@@ -281,7 +281,7 @@ struct Task {
     alias_symlinks: Arc<Aliases>,
     // Directories to create in the sandbox after inputs are placed, as
     // relative paths. Two populations reach it, which is why it is named for
-    // what the task DOES with them rather than for where they came from: a
+    // what the task does with them rather than for where they came from: a
     // non-compile task gets the walk's empty build-tree directories
     // (Runner::empty_dirs), and a compile gets every include directory its
     // command names that exists in the tree. As `NIX_NINJA_MAKE_DIRS` has them.
@@ -316,7 +316,7 @@ struct Task {
     /// on-disk qrc). `build_task_derivation` returns it as `Deferred`
     /// before writing anything, and the scheduler re-queues the edge with
     /// the producer as an implicit input. BOUNDARY: the members of a
-    /// GENERATED qrc stay invisible at (re-)resolution (the qrc is
+    /// generated qrc stay invisible at (re-)resolution (the qrc is
     /// unreadable until it is built and placed), so deferring on one binds
     /// the qrc but carries no members single-pass. That shape is open.
     qrc_defer: Option<DeferMiss>,
@@ -345,7 +345,7 @@ impl Deref for Task {
 /// before the schedule starts.
 ///
 /// The class this exists for: a generated header the consumer reaches
-/// through an include directory but that NO edge orders after its
+/// through an include directory but that no edge orders after its
 /// producer - qtbase's gtk3 `QtWidgets/QWidget` in the Widgets syncqt tree,
 /// libsecret's `secret-enum-types.h`. Real ninja wins by timing on a shared
 /// filesystem; a sandbox task that declares only its graph inputs cannot.
@@ -359,7 +359,7 @@ pub struct ProducerIndex {
     /// produced FILE path (canonical build-dir-relative spelling) -> the
     /// graph node the edge that produces it writes.
     pub files: rustc_hash::FxHashMap<String, FileId>,
-    /// module TREE directory -> one representative declared FileId of the
+    /// module tree directory -> one representative declared FileId of the
     /// edge that produces the tree. A tree is not a graph node: its fids
     /// are the edge's declared outputs, and the tree rides them as a
     /// co-output. The representative is the tree's SMALLEST declared
@@ -495,7 +495,7 @@ impl ProducerIndex {
         if let Some(fid) = self.files.get(&key) {
             return Some(*fid);
         }
-        // A TREE MATCH COUNTS ONLY FROM OUTSIDE THE TREE. qtbase passes
+        // A tree match counts only from outside the tree. qtbase passes
         // module trees themselves as include dirs (`-I<build>/include/
         // QtCore`), and every spelling those miss - `<memory>`, whose
         // directory is the compiler's own - landed "inside" the tree and
@@ -566,7 +566,7 @@ pub fn required_outputs_of(task_outputs: &[PathBuf], read_outputs: &[PathBuf]) -
 /// by the tree directory with the smallest-id declared file as its
 /// representative.
 ///
-/// THE TREE IS A DECLARED FILE'S PARENT. The first version asked
+/// The tree is a declared file's parent. The first version asked
 /// `is_tree_path` of the file name itself, which `include/QtWidgets/
 /// QtWidgetsVersion` never satisfies, so the syncqt trees the class is
 /// about were never indexed and qtbase's gtk3 compile never deferred.
@@ -583,7 +583,7 @@ pub fn producer_index_of(graph: &graph::Graph) -> ProducerIndex {
         let Some(bid) = file.input else {
             continue;
         };
-        // A PHONY EDGE PRODUCES NOTHING: CMake writes one over every file the
+        // A phony edge produces nothing: CMake writes one over every file the
         // configure step read, and opencv's own `opencv2/core/version.hpp`
         // read as produced, deferring 210 compiles on a source header.
         if !graph.builds[bid].outs().contains(&fid) || graph.builds[bid].cmdline.is_none() {
@@ -626,7 +626,7 @@ pub fn producer_index_of(graph: &graph::Graph) -> ProducerIndex {
 }
 
 /// The module trees (`include/<Module>`) among a task's inputs: a spelling
-/// inside one is held by the task. A MODULE tree only, the shape a spelling
+/// inside one is held by the task. A module tree only, the shape a spelling
 /// names (`<QtCore/...>`); an autogen tree holds moc output, and counting it
 /// vouched for every spelling through `-I<T>_autogen/include`, qtbase gtk3's
 /// first include dir, so `QtWidgets/QWidget` never became a candidate.
@@ -734,7 +734,7 @@ fn build_view(
         if let Some(parent) = link.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        // A TREE IS REAL DIRECTORIES WITH A LINK PER FILE, as the task's own
+        // A tree is real directories with a link per file, as the task's own
         // `link_tree` materializes it. One link to the store directory made
         // the kernel resolve `..` physically from inside the store, so
         // qtbase's `moc_*.cpp` climbing out of its autogen tree to the gtk3
@@ -863,9 +863,9 @@ pub fn split_cyclic(
 /// BuildResult is the output of a Task.
 pub struct BuildResult {
     pub bid: BuildId,
-    /// What a READER can act on. `BuildId` is an index into the graph and
+    /// What a reader can act on. `BuildId` is an index into the graph and
     /// means nothing in a log file, so a failed run of 16,000 tasks used to
-    /// report which NUMBER failed. This carries the edge's first output.
+    /// report which number failed. This carries the edge's first output.
     pub label: String,
     pub derived_path: Option<SingleDerivedPath>,
     pub derived_files: Vec<DerivedFile>,
@@ -948,7 +948,7 @@ pub struct RunnerConfig {
     /// runner discarded them, so the driver was guessing at a limit its input
     /// stated outright.
     ///
-    /// The depths are NOT independent wisdom - GN computes them on the
+    /// The depths are not independent wisdom - GN computes them on the
     /// generating machine from its CPU count and its cgroup `memory.max`, so
     /// on this host they are partly a reflection of our own ceiling. They are
     /// still the right thing to honor: they are per-EDGE, which the driver
@@ -985,7 +985,7 @@ fn pool_permits_from_depths(depths: &HashMap<String, usize>) -> HashMap<String, 
 /// inputs, a deep one realised 6,134 in a single call at 47 s. Counting both
 /// as "one job" is what makes a single -j wrong everywhere - high enough for
 /// the leaves thrashes on the deep tasks, low enough for the deep ones idles
-/// 22 cores on the leaves. Measured 2026-08-20: -j3 put the machine at PSI
+/// 22 cores on the leaves. Measured: -j3 put the machine at PSI
 /// full avg10 52.78 with 29.5 GiB swapped, and -j2 left cores idle through
 /// the shallow strata.
 const INPUTS_PER_WEIGHT: usize = 512;
@@ -1132,11 +1132,11 @@ pub const INPUTS_PER_WEIGHT_ENV: &str = "NIX_NINJA_INPUTS_PER_WEIGHT";
 /// Inputs per weight unit from `NIX_NINJA_INPUTS_PER_WEIGHT`, or
 /// `INPUTS_PER_WEIGHT` when unset.
 ///
-/// The constant was set on a 30.45 GiB machine (2026-08-20). The weight is
+/// The constant was set on a 30.45 GiB machine. The weight is
 /// absolute while the budget is the consumer's `-j`, so at a budget of 6
 /// every task declaring 2,560 inputs or more takes the whole budget and the
 /// build phase runs one task at a time: on the
-/// qtwebengine relaunch (2026-12-05) 32 of 39 permit waits were at weight 6
+/// qtwebengine relaunch 32 of 39 permit waits were at weight 6
 /// of 6, with the nested driver at one core. A variable rather than a memory
 /// reading for `placement_width`'s reason: a builder cannot see the cgroup it
 /// is charged to. Not forwarded to tasks, so setting it re-keys no task; a
@@ -1298,10 +1298,10 @@ fn current_oom_kills() -> Option<u64> {
 /// A single file read rather than `ps`, because this runs on the permit
 /// waiter's tick: spawning a process per tick would make the instrument the
 /// load. 0 on failure is safe here because the caller compares consecutive
-/// readings for CHANGE, and a vanished child means the permit is about to
+/// readings for change, and a vanished child means the permit is about to
 /// drop and show as a release instead.
 /// What a subtree reading covers. `capped` says the walk hit a bound, so
-/// `ticks` is a PARTIAL sum and must not be printed as an absolute.
+/// `ticks` is a partial sum and must not be printed as an absolute.
 #[derive(Clone, Copy, Default)]
 struct SubtreeCpu {
     ticks: u64,
@@ -1312,18 +1312,18 @@ fn subtree_cpu(pid: u32) -> SubtreeCpu {
     if pid == 0 {
         return SubtreeCpu::default();
     }
-    // THE PROCESS THAT BURNS THE CPU IS OFTEN NOT THE ONE SPAWNED. A nested
+    // The process that burns the CPU is often not the one spawned. A nested
     // ninja's cmdline is `cmake -E env NODEJS_EXECUTABLE=... ninja -C ...`,
     // and `cmake -E env` FORKS rather than execs, so the stored pid sits at
-    // zero CPU while its child does the work (qtwebengine, 2026-11-10: the
+    // zero CPU while its child does the work (qtwebengine: the
     // stored pid read 0 every tick while its child moved 277,325 -> 278,638
     // ticks in ten seconds). Sum the subtree, not the pid.
     //
     // A process GROUP would be cheaper, but `sh -c` does not put the edge in
     // its own group: measured here, the group is the driver's own, so a
     // group sum would count the driver and every sibling edge.
-    // A capped walk returns a PARTIAL sum. That is safe for this caller,
-    // which only asks whether the number CHANGED, and a partial sum over a
+    // A capped walk returns a partial sum. That is safe for this caller,
+    // which only asks whether the number changed, and a partial sum over a
     // live tree still changes while work happens. It would not be safe for a
     // caller reading an absolute total.
     let mut total = 0;
@@ -1375,11 +1375,11 @@ fn single_pid_cpu_ticks(pid: u32) -> u64 {
 /// How long a local edge's child may make no progress before it is killed.
 ///
 /// The permit for a local edge is bound to the thread that waits on its child,
-/// so it is released only when that wait RETURNS. A child that stops
+/// so it is released only when that wait returns. A child that stops
 /// therefore holds its units indefinitely and every waiter that needs them
 /// parks behind it. The permit bail cannot see this, because it measures
-/// whether ANY holder released, and unrelated edges releasing keep resetting
-/// it. A WORKING child holds its units just as long and is left alone:
+/// whether any holder released, and unrelated edges releasing keep resetting
+/// it. A working child holds its units just as long and is left alone:
 /// qtwebengine's `QtWebEngineCore.stamp` edge held 6 of 6 for 34,539 s while
 /// its nested driver built, with the outer scheduler parked at 150 of 278 on
 /// the second local edge's permits.
@@ -1394,11 +1394,11 @@ struct ChildOutcome {
     stalled_for: Option<u64>,
     /// The pid the watchdog sampled, and the subtree CPU ticks at the two ends
     /// of the window that ended in a kill. Read only when `stalled_for` is
-    /// `Some`. These exist so a kill line says WHICH flat it was: a subtree
+    /// `Some`. These exist so a kill line says which flat it was: a subtree
     /// already at `cpu_at_open` when the window began did nothing at all,
     /// while one that climbed to `cpu_at_kill` and then stopped was working
     /// until it wedged. A compile is never in this sum (tasks are realised
-    /// through builder-rpc and forked by the DAEMON), so these ticks are the
+    /// through builder-rpc and forked by the daemon), so these ticks are the
     /// driver's own threads.
     watched_pid: u32,
     cpu_at_open: u64,
@@ -1407,7 +1407,7 @@ struct ChildOutcome {
 
 /// Wait for `child`, killing its subtree if it makes no progress.
 ///
-/// Progress is the cumulative CPU of the child's WHOLE subtree, not of the
+/// Progress is the cumulative CPU of the child's whole subtree, not of the
 /// pid: `sh -c` and `cmake -E env` fork rather than exec, so the spawned pid
 /// routinely sits at zero while its child works (`subtree_cpu` carries the
 /// measurement). A child that is waiting on something never moves it.
@@ -1424,7 +1424,7 @@ fn wait_child_watched_with(
     tick: std::time::Duration,
 ) -> Result<ChildOutcome> {
     let mut last_cpu = subtree_cpu(pid).ticks;
-    // The value the window OPENED at, for the kill line. `last_cpu` cannot
+    // The value the window opened at, for the kill line. `last_cpu` cannot
     // serve: it is updated on every move, so at kill time it equals the
     // current value and the pair would always read "flat".
     let first_cpu = last_cpu;
@@ -1455,7 +1455,7 @@ fn wait_child_watched_with(
                 return Ok(ChildOutcome {
                     status,
                     stalled_for: Some(stalled),
-                    // BOTH ENDS OF THE WINDOW, so the reader can tell the two
+                    // Both ends of the window, so the reader can tell the two
                     // flats apart. A subtree that was already at this value
                     // when the window opened never did anything; one that
                     // reached it and stopped was working until it wedged.
@@ -1523,7 +1523,7 @@ fn kill_subtree(pid: u32) {
 /// The direct children of `pid`, from every thread's
 /// `/proc/<pid>/task/<tid>/children`.
 ///
-/// EVERY tid, not the first one that has a `children` file: a thread forked
+/// Every tid, not the first one that has a `children` file: a thread forked
 /// from a non-first tid would be invisible, and a multithreaded process in
 /// the tree would then read as idle. Empty where the kernel does not offer
 /// the file (no CONFIG_PROC_CHILDREN) or the process is gone, which ends the
@@ -1547,8 +1547,8 @@ fn child_pids(pid: u32) -> Vec<u32> {
 /// The utime + stime sum from one `/proc/<pid>/stat` line. Split out so the
 /// parse is testable without a live process.
 fn child_cpu_ticks_from_stat(stat: &str) -> u64 {
-    // The comm field is parenthesized and may contain spaces AND parentheses,
-    // so the fields after it are counted from the LAST ')' rather than split
+    // The comm field is parenthesized and may contain spaces and parentheses,
+    // so the fields after it are counted from the last ')' rather than split
     // naively.
     let Some(rest) = stat.rfind(')').map(|i| &stat[i + 1..]) else {
         return 0;
@@ -1606,7 +1606,7 @@ struct PermitState {
     heavy: usize,
     /// Who holds what, so a stalled wait can NAME its holders instead of
     /// printing three numbers that say nothing about which edges never
-    /// released. qtwebengine 6.11.2 on pin 4823a3b (leaf 2026-11-05): 1800 s
+    /// released. qtwebengine 6.11.2 on pin 4823a3b (leaf): 1800 s
     /// with held 24 / budget 24 / weight 24 and no release, and the log
     /// could not say which 24 edges held, because only the count was
     /// recorded.
@@ -1674,7 +1674,7 @@ struct Holder {
     /// The pid of this holder's child process, for a local edge. `None` for
     /// a task.
     ///
-    /// A local edge runs its work in a CHILD PROCESS (`nn-ninja-shim.sh`
+    /// A local edge runs its work in a child process (`nn-ninja-shim.sh`
     /// execs a separate driver), so nothing in this process's counters moves
     /// while it runs: `COMPLETED_BUILDS` is the outer scheduler's and the
     /// child's realizes are in the child's address space. The child's own
@@ -1783,7 +1783,7 @@ impl JobPermits {
     /// Blocking in the scheduler's start()
     /// is deliberate backpressure: running task threads complete and release
     /// without needing the main loop. The bail turns a wedged round into a
-    /// loud error naming held/budget/weight INSTEAD of a silent hang, and
+    /// loud error naming held/budget/weight instead of a silent hang, and
     /// names the holding edges so the next stall is answerable from the log
     /// alone.
     /// silent park; elapsed time alone never triggers it, so a healthy slow
@@ -1792,7 +1792,7 @@ impl JobPermits {
     /// The effective budget shrinks under memory pressure, which is what lets
     /// one round run the shallow strata wide and the deep ones nearly serial
     /// without anybody choosing a number in advance. A weight already clamped
-    /// to the FULL budget can still exceed the shrunken one, so the wait
+    /// to the full budget can still exceed the shrunken one, so the wait
     /// admits it once nothing else holds a unit - otherwise low memory would
     /// hang the round rather than slow it.
     ///
@@ -1810,7 +1810,7 @@ impl JobPermits {
         )
     }
 
-    /// A permit whose holder runs in a CHILD PROCESS, so a waiter parked
+    /// A permit whose holder runs in a child process, so a waiter parked
     /// behind it can read that child's cumulative CPU and tell a long pass
     /// from a wedged one. `start_local_edge` uses this; the task path does
     /// not, because a task completes on the scheduler thread its waiter
@@ -1849,18 +1849,18 @@ impl JobPermits {
         let mut last_announce = t0;
         let mut announced = false;
         // The zero-drain clock resets on an observed release (held count
-        // falling) and, WHERE THE COMPLETING THREAD IS NOT THIS ONE, on a
+        // falling) and, where the completing thread is not this one, on a
         // finished build too.
         //
         // A task waiter parked in `start` shares the scheduler thread with
         // `wait`, so no completion can land under it and reading the counter
         // there would be dead - that is why the read was removed in `9edebbb`.
-        // A LOCAL EDGE waiter does not: `start_local_edge` acquires on the
+        // A local edge waiter does not: `start_local_edge` acquires on the
         // scheduler thread and only then spawns the child, so an edge already
         // spawned keeps completing on its own thread while this one parks.
         // Without the read, a full-budget local edge holding all units for a
         // legitimately long pass produces zero drain for its whole life and
-        // the bail fires on a healthy edge (qtwebengine, 2026-11-07: 21.1 min
+        // the bail fires on a healthy edge (qtwebengine: 21.1 min
         // of build plus 10.6 min of tail, 1904 s against an 1800 s window).
         let mut last_drain = t0;
         let mut prev_count = state.count;
@@ -1944,11 +1944,11 @@ impl JobPermits {
                 last_drain = std::time::Instant::now();
             }
             prev_count = count;
-            // A LOCAL EDGE'S CHILD IS A SEPARATE PROCESS, so its work moves
+            // A local edge's child is a separate process, so its work moves
             // none of this process's counters. Its cumulative CPU is the one
             // signal that says it is still working rather than wedged, and
             // the held permit proves the thread that waits on it is alive.
-            // Read as a SUM over held children, so one child finishing and
+            // Read as a sum over held children, so one child finishing and
             // another starting cannot read as no progress.
             let mut child_cpu: u64 = 0;
             for holder in state.held.iter_mut() {
@@ -1967,12 +1967,12 @@ impl JobPermits {
                 last_drain = std::time::Instant::now();
                 prev_child_cpu = child_cpu;
             }
-            // A TASK HOLDER WAITING ON THE DAEMON IS WORKING, and nothing
+            // A task holder waiting on the daemon is working, and nothing
             // here can see it: it has no child, and through a build's
             // recursive socket a request can send no frame for its whole
             // life. One realise of a 1,464-output generator stayed silent
             // past 1,800 s on a working daemon (qtwebengine QtWebEngineCore,
-            // 2026-12-05), and this bail aborted the driver under it. The request's own ladder bounds its silence
+            //), and this bail aborted the driver under it. The request's own ladder bounds its silence
             // and fails it loudly when spent, which releases the permit, so
             // deferring to it leaves no silent hang. The bail keeps the case
             // it exists for: holders stuck with no request in flight.
@@ -2157,7 +2157,7 @@ struct ForwardedSet {
 /// Runner is an async runtime that spawns threads for each task.
 pub struct Runner {
     pub derived_files: HashMap<FileId, DerivedFile>,
-    /// Trees at one build path that a later writer did NOT start from, kept
+    /// Trees at one build path that a later writer did not start from, kept
     /// beside the registration in `derived_files` (`tree_heads_after`).
     tree_siblings: HashMap<PathBuf, Vec<DerivedFile>>,
     /// Each edited tree's producer outputs (build paths), so a reader takes
@@ -2191,7 +2191,7 @@ pub struct Runner {
     stamp_records_merged: Vec<FileId>,
     walk_marks: WalkMarks,
     /// Every output of a multi-output task, keyed by each of its outputs:
-    /// a consumer depending on ONE of them gets the co-outputs too, since
+    /// a consumer depending on one of them gets the co-outputs too, since
     /// tools follow a declared output to files written beside it.
     co_outputs: CoOutputs,
     /// The edges a later pass reused without preparing them
@@ -2217,7 +2217,7 @@ pub struct Runner {
     /// each one's module name; built on the first task carrying a `.py`
     /// (`produced_ext_modules_by_dir`).
     ext_modules_by_dir: Option<HashMap<PathBuf, Vec<(FileId, String)>>>,
-    /// A shared library -> the soname links an edge of THIS build makes for
+    /// A shared library -> the soname links an edge of this build makes for
     /// it (`soname_link_edge`). A link against a library whose `DT_NEEDED`
     /// names the soname needs the link placed, and the edge that makes it
     /// is a sibling of the library, never one of the link's own inputs.
@@ -2227,9 +2227,9 @@ pub struct Runner {
     /// gir re-reads those includes through `--includedir` and no edge
     /// declares them to it (`gir_included_girs`).
     gir_includes: HashMap<FileId, Vec<FileId>>,
-    /// In-tree DIRECTORIES a compile edge bakes into its object through a
+    /// In-tree directories a compile edge bakes into its object through a
     /// path-shaped `-D<NAME>=<dir>`, carried forward through every edge that
-    /// consumes the object (archive, link), so an edge that RUNS the linked
+    /// consumes the object (archive, link), so an edge that runs the linked
     /// binary can carry what the binary will open (`path_defined_dirs`).
     path_defines: HashMap<FileId, Vec<PathBuf>>,
     /// Edge outputs -> that edge's lib-shaped dependency fids: relative
@@ -2245,27 +2245,27 @@ pub struct Runner {
     /// Configure-time alias symlinks: (build-dir-relative link path,
     /// link target text), both relative, target confined to the build
     /// dir. Meson creates shared-library SONAME aliases
-    /// (`liborc-0.4.so.0 -> liborc-0.4.so.0.42.0`) with os.symlink AT
-    /// CONFIGURE TIME - no ninja edge produces them, the only graph
+    /// (`liborc-0.4.so.0 -> liborc-0.4.so.0.42.0`) with os.symlink at
+    /// configure time - no ninja edge produces them, the only graph
     /// trace is the `meson-implicit-outs` phony that lists them as
-    /// INPUTS. runtime_lib_deps delivers the real library into a task
+    /// inputs. runtime_lib_deps delivers the real library into a task
     /// that executes a just-built tool, and the loader then dies anyway:
     /// DT_NEEDED names the SONAME, which exists only as the alias.
     /// read_build_dir cannot upload them as opaque files either - at
     /// scan time the target may not be built yet, so canonicalize fails -
     /// and a store-level symlink object would dangle, because task
     /// materialization symlinks build paths AT the store object, making
-    /// a relative target resolve against /nix/store. So the link TEXT
+    /// a relative target resolve against /nix/store. So the link text
     /// rides NIX_NINJA_ALIASES and nix-ninja-task recreates the symlink
     /// after input setup, where the relative target resolves against
     /// whatever the task actually materialized (orc, thirteenth class,
-    /// 2026-08-23).
+    ///).
     alias_symlinks: Arc<Aliases>,
-    /// A DIRECTORY THAT IS EMPTY AT CONFIGURE TIME UPLOADS NOTHING, and a
+    /// A directory that is empty at configure time uploads nothing, and a
     /// generator that writes a side product into it dies with ENOENT in
     /// the sandbox: rdma-core's pandoc-prebuilt.py copies each man page
     /// into `<build>/pandoc-prebuilt/<sha1>`, a cache directory CMake
-    /// makes at configure (configuration B, 2026-09-04). The walk records
+    /// makes at configure (configuration B). The walk records
     /// every empty directory under the build tree and every non-compile
     /// task recreates them before its command runs. Compile tasks never
     /// carry them: the blanket's own gate, and a compile writes nothing
@@ -2298,7 +2298,7 @@ pub struct Runner {
     /// and no watchdog line. The wait announces from this list instead.
     in_flight: Vec<(BuildId, String, std::time::Instant)>,
     /// The in-flight SET as it stood at the last announcement, and when that
-    /// set was first seen unchanged. A FIELD, not a local of `wait`: `wait` is
+    /// set was first seen unchanged. A field, not a local of `wait`: `wait` is
     /// called once per completion (`build.rs:805`), so a local would be
     /// re-initialized on every finished edge and the clock could never reach
     /// `WAIT_ANNOUNCE_EVERY`. That is the fail-open this field closes, and an
@@ -2325,7 +2325,7 @@ pub struct Runner {
     /// literal naming an outer output (`wrapper_vars_defining_outer_path`).
     /// Such a literal is compiled into code gcc splits into overlapping
     /// vector stores the byte swap cannot reach (nss `NIX_NSS_LIBDIR`,
-    /// 2026-11-03). Asked once, before the placeholder rewrite makes the
+    ///). Asked once, before the placeholder rewrite makes the
     /// path unrecognisable: the flags are some 10 KB and never change.
     outer_defining: HashSet<String>,
     /// The store paths each forwarded variable's value names, per KEY, so a
@@ -2377,11 +2377,11 @@ impl Runner {
 
         let mut wrapper_vars = HashMap::default();
         for (key, value) in env::vars() {
-            // NIX_HARDENING_ENABLE TOO, OR A TASK COMPILES WITH NO HARDENING
-            // AT ALL. cc-wrapper's add-hardening.sh reads the target-suffixed
+            // NIX_HARDENING_ENABLE too, or a task compiles with no HARDENING
+            // at all. cc-wrapper's add-hardening.sh reads the target-suffixed
             // NIX_HARDENING_ENABLE_<triple>, which the stdenv setup hook
             // exports into the outer build and which no task sandbox has;
-            // an empty map enables nothing. Measured 2026-08-23 on alsa-lib:
+            // an empty map enables nothing. Measured on alsa-lib:
             // same compiler, .text 637 kB through the drop-in against 702 kB
             // stock, and every earlier drop-in build carried the same gap.
             if forwarded_to_tasks(&key) {
@@ -2397,16 +2397,16 @@ impl Runner {
                 *value = remove_frandom_seed(value);
             }
             // The outer derivation's cc-wrapper puts `-rpath $lib/lib` into
-            // NIX_LDFLAGS. That pair used to be DROPPED here so that $lib,
+            // NIX_LDFLAGS. That pair used to be dropped here so that $lib,
             // which moves with every change to the outer derivation, did
             // not key every task (qtsvg: one edit rebuilt 105 TUs,
-            // 2026-08-23). The placeholder rewrite below keeps the key
+            //). The placeholder rewrite below keeps the key
             // stable with the pair kept, and a LINK task needs it: without
             // it the linked library's only route to its sibling was the
             // sibling's task-output directory that assemble_rpath appends,
             // which CMake's installer does not replace and fixup's shrink
             // then keeps, so the installed library carried a task output in
-            // its RUNPATH and closure (brotli, configuration B, 2026-09-04).
+            // its RUNPATH and closure (brotli, configuration B).
             if key.starts_with("NIX_LDFLAGS") && std::env::var_os("NIX_NINJA_DIAG").is_some() {
                 eprintln!(
                     "nix-ninja: DIAG {key} outer={:?} value=[{}]",
@@ -2417,7 +2417,7 @@ impl Runner {
         }
 
         // Outer output paths -> placeholders in the forwarded env too.
-        // The raw arm's `-D`/`-U` predicate must read the REAL outer path,
+        // The raw arm's `-D`/`-U` predicate must read the real outer path,
         // unrecognisable after, so it is asked first.
         let outer_defining = wrapper_vars_defining_outer_path(&wrapper_vars, outer_output_paths());
         let rewrite = outer_rewrite_map();
@@ -2557,7 +2557,7 @@ impl Runner {
 
     pub fn build_producer_index(&mut self, graph: &graph::Graph, index: ProducerIndex) {
         self.producer_index = Some(Arc::new(index));
-        // TS PROJECT REFERENCES, FROM THE GRAPH. A ts_library edge's
+        // Ts project references, from the graph. A ts_library edge's
         // `--deps` tsconfigs ride its output as co-outputs, so a consumer's
         // expansion walks the whole reference chain (core/root's dep
         // bundle-tsconfig.json names platform-tsconfig.json; TS6053, task
@@ -2603,7 +2603,7 @@ impl Runner {
                 add_co_outputs(&mut self.co_outputs, build.outs(), &nodes);
             }
         }
-        // A CLANG PRECOMPILED HEADER NAMES ITS HEADER ONLY INSIDE ITSELF. A
+        // A clang precompiled header names its header only inside itself. A
         // `-include-pch x.pch` compile is checked against the header the
         // `.pch` was built from, at the absolute path recorded in it, and the
         // compile edge declares the `.pch` and not that header: Lix's
@@ -2659,8 +2659,8 @@ impl Runner {
     ) -> Result<()> {
         let mut keys: HashMap<PathBuf, PathBuf> =
             produced.keys().map(|k| (k.clone(), k.clone())).collect();
-        // A PRODUCED FILE THE WALK READS IS READ FROM ITS REALISED
-        // COPY, its quoted includes still resolved beside its
+        // A produced file the walk reads is read from its realised
+        // copy, its quoted includes still resolved beside its
         // place in the tree. libical 3.0.20's `ical.h`, a seed, is
         // assembled by an edge and includes the configure-time
         // `libical_ical_export.h`; gtk 4.24.1's produced
@@ -2788,7 +2788,7 @@ impl Runner {
         graph: &mut graph::Graph,
         listed: ListedBuildDir,
     ) -> Result<()> {
-        // A DEPFILE IS AN EDGE'S PRODUCT WITHOUT A NODE. The graph declares
+        // A depfile is an edge's product without a node. The graph declares
         // it on the edge (`depfile =`), the compiler writes it, and it is
         // placed as a copy after a pass, so the next pass's walk found it
         // as an undeclared file: brotli's install pass took 40 depfiles
@@ -2840,7 +2840,7 @@ impl Runner {
                 self.configure_record = Some(r.clone());
                 crate::configure_state::answer_listings_from(r);
             }
-            // A DERIVATIONS-ONLY RUN RECORDS NOTHING. `-t drv` reaches this
+            // A derivations-only run records nothing. `-t drv` reaches this
             // walk without `begin_pass`, so a record it wrote would hold a
             // configure and no first pass, and the next real pass would read
             // as a later one and stop ("a later pass found no record of how
@@ -2928,7 +2928,7 @@ impl Runner {
     /// among them where several filled one directory. One output per path
     /// placed the last writer's alone: ki18n 6.32.0 compiles its catalogs and
     /// copies its scripts into one `locale`, and installed the scripts with
-    /// none of its 104 translations (B, 2026-12-23).
+    /// none of its 104 translations (B).
     pub fn with_sibling_trees(&self, outputs: Vec<DerivedFile>) -> Vec<DerivedFile> {
         reached_tree_inputs(outputs, &self.tree_siblings, &self.tree_writer_outs).0
     }
@@ -2944,7 +2944,7 @@ impl Runner {
     /// through `local_edge::JOBS_VAR`. Each declared output it leaves is
     /// uploaded and registered as the edge's own, so consumers bind to it.
     ///
-    /// A LATER PASS KEEPS WHAT AN EARLIER ONE RAN, by ninja's rule: every
+    /// A later pass keeps what an earlier one ran, by ninja's rule: every
     /// declared output is there and no input but an order-only one changed. An
     /// ExternalProject's configure step run again writes another build.ninja
     /// over the tree its first build recorded, which the nested driver
@@ -3159,8 +3159,8 @@ impl Runner {
         // nix model for free - dependents inherit the phony's inputs as
         // their own derivation inputs via the expansion in new_task.
         //
-        // A COMMAND THAT WRITES NOTHING, OVER OUTPUTS NO EDGE WRITES, IS ONE
-        // TOO (`noop_edge_adoptions`): ninja runs it, the outputs never
+        // A command that writes nothing, over outputs no edge writes, is one
+        // too (`noop_edge_adoptions`): ninja runs it, the outputs never
         // exist, and its consumers run after its inputs. An output already
         // on disk (configure wrote it) keeps the task, which copies it in.
         let noop_phony = self.noop_phonies.contains(&bid)
@@ -3171,8 +3171,8 @@ impl Runner {
         if build.cmdline.is_none() || noop_phony {
             let ins: Vec<FileId> = build.ordering_ins().to_vec();
             for fid in build.outs() {
-                // A PHONY WITH NO INPUTS OVER AN EXISTING FILE MARKS THAT
-                // FILE, IT DOES NOT ALIAS NOTHING. ninja treats such an
+                // A phony with no inputs over an existing file marks that
+                // file, it does not alias nothing. ninja treats such an
                 // output as present, and meson emits one for every source
                 // file its regeneration edge reads (`build ../src/meson.build
                 // ../src/rules/base.xml ...: phony`). Recorded as an alias
@@ -3181,7 +3181,7 @@ impl Runner {
                 // (xkeyboard-config: `depend_files` naming base.xml, and
                 // the generator opened a file no task carried). Left
                 // unrecorded, the input resolves as the source file it is.
-                // A phony over NO file (`build all: phony` in a header-only
+                // A phony over no file (`build all: phony` in a header-only
                 // project) is still recorded, so the CLI boundary can tell
                 // a legitimate no-op from a target that failed to resolve.
                 if ins.is_empty()
@@ -3233,14 +3233,14 @@ impl Runner {
         );
         resolve_section("records");
 
-        // Record stamp edges BEFORE building the task, so any later
+        // Record stamp edges before building the task, so any later
         // consumer's expansion sees them (ninja emits producers before
         // consumers in the traversal order the driver walks).
         // ts_library.py edges have the same shape as stamps from a
         // consumer's viewpoint: the generated tsconfig lists its
         // project's SOURCE .d.ts files (a definitions target compiles
         // nothing - tsc passes .d.ts through), so following a project
-        // reference needs the producing edge's INPUTS beside the
+        // reference needs the producing edge's inputs beside the
         // tsconfig. Same recording, same expansion; the via_phony
         // not-a-file drop discards entries that are another task's
         // unmaterialized outputs.
@@ -3248,7 +3248,7 @@ impl Runner {
             c.contains("touch_file.py")
                     || c.contains("ts_library.py")
                     // generate_grd emits a manifest whose consumer (grit)
-                    // reads the files the producer's PHONY inputs carry
+                    // reads the files the producer's phony inputs carry
                     // (preprocess_static_files: the preprocessed css);
                     // recording its edge inputs lets the worklist's phony
                     // expansion materialize them for the consumer.
@@ -3265,11 +3265,11 @@ impl Runner {
             }
         }
 
-        // Record co-outputs BEFORE building the task, same ordering
+        // Record co-outputs before building the task, same ordering
         // argument as the stamp edges above.
         add_step_outputs(&mut self.co_outputs, build.outs());
 
-        // Record soname links BEFORE building the task, same ordering. The
+        // Record soname links before building the task, same ordering. The
         // names are gathered for a command that can be one.
         let command = build.cmdline.as_deref().unwrap_or("");
         if command.contains(SONAME_LINK_COMMAND) {
@@ -3282,14 +3282,14 @@ impl Runner {
             }
         }
 
-        // Record a scanner's uninstalled gir includes BEFORE building the
+        // Record a scanner's uninstalled gir includes before building the
         // task, same ordering. The typelib edge downstream declares the gir
         // alone; the compiler then opens every `<include>` in it.
         if let Some(cmd) = build.cmdline.as_deref() {
-            // meson spells the include RELATIVE to the build dir
+            // meson spells the include relative to the build dir
             // (`--include-uninstalled=libgnome-desktop/GnomeDesktop-4.0.gir`,
             // gnome-desktop 44.5 and colord 1.4.8 in the round of
-            // 2026-10-16); the first version took only an absolute spelling
+            //); the first version took only an absolute spelling
             // and dropped the real one in silence.
             // A pickled scanner's flags are only in its pickle.
             let pickled = meson_pickled_scanner_argv(cmd, &self.config.build_dir, false);
@@ -3309,7 +3309,7 @@ impl Runner {
             .filter_map(on_graph)
             .collect();
             // An include named, not pathed, counts only where the graph
-            // PRODUCES the gir: an installed one is already an input.
+            // produces the gir: an installed one is already an input.
             let words = command_words(cmd).unwrap_or_default();
             let named_argv = pickled.as_deref().unwrap_or(&words);
             for fid in gir_named_include_candidates(named_argv)
@@ -3329,12 +3329,12 @@ impl Runner {
             }
         }
 
-        // Record path-shaped defines BEFORE building the task, same ordering.
+        // Record path-shaped defines before building the task, same ordering.
         // libjxl's test_utils.cc compiles `-DTEST_DATA_PATH=<src>/testdata`
-        // into `libjxl_testlib-internal.a`; gtest discovery then RUNS each
+        // into `libjxl_testlib-internal.a`; gtest discovery then runs each
         // test binary from its link edge and the binary opens that
         // directory, which no edge declares. The set an edge's outputs carry
-        // is its own defines plus those of every explicit AND implicit
+        // is its own defines plus those of every explicit and implicit
         // input, so the directory follows the object through the archive to
         // the link: CMake lists a link's libraries after `|`
         // (`gain_map_test ... | lib/libjxl_testlib-internal.a`) and names
@@ -3369,8 +3369,8 @@ impl Runner {
             }
         }
 
-        // Record lib-shaped deps BEFORE building the task, same ordering
-        // argument again. Shape: a RELATIVE path (a store-path .so is
+        // Record lib-shaped deps before building the task, same ordering
+        // argument again. Shape: a relative path (a store-path .so is
         // already visible in every sandbox) whose basename carries `.so`
         // as an extension boundary, or meson's `.symbols` relink guard,
         // which is the only edge-visible handle on the lib it certifies.
@@ -3395,7 +3395,7 @@ impl Runner {
         // is always on because its cost is two atomics per task.
         use std::sync::atomic::Ordering;
         let t0 = std::time::Instant::now();
-        // A LATER PASS TAKES THE DERIVATION AN EARLIER PASS WROTE for an
+        // A later pass takes the derivation an earlier pass wrote for an
         // edge with these outputs, rather than deriving it again from a
         // tree hooks and placement have changed since: the build is
         // already done, and deriving it again is how a pass rebuilt it.
@@ -3479,7 +3479,7 @@ impl Runner {
             self.record_stamp_inputs(build, &task)?;
         }
 
-        // Acquire before spawning: bounds thread count AND daemon load.
+        // Acquire before spawning: bounds thread count and daemon load.
         // Phony builds returned above and never consume a slot. The
         // permit moves into the thread and releases on drop, panic-safe.
         //
@@ -3489,7 +3489,7 @@ impl Runner {
         // run wide, deep ones approach serial, and the same round does both.
         // A link is weighed by the bytes it links: a final link of a large
         // program exhausts the box at widths a compile round needs.
-        // THEN the edge's declared ninja pool, if it has one. Order matters
+        // Then the edge's declared ninja pool, if it has one. Order matters
         // and is always global-then-pool: a thread waiting on a pool already
         // holds its global units, so the threads that will free the pool are
         // never blocked behind it and the pair cannot deadlock. Reversing it
@@ -3555,8 +3555,8 @@ impl Runner {
             deps_infer::words::keep_here(words);
             let _permit = permit;
             let _pool_permit = pool_permit;
-            // A DISCOVERED DEFERRAL CARRIES OUT OF THE THREAD AS THE RESULT'S
-            // OWN FIELD. `build_task_derivation` takes the task BY VALUE, so a
+            // A discovered deferral carries out of the thread as the result's
+            // own field. `build_task_derivation` takes the task by value, so a
             // deferral recorded on it never reached this frame, and the first
             // version, which read `task.defer` here, emitted every deferred
             // task unchanged: the qtbase gtk3, libsecret and flatpak drives
@@ -3605,7 +3605,7 @@ impl Runner {
                                 (None, None)
                             }
                             Err(err) => {
-                                // Cause FIRST and no multi-megabyte JSON dump:
+                                // Cause first and no multi-megabyte JSON dump:
                                 // at Chromium scale the dump swallowed the cause
                                 // chain and cost blind debugging rounds.
                                 (None, Some(err.context(format!(
@@ -3639,7 +3639,7 @@ impl Runner {
                 .cloned()
                 .unwrap_or_else(|| format!("{bid:?}"));
 
-            // A DECLARED OUTPUT THAT CANNOT BE NORMALIZED NOW FAILS THE TASK.
+            // A declared output that cannot be normalized now fails the task.
             // It used to print a bare `Error: {e}` - no prefix, no task, no
             // filename - and CONTINUE, so the task reported success with an
             // output missing from its DerivedFiles. Every consumer of that
@@ -3670,10 +3670,10 @@ impl Runner {
                         Vec::new()
                     }
                 };
-                // THE TREE, BY THE SAME RULE new_task USED. Its FileId is
+                // The tree, by the same rule new_task used. Its FileId is
                 // synthetic - ninja has no node for a directory - so it can
                 // only reach a consumer by being attached to the outputs the
-                // graph DOES know, which is what the caller does below.
+                // graph does know, which is what the caller does below.
                 let paths: Vec<PathBuf> =
                     drv_outputs.iter().map(|d| d.build_path.clone()).collect();
                 // What the derivation declares, not what the readers would
@@ -3693,18 +3693,18 @@ impl Runner {
                         drv_outputs.push(new_built_file(final_derived_path.clone(), dir));
                     }
                 }
-                // ONLY the ExternalProject trees ride the co-outputs. The
+                // Only the ExternalProject trees ride the co-outputs. The
                 // other undeclared outputs (a `create_symlink` link, a Qt
                 // `.prl`) are files that kept their old wiring; attaching
                 // them here would hand them to new consumers and move those
                 // consumers' emission for a class they never had.
                 //
-                // BOTH TREES, matching `undeclared_outputs`: the extracted
+                // Both trees, matching `undeclared_outputs`: the extracted
                 // SOURCE_DIR and the configure step's BINARY_DIR. A step
-                // declares the tree it WRITES, and this is the second half of
+                // declares the tree it writes, and this is the second half of
                 // the same class - the source half landed first and the
                 // binary half was never built.
-                // AND opencv's generated kernel header, which every TU of the
+                // And opencv's generated kernel header, which every TU of the
                 // module includes and which no edge declares, and the `.vapi`
                 // a vapigen edge writes beside the name its rule declares.
                 if let Some(c) = task.cmdline.as_deref() {
@@ -3728,7 +3728,7 @@ impl Runner {
                 Vec::new()
             };
 
-            // REALISED UNDER THE PERMIT, so the build runs at `-j` with the
+            // Realised under the permit, so the build runs at `-j` with the
             // scheduler's admission weights and a consumer starts over valid
             // inputs. A failure is this task's failure: placement would have
             // failed on the same derivation, naming only the batch. The
@@ -3790,9 +3790,9 @@ impl Runner {
                 }
             }
 
-            // UPSTREAM #17: record this task's depfile output, from the
+            // Upstream #17: record this task's depfile output, from the
             // derivation whose object is placed (`compile_split_again` can
-            // replace the first). NOT pushed into the outputs - the depfile is
+            // replace the first). Not pushed into the outputs - the depfile is
             // not a ninja graph output, and putting it there would offer it to
             // consumers as a build product and feed undeclared_outputs a path
             // it never reasoned about. It is a side channel for the collector
@@ -3881,7 +3881,7 @@ impl Runner {
         shown.join(", ")
     }
 
-    /// The line printed when the SAME edges have been in flight for two whole
+    /// The line printed when the same edges have been in flight for two whole
     /// announcement intervals, whatever else the driver completed meanwhile.
     ///
     /// `wait_stall_line` cannot serve this: it is reachable only from the
@@ -3892,7 +3892,7 @@ impl Runner {
     /// `still` carries the set and the instant it was first seen. Returns
     /// `None` while the set is changing (a healthy build), and the line once
     /// it has been unchanged for `WAIT_ANNOUNCE_EVERY`. The set is compared as
-    /// `BuildId`s, so an edge finishing and a DIFFERENT edge starting is a
+    /// `BuildId`s, so an edge finishing and a different edge starting is a
     /// change, which is right: the reader wants the stuck ones, not a count.
     fn still_set_line(
         still: &mut Option<(Vec<BuildId>, std::time::Instant)>,
@@ -3977,18 +3977,18 @@ impl Runner {
         &mut self,
         files: &mut graph::GraphFiles,
     ) -> Result<(BuildId, bool, Option<DeferMiss>)> {
-        // Returns the finished build and whether it SUCCEEDED. A failure is
+        // Returns the finished build and whether it succeeded. A failure is
         // fully reported here (error chain to stderr); the scheduler decides
         // whether it is fatal - under keep-going it abandons the failed
         // subtree and drains the rest, so one round surfaces every
         // independent failure instead of the first.
         // The OOM baseline for this wait: the Timeout arms below diff
-        // against it, so the stall line names kills during THIS wait only.
+        // against it, so the stall line names kills during this wait only.
         // One file read per completed edge; the alternative (a baseline
         // carried across completions) attributes ancient kills to a new
         // stall.
         self.last_stall_oom = current_oom_kills();
-        // NOT reset here. `wait` is called once per completion (`build.rs:805`),
+        // Not reset here. `wait` is called once per completion (`build.rs:805`),
         // so clearing the still-set at entry would restart its clock on every
         // finished edge and the line could never fire. The baseline lives on
         // the Runner and is deliberately left alone across calls.
@@ -4116,7 +4116,7 @@ impl Runner {
             return Ok((result.bid, false, None));
         }
 
-        // A DIRECTORY OUTPUT REACHES CONSUMERS ONLY BY RIDING A REAL ONE.
+        // A directory output reaches consumers only by riding a real one.
         // co_outputs is keyed by ninja FileIds and lists a rule's declared
         // outs; a directory is not a graph node, so nothing would ever
         // expand to it. Attaching its synthetic id to the co-output list of
@@ -4151,7 +4151,7 @@ impl Runner {
                         .insert(derived_file.build_path.clone(), kept);
                 }
             }
-            // A TREE A LATER STEP EDITS IN PLACE SUPERSEDES THE EARLIER COPY.
+            // A tree a later step edits in place supersedes the earlier copy.
             // Registration is first-writer-wins, which is right for a file
             // two routes discover; for an ExternalProject SOURCE_DIR it kept
             // the download step's tree and threw away the patch step's, so
@@ -4179,7 +4179,7 @@ impl Runner {
         }
         add_co_outputs(&mut self.co_outputs, &fids, &tree_fids);
 
-        // A DEFERRAL REACHES THE SCHEDULER HERE, not in a store write. The
+        // A deferral reaches the scheduler here, not in a store write. The
         // task's miss was answered by the producer index in
         // `discover_c_includes`, and the deferral skips the emission above;
         // the graph edit (an implicit input on the edge, added by the
@@ -4213,11 +4213,11 @@ impl Runner {
         derived_file: DerivedFile,
     ) -> FileId {
         let mut path_str = derived_file.build_path.to_string_lossy().into_owned();
-        // A TREE IS KEYED APART FROM THE GRAPH NODE OF THE SAME NAME. CMake
+        // A tree is keyed apart from the graph node of the same name. CMake
         // emits a phony target called `<T>_autogen`, the directory's own
         // name; keyed by that string the tree took the phony's FileId, and
         // consumer expansion followed phony_aliases to the timestamp and
-        // never reached the tree (main.moc missing, 2026-08-23). The key
+        // never reached the tree (main.moc missing). The key
         // is only ever reached through co_outputs, so the marker changes
         // nothing but the lookup; the DerivedFile keeps its real path.
         if is_tree_path(&derived_file.build_path) {
@@ -4226,10 +4226,10 @@ impl Runner {
         let fid = match files.lookup(&path_str) {
             Some(fid) => fid,
             None => {
-                // AN OUTPUT OUTSIDE THE BUILD DIR HAS TWO SPELLINGS AND THE
-                // GRAPH ONLY KNOWS ONE. CMake declares such an output
-                // ABSOLUTE in build.ninja (openfec sets its library dir to
-                // ${SRC}/bin/Release, a SIBLING of the build dir), while
+                // An output outside the build dir has two spellings and the
+                // graph only knows one. CMake declares such an output
+                // absolute in build.ninja (openfec sets its library dir to
+                // ${SRC}/bin/Release, a sibling of the build dir), while
                 // normalize_build_path hands the task - and therefore this
                 // registration - the `../` climb. Keyed by the climb, the
                 // finished output takes a fresh FileId, the graph node's
@@ -4238,11 +4238,11 @@ impl Runner {
                 // ever existed in the producer's sandbox: `canonicalize
                 // ../bin/Release/libopenfec.so.1.4.2: No such file`
                 // (openfec 1.4.2.12, server edition attempt 5,
-                // 2026-08-23). Try the absolute spelling before minting a
+                //). Try the absolute spelling before minting a
                 // new id; the DerivedFile keeps its relative build_path,
                 // which is the one the sandbox layout is built from.
-                // A STAGED OUTER-OUTPUT WRITE IS THE SAME PROBLEM WITH A
-                // THIRD SPELLING. An output the edge declares inside the
+                // A staged outer-output write is the same problem with a
+                // third spelling. An output the edge declares inside the
                 // outer derivation's output is written under
                 // OUTER_STAGE_DIR, so the graph node carries the outer
                 // output's own absolute path and this registration carries
@@ -4273,7 +4273,7 @@ impl Runner {
             }
         };
 
-        // NIX_NINJA_DIAG: an OPAQUE registration for a node an edge produces
+        // NIX_NINJA_DIAG: an opaque registration for a node an edge produces
         // is the shape every placed-copy defect has had: something uploaded
         // a file the graph builds and won the node before its task did.
         if diag_on()
@@ -4290,7 +4290,7 @@ impl Runner {
                 site.line()
             );
         }
-        // THE SAME OUTPUT UNDER BOTH SPELLINGS. An edge may declare one file
+        // The same output under both spellings. An edge may declare one file
         // relative and again absolute under the build dir (CMake lists a
         // custom command's byproduct both ways), so the graph holds two
         // nodes for it. Keyed by the relative spelling alone, a consumer
@@ -4333,7 +4333,7 @@ impl Runner {
     }
 
     /// Whether a target is a phony alias. A header-only CMake project emits
-    /// `build all: phony` with ZERO inputs (opencl-headers: every real edge
+    /// `build all: phony` with zero inputs (opencl-headers: every real edge
     /// is a utility target outside `all`), so resolving it is legitimately
     /// empty and real ninja succeeds doing nothing. The caller uses this to
     /// tell that no-op apart from a target that failed to resolve.
@@ -4443,7 +4443,7 @@ impl Runner {
         Ok(())
     }
 
-    /// Stamp-tool edges also record the task's RESOLVED inputs (the
+    /// Stamp-tool edges also record the task's resolved inputs (the
     /// fid map records only edge-declared ones): generate_grd
     /// names its static files in cmdline manifests that appear on no
     /// edge, and the grit consumer needs them.
@@ -4457,7 +4457,7 @@ impl Runner {
             // generate_grd's SOURCE files exist only on its cmdline, as
             // bare names relative to --input-files-base-dir under the
             // repo root (never as edge inputs - the tool only writes a
-            // manifest naming them). grit reads their CONTENT two edges
+            // manifest naming them). grit reads their content two edges
             // downstream (grd -> grdp -> file), so resolve and upload
             // them into the record here; the consumer's worklist walks
             // grd -> stamp_inputs -> grdp fids -> this record.
@@ -4540,7 +4540,7 @@ impl Runner {
         })
     }
 
-    /// ONE REFERENCE FOR THE FORWARDED ENVIRONMENT. A compile names every
+    /// One reference for the forwarded environment. A compile names every
     /// package the wrapper variables carry (56 of a doxygen compile's 182
     /// input sources), and the daemon's cost of writing and parsing a
     /// derivation grows with its references. A text object listing the set
@@ -4636,10 +4636,10 @@ impl Runner {
         // map (each ts_library task re-inserts a multi-thousand-entry
         // memoized closure), and FxHash is not DoS-hardened, which this
         // map does not need - its keys are the build graph's own paths.
-        // SOURCES THAT LIVE IN THE STORE, kept because the include scan is
+        // Sources that live in the store, kept because the include scan is
         // seeded from the task's inputs and store-path inputs are skipped
         // below. A compile whose source is an absolute store path therefore
-        // reached the scan with an EMPTY seed list, and a scan with no seed
+        // reached the scan with an empty seed list, and a scan with no seed
         // returns no includes at all - so the task declared none and the
         // build died on the first `#include` of a build-directory header.
         // CMake's FortranCInterface_VERIFY is exactly that shape: main.c
@@ -4655,13 +4655,13 @@ impl Runner {
         // pure-ordering token that is not a file (CMake emits `phony || .`,
         // the build dir itself) is silently dropped there, whereas a
         // missing DIRECT input stays a loud error as before.
-        // A COMPILE, WHICH IS WHAT ALL FOUR USES BELOW SAY THEY MEAN.
+        // A compile, which is what all four uses below say they mean.
         // `deps = gcc` was the same set when this was written, and CMake
         // broke the equivalence: since it began generating link depfiles
         // (`-Wl,--dependency-file`), its own CMakeFiles/rules.ninja carries
-        // `depfile = $DEP_FILE` and `deps = gcc` on the LINKER rules too,
-        // not just the compiler ones. Read off a generated rules.ninja
-        // 2026-08-26: rule C_SHARED_LIBRARY_LINKER__capstone_shared_Release
+        // `depfile = $DEP_FILE` and `deps = gcc` on the linker rules too,
+        // not just the compiler ones. Read off a generated rules.ninja:
+        // rule C_SHARED_LIBRARY_LINKER__capstone_shared_Release
         // has both lines.
         //
         // So every link was classified as a compile and lost the four
@@ -4674,7 +4674,7 @@ impl Runner {
         // compiles, and neither argument reaches a link.
         //
         // Object-shaped outputs are the discriminator because they are what
-        // a compile IS, and the polarity is deliberate: anything not
+        // a compile is, and the polarity is deliberate: anything not
         // provably a compile falls to the conservative side and keeps the
         // blanket. A link misread as a compile fails to build; a link
         // correctly excluded merely carries a larger input set, which is
@@ -4711,8 +4711,8 @@ impl Runner {
         let mut tu_includes: Option<rustc_hash::FxHashSet<std::ffi::OsString>> = None;
         let mut link_line: Option<SearchedText> = None;
 
-        // A SONAME ALIAS IS CARRIED AS LINK TEXT AND THE FILE IT NAMES IS
-        // NOT CARRIED WITH IT, so the symlink the task recreates dangles and
+        // A SONAME alias is carried as link text and the file it names is
+        // not carried with it, so the symlink the task recreates dangles and
         // the linker reports every symbol of the aliased library undefined.
         //
         // liblapack 3.12.1 is the witnessed case (the consumer's ninja
@@ -4724,7 +4724,7 @@ impl Runner {
         // input set, and `ld` finds neither along the rpath-link directory it
         // was given.
         //
-        // THE ALIAS IS ALREADY KNOWN: the walk records it and every task
+        // The alias is already known: the walk records it and every task
         // carries the whole set through `NIX_NINJA_ALIASES`. What is missing
         // is the target, so seeding the worklist with it is the entire fix
         // and it needs no ELF read. Reading each input's real `DT_NEEDED`
@@ -4732,14 +4732,14 @@ impl Runner {
         // the bytes to run it on, which a link task does not have: its
         // library inputs are placeholders for outputs that do not exist yet.
         //
-        // NARROWED TO A SHARED-LIBRARY LINK, and the narrowing is the whole
+        // Narrowed to a shared-library link, and the narrowing is the whole
         // emission argument. Seeding every task would add inputs to every
         // generator that happens to run in a project with soname aliases,
         // which is a re-key of everything wearing a driver-side fix. A
         // compile is excluded by `is_gcc_task`; everything else must name a
         // shared library among its own inputs or outputs to qualify.
         //
-        // LESS PRECISE THAN DT_NEEDED ON PURPOSE: a link that needs one
+        // Less precise than DT_NEEDED on purpose: a link that needs one
         // aliased library carries the targets of the others too. They are
         // build products the graph already produces, the cost is inputs on
         // link tasks in projects that have soname aliases at all, and the
@@ -4768,8 +4768,8 @@ impl Runner {
                 }
             }
         }
-        // A FILE THE EDGE DECLARES ITSELF IS NEVER FILTERED, AND `seen` WAS
-        // BREAKING THAT. The worklist is a stack: a phony's expansion is
+        // A file the edge declares itself is never filtered, and `seen` was
+        // BREAKING that. The worklist is a stack: a phony's expansion is
         // popped before the direct inputs pushed under it, so a declared
         // input also reached through `cmake_object_order_depends_*` met the
         // compile filter below first, was dropped as a generated SOURCE, and
@@ -4818,7 +4818,7 @@ impl Runner {
                     continue;
                 }
             }
-            // A stamp file certifies its edge's inputs EXIST; it carries no
+            // A stamp file certifies its edge's inputs exist; it carries no
             // content. On a shared filesystem depending on the stamp is
             // enough, but in the task sandbox the certified files must be
             // materialized too: perfetto's trace_processor_table_generator
@@ -4878,7 +4878,7 @@ impl Runner {
             if !is_gcc_task {
                 if let Some(libs) = self.runtime_lib_deps.get(&fid) {
                     worklist.extend(libs.iter().map(|f| (*f, true)));
-                    // A library reached THROUGH another library pulls in
+                    // A library reached through another library pulls in
                     // the soname links this build makes for it: the outer
                     // library names the soname in DT_NEEDED, so ld and the
                     // loader look for that name, and only the
@@ -4897,7 +4897,7 @@ impl Runner {
             // For a compile (deps=gcc), a phony-EXPANDED order-only dep is
             // dropped only when it is shaped like a compiled artifact and no
             // translation unit includes it: expansion of GN's inputdeps
-            // phonies otherwise drags generated OBJECTS and SOURCES
+            // phonies otherwise drags generated objects and SOURCES
             // (perfetto's entire .gen.o world, measured) into one TU's
             // closure, while generated data a TU includes must stay.
             // Directly declared order-only deps (a generated buildflags
@@ -4937,7 +4937,7 @@ impl Runner {
             ) {
                 continue;
             }
-            // ASKED BEFORE THE MEMO: another route may already hold the link
+            // Asked before the memo: another route may already hold the link
             // as content, and this edge still wants the link.
             if files.by_id[fid].input.is_none() {
                 if let Some((links, target)) = declared_source_alias(
@@ -4987,7 +4987,7 @@ impl Runner {
                     if file.name.starts_with(&store_dir) {
                         // Not an input to materialize - it is already in the
                         // store and reaches the sandbox through inputSrcs -
-                        // but it IS a scan seed, and dropping it here was
+                        // but it is a scan seed, and dropping it here was
                         // dropping the only seed a store-sourced compile has.
                         store_srcs.push(PathBuf::from(&file.name));
                         continue;
@@ -5032,8 +5032,8 @@ impl Runner {
             // so normalize_build_path refuses it. The task writes to the
             // stage directory and the driver copies the result into the
             // real output once the task has run.
-            // LOCAL MODE ONLY, and the refusal stands where the driver runs
-            // INSIDE the outer derivation: there the output is handed to the
+            // Local mode only, and the refusal stands where the driver runs
+            // inside the outer derivation: there the output is handed to the
             // consumer as a derivation output and nothing holds its bytes to
             // copy back, so staging would move the write and silently drop
             // it. Refusing is what happens today on that path, so it keeps
@@ -5060,7 +5060,7 @@ impl Runner {
         // sandbox, where inputs are symlinked at their build-dir-relative
         // locations, so rewrite in-tree absolute paths to relative ones
         // (mirroring `relative_from` in `new_opaque_file`).
-        // GN goes further than meson: it bakes absolute paths to ANY
+        // GN goes further than meson: it bakes absolute paths to any
         // ancestor of the build dir (qtwebengine's gen_icui18n_shim passes
         // --headers-root five levels up, and the script computes
         // relpath(root, source_tree) from it, silently writing its outputs
@@ -5095,13 +5095,13 @@ impl Runner {
         let mut extra_rspfile: Option<(PathBuf, String)> = None;
         let mut moc_scan: Option<(String, Vec<PathBuf>)> = None;
         let mut arg_rewrites: Vec<(String, String)> = Vec::new();
-        // Positions FROM THE END of the split argv that the `@` branch
-        // respelled, so the same respelling can be applied to the ORIGINAL
+        // Positions from the end of the split argv that the `@` branch
+        // respelled, so the same respelling can be applied to the original
         // argv below (`respell_rsp_args`).
         let mut rewritten_idx: Vec<usize> = Vec::new();
-        // A TASK'S OWN DECLARED OUTPUTS ARE NEVER ITS INPUTS.
+        // A task's own declared outputs are never its inputs.
         //
-        // The command line NAMES them - `-MF hello.p/x.o.d`, `-o x.o` - and
+        // The command line names them - `-MF hello.p/x.o.d`, `-o x.o` - and
         // the resolution below turns a cmdline token that is a real file into
         // an input. On a first run the file does not exist and nothing
         // happens. The moment anything puts it on disk, the next run
@@ -5111,7 +5111,7 @@ impl Runner {
         //     fatal error: opening dependency file hello.p/src_main.cpp.o.d:
         //     Permission denied
         //
-        // Measured 2026-08-30 on the second local-mode run of a two-task
+        // Measured on the second local-mode run of a two-task
         // project, which is what put the depfile there: #17's collection
         // writes it into the build directory by design, so the feature broke
         // the build it was meant to speed up. Nothing caught it because
@@ -5160,7 +5160,7 @@ impl Runner {
             let capnp = capnp_invocation(&args);
             let sassc = sassc_invocation(&args);
             let licenses = licenses_invocation(&args);
-            // A SCANNER MESON PICKLED names nothing on the command line; the
+            // A scanner MESON pickled names nothing on the command line; the
             // gir readers below read the pickle's argv instead.
             let gir_pickled = meson_pickled_scanner_argv(cmdline, &self.config.build_dir, true);
             let scanner_args = gir_pickled.as_deref().unwrap_or(&args);
@@ -5172,11 +5172,11 @@ impl Runner {
             // `gitypes.h` where ninja's name `girepository/gitypes.h`.
             copy_inputs |= names_gir_scanner(scanner_args);
             let gir_filelists = gir_filelist_invocation(scanner_args);
-            // A `g-ir-scanner` RUN NAMES ITS SOURCES POSITIONALLY when the edge
+            // A `g-ir-scanner` run names its sources positionally when the edge
             // carries no `--filelist`: meson emits them as bare names after the
             // program (`g-ir-scanner app-indicator.c app-indicator.h
             // --add-include-path=... --output ...`), and the edge declares none
-            // of them. The scanner resolves each against the process CWD, so a
+            // of them. The scanner resolves each against the process cwd, so a
             // file that is absent there is fatal. Same undeclared-read family
             // as the `--filelist` arm and the glib-mkenums reader.
             let gir_positional = gir_positional_sources_invocation(scanner_args);
@@ -5261,19 +5261,19 @@ impl Runner {
                 .components()
                 .filter(|c| matches!(c, std::path::Component::Normal(_)))
                 .count();
-            // THE DIRECTORY THE COMMAND ACTUALLY RUNS IN, READ FROM THE
-            // ORIGINAL COMMAND LINE. `args` above comes from
-            // `rewrite_cmdline`, WHICH DROPS A `cd` PROLOGUE WHOSE TARGET IS
-            // ABOVE THE BUILD DIR (see its "A CD TARGET ABOVE THE BUILD DIR"
+            // The directory the command actually runs in, read from the
+            // original command line. `args` above comes from
+            // `rewrite_cmdline`, which drops a `cd` prologue whose target is
+            // above the build dir (see its "a cd target above the build dir"
             // arm) - and every `glib-mkenums` edge is exactly that:
             // `cd /build/source/src` against a build dir of
             // `/build/source/build`. Reading the cwd off the rewritten form
             // therefore finds no prologue, falls back to the build dir, and
-            // resolves every bare name in the wrong directory. Measured
-            // 2026-10-14: the drive emitted fifteen inputs and NOT the
+            // resolves every bare name in the wrong directory. Measured:
+            // the drive emitted fifteen inputs and not the
             // template, while the file sat at `../src` from the build dir.
-            // The original cmdline is what the TASK executes, so it is what a
-            // reader that RESOLVES a file must ask. A relative target is
+            // The original cmdline is what the task executes, so it is what a
+            // reader that resolves a file must ask. A relative target is
             // joined onto the build dir, the same way `cd_dir` compensates.
             let cmd_cwd = build
                 .cmdline
@@ -5290,8 +5290,8 @@ impl Runner {
                     })
                 })
                 .unwrap_or_else(|| self.config.build_dir.clone());
-            // XKEYBOARD-CONFIG'S RULES TOOLS READ THEIR DATA BY THEIR OWN
-            // LOCATION, and no edge declares it: `python -m rules.generator`
+            // XKEYBOARD-CONFIG's rules tools read their data by their own
+            // location, and no edge declares it: `python -m rules.generator`
             // (2.48 on; `xkb_rules_generator_reads`) and the
             // `rules/compat/map-variants.py` program (2.47;
             // `xkb_map_variants_reads`), and 2.47's
@@ -5356,11 +5356,11 @@ impl Runner {
             // json_schema_compiler resolves a cross-namespace type
             // (extensionTypes.InjectDetails from web_view_internal.json) by
             // loading the referenced namespace's schema from the same api
-            // dir by NAMING CONVENTION - files no edge declares (upstream
+            // dir by naming convention - files no edge declares (upstream
             // relies on a shared filesystem). The round-73 rule gated on
             // .idl/.webidl and sat below the plain file-upload branch that
             // catches every existing file first, so a schema arg uploaded
-            // only itself. The right discriminator is the TOOL, not the
+            // only itself. The right discriminator is the tool, not the
             // extension: any schema arg to compiler.py implies its schema
             // directory.
             let pdl_refs = pdl_baselines(&self.config.build_dir, &cd_dir, &args);
@@ -5385,8 +5385,8 @@ impl Runner {
             let transform_operands = transform_depfile_dir_operands(&args);
             let argc = args.len();
             for (arg_i, arg) in args.iter().enumerate() {
-                // The schema-dir rule must sit ABOVE the node dispatch: the
-                // schema file is a DECLARED input on these edges, so
+                // The schema-dir rule must sit above the node dispatch: the
+                // schema file is a declared input on these edges, so
                 // files.lookup succeeds and the else-branches below never
                 // see it (round 76: all 63 failures were this rule placed
                 // on the path the arg never takes).
@@ -5412,10 +5412,10 @@ impl Runner {
                     // A `@file` argument is a response file the tool reads
                     // itself (qtbase's syncqt), invisible to every branch
                     // below because of the prefix. Three needs at once:
-                    // the file's CONTENT carries absolute host paths
+                    // the file's content carries absolute host paths
                     // (rewrite them, cwd-compensated - syncqt resolves
                     // them from the post-cd cwd); the source dirs that
-                    // content names must be UPLOADED (syncqt scans them
+                    // content names must be uploaded (syncqt scans them
                     // for headers the graph never declares); and the @
                     // path itself must resolve from the post-cd cwd. The
                     // pinned task binary's rspfile slot ships the
@@ -5453,7 +5453,7 @@ impl Runner {
                                     .collect();
                                 for tok in &tokens {
                                     let flag = std::mem::replace(&mut prev_tok, tok);
-                                    // BUILD-DIR-RELATIVE TOKENS COUNT TOO.
+                                    // Build-dir-relative tokens count too.
                                     // The `../` requirement admits only paths
                                     // that climb OUT of the build dir, which
                                     // is where a GN source root sits and is
@@ -5483,7 +5483,7 @@ impl Runner {
                                     {
                                         continue;
                                     }
-                                    // WHERE SYNCQT WRITES, NOT WHAT IT READS.
+                                    // Where syncqt writes, not what it reads.
                                     // `-binaryDir` is the module's build dir,
                                     // and QtPdf's holds the nested pdf GN tree
                                     // (over the dir cap, so every QtPdf edge
@@ -5518,14 +5518,14 @@ impl Runner {
                                         }
                                     }
                                 }
-                                // A FORWARDING HEADER IMPLIES ITS TARGET. syncqt
+                                // A forwarding header implies its target. syncqt
                                 // writes `include/<M>/x.h` as one line,
                                 // `#include "/build/<src>/src/<m>/x.h"`, absolute
                                 // by design, and the source header behind it is
                                 // named by no edge: a translation unit that
                                 // reaches the tree reads the forwarding header
                                 // and dies on the target (SvgWidgets PCH via
-                                // QtSvg/qtsvgglobal.h, 2026-08-23). The targets
+                                // QtSvg/qtsvgglobal.h). The targets
                                 // are exactly the `-headers` this rspfile names
                                 // and were just uploaded, so ride them on this
                                 // edge's outputs beside the tree: every consumer
@@ -5538,7 +5538,7 @@ impl Runner {
                                         &syncqt_headers,
                                     );
                                 }
-                                // A MOC OVER A GENERATED HEADER READS ITS INCLUDES
+                                // A MOC over a generated header reads its includes
                                 // through the `-I` flags above, which the token
                                 // scan skips; see moc_rsp_scan. Planned here,
                                 // walked in the worker (`moc_walk`).
@@ -5547,7 +5547,7 @@ impl Runner {
                                         .lookup(&p.to_string_lossy())
                                         .is_some_and(|f| files.by_id[f].input.is_some())
                                 });
-                                // WHAT THE CONTENT SCAN ACTUALLY TOOK, once
+                                // What the content scan actually took, once
                                 // per rspfile. syncqt's args file names the
                                 // module's source headers, and if none of
                                 // them is uploaded the tool runs and emits
@@ -5579,7 +5579,7 @@ impl Runner {
                                         cd_depth,
                                     )
                                 };
-                                // Write under a FRESH name: the original is
+                                // Write under a fresh name: the original is
                                 // usually also a declared input, materialized
                                 // as a read-only store symlink the task's
                                 // rspfile write would then die on (EACCES,
@@ -5595,7 +5595,7 @@ impl Runner {
                                     .lookup(rsp_rel)
                                     .is_none_or(|f| files.by_id[f].input.is_none())
                                 {
-                                    // A LATER @file IS READ AS WRITTEN. Only
+                                    // A later @file is read as written. Only
                                     // the slot holder's argument is respelled
                                     // to the shipped copy; every other @file
                                     // is opened by the tool at its own path,
@@ -5620,7 +5620,7 @@ impl Runner {
                         }
                         continue;
                     }
-                    // An ABSOLUTE arg (bare, or a VAR=/abs value) naming a
+                    // An absolute arg (bare, or a VAR=/abs value) naming a
                     // real file outside the store: rebase to a ../ chain
                     // from the build dir and upload it like any other
                     // discovered source. Every branch below guards
@@ -5658,12 +5658,12 @@ impl Runner {
                     // relative branch below: Path::new("INPUT_FILE=../x")
                     // is never a file. The absolute twin is handled by
                     // absolute_file_candidate above, but rewrite_cmdline
-                    // rebases in-tree absolutes to ../ chains BEFORE this
+                    // rebases in-tree absolutes to ../ chains before this
                     // loop, so cmake's `-D INPUT_FILE=/build/...` arrives
                     // here respelled relative and matched nothing - the
                     // task then ran with the script uploaded (a bare -P
-                    // arg) and its input absent (svt-av1's EbVersion.h,
-                    // 2026-08-24, reproduced minimally before the fix).
+                    // arg) and its input absent (svt-av1's EbVersion.h,,
+                    // reproduced minimally before the fix).
                     if let Some((_, v)) = arg.split_once('=') {
                         let rel = rebase_post_cd(&cd_dir, v);
                         if !v.starts_with('/')
@@ -5703,7 +5703,7 @@ impl Runner {
                         // --template-dir of jinja templates, and
                         // --markupsafe-path, and declares none of their
                         // files (upstream relies on the depfile from a
-                        // PREVIOUS run plus a shared filesystem; a first
+                        // previous run plus a shared filesystem; a first
                         // run in a sandbox has neither). Bounded walk, and
                         // only for dirs that climb out of the build dir -
                         // in-build-dir args (`gen`, output dirs) are the
@@ -5778,8 +5778,8 @@ impl Runner {
                             ["-isystem", "-iquote", "-idirafter"].contains(&&*args[before])
                         })
                     {
-                        // GN rebases some tool arguments to the TARGET'S
-                        // OWN GEN DIR rather than the build dir:
+                        // GN rebases some tool arguments to the target's
+                        // own gen dir rather than the build dir:
                         // ts_library's --definitions names source .d.ts
                         // files as ten-up climbs relative to the generated
                         // tsconfig, which resolve nowhere against the
@@ -5790,7 +5790,7 @@ impl Runner {
                         // other candidate here.
                         if let Some(outdir) = outputs_hint.as_deref() {
                             let rebased = lexical_join(outdir, Path::new(&arg));
-                            // A rebased arg naming a GRAPH NODE is a real
+                            // A rebased arg naming a graph node is a real
                             // dependency edge, not an opaque source: route
                             // it as a Built input (with co-outputs, below)
                             // so the generated file comes from its
@@ -5818,20 +5818,20 @@ impl Runner {
                     None => match self.build_dir_inputs.get(&fid) {
                         Some(derived_file) => derived_file.clone(),
                         None => {
-                            // A graph NODE with no derived file yet is the
+                            // A graph node with no derived file yet is the
                             // same case as a non-node: if it names a real
                             // source file, it is a task input (the silent
                             // `continue` here dropped gcc_link_wrapper.py
                             // whenever another rule declared it as a node).
-                            // A NODE AN EDGE PRODUCES IS NEVER A SOURCE
-                            // FILE, whatever the disk holds: what is there
+                            // A node an edge produces is never a source
+                            // file, whatever the disk holds: what is there
                             // is a placement from an earlier driver pass.
                             // Uploading it registered the upload under the
                             // node before the producing task reported, and
                             // an alias link resolved through the placed
                             // library, so its node took the library's
                             // bytes and the alias was installed as a copy
-                            // (onetbb, configuration B, 2026-09-04, read
+                            // (onetbb, configuration B, read
                             // from the registration diagnostics).
                             if files.by_id[fid].input.is_none()
                                 && !arg.starts_with('-')
@@ -5855,8 +5855,8 @@ impl Runner {
                 input_set.put(input);
             }
 
-            // A `cmake -P` SCRIPT COMPOSES INPUT PATHS THE ARGUMENTS DO NOT
-            // NAME. The sweep above walks every token of the whole cmdline,
+            // A `cmake -P` script composes input paths the arguments do not
+            // name. The sweep above walks every token of the whole cmdline,
             // `VAR=relpath` values included, and still cannot reach a path
             // the script builds from two definitions plus a literal segment
             // of its own - see cmake_script_referenced_paths for onetbb's,
@@ -5865,8 +5865,8 @@ impl Runner {
             // Read only, and only what exists: an unresolvable reference is
             // dropped, and a composed path that is not a file on disk is
             // ignored, so the worst case is an input nobody needed.
-            // A TABLEGEN RUN'S INCLUDES ARE DISCOVERED FROM A DEPFILE IT
-            // WRITES ITSELF, so a first build declares none of them and the
+            // A tablegen run's includes are discovered from a depfile it
+            // writes itself, so a first build declares none of them and the
             // run dies at the first one. Same family as the two readers
             // around it and the same discipline: the names are statically
             // reachable, inside the document the command names, and an
@@ -5879,8 +5879,8 @@ impl Runner {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
             }
-            // AN XInclude HREF NAMES A DOCUMENT PART FROM INSIDE THE
-            // DOCUMENT, so nothing on the command line declares it. Same
+            // AN XInclude href names a document part from inside the
+            // document, so nothing on the command line declares it. Same
             // family and same reader placement as the two around it.
             if let Some(run) = &xml {
                 let root = self.config.build_dir.join(&cd_dir);
@@ -5894,7 +5894,7 @@ impl Runner {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
             }
-            // A SPHINX RUN READS PAST ITS SOURCE DIR through `conf.py` and
+            // A sphinx run reads past its source dir through `conf.py` and
             // through extension directives, and the edge declares neither.
             if let Some((src, conf)) = &sphinx {
                 let root = self.config.build_dir.join(&cd_dir);
@@ -5902,7 +5902,7 @@ impl Runner {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
             }
-            // A GRESOURCE MANIFEST NAMES ITS INPUTS INSIDE THE DOCUMENT,
+            // A gresource manifest names its inputs inside the document,
             // resolved against `--sourcedir`. glib stages the XML and none
             // of the files it lists.
             if let Some((docs, dirs)) = &gresource {
@@ -5911,7 +5911,7 @@ impl Runner {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
             }
-            // A GI-DOCGEN MANIFEST NAMES ITS CONTENT FILES INSIDE THE TOML,
+            // A gi-docgen manifest names its content files inside the TOML,
             // resolved against `--content-dir`. meson stages the gir, the
             // TOML and the pages it lists as `depend_files`, and none of the
             // images or the urlmap.
@@ -5921,10 +5921,10 @@ impl Runner {
                     referenced.push(p.to_string_lossy().into_owned());
                 }
             }
-            // A DOXYFILE NAMES ITS INPUTS, HEADER, FOOTER, STYLESHEET AND
-            // IMAGE DIRS INSIDE THE FILE, every one relative to the directory
-            // doxygen RUNS IN (proven both ways on rapidjson, consumer ledger
-            // 2026-09-26). CMake's doxygen edge declares the Doxyfile alone.
+            // A DOXYFILE names its inputs, header, FOOTER, stylesheet and
+            // image dirs inside the file, every one relative to the directory
+            // doxygen runs in (proven both ways on rapidjson, consumer ledger
+            //). CMake's doxygen edge declares the Doxyfile alone.
             // Files ride `referenced`; directories take the guarded directory
             // upload the autogen plan uses.
             if let Some((doxyfile, run_dirs)) = &doxyfile {
@@ -5948,15 +5948,15 @@ impl Runner {
                     }
                 }
             }
-            // A KDWSDL2CPP RUN OPENS ITS SCHEMA IMPORTS UNDER `-import-path`,
+            // A KDWSDL2CPP run opens its schema imports under `-import-path`,
             // named by URL inside the `.wsdl`, so the whole root is carried
             // through the same directory upload. The spelling stays relative
             // to the build dir, which is the driver's cwd.
-            // A MEINPROC RUN READS ITS CATALOGS UNDER `--srcdir`:
+            // A MEINPROC run reads its catalogs under `--srcdir`:
             // `<srcdir>/customization` (catalog.xml, dtd/, the language
             // dirs), written by configure and declared by no edge.
             // kdoctools 6.30.0's man-page edges died `Could not find
-            // kdoctools catalogs` (KDE round 2026-10-19, replica of
+            // kdoctools catalogs` (a KDE build, replica of
             // lvf1k5zl). 965 files, carried by the capped dir upload.
             if let Some(dir) = &meinproc_dir {
                 let abs = if Path::new(dir).is_absolute() {
@@ -5972,7 +5972,7 @@ impl Runner {
                         self.add_derived_file(files, input.clone());
                         input_set.put(input);
                     }
-                    // Configure writes STORE PATHS into that tree:
+                    // Configure writes store paths into that tree:
                     // `dtd/kdedbx45.dtd` loads docbook-xml's `docbookx.dtd`
                     // by absolute path, which the package sandbox mounts and
                     // a task's does not. Without it the DTD fails to load and
@@ -6004,14 +6004,14 @@ impl Runner {
                     }
                 }
             }
-            // A SWIG RUN RESOLVES ITS OWN `%include` TARGETS. Same family and
+            // A SWIG run resolves its own `%include` TARGETS. Same family and
             // same reader placement as the ones around it.
             if let Some((files, incs)) = &swig_i {
                 for p in swig_referenced_paths(&self.config.build_dir, &cd_dir, files, incs) {
                     referenced.push(p);
                 }
             }
-            // A FLATC RUN RESOLVES ITS OWN `include` TARGETS through the
+            // A flatc run resolves its own `include` TARGETS through the
             // command's `-I` roots. qtwebengine's `indexed_ruleset.fbs`
             // includes `url_pattern_index.fbs` through one, and the edge
             // declares only the top schema, so the run died `unable to
@@ -6029,7 +6029,7 @@ impl Runner {
                     files,
                 ));
             }
-            // A SASSC RUN RESOLVES ITS OWN `@import` TARGETS beside the
+            // A sassc run resolves its own `@import` TARGETS beside the
             // importer and through its load roots: gtk's theme edge declares
             // `gtk-contained.scss` and libsass opens `_colors-hc.scss`.
             if let Some((incs, files)) = &sassc {
@@ -6040,11 +6040,11 @@ impl Runner {
                     files,
                 ));
             }
-            // A CREDITS RUN WALKS THE CHROMIUM ROOT for third_party metadata
+            // A credits run walks the chromium root for third_party metadata
             // and opens every README and license file it finds. The sandbox
             // holds only declared inputs, so an incomplete declaration either
             // fails on `<root>/LICENSE` or ships a short credits page with
-            // exit 0: a missing README or license file is skipped SILENTLY by
+            // exit 0: a missing README or license file is skipped silently by
             // licenses.py. The witness files carry the SPECIAL_CASES dirs a
             // strace of the opened files alone misses.
             if let Some(script) = &licenses {
@@ -6065,13 +6065,13 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            // A PROTOC RUN RESOLVES ITS `import` TARGETS ITSELF through the
+            // A protoc run resolves its `import` targets itself through the
             // `-I` roots, so nothing on the command line declares them (upb
             // 33.6.0 / 36.2.0, `File not found` on every protoc task of two
             // desktop rounds). Same family and reader placement as swig.
-            // AN ASSEMBLER RESOLVES `%include` THROUGH ITS `-I` ROOTS, the
+            // An assembler resolves `%include` through its `-I` roots, the
             // protoc shape one tool over (gst-plugins-good's `x86inc.asm`).
-            // VAPIGEN OPENS `<metadatadir>/<Namespace>.metadata` BY NAME, so
+            // Vapigen opens `<metadatadir>/<Namespace>.metadata` by name, so
             // no argument names the file: packagekit's renames
             // (`ErrorEnum`, `DistroUpgradeEnum`) never arrived, and vapigen
             // rejected the clashing classes' constructors.
@@ -6086,7 +6086,7 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            // inspector_protocol's compatibility check opens a BASELINE beside
+            // inspector_protocol's compatibility check opens a baseline beside
             // every protocol it is handed, `<name>-<major>.<minor>.json`, by
             // convention, and skips a missing one in silence: v8's
             // `js_protocol-1.3.json` was not carried, the Runtime types went
@@ -6125,8 +6125,8 @@ impl Runner {
                     mojoms,
                 ));
             }
-            // A `g-ir-scanner` READS ITS SOURCES FROM A FILELIST IT NAMES, so
-            // the file is on the command line and the files it LISTS are not.
+            // A `g-ir-scanner` reads its sources from a filelist it names, so
+            // the file is on the command line and the files it lists are not.
             // colord's gir edge dies `Invalid filelist entry`, same family as
             // the swig and msgfmt readers above.
             if let Some(filelists) = &gir_filelists {
@@ -6134,7 +6134,7 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            // Same reader, the POSITIONAL spelling: the names the scanner opens
+            // Same reader, the positional spelling: the names the scanner opens
             // are tokens, not a file's contents, so no file is read. They are
             // resolved against the command's own directory, the way the
             // glib-mkenums names are, because the edge below runs behind a
@@ -6191,7 +6191,7 @@ impl Runner {
                 &self.config.build_dir,
                 &cd_dir,
             ));
-            // THE SCANNER PREPROCESSES WHAT IT IS HANDED, so the headers those
+            // The scanner preprocesses what it is handed, so the headers those
             // sources include are read too (gnome-desktop's GnomeBG gir).
             if gir_filelists.is_some() || gir_positional.is_some() {
                 let mut seeds: Vec<PathBuf> = referenced
@@ -6241,13 +6241,13 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            // A RUSTC OR CBINDGEN RUN READS ITS CRATE'S MODULE TREE, which no
+            // A rustc or cbindgen run reads its crate's module tree, which no
             // edge declares (gstreamer's PTP helper, mesa's `nil.h`). Spelled
             // relative to the `cd` target, as the gir filter reader above
             // spells its words.
             if let Some(r) = &rust_root {
                 let base = self.config.build_dir.join(&cd_dir);
-                // A PRODUCED FILE IS READ FROM ITS REALISED COPY and bound to
+                // A produced file is read from its realised copy and bound to
                 // its producer's output: nothing is placed mid-run, so a
                 // generated crate root reads as absent from disk. Realised
                 // only where a build may run (never a `-t drv` query), as
@@ -6306,7 +6306,7 @@ impl Runner {
                     }
                 }
             }
-            // AN IN-TREE SCANNER READS ITS OWN BUILD TREE'S `gdump.c`.
+            // An in-tree scanner reads its own build tree's `gdump.c`.
             if let Some(gdump) = &gir_gdump {
                 if let Some(df) = files
                     .lookup(&gdump.to_string_lossy())
@@ -6315,7 +6315,7 @@ impl Runner {
                     input_set.put(df.clone());
                 }
             }
-            // A VALAC RUN RESOLVES EACH `--pkg` TO A `.vapi`, and the file it
+            // A valac run resolves each `--pkg` to a `.vapi`, and the file it
             // finds is in the package's own source tree, reached by no path on
             // the command line, so no edge declares it: umockdev asks for
             // `--pkg libpcap` against `--vapidir=<its own src>`, the sandbox
@@ -6327,7 +6327,7 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            // A `glib-mkenums` RUN NAMES ITS TEMPLATE AND HEADERS BARE, so the
+            // A `glib-mkenums` run names its template and headers bare, so the
             // generic relative-argument branch below - which requires a `/`
             // in the token - never sees them, and the CMake rule declares no
             // `DEPENDS` on either. It was the dominant leaf failure of the
@@ -6340,9 +6340,9 @@ impl Runner {
                     referenced.push(p);
                 }
             }
-            // A QT `rcc` RUN OPENS ITS `.qrc` AND EVERY FILE IT LISTS, and no
+            // A QT `rcc` run opens its `.qrc` and every file it lists, and no
             // edge declares either (breeze-icons 6.30.0, qttools 6.11.2,
-            // qtquick3d 6.11.2, KDE round 2026-10-18). Same undeclared-read
+            // qtquick3d 6.11.2, KDE round). Same undeclared-read
             // family as the readers around it; same placement.
             if let Some(qrcs) = &rcc {
                 for (uploads, cands, dirs) in
@@ -6356,7 +6356,7 @@ impl Runner {
                         }
                     }
                 }
-                // A GENERATED QRC FILE ITSELF: the qrc is produced by
+                // A generated QRC file itself: the qrc is produced by
                 // another edge and does not exist at scan time, so the
                 // read above skipped it silently. Push its build-relative
                 // path as a candidate so the routing loop below binds it
@@ -6364,7 +6364,7 @@ impl Runner {
                 // the same shape as a generated member. BOUNDARY: this
                 // binds the qrc only; its members stay unread until the
                 // qrc exists on disk, so a generated qrc's undeclared
-                // generated members are NOT carried by this pass. The
+                // generated members are not carried by this pass. The
                 // proven shape is an on-disk qrc with a late member
                 // producer; the generated-qrc shape is open.
                 let own = own_output_rels(build, files, &self.config.build_dir);
@@ -6399,7 +6399,7 @@ impl Runner {
                     referenced.extend(from_cd.map(|p| p.to_string_lossy().into_owned()));
                 }
             }
-            // A `cmake -E copy` RUN READS ITS SOURCE DIRECTORIES, and on a
+            // A `cmake -E copy` run reads its source directories, and on a
             // link edge no edge declares them (obs-studio 32.2.2's
             // `copy_directory` of the CEF tree inside the obs-browser link;
             // the absolute files beside it already ride the generic
@@ -6416,14 +6416,14 @@ impl Runner {
                     }
                 }
             }
-            // AN EXTERNALPROJECT CONFIGURE STEP READS ITS WHOLE SOURCE TREE,
+            // An EXTERNALPROJECT configure step reads its whole source tree,
             // and where the tree comes from the outer checkout
             // (`method=source_dir`, no download, no extract step) nothing
-            // declares it (qtwebengine 6.11.2's gn configure, KDE round
-            // 2026-10-18: `cmake -S <src>/src/gn` died on the absent dir).
+            // declares it (qtwebengine 6.11.2's gn configure, KDE round:
+            // `cmake -S <src>/src/gn` died on the absent dir).
             // The stamp sibling `<name>-source_dirinfo.txt` names it, the
             // way `extract-<name>.cmake` names the download tree. Gated on
-            // the stamp shape AND a cmake configure command, so ordinary
+            // the stamp shape and a cmake configure command, so ordinary
             // cmake tasks and non-configure steps move nothing.
             for dir in ep_source_dir_trees(
                 &self.config.build_dir,
@@ -6440,10 +6440,10 @@ impl Runner {
                     self.add_derived_file(files, input.clone());
                     input_set.put(input);
                 }
-                // AND WHAT ITS CMakeLists.txt READS OUTSIDE IT. qtwebengine's
+                // And what its CMakeLists.txt reads outside it. qtwebengine's
                 // gn tree is that one file, which includes
                 // `<src root>/.cmake.conf` and finds `<src root>/cmake/
-                // FindNinja.cmake` (KDE round 2026-10-19, task h7h6s56r:
+                // FindNinja.cmake` (a KDE build, task h7h6s56r:
                 // `include could not find requested file`, then no
                 // FindNinja.cmake). Same walk and filters as a `cmake -P`
                 // script's includes.
@@ -6456,7 +6456,7 @@ impl Runner {
                         &cmake_p_defs,
                         &cwd,
                     ));
-                    // A BUILD STEP RUNS THE PROJECT'S CUSTOM COMMANDS, which
+                    // A build step runs the project's custom commands, which
                     // read the trees its CMakeLists composes (gn's
                     // `gen.py` over `src/3rdparty/gn`). Configure reads
                     // none of them, so only `cmake --build` carries them.
@@ -6480,8 +6480,8 @@ impl Runner {
             }
             let mut gtest_discovery = runs_gtest_discovery(cmdline, None);
             if let Some(script) = &cmake_p_script {
-                // THE `-P` PATH IS SPELLED RELATIVE TO THE cd TARGET, NOT TO
-                // THE BUILD ROOT THIS PROCESS RUNS IN. llvm's VCSRevision.h
+                // The `-P` path is spelled relative to the cd target, not to
+                // the build root this process runs in. llvm's VCSRevision.h
                 // edge is `cd include/llvm/Support && cmake ... -P
                 // ../../../../cmake/modules/GenerateVersionFromVCS.cmake`;
                 // reading that spelling from the build root lands four
@@ -6494,7 +6494,7 @@ impl Runner {
                     cmake_p_references(&self.config.build_dir, &cd_dir, script, &cmake_p_defs)
                 {
                     gtest_discovery |= runs_gtest_discovery(cmdline, Some(&text));
-                    // THE SCRIPT ITSELF IS AN INPUT, and nothing else declares
+                    // The script itself is an input, and nothing else declares
                     // it when configure wrote it: CMake's ExternalProject
                     // emits `<name>-prefix/tmp/<name>-mkdirs.cmake` at
                     // configure time, no ninja edge produces it, and the
@@ -6506,30 +6506,30 @@ impl Runner {
                     referenced.extend(refs);
                 }
             }
-            // A `cmake -E cmake_autogen` PLAN NAMES ITS OWN SOURCES, and no edge
+            // A `cmake -E cmake_autogen` plan names its own sources, and no edge
             // declares them: the task is handed the plan and cmake resolves
             // every header it will include from the lists inside it. The
-            // DIRECTORIES it names are carried the way a directory ARGUMENT is
+            // directories it names are carried the way a directory argument is
             // (see the `--jinja2-path` arm above), because the entries are
             // directories that cmake expands to the headers inside them.
             //
-            // TWO GUARDS, AND THE FIRST VERSION OF THIS HAD NEITHER. It passed
-            // the plan's own ABSOLUTE paths straight to `upload_referenced_dir`,
+            // Two guards, and the first version of this had neither. It passed
+            // the plan's own absolute paths straight to `upload_referenced_dir`,
             // whose walk does `fs::read_dir(dir)?` - so the first entry that was
             // not there on disk ABORTED the whole task, and the plan mixes
             // source-tree paths with BUILD-tree ones that do not exist until
             // something else has run. The directory-argument reader above is
-            // safe only because it checks `is_dir()` BEFORE calling; this is
+            // safe only because it checks `is_dir()` before calling; this is
             // that check, and the rebase the `referenced` block does, so a path
             // outside this project's tree is dropped rather than read.
-            // AN EDGE THAT RUNS THE BINARY IT LINKS carries the in-tree
+            // An edge that runs the binary it links carries the in-tree
             // directories compiled into that binary's objects (gtest
             // discovery's POST_BUILD; libjxl's gain_map_test died
             // `Check(file.good()) failed` on `testdata/.../scRGB-v2.icc`,
             // the directory named only by a define on test_utils.cc's
             // compile edge). Same guards and upload as the autogen plan.
-            // THE MODULE IS NOT ON THE COMMAND LINE: CMake writes
-            // `<test>_<hash>_discovery.cmake` and runs THAT with `-P`; its
+            // The module is not on the command line: CMake writes
+            // `<test>_<hash>_discovery.cmake` and runs that with `-P`; its
             // first line includes GoogleTestAddTests.cmake. The first
             // version matched the module's name on the command line, which
             // production never spells, and libjxl failed with it mounted.
@@ -6605,7 +6605,7 @@ impl Runner {
                                 && p.is_dir()
                         })
                         .collect();
-                    // AN EDGE THE CAP REFUSED CARRIES WHAT ITS HEADERS REACH.
+                    // An edge the cap refused carries what its headers reach.
                     // See `autogen_closure_dirs` for which directories and why
                     // no edge that emitted before is touched.
                     let closure =
@@ -6696,8 +6696,8 @@ impl Runner {
         // One way is to parse all the includes, then add it to our search
         // path above.
         //
-        // BOUNDED, because at Chromium scale this blanket is a memory
-        // bomb: injecting every configure-generated file into EVERY task
+        // Bounded, because at Chromium scale this blanket is a memory
+        // bomb: injecting every configure-generated file into every task
         // makes each derivation's input map multi-megabyte, and the
         // daemon's per-connection workers hold those derivations - seven
         // workers at ~2 GiB RSS each, measured, squeezing the machine to
@@ -6707,7 +6707,7 @@ impl Runner {
         // the meson projects this hack was written for (dbus: dozens).
         const IMPLICIT_INPUTS_LIMIT: usize = 512;
         // OVERRIDABLE, so the blanket's correctness consequences can be
-        // MEASURED rather than argued. Setting the limit to 0 turns it off
+        // measured rather than argued. Setting the limit to 0 turns it off
         // for a whole run; unset, the constant above is the value.
         // Read once per process: this runs per task, and env::var on a hot
         // path for a value that cannot change mid-run is waste.
@@ -6722,10 +6722,10 @@ impl Runner {
             Ok(n) => *n,
             Err(e) => return Err(anyhow!("{e}")),
         };
-        // THE BRANCH IS THE FACT, NOT THE CONSTANT. Whether the blanket
+        // The branch is the fact, not the constant. Whether the blanket
         // fires depends on build_dir_inputs.len(), which nothing prints, so
         // a hypothesis about the blanket cannot be tested without this line.
-        // Once per process, naming BOTH sides of the comparison, because a
+        // Once per process, naming both sides of the comparison, because a
         // limit without the length it is compared against says nothing.
         static BLANKET_REPORTED: std::sync::Once = std::sync::Once::new();
         BLANKET_REPORTED.call_once(|| {
@@ -6740,36 +6740,36 @@ impl Runner {
                 implicit_limit,
             );
         });
-        // NEVER FOR A COMPILE. A deps=gcc task discovers its headers by
+        // Never for a compile. A deps=gcc task discovers its headers by
         // include scanning, and the blanket on top of that makes every
         // translation unit depend on every configure-generated file -
-        // including cmake_install.cmake, which carries the OUTER $out. So
+        // including cmake_install.cmake, which carries the outer $out. So
         // any change to the outer derivation (a source edit, a shim edit)
-        // re-keyed all 105 of qtsvg's TUs, twice, measured 2026-08-23:
+        // re-keyed all 105 of qtsvg's TUs, twice, measured:
         // per-TU resumability existed only as long as nothing changed.
         // Custom commands keep the blanket: they read configure files no
         // edge declares (the version-script step died without it).
-        // A PATH THE GRAPH DECLARES AS AN OUTPUT IS NOT A CONFIGURE FILE,
-        // and sweeping it in is what makes a task's key depend on WHEN it
+        // A path the graph declares as an output is not a configure file,
+        // and sweeping it in is what makes a task's key depend on when it
         // was emitted. The walk runs once per driver process, before
         // anything is built, so a package's later phases (an install run,
         // and any second invocation) walk a tree the earlier phase grew and
         // hand every task a larger blanket. Measured by the consumer as
         // ascending build_dir_inputs per package: fmt 26, 123, 187.
-        // The comment above states the blanket's purpose exactly - files NO
-        // EDGE DECLARES - so excluding declared outputs keeps it and drops
+        // The comment above states the blanket's purpose exactly - files no
+        // edge declares - so excluding declared outputs keeps it and drops
         // only paths that already have a route in, through the edge that
         // produces them.
         // `File.input` and not "is there a DerivedFile yet": the first is
         // the graph's own statement that an edge produces a node and is
         // true before anything is scheduled, while the second is a claim
-        // about SCHEDULING ORDER and would vary an emitted input set for
+        // about SCHEDULING order and would vary an emitted input set for
         // reasons the task cannot see.
-        // Filtered HERE and not in `read_build_dir`, because that map has a
+        // Filtered here and not in `read_build_dir`, because that map has a
         // second reader: the cmdline path resolves a graph node through
         // `build_dir_inputs` before falling back to a filesystem test that
         // an unbuilt output fails. Shrinking the map at the walk would drop
-        // such an input from COMPILES too, which this gate excludes.
+        // such an input from compiles too, which this gate excludes.
         for input in blanket_inputs(
             self.build_dir_inputs.values(),
             |input| &input.build_path,
@@ -6778,7 +6778,7 @@ impl Runner {
         ) {
             input_set.put(input.clone());
         }
-        // A CONFIGURE HEADER BEHIND A PRODUCED ONE, configuration C only. The
+        // A configure header behind a produced one, configuration C only. The
         // scan above stops at a header an edge has not built yet, and the
         // dynamic task that continues past it sees only its own inputs and the
         // source tree, never this build dir; a configure-time header reached
@@ -6807,9 +6807,9 @@ impl Runner {
             }
         }
 
-        // ONE CHOKE POINT for the rule above, rather than a guard in each of
+        // One choke point for the rule above, rather than a guard in each of
         // the half-dozen branches that can turn a cmdline token into an
-        // input. Whatever route it arrived by, a path this edge DECLARES as
+        // input. Whatever route it arrived by, a path this edge declares as
         // an output is removed before the task is built.
         // One another edge built stays: this edge rewrites it in place, as
         // raptor2's fix-bison.pl does to the parser an earlier edge's bison
@@ -6831,14 +6831,14 @@ impl Runner {
                 );
             }
         }
-        // THE SAME RULE FOR THE AUTOGEN TREES, which ninja does not declare:
+        // The same rule for the AUTOGEN trees, which ninja does not declare:
         // `<T>_autogen` and `CMakeFiles/<T>_autogen.dir` are written by this
         // edge (`undeclared_trees`), and at configure time they hold only the
         // plan the command names. A later driver pass over a tree an earlier
         // one placed (the shim's install branch after its plain one) found
         // the earlier moc output through the plan's include dirs, keyed a new
         // task on it, and materialized it read-only where moc writes:
-        // qtbase's Core_autogen, 144 "Permission denied", 2026-10-17.
+        // qtbase's Core_autogen, 144 "Permission denied".
         let declared: Vec<PathBuf> = self_outputs.iter().cloned().collect();
         let beneath = autogen_own_products(&declared, autogen_plan.as_deref(), input_set.paths());
         for p in &beneath {
@@ -6852,13 +6852,13 @@ impl Runner {
                 first.display()
             );
         }
-        // AND FOR SYNCQT'S `include/<Module>`, where configure also writes
+        // And for syncqt's `include/<Module>`, where configure also writes
         // (`<Module>Depends`, `<module>exports.h`), so the line between its
         // files and an earlier pass's is the manifest's mtime: CMake writes
         // build.ninja last. syncqt rewrites an alias older than its source,
         // and an inherited alias is a store link with mtime 1: qtbase's
         // install pass, "Unable to write header file alias:
-        // .../QtWaylandGlobalVersion", 2026-10-17.
+        // .../QtWaylandGlobalVersion".
         let build_dir = &self.config.build_dir;
         let configured = || {
             let manifest = std::fs::metadata(build_dir.join("build.ninja"));
@@ -6891,7 +6891,7 @@ impl Runner {
                 first.display()
             );
         }
-        // A DECLARED OUTPUT CONFIGURE ALREADY WROTE rides in under
+        // A declared output configure already wrote rides in under
         // `SEEDED_DIR`, never at its own path (a task's declared outputs are
         // never its inputs); `build_task_derivation` copies it into place
         // when the command leaves the output absent. Never for a compile,
@@ -6917,7 +6917,7 @@ impl Runner {
                 input_set.put(seeded);
             }
         }
-        // A NO-OP EDGE'S OUTPUTS ARE ITS INPUT PRODUCER'S WRITES
+        // A no-op edge's outputs are its input producer's writes
         // (`noop_edge_adoptions`): the producer declares them, and each is
         // seeded from the producer's output the same way. The no-op edge
         // depends on the producer, so its registration is in place.
@@ -6934,11 +6934,11 @@ impl Runner {
 
         lap(&NT_CMDLINE_US);
 
-        // Post-pass, closing the class: a .py input must ALWAYS travel
+        // Post-pass, closing the class: a .py input must always travel
         // with its same-directory siblings, no matter which of the input
         // paths (ordering-ins, cmdline node, cmdline non-node, or a
-        // derived_files HIT from an earlier task's upload) put it in the
-        // set. The per-branch versions of this rule missed the HIT case:
+        // derived_files hit from an earlier task's upload) put it in the
+        // set. The per-branch versions of this rule missed the hit case:
         // the second link task found gcc_link_wrapper.py already
         // registered and attached it alone. Uploads are content-cached,
         // so re-encountering a directory is cheap.
@@ -6984,7 +6984,7 @@ impl Runner {
                 py_dirs.insert(parent_dir_or_here(&i.build_path));
             }
         }
-        // A COMPILED EXTENSION A CARRIED PACKAGE IMPORTS is produced by
+        // A compiled extension a carried package imports is produced by
         // another edge, so the walk below (`.py` on disk) never carries it,
         // and an edge reaching that edge only through ordering does not
         // declare it: gobject-introspection 1.86.0's `everything` target
@@ -7027,7 +7027,7 @@ impl Runner {
         > = std::sync::OnceLock::new();
         let filled = PY_SIB_FILLED.get_or_init(|| std::sync::Mutex::new(Default::default()));
         for dir in py_dirs {
-            // A module carried from an oversized sys.path root has the ROOT as
+            // A module carried from an oversized sys.path root has the root as
             // its directory, and the root's closure is the walk the closure
             // cap refuses. Only that case is passed over, and remembered so
             // it is not re-walked per task; a closure that succeeds is used
@@ -7058,7 +7058,7 @@ impl Runner {
             }
         }
 
-        // A FILE A CARRIED SCRIPT JOINS ONTO THE SOURCE ROOT IT IS HANDED.
+        // A file a carried script joins onto the source root it is handed.
         // Chromium's bindings scripts take `--root_src_dir` and open
         // `os.path.join(self._root_src_dir, "third_party", ..., "x.conf")`;
         // GN declares such a file for some of the actions running that code
@@ -7086,8 +7086,8 @@ impl Runner {
             }
         }
 
-        // THE GENERATED MODULES A BINARY PROTO GENERATOR IMPORTS FROM ITS
-        // `-p` PATHS. Chromium's binary_proto_generator puts each `-p`
+        // The generated modules a binary proto generator imports from its
+        // `-p` paths. Chromium's binary_proto_generator puts each `-p`
         // directory on sys.path and the subclass imports a protoc `_pb2`
         // module from it; the action reaches protoc's edge only through a
         // static library's order-only deps, so the module is never an input
@@ -7126,7 +7126,7 @@ impl Runner {
             }
         }
 
-        // THE IMPORT CLOSURE CHROMIUM RECORDED FOR A PYTHONPATH ROOT. A
+        // The import closure chromium recorded for a PYTHONPATH root. A
         // `run_with_pythonpath.py -I <root>` command imports packages from
         // the root that splice further roots onto sys.path inside functions
         // (web_idl's `_setup_sys_path` adds `tools`, where idl_parser
@@ -7169,7 +7169,7 @@ impl Runner {
             }
         }
 
-        // A PROGRAM IN A node_modules PACKAGE'S bin/ RUNS INSIDE ITS PACKAGE,
+        // A program in a node_modules PACKAGE'S bin/ runs inside its package,
         // whichever reader carried it: devtools' build_inspector_overlay.py
         // execs `devtools_paths.rollup_path()` itself, so no node.py command
         // line names the bin, it arrived alone, and node died `Cannot find
@@ -7181,7 +7181,7 @@ impl Runner {
             .filter_map(|i| node_bin_package(&i.build_path))
             .filter(|pkg| self.config.build_dir.join(pkg).is_dir())
             .collect();
-        // Rollup loads a `--plugin <name>` by PACKAGE NAME from its own
+        // Rollup loads a `--plugin <name>` by package name from its own
         // node_modules (`@rollup/plugin-<name>`, `rollup-plugin-<name>`),
         // and the overlay script names `terser` in its own source, not on
         // the command line: every rollup plugin package beside a carried
@@ -7212,14 +7212,14 @@ impl Runner {
             }
         }
 
-        // A file named INSIDE a -Wl group is an input no branch above
+        // A file named inside a -Wl group is an input no branch above
         // sees: the token starts with '-', so every file-arg branch skips
         // it, and json-c's version script additionally sits in the SOURCE
         // root, one level above the build dir the non-gcc blanket covers
-        // (server edition 2026-08-23, ld.bfd: "cannot open linker script
+        // (server edition, ld.bfd: "cannot open linker script
         // file /build/source/json-c.sym"). Existence decides, as in the
         // rsp scan above; values of output-taking flags are skipped
-        // because the linker WRITES those. The ninja rspfile is read too,
+        // because the linker writes those. The ninja rspfile is read too,
         // made build-dir-relative as the command line is: meson puts the
         // link arguments there, and qemu passes its plugin symbol list as
         // `-Xlinker --dynamic-list=<build>/plugins/qemu-plugin.symbols`,
@@ -7234,8 +7234,8 @@ impl Runner {
                     let p = Path::new(cand);
                     // A node an edge produces reaches the task through its
                     // edge, and what is on disk under that name is then a
-                    // placement. THAT IS ONLY TRUE WHEN THIS EDGE DECLARES
-                    // IT. compiler-rt's nsan library names its version
+                    // placement. That is only true when this edge declares
+                    // it. compiler-rt's nsan library names its version
                     // script inside -Wl and declares nothing, while another
                     // edge in the same build writes it, so the skip dropped
                     // the only reference there was and ld.bfd exited
@@ -7243,9 +7243,9 @@ impl Runner {
                     // task's own output where it is resolved, and fall
                     // through to the bytes where it is not.
                     //
-                    // THE GRAPH IS ASKED BEFORE THE DISK, and the order is
+                    // The graph is asked before the disk, and the order is
                     // the whole fix rather than a tidying. A file another
-                    // edge has not written YET is not on disk, so an
+                    // edge has not written yet is not on disk, so an
                     // existence test above this resolution drops it before
                     // the resolution can run and the produced-node branch
                     // is reachable only for a file that is already there.
@@ -7320,7 +7320,7 @@ impl Runner {
             .of_kind(Kinds::GRD)
             .map(|i| i.build_path.clone())
             .collect();
-        // A GRD AN EDGE PRODUCES IS NOT ON DISK WHEN ITS CONSUMER RESOLVES,
+        // A GRD an edge produces is not on disk when its consumer resolves,
         // so both passes below would skip it and every member it names would
         // go uncarried. Real ninja reads the grd at load time and orders the
         // consumer after whatever writes each member (qtwebengine's
@@ -7330,7 +7330,7 @@ impl Runner {
         // asked for now: `build_derived_files` returns the realised path, and
         // the passes below walk the real bytes.
         //
-        // ONLY A LOCAL NON-QUERY RUN REALISES. `-t drv` dispatches to
+        // Only a local non-query run realises. `-t drv` dispatches to
         // `subtool`, whose `drv` arm calls `build` with `emit_only` set
         // (cli.tool.is_some()), and a query builds only the generated headers
         // a compile reads (BuildConfig::emit_only).
@@ -7347,7 +7347,7 @@ impl Runner {
         let mut realised_grds: rustc_hash::FxHashMap<PathBuf, PathBuf> =
             rustc_hash::FxHashMap::default();
         if realise_ok {
-            // ONE GRD AT A TIME: `build_paths` fails the whole batch for one
+            // One GRD at a time: `build_paths` fails the whole batch for one
             // unrealisable path, which would turn one bad manifest into a
             // missed member for every produced grd on the edge.
             for df in &produced_grds {
@@ -7357,7 +7357,7 @@ impl Runner {
                     std::slice::from_ref(df),
                 ) {
                     Ok(built) => realised_grds.extend(built),
-                    // A MANIFEST THAT WILL NOT REALISE ENDS THE RESOLUTION,
+                    // A manifest that will not realise ends the resolution,
                     // with the grd named. Deferring is not obviously useless -
                     // a transient failure or a stall is not recorded in the
                     // client's failure memo, so a re-queue would retry - but
@@ -7371,15 +7371,15 @@ impl Runner {
             }
         }
         while let Some(grd) = grd_list.pop() {
-            // THE SPELLING THE MEMBERS JOIN AGAINST IS THE BUILD ONE, never
+            // The spelling the members join against is the build one, never
             // the realised store copy: grit names `Images/x.compressed`
-            // relative to the grd's place in the tree. Only the BYTES come
+            // relative to the grd's place in the tree. Only the bytes come
             // from the realised copy, and only when the tree has none.
             // `grd` is already the graph's build-relative name; joining the
             // build dir onto it gave an absolute path, and the candidates
             // built from it matched no graph node.
             //
-            // EXISTENCE IS ASKED OF THE BUILD DIR, NEVER THE PROCESS CWD: a
+            // Existence is asked of the build dir, never the process cwd: a
             // bare `is_file()` on the graph name would answer about whatever
             // directory the driver happens to run from.
             let on_disk = if self.config.build_dir.join(&grd).is_file() {
@@ -7390,7 +7390,7 @@ impl Runner {
                     .filter(|h| h.is_file())
             };
             let Some(on_disk) = on_disk else {
-                // A PRODUCED GRD WITH NO REALISED COPY IN THIS PROCESS: the
+                // A produced GRD with no realised copy in this process: the
                 // node has a producing edge (`produced_output` answers only
                 // there) but `derived_files` holds no entry for it, and
                 // `derived_files` is per process, so the consumer resolved
@@ -7402,7 +7402,7 @@ impl Runner {
                 // `-t drv` nothing is deferred, because the query must
                 // answer, not re-queue.
                 //
-                // UNOBSERVED ORDERING. Every run so far resolved producers
+                // UNOBSERVED ordering. Every run so far resolved producers
                 // first, so this arm is written to the mechanism rather
                 // than to a log that fired it.
                 if realise_ok {
@@ -7444,7 +7444,7 @@ impl Runner {
                     grd_list.push(r);
                 }
             }
-            // A grd can also reference GENERATED files (a preprocessed
+            // A grd can also reference generated files (a preprocessed
             // .css another task emits), which exist nowhere on disk at
             // scan time and so never pass the existence filter above.
             // A candidate that names a graph node routes as a Built
@@ -7473,7 +7473,7 @@ impl Runner {
                         expand.extend(sibs.iter().filter(|s| **s != nfid));
                     }
                 }
-                // A PRODUCED NODE WITH NO REGISTERED DERIVED FILE: the
+                // A produced node with no registered derived file: the
                 // consumer resolved before its producer, which no declared
                 // input orders after it (grit's `.svg.compressed` files:
                 // the compress edge is nobody's declared input). Defer
@@ -7495,7 +7495,7 @@ impl Runner {
             }
         }
 
-        // THE MANIFESTS A RESOURCE_IDS SPEC SIZES, and their parts. Only
+        // The manifests a RESOURCE_IDS spec sizes, and their parts. Only
         // `.grd`/`.grdp`: the tool reads nothing a manifest includes.
         if let Some(spec) = cmdline.as_deref().and_then(grit_resource_ids_spec) {
             let mut todo = resource_ids_spec_grds(Path::new(&spec));
@@ -7514,11 +7514,11 @@ impl Runner {
             }
         }
 
-        // A `.qrc` entry can name a GENERATED file of an ON-DISK qrc
+        // A `.qrc` entry can name a generated file of an ON-DISK qrc
         // (an undeclared member whose producer resolves late). The
         // candidate that names a graph node routes as a Built input with
         // its co-outputs, the same shape as the grd candidates above.
-        // Members of a GENERATED qrc are not covered here: the qrc is
+        // Members of a generated qrc are not covered here: the qrc is
         // unreadable at (re-)resolution, so they never become candidates
         // single-pass (open shape). A `./` path a shell script the edge runs
         // names (`shell_script_dot_paths`) takes the same route.
@@ -7553,7 +7553,7 @@ impl Runner {
                     expand.extend(sibs.iter().filter(|s| **s != nfid));
                 }
             }
-            // A PRODUCED NODE WITH NO REGISTERED DERIVED FILE: the
+            // A produced node with no registered derived file: the
             // consumer resolved before its producer, which no declared
             // input orders after it (an undeclared generated member of
             // an on-disk qrc, or the generated qrc file itself, which
@@ -7575,7 +7575,7 @@ impl Runner {
             }
         }
 
-        // A FILE THE COMMAND OVERWRITES IS NOT AN INPUT. gcr's gdbus header
+        // A file the command OVERWRITES is not an input. gcr's gdbus header
         // edge depends on the source edge and reruns the same command,
         // which writes both; placed read-only, the `.c` failed the write.
         // Only an input this edge does not itself declare is dropped.
@@ -7584,7 +7584,7 @@ impl Runner {
                 input_set.remove(&w);
             }
         }
-        // A NODE ANOTHER EDGE PRODUCES IS READ FROM THAT EDGE: the last step
+        // A node another edge produces is read from that edge: the last step
         // before the inputs are taken, after every route that tests the disk
         // (argv and response-file tokens, readers, the python, template and
         // grd sibling passes). See rebind_produced_inputs.
@@ -7607,7 +7607,7 @@ impl Runner {
         // nix-ninja-task then copies the file twice; fs::copy preserves
         // the store's 0444 mode, so the second copy dies EACCES on the
         // first's read-only result (css-tree/cjs/tokenizer/index.cjs,
-        // round 69). Dedup is full-equality only: two DIFFERENT sources
+        // round 69). Dedup is full-equality only: two different sources
         // claiming one destination is a real conflict and must keep
         // failing loudly rather than silently dropping one.
         for df in &mut inputs {
@@ -7621,7 +7621,7 @@ impl Runner {
                     .collect();
             }
         }
-        // EVERY INDEPENDENT WRITER'S TREE AT A PATH THIS TASK READS
+        // Every independent writer's tree at a path this task reads
         // (`tree_heads_after`); the task merges them at placement.
         let (reached, multi) =
             reached_tree_inputs(inputs, &self.tree_siblings, &self.tree_writer_outs);
@@ -7638,7 +7638,7 @@ impl Runner {
             inputs.extend(left);
         }
         made_first_each_once(&mut inputs);
-        // A LINK CARRIED AS TEXT IS NOT ALSO CARRIED AS CONTENT. A command
+        // A link carried as text is not also carried as content. A command
         // that names the link (`cat ../icons/a-symbolic.svg`) uploads it again
         // through the argv scan, and the task places inputs before it makes
         // aliases, so the copy would hold the path and the link never appear.
@@ -7663,13 +7663,13 @@ impl Runner {
                 c
             })
         };
-        // UNDER THE EXACT MIRROR THE TASK RUNS THE ORIGINAL COMMAND LINE.
+        // Under the exact mirror the task runs the original command line.
         // The rewrite above turned configure-time absolute paths into `../`
         // chains so they would resolve in a relocated sandbox; with the
         // sandbox at the identical path they resolve as written, and the
         // rewritten form is what breaks: CMake's `file(RELATIVE_PATH)`
         // refuses a `-D` value of `../../lib` ("must be passed a full
-        // path", qtsvg's prl step, 2026-08-23). Discovery above still reads
+        // path", qtsvg's prl step). Discovery above still reads
         // the rewritten view, which is what its existence checks expect;
         // only what the task EXECUTES changes. The `@rsp` respelling is
         // re-applied by argv index, since it appends a suffix to whichever
@@ -7687,8 +7687,8 @@ impl Runner {
             cmdline
         };
 
-        // A COMPILE GETS EVERY INCLUDE DIRECTORY ITS COMMAND NAMES THAT
-        // EXISTS, and the emptiness of that directory is not a term. glib's
+        // A compile gets every include directory its command names that
+        // exists, and the emptiness of that directory is not a term. glib's
         // gio objects carry `-Isubprojects/gvdb` for a build-tree directory
         // nothing stages and `-I../subprojects/gvdb` for a source-tree one
         // holding thirty files, and `-Werror=missing-include-dirs` makes
@@ -7696,7 +7696,7 @@ impl Runner {
         // as a fix because the build-tree spelling happens to be empty, and
         // the package went on failing on the other.
         //
-        // EXISTENCE IS THE WHOLE GUARD, and it is what stops a stand-in
+        // Existence is the whole guard, and it is what stops a stand-in
         // hiding a missing header: where a compile really opens a header
         // under one of these directories the scan declares it and staging
         // creates the directory, so an invented directory can only ever
@@ -7727,7 +7727,7 @@ impl Runner {
         // A command-scoped variable (and the store paths its value names)
         // reaches only a task whose command runs its consumer; every other
         // task's emission is byte for byte what it was without the entry.
-        // A consumer CARRIED as an input counts as well as one on the command
+        // A consumer carried as an input counts as well as one on the command
         // line: ts_library.py, minify_js.py and bundle_js.py run node through
         // `import node`, so node.py is in their import closure and never in
         // their command, and every such qtwebengine task died
@@ -7807,7 +7807,7 @@ impl Runner {
                 })
                 .or(extra_rspfile),
             depfile: build.depfile.clone(),
-            // SHARED, NOT COPIED: a deep clone per task made the index cost
+            // Shared, not copied: a deep clone per task made the index cost
             // grow with tasks times graph size (qtbase's drive peak went
             // from 977 to 1751 MiB).
             producer_index: self.producer_index.clone(),
@@ -7876,7 +7876,7 @@ fn a_still_set_is_named_even_while_other_work_completes() {
     let mut still = None;
     // First observation records the set and prints nothing.
     assert!(Runner::still_set_line_with(&mut still, &stuck, tick).is_none());
-    // Wait for the real interval to elapse, with the set UNCHANGED. A
+    // Wait for the real interval to elapse, with the set unchanged. A
     // completion elsewhere does not touch `still`, which is the whole point:
     // it lives on the Runner, not in `wait`.
     std::thread::sleep(tick * 3);
@@ -8033,7 +8033,7 @@ fn workers_keep_order_width_and_the_first_error() {
     assert!(peak.load(Ordering::SeqCst) <= 8);
     assert!(threads.lock().unwrap().len() <= 8, "a thread per item");
 
-    // The width is REACHED: each item holds its slot until eight are live
+    // The width is reached: each item holds its slot until eight are live
     // (bounded wait), so a serial or narrower implementation reads below 8.
     let (live, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
     in_order_by_workers(&items[..16], 8, |i| {
@@ -8128,7 +8128,7 @@ fn shared_library_spelling(name: &str) -> bool {
 /// respelled with `..`. glib is not that shape on either route, since meson
 /// emits both of its spellings relative and the compiler drop-in passes the
 /// package's own flags through, so this waits for a witness.
-/// The include directories a command names, EXACTLY AS SPELLED.
+/// The include directories a command names, exactly as spelled.
 ///
 /// The primitive under `include_dirs_named`, extracted rather than copied
 /// when the forced-include reader needed the same flags: that reader wants
@@ -8301,7 +8301,7 @@ fn include_dir_flags(cmdline: &str) -> Vec<(usize, String)> {
 }
 
 /// The include directories the macro-arm reader resolves through, relative to
-/// the build dir. An absolute directory OUTSIDE the project tree is dropped,
+/// the build dir. An absolute directory outside the project tree is dropped,
 /// not climbed to: fontforge's `-isystem /nix/store/...-freetype-dev/...`
 /// became `../../../nix/store/...`, freetype's `FT_*_H` arms resolved through
 /// it as build-relative store headers that dodge the store filter, and the
@@ -8344,7 +8344,7 @@ fn include_dirs_named(cmdline: &str, build_dir: &Path) -> Vec<String> {
 /// The include directories a compile's command names that the task has to
 /// create, as relative paths under `build_dir`.
 ///
-/// A FREE FUNCTION SO BOTH GUARDS ARE REACHABLE BY A TEST. Written inline it
+/// A free function so both guards are reachable by a test. Written inline it
 /// was three chained filters inside `new_task`, where a mutant deleting
 /// either one survives every gate: the confinement guard is exercised by no
 /// fixture that builds, and the existence guard only by one that does not.
@@ -8359,7 +8359,7 @@ fn named_dirs_to_create(
         .filter(|n| {
             // A later pass: under the build dir, where placement and hooks
             // write, configure's record answers, asked for the walk's spelling
-            // of where the name LANDS (`-I.` is the build dir itself, `./gen`
+            // of where the name lands (`-I.` is the build dir itself, `./gen`
             // is `gen`, `../build/gen` climbs back to `gen`, a link configure
             // left is followed as the kernel follows it). Outside the build
             // dir, and in a directory the walk skips, nothing was recorded:
@@ -8410,7 +8410,7 @@ impl BuildDirWalk {
     /// so (a node with an input edge, or a declared depfile). An alias that
     /// is uploaded too keeps its upload.
     ///
-    /// A FILE THE GRAPH PRODUCES IS NOT THIS WALK'S TO NAME, and
+    /// A file the graph produces is not this walk's to name, and
     /// not its to upload either. The walk runs before any task is
     /// created and `add_derived_file` keeps the first registration,
     /// so an output that already exists on disk (placed by an
@@ -8421,10 +8421,10 @@ impl BuildDirWalk {
     /// carried that upload's store path to the output's aliases:
     /// placed as links to a plain file, refreshed into copies,
     /// installed as three identical files (onetbb, configuration B,
-    /// 2026-09-04). Keeping the upload in the walk's map, out of
+    ///). Keeping the upload in the walk's map, out of
     /// the node, still paid one store add per placed product per
     /// pass, consumed only by an edge naming its own output, which
-    /// the choke point in `new_task` drops anyway; and the map's LENGTH
+    /// the choke point in `new_task` drops anyway; and the map's length
     /// gates the blanket, so a tree grown by an earlier pass could
     /// switch the blanket off for every later task. The producing
     /// edge keeps the node and the walk pays nothing for it.
@@ -8448,7 +8448,7 @@ impl BuildDirWalk {
 /// Walks `build_dir` and decides what `read_build_dir` takes from it, but
 /// for what an edge makes (`leave_produced`). The first pass (no `recorded`)
 /// answers from the disk.
-/// A LATER PASS ANSWERS FROM WHAT CONFIGURE LEFT: an upload, an alias or an
+/// A later pass answers from what configure left: an upload, an alias or an
 /// empty directory configure did not leave is something a hook, a test run
 /// (ctest's Testing/) or placement wrote since, and the first pass never saw
 /// it. The files stay on disk.
@@ -8575,7 +8575,7 @@ mod include_dirs_named_tests;
 /// The producing edge's output for a path named inside a `-Wl` group, where
 /// the graph holds one and another edge writes it.
 ///
-/// GRAPH NAMES ARE NINJA SPELLINGS, so an ABSOLUTE candidate cannot match a
+/// Graph names are NINJA spellings, so an absolute candidate cannot match a
 /// lookup taken on the spelling as written. Both spellings occur in the same
 /// class: compiler-rt names its version script relative and cmake emits the
 /// flag absolute, so a reader that skips the relativization resolves one of
@@ -8584,9 +8584,9 @@ mod include_dirs_named_tests;
 /// be present. A path outside the build directory has no graph node by
 /// construction.
 ///
-/// FREE RATHER THAN A METHOD so both guards are reachable from a test with no
-/// Runner and no daemon. WHAT A TEST OF IT CANNOT REACH IS THE ORDER: this
-/// resolution runs ABOVE the existence test in `new_task`, and that ordering
+/// Free rather than a method so both guards are reachable from a test with no
+/// Runner and no daemon. What a test of it cannot reach is the order: this
+/// resolution runs above the existence test in `new_task`, and that ordering
 /// is the fix rather than this predicate. The gate arms are its only
 /// instruments, at two revisions on both configurations.
 pub fn wl_produced_output(
@@ -8604,7 +8604,7 @@ pub fn wl_produced_output(
         cand.into()
     };
     let fid = files.lookup(&name)?;
-    // A SOURCE FILE IS NOT A PRODUCED NODE. Without this the reader would
+    // A source file is not a produced node. Without this the reader would
     // prefer a graph entry for an ordinary checked-in linker script over its
     // own bytes, which is the same file by a longer route today and a
     // dangling reference the moment it is not.
@@ -8631,7 +8631,7 @@ pub fn persist_resolve_caches(
 /// without.
 ///
 /// An allowlist, and the polarity is the one this tree has already paid for
-/// twice: it is safe where it gates something the build merely CARRIES and
+/// twice: it is safe where it gates something the build merely carries and
 /// unsafe where it gates something required for CORRECTNESS. Every entry here
 /// is the second kind, so a missing name is a build failure rather than a
 /// slower build, and the failure names the tool rather than the variable.
@@ -8667,33 +8667,33 @@ pub fn persist_resolve_caches(
 /// giscanner (`utils.py` `get_system_data_dirs`, reached from
 /// `transformer.py`), not from the search-path list in the error.
 ///
-/// NIX_GOBJECT_INTROSPECTION_DEFAULT_FALLBACK_LIBPATH is the SILENT HALF of
+/// NIX_GOBJECT_INTROSPECTION_DEFAULT_FALLBACK_LIBPATH is the silent half of
 /// that same class, and it is why the two land together. giscanner's
 /// `_get_default_fallback_libpath` falls back to `outputs`/`lib`/`out`, which
 /// this list deliberately withholds, and then to `""` with its own comment
 /// saying the shared library will not be prepended with a path. So the scan
-/// SUCCEEDS and writes a `.gir` whose `shared-library` has no store path, the
+/// succeeds and writes a `.gir` whose `shared-library` has no store path, the
 /// build stays green, and the failure surfaces as a dlopen miss in whatever
 /// later loads the typelib. Fixing the loud half alone arms this one. Its
-/// value IS the outer output, which the placeholder rewrite below is what
+/// value is the outer output, which the placeholder rewrite below is what
 /// makes safe to forward.
 ///
-/// GETTEXTDATADIRS is where msgfmt looks for ITS rules (`<dir>/its/*.loc`)
+/// GETTEXTDATADIRS is where msgfmt looks for its rules (`<dir>/its/*.loc`)
 /// when no `--datadirs` names them. gettext's env hook appends
 /// `$dep/share/gettext` per build input, so polkit's `polkit.its` reaches
 /// the outer shell through it and a task that inherits nothing dies `cannot
 /// locate ITS rules for <name>.policy.in` with the rules present in polkit's
-/// output (colord 1.4.8 and malcontent, 2026-10-16). The value is store
+/// output (colord 1.4.8 and malcontent). The value is store
 /// paths, so the extraction below declares them as inputs.
 ///
-/// GI_TYPELIB_PATH is NOT here, and the elimination is a claim about
+/// GI_TYPELIB_PATH is not here, and the elimination is a claim about
 /// giscanner alone: it is set by the same hook, and no file in the scanner
-/// reads it. An edge that RUNS a typelib consumer is a different question and
+/// reads it. An edge that runs a typelib consumer is a different question and
 /// is unasked.
 ///
-/// DEFER(a task needs a forwarded name whose value is NOT entirely store
+/// DEFER(a task needs a forwarded name whose value is not entirely store
 /// paths): that is the case the name form below cannot express, and the only
-/// one worth the risk. The upgrade is NOT reading the values and forwarding
+/// one worth the risk. The upgrade is not reading the values and forwarding
 /// whatever is entirely store paths: that admits PATH, which inside a build
 /// is exactly that, and the emitted PATH is gated on purpose
 /// (`command_names_toolchain`, `require_cc`, 27 store paths of compiler
@@ -8754,7 +8754,7 @@ fn is_named(path: &Path, name: &str) -> bool {
         .is_some_and(|dir| dir.last().is_none_or(|b| *b == b'/'))
 }
 
-/// A forwarded variable only ONE tool reads, with the program names whose
+/// A forwarded variable only one tool reads, with the program names whose
 /// presence on a command line admits it. Forwarding it to every task would
 /// add its store paths to every task in every build that sets it (gettext
 /// is in most meson closures), a re-key of banked compiles for a variable
@@ -8856,7 +8856,7 @@ pub fn passed_env_names(
 /// the compiler-wrapper variables are scanned, so a single path, a file
 /// inside one and a `:`-separated list all reach the sandbox.
 ///
-/// LOUD where a silent pass would fail later inside the sandbox: a value that
+/// Loud where a silent pass would fail later inside the sandbox: a value that
 /// spells the store directory but names no valid store path, and an absolute
 /// path outside the store, which no sandboxed task can open. The second is
 /// allowed when the build asked for host access (`--allow-host-commands`),
@@ -8943,7 +8943,7 @@ fn forwarded_to_every_task(key: &str) -> bool {
         || key == "NIX_GOBJECT_INTROSPECTION_DEFAULT_FALLBACK_LIBPATH"
 }
 
-/// A test fixture directory, removed when dropped and removed FIRST as
+/// A test fixture directory, removed when dropped and removed first as
 /// well: the name is per process and a pid is reused, so an earlier run's
 /// leftovers would arrive as this run's state. Removing only at the start
 /// left one directory per test per run in the host's temp directory.
@@ -8984,13 +8984,13 @@ mod forwarded_to_tasks_tests;
 /// Whether this edge's real inputs have to be discovered rather than taken
 /// from the graph.
 ///
-/// ONE PREDICATE, TWO GATES. The scan gate and the built-input gate asked
+/// One predicate, two gates. The scan gate and the built-input gate asked
 /// this question separately and answered it differently, and the pair is what
 /// made Fortran unbuildable: the scan gate read `deps`/`depfile` and the
 /// dynamic gate read `deps` alone, so an edge could be scanned and never given
 /// anything to scan.
 ///
-/// A COMMAND THAT PROVABLY COMPILES IS SCANNED WITH NO DEPFILE. A meson
+/// A command that provably compiles is scanned with no depfile. A meson
 /// custom target compiling with `-c` declares neither (NetworkManager
 /// 1.58.1's `clang -target bpf -c ../src/core/bpf/clat.bpf.c`), so its
 /// `#include "clat.h"` beside the source was never carried and the task
@@ -9035,7 +9035,7 @@ fn tool_name_stem(program: &str) -> &str {
     base.rsplit('-').next().unwrap_or(base)
 }
 
-/// The command provably COMPILES, whatever its output is called.
+/// The command provably compiles, whatever its output is called.
 ///
 /// `link_shaped_outputs` reads the output NAME, and one name is genuinely
 /// ambiguous: krb5 compiles its PIC objects to a `.so` suffix, so
@@ -9049,7 +9049,7 @@ fn tool_name_stem(program: &str) -> &str {
 /// So the name is not asked to carry it. `-c` is what the compiler itself
 /// reads to decide, it is already on the command line, and no link has one.
 ///
-/// A `-c` DIRECTLY AFTER A SHELL IS NOT EVIDENCE, and reading it as evidence
+/// A `-c` directly after a shell is not evidence, and reading it as evidence
 /// would call every shell-wrapped link a compile, routing links back through
 /// the dynamic-task path that made every mkCMakePackage target unresolvable.
 /// A command whose real compiler sits inside a single quoted `sh -c` argument
@@ -9076,11 +9076,11 @@ fn command_is_compile(cmdline: Option<&str>) -> bool {
 
 /// Every declared output is plainly a LINK product.
 ///
-/// THE POLARITY IS THE WHOLE POINT AND GETTING IT BACKWARDS SHIPPED A
-/// REGRESSION. `is_compile_task` may safely ask "is this provably a compile",
+/// The polarity is the whole point and getting it BACKWARDS shipped a
+/// regression. `is_compile_task` may safely ask "is this provably a compile",
 /// because an unrecognised output there merely keeps the wider input set.
 /// Discovery is the opposite: an unrecognised output that answers "not a
-/// compile" runs NO discovery, declares no headers, and the task dies on the
+/// compile" runs no discovery, declares no headers, and the task dies on the
 /// first include. So this asks whether the output is provably a LINK, and
 /// anything unfamiliar falls to the side that still discovers.
 ///
@@ -9091,7 +9091,7 @@ fn command_is_compile(cmdline: Option<&str>) -> bool {
 /// run" looks like from outside.
 fn link_shaped_outputs<'a>(mut outs: impl Iterator<Item = &'a str>) -> bool {
     let link_shaped = |path: &str| {
-        // THE FILE NAME, NEVER THE PATH. meson puts a shared library's
+        // The file name, never the PATH. meson puts a shared library's
         // objects in `<target>.so.p/`, so `libword1.so.p/word1lib.c.o`
         // contains `.so.` in a DIRECTORY component while being an object -
         // testing the whole path called every object under every shared
@@ -9116,7 +9116,7 @@ fn link_shaped_outputs<'a>(mut outs: impl Iterator<Item = &'a str>) -> bool {
     }
 }
 
-/// A task that LINKS rather than compiles: every declared output is plainly a
+/// A task that links rather than compiles: every declared output is plainly a
 /// link product and the command does not compile.
 ///
 /// The two halves each exclude a real ambiguity. The name half alone calls
@@ -9128,7 +9128,7 @@ fn is_link_task<'a>(cmdline: Option<&str>, outs: impl Iterator<Item = &'a str>) 
     link_shaped_outputs(outs) && !command_is_compile(cmdline)
 }
 
-/// A COMPILER OPENS A FILE THE GRAPH NEVER DECLARED, and this is the edge
+/// A compiler opens a file the graph never declared, and this is the edge
 /// where it happens. CMake compiles Fortran in two edges: one preprocesses
 /// `x.f` into `x.f-pp.f`, and a second compiles the `-pp.f` with
 /// `-fpreprocessed`. The second declares only the `-pp.f`, because under
@@ -9141,7 +9141,7 @@ fn is_link_task<'a>(cmdline: Option<&str>, outs: impl Iterator<Item = &'a str>) 
 /// neither the scan nor the dynamic path: there was nothing to fix in the
 /// scanner because the scanner was never reached.
 ///
-/// liblapack, 2026-08-31. Its ILP64 variant generates its sources into the
+/// liblapack. Its ILP64 variant generates its sources into the
 /// build directory, so the file is not merely undeclared, it does not exist
 /// until another task writes it.
 fn consumes_preprocessed_fortran(task: &Task) -> bool {
@@ -9155,7 +9155,7 @@ fn consumes_preprocessed_fortran(task: &Task) -> bool {
 
 /// Where a task writes its command transcript under `-v`.
 ///
-/// ONE FUNCTION, TWO CALL SITES, and that is the point: the derivation
+/// One function, two call sites, and that is the point: the derivation
 /// declares this path and the runner reads the output back at it. A predicate
 /// written twice in this tree has diverged within a day before, so both sides
 /// ask this rather than each deriving a name from its own copy of the output
@@ -9341,14 +9341,14 @@ fn build_task_derivation<'t>(
     // placeholder would be baked into checksummed LTO bytecode, so the
     // equal-length byte rewrite that restores it cannot reach it.
     // The same holds for a compile whose -D/-U literals a znver4 gcc
-    // splits into overlapping vector stores (nss secload.c, 2026-11-03):
+    // splits into overlapping vector stores (nss secload.c):
     // the byte swap cannot reach those pieces either. Detected here, at
     // emission, from the command line: a literal occurrence of an outer
     // path inside a -D or -U argument takes the raw arm. Whole-path
     // occurrences elsewhere still take the placeholder.
     let lto_raw = keeps_outer_paths(task, cmdline);
     // Mirror any include directory the command names inside the outer
-    // derivation's own output. Computed BEFORE the placeholder rewrite,
+    // derivation's own output. Computed before the placeholder rewrite,
     // because the rewrite is what makes the outer path unrecognisable, and
     // empty for every command that names no such directory.
     let outer_stage = outer_include_stage_dirs(cmdline, outer_output_paths());
@@ -9356,7 +9356,7 @@ fn build_task_derivation<'t>(
         .iter()
         .map(|(_, staged)| format!("-I{}", staged.display()))
         .collect();
-    // THE COMMAND AND THE DECLARED OUTPUT MUST NAME ONE PATH. An output
+    // The command and the declared output must name one path. An output
     // staged under OUTER_STAGE_DIR moved; the command still spells it inside
     // the outer output, and the placeholder rewrite below would send that
     // spelling to a store path that exists nowhere in the sandbox. The task
@@ -9364,7 +9364,7 @@ fn build_task_derivation<'t>(
     // else, which is exactly the "declared output was not written by the
     // command" failure this class produces.
     //
-    // The pairs go FIRST, so the whole output path is redirected to the
+    // The pairs go first, so the whole output path is redirected to the
     // stage directory while every other occurrence of the outer output -
     // an include path, a prefix in an argument - still takes the
     // placeholder from the map below. Applied on the LTO arm too: that arm
@@ -9462,7 +9462,7 @@ fn build_task_derivation<'t>(
     // environment would put the invoking shell's noise into every drv
     // hash. A value inside the store also becomes an input so the
     // sandbox can actually exec it.
-    // Every failure below is LOUD. The first version of this block skipped an
+    // Every failure below is loud. The first version of this block skipped an
     // unset variable, a non-UTF-8 store path and an unparseable one, all in
     // silence, and set the environment variable regardless of whether the
     // matching input was added. Each of those produces a derivation that looks
@@ -9509,27 +9509,27 @@ fn build_task_derivation<'t>(
     // Needed by all tasks.
     drv.inputs
         .insert(SingleDerivedPath::Opaque(tools.bash.clone()));
-    // THE COMPILER ONLY WHERE THE COMMAND NAMES ONE. The wrapper's closure
+    // The compiler only where the command names one. The wrapper's closure
     // is 27 store paths against 14 for every other tool a task carries,
     // and under a round each path in a task's closure is one acquisition
     // of the daemon's store mutex at realise (consumer's profile,
-    // 2026-09-04). A generator, a `cmake -E` step or a python script
+    //). A generator, a `cmake -E` step or a python script
     // gets a 14-path closure; anything naming cc, ld, ar, gfortran and
     // the rest by any spelling keeps it, as does every `deps = gcc`
     // edge.
     //
-    // AND EVERY EDGE THAT WRITES AN OBJECT, whatever its command line says.
+    // And every edge that writes an object, whatever its command line says.
     // A generator can compile without naming a compiler: glib's probe object
     // comes from `dtrace -G -s gobject_probes.d -o gobject_probes.o`, which
     // execs gcc from inside systemtap, and the task died in python's
     // subprocess with "No such file or directory: 'gcc'". The command line
-    // cannot answer this question and the OUTPUT SHAPE can, which is the
+    // cannot answer this question and the output shape can, which is the
     // discriminator `is_compile_task` already uses for the same population.
     // Loud, not silent, in that case too, which is why it was findable at
     // all, but the loudness was the whole remedy and a package cannot build
     // on it.
     //
-    // STILL GATED, and the gate is the point: an edge writing anything other
+    // Still gated, and the gate is the point: an edge writing anything other
     // than objects keeps the 14-path closure. Carrying the wrapper
     // unconditionally re-keys every task and spends 27 store paths on each,
     // one acquisition of the daemon's store mutex per path at realise.
@@ -9539,22 +9539,22 @@ fn build_task_derivation<'t>(
         task.outputs.iter().filter_map(|p| p.to_str()),
     );
     if needs_cc {
-        // THE INSERT CONDITION IS THE ORIGINAL ONE, `!names_only_absolute_toolchain`,
-        // and THAT IS WHAT KEEPS EMISSION IDENTICAL. Widening it to "the compiler
+        // The insert condition is the original one, `!names_only_absolute_toolchain`,
+        // and that is what keeps emission identical. Widening it to "the compiler
         // resolved" would re-key every edge that names its toolchain by absolute
         // path - mesa-libclc's 514 `clang` tasks among them - because the old code
         // inserted nothing for those and they have banked outputs. The condition
         // below is unchanged, so wherever `cc` resolves the same path is inserted
         // under the same test.
         //
-        // WHAT MOVES IS ONLY THE ABSENT CASE, and there the old code called
+        // What moves is only the absent case, and there the old code called
         // `require_cc` and ABORTED, so no derivation existed to invalidate. Two
         // shapes reach it and they must part company:
         //
-        //   a command that NAMES a toolchain without an absolute path - it comes
+        //   a command that names a toolchain without an absolute path - it comes
         //     from PATH and the absence is a real defect, so the refusal still
         //     fires, now naming the command in it.
-        //   a command that names NO toolchain - the edge is `deps = gcc` or its
+        //   a command that names no toolchain - the edge is `deps = gcc` or its
         //     output is object shaped. `cc_lookup_is_implied` decides which: a
         //     generator writing an object execs the compiler and needs it, and
         //     is refused; an absolute tablegen writing a `.inc` is not, and
@@ -9565,14 +9565,14 @@ fn build_task_derivation<'t>(
                 drv.inputs.insert(SingleDerivedPath::Opaque(cc.clone()));
             } else if cc_lookup_is_implied(cmdline, task.outputs.iter().filter_map(|p| p.to_str()))
             {
-                // THE REFUSAL NAMES THE COMMAND IT REFUSED. Without this the abort
+                // The refusal names the command it refused. Without this the abort
                 // carries the message and nothing else, and the task never emits a
                 // derivation, so the command cannot be recovered afterwards: `nix
                 // derivation show` needs a drv and `nix path-info` needs an output,
                 // and a refused edge produces neither. A reader is then left
                 // guessing which command tripped a predicate over a name list,
                 // which is what this cost on 2026-10-13 (a rustc/LLVM round, 32
-                // tasks, both sides reading a command from a DIFFERENT task that
+                // tasks, both sides reading a command from a different task that
                 // had succeeded). Truncated because a command can be megabytes and
                 // the part that matters is the head; `-v` reproduces it in full.
                 let shown: String = cmdline.chars().take(400).collect();
@@ -9584,7 +9584,7 @@ fn build_task_derivation<'t>(
     }
     drv.inputs
         .insert(SingleDerivedPath::Opaque(tools.coreutils.clone()));
-    // THE BUILDER IS IN EVERY KEY TWICE, here and as the `builder` string,
+    // The builder is in every key twice, here and as the `builder` string,
     // and that is what makes a one-character task-binary fix re-derive every
     // banked compile. Under a stable builder path the binary is supplied to
     // the sandbox the way nix supplies `/bin/sh`, so it is machinery rather
@@ -9612,12 +9612,12 @@ fn build_task_derivation<'t>(
     // Handle when rule's dep = gcc, which means we need to find all the
     // implicit header dependencies normally handled by gcc's depfiles.
     //
-    // A DEPFILE WITHOUT deps=gcc IS THE SAME PROMISE IN ANOTHER SPELLING.
+    // A depfile without deps=gcc is the same promise in another spelling.
     // meson's nasm rule declares `depfile =` and no `deps`, so its .asm
     // sources took the no-discovery path and their %include helpers were
     // never uploaded: libvmaf's cpuid.asm died `unable to open include
     // file 'ext/x86/x86inc.asm'` with the file in the source tree (tenth
-    // class, 2026-08-23). The scan over a non-source input is inert - a
+    // class). The scan over a non-source input is inert - a
     // file with no include directives contributes nothing - so the wider
     // gate can only over-declare, which is the pipeline's safe polarity.
     let mut discovered_inputs: Vec<DerivedFile> = Vec::new();
@@ -9673,17 +9673,17 @@ fn build_task_derivation<'t>(
                     SingleDerivedPath::Built { .. } => None, // Will be filled in by dynamic task derivation
                 })
                 .chain(task.store_srcs.iter().cloned())
-                // A DIRECTORY IS NOT A TRANSLATION UNIT, AND THIS SITE IS
-                // THE SIBLING OF THE ONE IN `subtool/dynamic_task.rs`. The
-                // virtual map built just below is the IDENTITY, so a
-                // directory-shaped input is a seed AND a virtual key;
+                // A directory is not a translation unit, and this site is
+                // the sibling of the one in `subtool/dynamic_task.rs`. The
+                // virtual map built just below is the identity, so a
+                // directory-shaped input is a seed and a virtual key;
                 // `canonicalize_cached` answers the virtual hit before
                 // reaching its own directory check and the walk reads it.
                 // Found by sweeping for siblings after the dynamic site was
                 // fixed, which is the step that was owed and skipped at the
                 // first fix of this shape.
                 //
-                // A path that does not exist yet is KEPT: `is_dir` is false
+                // A path that does not exist yet is kept: `is_dir` is false
                 // for it, and this map exists precisely so a generated input
                 // resolves before it is written. Failing toward the wider
                 // seed set is the polarity `is_compile_task` already uses.
@@ -9763,14 +9763,14 @@ fn build_task_derivation<'t>(
         }
     }
 
-    // A TASK OUTPUT AND AN UPLOAD OF THE SAME NAME ARE ONE FILE, AND THE
-    // OUTPUT IS THE ONE THE BUILD MEANS. dav1d 1.5.3 on the ninja route:
+    // A task output and an upload of the same name are one file, and the
+    // output is the one the build means. dav1d 1.5.3 on the ninja route:
     // `include/vcs_version.h` is claimed by the edge that generates it and
     // by an upload of a file of that name, and `create_symlinks` refuses the
     // second rather than choosing, so the task dies in sandbox setup with
     // "Two different files claim one build path".
     //
-    // THE PASS BELOW CANNOT SEE IT. It filters to `Opaque` before grouping,
+    // The pass below cannot see it. It filters to `Opaque` before grouping,
     // which is right for the collision it was written for (one file uploaded
     // twice at two contents) and blind to this one, where the two claimants
     // are different KINDS. The discriminator is the variant, `Built` against
@@ -9778,7 +9778,7 @@ fn build_task_derivation<'t>(
     // to encode the build path and would be a naming convention doing a
     // type's work.
     //
-    // NOT TWO SOURCES DISAGREEING. Both dav1d claimants hold the same bytes:
+    // Not two sources DISAGREEING. Both dav1d claimants hold the same bytes:
     // the supposed source is itself `/* auto-generated, do not edit */` and
     // one `#define DAV1D_VERSION`. This is the class where a later pass
     // adopts a placed product as an input, reaching a fourth route beyond the
@@ -9828,19 +9828,19 @@ fn build_task_derivation<'t>(
         }
     }
 
-    // ONE BUILD PATH, ONE CONTENT. A file the outer build regenerates
+    // One build path, one content. A file the outer build regenerates
     // while discovery is scanning (gperf: automake's remake rule re-runs
     // `config.status config.h` under make -j beside the compiles) gets
     // uploaded at two different contents by two scans; both encodings
     // survive the string-keyed dedup above, and the task then dies in
     // sandbox setup: "Two different files claim one build path." Group
-    // opaque inputs by build path; on a collision, upload the file AS IT
-    // NOW STANDS and keep only that spelling - failing toward a fresh
+    // opaque inputs by build path; on a collision, upload the file as it
+    // now stands and keep only that spelling - failing toward a fresh
     // read, never toward picking one of two stale spellings.
     //
-    // THE KEY IS THE NORMALIZED PATH, NOT THE RAW SPELLING. libpq's link
+    // The key is the normalized path, not the raw spelling. libpq's link
     // declares `src/port/../include/pg_config_os.h` while another input names
-    // `src/include/pg_config_os.h`: ONE file, TWO spellings, and keying on the
+    // `src/include/pg_config_os.h`: one file, two spellings, and keying on the
     // raw string put them in different groups so no collision fired and the
     // task died at emit with "Two different files claim one build path". The
     // normalization is LEXICAL (`lexical_join` pops `..` against the path's
@@ -9874,8 +9874,8 @@ fn build_task_derivation<'t>(
         }
     }
 
-    // STAGE THE HEADERS THE COMMAND EXPECTS TO FIND INSIDE THE OUTER OUTPUT.
-    // This has to happen HERE, in the driver, and not in discovery: a
+    // Stage the headers the command expects to find inside the outer output.
+    // This has to happen here, in the driver, and not in discovery: a
     // compile's dependency discovery runs inside the task sandbox, where the
     // outer derivation's output does not exist, so the files cannot be read
     // there. Measured on configuration B, where the mirrored `-I` arrived on
@@ -9917,7 +9917,7 @@ fn build_task_derivation<'t>(
             swapped += 1;
         }
         if swapped > 0 && !task.raw_outer {
-            // NAME THE PATHS, NOT JUST THE COUNT. The count alone leaves the
+            // Name the paths, not just the count. The count alone leaves the
             // consumer's resumability gate refusing a whole family on a
             // number it cannot act on; the names say which outer outputs
             // impose the condition, so they can classify per path. Sorted
@@ -9931,18 +9931,18 @@ fn build_task_derivation<'t>(
         }
     }
 
-    // The sandbox build dir must be at least as DEEP as the longest
+    // The sandbox build dir must be at least as deep as the longest
     // `..` climb any input or command token makes: the default
     // /build/source/build is 3 deep, and Chromium's GN graph references
     // sources 5 levels up (../../../../../src/...), which escaped to
     // filesystem root and died at mkdir /src. Mirror the trailing
-    // components of the REAL build dir so relative paths resolve to the
+    // components of the real build dir so relative paths resolve to the
     // same names on either side.
     let cmd_climb = words_starting(cmdline, "..")
         .map(|tok| leading_parent_components(Path::new(tok)))
         .max()
         .unwrap_or(0);
-    // Computed AFTER discovery merging: discovered includes (and python
+    // Computed after discovery merging: discovered includes (and python
     // siblings) also climb, and a max_up taken before they were added
     // left this task a 3-deep sandbox for 5-up inputs, escaping to /.
     let max_up = task
@@ -9957,16 +9957,16 @@ fn build_task_derivation<'t>(
         .max()
         .unwrap_or(0)
         .max(cmd_climb);
-    // EXACT MIRROR FIRST. A drop-in runs this driver inside the package's
+    // Exact mirror first. A drop-in runs this driver inside the package's
     // own derivation, so the real build dir is already under the sandbox
     // root (`/build/<src>/build`) and the task's own /build is an empty
-    // writable tree: the task can place every input at the IDENTICAL
+    // writable tree: the task can place every input at the identical
     // absolute path. That is the only placement under which the absolute
     // paths CMake writes into generated FILES resolve - `cmake_pch.hxx`
     // opens with `#include "/build/<src>/build/include/QtSvg/QtSvg"` and
     // AutogenInfo.json carries `SRC:`/`BUILD:` roots; the trailing-
     // components mirror below rewrites command lines and cannot reach
-    // file contents (qtsvg, 2026-08-23; GN emits relative paths, which
+    // file contents (qtsvg; GN emits relative paths, which
     // is why the chromium rounds never met it). Every relative input and
     // every cd-compensated `../` chain still lands, because under POSIX a
     // `..` at `/` is a no-op: a five-up alias from a two-deep dir climbs
@@ -9974,7 +9974,7 @@ fn build_task_derivation<'t>(
     // The mirror is kept for a build dir outside /build (a dev shell).
     mirror_build_dir(&mut drv, &task.build_dir, max_up)?;
 
-    // THE ABI GENERATION IS IN THE KEY, and it is the only thing that is once
+    // The ABI generation is in the key, and it is the only thing that is once
     // the builder path stops moving. Absent unless a stable builder is
     // configured, so a tree that does not use one emits exactly what it
     // always emitted whatever the generation says.
@@ -9996,7 +9996,7 @@ fn build_task_derivation<'t>(
     // Inserted only when non-empty, for the same hash-stability reason as the
     // aliases.
     //
-    // THIS LIST RIDES passAsFile LIKE THE OTHER TWO, and until it did it was
+    // This list rides passAsFile like the other two, and until it did it was
     // the one that could not be passed at all. It accumulates one entry per
     // make directory, so it scales with the package rather than with the
     // command, and libLLVMDemangle's archive edge emitted 132,267 bytes
@@ -10004,7 +10004,7 @@ fn build_task_derivation<'t>(
     // with "Argument list too long" while argv is four short arguments, so
     // the error names the argument list and the cause is one env string.
     // The other eleven variables in that derivation totalled 3,356 bytes.
-    // Measured 2026-10-05 on q1lgaz3v8y6nxcbklns2kjgr3vs3r6x7-ninja-build.drv,
+    // Measured on q1lgaz3v8y6nxcbklns2kjgr3vs3r6x7-ninja-build.drv,
     // which had survived 11,485 tasks of the same package before this edge.
     // No sysctl raises the limit; it is a compile-time constant.
     if let Some(dirs) = &task.make_dirs {
@@ -10034,16 +10034,16 @@ fn build_task_derivation<'t>(
         }
     }
 
-    // UPSTREAM #17, STEP ONE: the depfile becomes a declared output.
+    // Upstream #17, step one: the depfile becomes a declared output.
     //
     // Nothing new is needed to carry it. `nix-ninja-task` already copies
     // every declared output out of the build dir into its placeholder, and
-    // a depfile IS a build-dir-relative file the command writes - so
+    // a depfile is a build-dir-relative file the command writes - so
     // appending it to this list is the whole mechanism. What the driver then
     // gains is a real dependency list per task, which is what #17 wants to
     // read back in place of inference.
     //
-    // GATED ON THE COMMAND ASKING FOR A DEPFILE, and the difference is
+    // Gated on the command asking for a depfile, and the difference is
     // load-bearing. A declared output that the command does not produce
     // fails the task, so the test is the generation flag: a command carrying
     // one writes the file, and meson's nasm rule (which names `-MF` and no
@@ -10052,34 +10052,34 @@ fn build_task_derivation<'t>(
     // `depfile = $out.dep` with no `deps`, and the cython command really
     // writes it) nor sufficient (meson's `CUSTOM_COMMAND_DEP` puts the flag
     // inside `$COMMAND`), so it is not the condition.
-    // DEDUPED, BECAUSE A REPEATED OUTPUT COSTS A TASK FAILURE RATHER THAN A
-    // WASTED COPY. `drv.outputs` is a map, so a path appearing twice collapses
+    // Deduped, because a repeated output costs a task failure rather than a
+    // wasted copy. `drv.outputs` is a map, so a path appearing twice collapses
     // there and the derivation looks correct; this Vec is not, so
     // NIX_NINJA_OUTPUTS carries the entry twice and nix-ninja-task copies the
-    // same file to the same destination twice. `fs::copy` REPLICATES THE
-    // SOURCE'S MODE, and CMake writes generated version scripts read-only, so
+    // same file to the same destination twice. `fs::copy` REPLICATES the
+    // source's mode, and CMake writes generated version scripts read-only, so
     // the first copy leaves a 0444 file and the second dies EACCES:
     //     copy(src/svg/Svg.version -> /nix/store/...): Permission denied
-    // Measured on qtsvg 6.11.1, 2026-08-22. The message names the store as the
+    // Measured on qtsvg 6.11.1. The message names the store as the
     // unwritable thing, which sends a reader to sandbox permissions; the
     // duplicate is invisible unless NIX_NINJA_OUTPUTS is read directly.
     // Order-preserving, because the encoded list is positional for the reader
     // on the other side.
     let mut task_outputs: Vec<PathBuf> = dedup_paths(&task.outputs);
 
-    // SYNCQT WRITES HUNDREDS OF OUTPUTS NINJA NEVER DECLARES, and until this
+    // Syncqt writes hundreds of outputs NINJA never declares, and until this
     // existed no Qt module could build.
     //
     // A Qt module resolves its private includes through forwarding headers
     // syncqt generates into `include/<Module>/private/`. ninja declares the
     // TIMESTAMP file the rule touches and a handful of public headers; it
     // does not declare the rest, because syncqt decides them at runtime by
-    // scanning the source tree. nix-ninja copies DECLARED outputs into store
+    // scanning the source tree. nix-ninja copies declared outputs into store
     // paths and cannot see the others, so every translation unit that
     // includes a private header fails with
     //     fatal error: QtSvg/private/qsvghelper_p.h: No such file or directory
     // while the header sits in the build tree of the task that made it.
-    // Measured on qtsvg 6.11.1, 2026-08-22, over nine harness runs.
+    // Measured on qtsvg 6.11.1, over nine harness runs.
     //
     // The DIRECTORY is the declarable unit, because its NAME is knowable at
     // graph time and its contents are not. Take it from the outputs the rule
@@ -10094,7 +10094,7 @@ fn build_task_derivation<'t>(
     // whoever depends on one of them - which is exactly how the PUBLIC
     // headers reach a TU's input list today. The directory rides the same
     // edge.
-    // GATED ON THE OUTPUT SHAPE, NOT ON THE COMMAND, because the consumer
+    // Gated on the output shape, not on the command, because the consumer
     // side has to reach the same conclusion from the same evidence. A
     // cmdline test here and a structural test there can disagree, and the
     // disagreement produces a DerivedFile naming a derivation output that
@@ -10126,10 +10126,10 @@ fn build_task_derivation<'t>(
         task_outputs.push(p.clone());
     });
 
-    // THE TRANSCRIPT IS AN OUTPUT, because nothing else crosses the sandbox.
+    // The transcript is an output, because nothing else crosses the sandbox.
     // Ninja's `-v` shows the commands and lets their output through, and a
     // generator depends on the second half: CMake's compiler ABI detection
-    // compiles a probe with `-v -Wl,-v` and PARSES THE BUILD OUTPUT for the
+    // compiles a probe with `-v -Wl,-v` and parses the build output for the
     // link line, which is the only source of
     // CMAKE_<LANG>_IMPLICIT_LINK_LIBRARIES.
     //
@@ -10167,7 +10167,7 @@ fn build_task_derivation<'t>(
         // Declare a content addressed output.
         let normalized_name = normalize_output(&output_path.to_string_lossy());
         longest_output_name = longest_output_name.max(normalized_name.len());
-        // REFUSED RATHER THAN OVERWRITTEN. The map from an output path to a
+        // Refused rather than overwritten. The map from an output path to a
         // store name is many-to-one, so two outputs of one edge can arrive at
         // the same name. `insert` would silently replace the first, while the
         // environment below still names both build paths against a single
@@ -10197,7 +10197,7 @@ fn build_task_derivation<'t>(
             &OutputName::from_str(&normalized_name).context("While creating placeholder")?,
         );
         // build_path keeps a ../ climb (sandbox location); rel_path maps it
-        // to .nn-up so the copy lands INSIDE the output. Must agree with
+        // to .nn-up so the copy lands inside the output. Must agree with
         // new_built_file, which is where consumers derive the same location
         // - attempt 9 proved the two sites drift: only the consumer side
         // learned .nn-up and the producer kept copying outside $out.
@@ -10251,8 +10251,8 @@ fn build_task_derivation<'t>(
     // beside the input map - rsp files exist precisely because their
     // content is too large for a command line.
     //
-    // EVERY NAME HERE IS APPENDED CONDITIONALLY, and that is not tidiness:
-    // passAsFile is emitted into EVERY task derivation, so an unconditional
+    // Every name here is appended CONDITIONALLY, and that is not tidiness:
+    // passAsFile is emitted into every task derivation, so an unconditional
     // name re-keys every task including every banked compile. Appending only
     // where the attr is actually present keeps the string - and therefore the
     // derivation hash - byte identical for every task that does not carry it.
@@ -10260,7 +10260,7 @@ fn build_task_derivation<'t>(
     // point: it scales with the package rather than the command and reached
     // 132,267 bytes on libLLVMDemangle's archive edge, over the kernel's
     // fixed MAX_ARG_STRLEN of 131,072, so execve failed with "Argument list
-    // too long" over four short argv entries. Measured 2026-10-05 on
+    // too long" over four short argv entries. Measured on
     // q1lgaz3v8y6nxcbklns2kjgr3vs3r6x7-ninja-build.drv, after 11,485 tasks
     // of the same package. No sysctl raises that limit.
     let mut pass_as_file = String::from("NIX_NINJA_INPUTS NIX_NINJA_OUTPUTS");
@@ -10304,7 +10304,7 @@ fn build_task_derivation<'t>(
     // var over the kernel's per-string exec limit kills the task with
     // "Argument list too long" before it starts. passAsFile is nix's
     // own mechanism for oversized attrs: the daemon writes the value
-    // to a file AFTER placeholder substitution (so derived-path
+    // to a file after placeholder substitution (so derived-path
     // placeholders still resolve) and hands the builder
     // NIX_NINJA_INPUTSPath / NIX_NINJA_OUTPUTSPath instead.
     drv.env
@@ -10317,10 +10317,10 @@ fn build_task_derivation<'t>(
         // toolchain path exec's itself and needs no PATH entry, so this must not
         // abort for one.
         //
-        // THIS PUSH IS ALSO WHAT MAKES A GENERATOR THAT EXECS THE COMPILER
-        // WORK - glib's `dtrace -G -s gobject_probes.d -o gobject_probes.o`
+        // This push is also what makes a generator that execs the compiler
+        // work - glib's `dtrace -G -s gobject_probes.d -o gobject_probes.o`
         // names no toolchain and needs `cc` on PATH anyway (class 7, `3ec8201`).
-        // Its condition is therefore UNCHANGED, so every task whose `cc`
+        // Its condition is therefore unchanged, so every task whose `cc`
         // resolves pushes the identical path it always did. The absent case is
         // decided at the input insert above, which has already returned the
         // refusal when a lookup was implied; here an absent `cc` simply
@@ -10343,7 +10343,7 @@ fn build_task_derivation<'t>(
         // fine at execution time, but it is not a binary to resolve - skip
         // leading no-op tokens to find the real tool.
         //
-        // A CMake CUSTOM COMMAND opens `cd <subdir> &&` instead, and `cd` is
+        // A CMake custom command opens `cd <subdir> &&` instead, and `cd` is
         // also a shell builtin, so a PATH lookup for it cannot succeed: it
         // fails the whole task with "Failed to find cd: cannot find binary
         // path", which reads as a missing tool rather than as a command shape
@@ -10352,7 +10352,7 @@ fn build_task_derivation<'t>(
         // climb back to the build root; only the binary pick was never taught
         // it.
         //
-        // `cd` has to be stepped over as a PAIR, which is why this is a loop
+        // `cd` has to be stepped over as a pair, which is why this is a loop
         // rather than one more token in the filter: its argument is a bare
         // directory name, which is a plausible binary name and would be
         // resolved in its place, so the failure would move rather than go
@@ -10365,11 +10365,11 @@ fn build_task_derivation<'t>(
         // `new_opaque_file` — it reaches the sandbox as an input symlink,
         // so only store binaries become inputs and PATH entries here.
         //
-        // A COMMAND CAN ALSO BE A GRAPH OUTPUT, and then `which` MUST fail:
+        // A command can also be a graph output, and then `which` must fail:
         // orc's meson graph compiles tools/orcc in one edge and runs it as
         // the command of every .orc->.c edge (`Failed to find
         // /build/orc-0.4.42/build/tools/orcc`, server edition attempt 7,
-        // 2026-08-23). The tool is already in this task's input set - the
+        //). The tool is already in this task's input set - the
         // cmdline node scan routes it as a Built input - so it reaches the
         // sandbox at its build-dir-relative path and the absolute-path
         // rewrite pass has already respelled the command to match. The
@@ -10384,7 +10384,7 @@ fn build_task_derivation<'t>(
             }
             Ok(None) => {}
             Err(e) => {
-                // The program is read where the command RUNS, not where the
+                // The program is read where the command runs, not where the
                 // driver does: a command opening with `cd <dir>` names a
                 // relative tool against that directory (the rewrite respells
                 // an absolute tool the same way), while `which` resolved it
@@ -10402,13 +10402,13 @@ fn build_task_derivation<'t>(
                 }
             }
         }
-        // UPSTREAM #52: meson bakes `-fuse-ld=<linker>` from CC_LD/CXX_LD
+        // Upstream #52: meson bakes `-fuse-ld=<linker>` from CC_LD/CXX_LD
         // into link lines, and gcc then execs `ld.<linker>` found on PATH -
         // a PATH this sandbox builds from cc, coreutils and the command
         // binary alone, so the link dies "cannot find ld.lld" (or silently
         // falls to bfd on toolchains where the driver only warns, which is
         // the wrong-linker case nobody notices). Resolve the requested
-        // linker OUTSIDE the sandbox, where the caller's PATH still has it,
+        // linker outside the sandbox, where the caller's PATH still has it,
         // and carry its store path in as an input and PATH entry. Both
         // spellings are tried because the flag takes both: `ld.gold` for
         // gcc's traditional names, the bare name for mold and wild.
@@ -10429,7 +10429,7 @@ fn build_task_derivation<'t>(
             // Unresolved: leave the command as written and let the link
             // fail with the compiler's own message, which names the linker.
         }
-        // A SHELL SCRIPT THE COMMAND RUNS EXECS ITS TOOLS BY BARE NAME, and
+        // A shell script the command runs execs its tools by bare name, and
         // this PATH carries none of them. packagekit's ref.xml edge is `/bin/sh
         // <src>/docs/api/dbus/spec-to-docbook.sh ...`, whose second line pipes
         // `xsltproc` into `tail`: the task logged `xsltproc: not found`, the
@@ -10454,7 +10454,7 @@ fn build_task_derivation<'t>(
                 }
             }
         }
-        // THE SECOND MEMBER OF THE `-fuse-ld` CLASS, and the only other one.
+        // The second member of the `-fuse-ld` class, and the only other one.
         // `lto-wrapper` runs the LTRANS phase by writing a makefile and
         // execing `make`; with no `make` on PATH it falls back to one
         // partition at a time and says so in a NON-FATAL warning
@@ -10464,14 +10464,14 @@ fn build_task_derivation<'t>(
         //
         // The class is closed at two, measured rather than reasoned:
         // `strace -f -e trace=execve` over a real LTO link shows exactly two
-        // execs whose argv[0] is a BARE NAME - `as` and `make`. Everything
+        // execs whose argv[0] is a bare name - `as` and `make`. Everything
         // else (cc1, collect2, ld, lto-wrapper) is execed by absolute path
         // and no PATH can defeat it. `as` needs nothing here because the
         // cc-wrapper reaches it through `-B<binutils>/bin`, a compiler search
         // path that never consults PATH - which is also why a four-entry
         // PATH has always looked adequate.
         //
-        // GATED, because unconditional would re-key EVERY emitted derivation
+        // GATED, because unconditional would re-key every emitted derivation
         // and the per-TU bank is the whole point of this tool. `-flto=1` is
         // serial by request and bare `-flto` asks for no parallelism, so
         // neither needs `make`; `auto` and `jobserver` do.
@@ -10493,8 +10493,8 @@ fn build_task_derivation<'t>(
             // Unresolved: the link still succeeds, serially, exactly as it
             // does today. This is a throughput fix, never a correctness one.
         }
-        // THE THIRD MEMBER OF THE BARE-NAME CLASS, AND THE FIRST WHOSE
-        // ABSENCE IS FATAL RATHER THAN SLOW. meson archives a static library
+        // The third member of the bare-name class, and the first whose
+        // absence is fatal rather than slow. meson archives a static library
         // with `gcc-ar`, which the execve trace over a LINK could not see
         // because the tool is execed by a command the trace never runs:
         //
@@ -10502,11 +10502,11 @@ fn build_task_derivation<'t>(
         //     /bin/sh: gcc-ar: not found
         //
         // `make` unresolved degrades to a serial link; this one takes the
-        // task. Gated on the command NAMING the tool for the same reason
+        // task. Gated on the command naming the tool for the same reason
         // `make` is: the PATH is emitted, so an unconditional entry re-keys
         // every derivation this driver emits.
         //
-        // RESOLVED FROM THE cc's OWN PACKAGE, and PATH cannot answer for it.
+        // Resolved from the cc's own package, and PATH cannot answer for it.
         // The wrapper ships `ar` and not `gcc-ar`, which lives in the
         // unwrapped gcc, so a `which` under a stdenv finds nothing. The
         // wrapper names its compiler in `nix-support/orig-cc`, and that
@@ -10515,10 +10515,10 @@ fn build_task_derivation<'t>(
         // `orig-cc` naming `gcc-15.3.0`, whose `bin` holds `gcc-ar`,
         // `gcc-nm` and `gcc-ranlib`, and whose own `bin` holds none of them.
         //
-        // The RESOLUTION here is covered by no test - a fixture would need a
-        // wrapper layout and a store - while the GATE beside it is. A
+        // The resolution here is covered by no test - a fixture would need a
+        // wrapper layout and a store - while the gate beside it is. A
         // package with a static library and a gcc is what exercises it.
-        // ONE ENTRY HOWEVER MANY TOOLS ARE NAMED. All three live in the
+        // One entry however many tools are named. All three live in the
         // same package, so pushing per tool put its `bin` on the emitted
         // PATH twice for a command naming two of them - and the PATH is in
         // the derivation key, so two commands differing only in how many
@@ -10538,25 +10538,25 @@ fn build_task_derivation<'t>(
             }
         }
 
-        // AN ExternalProject STEP'S SUB-BUILD RUNS `cmake -GNinja` AND CANNOT
-        // FIND A MAKE PROGRAM. CMake resolves `ninja` from PATH when the
+        // AN ExternalProject step's sub-build runs `cmake -GNinja` and cannot
+        // find a make program. CMake resolves `ninja` from PATH when the
         // generator is named with no CMAKE_MAKE_PROGRAM, so the sub-build
         // needs a `ninja` on the emitted PATH - and `ninja` is exactly the one
         // tool the resolver above cannot supply: `which_store_path_opt` reads
-        // the OUTER PATH, where `ninja` answers `/usr/bin/ninja` on a machine
+        // the outer path, where `ninja` answers `/usr/bin/ninja` on a machine
         // that has one, so it returns None and no store path is pushed.
         // curl-impersonate 2.1.1's nghttp2 configure died on
         // `CMAKE_MAKE_PROGRAM is not set`, and its build and install steps
         // (`cmake --build`) died next.
         //
-        // THE STORE NINJA IS ALREADY AN INPUT, which is what makes this one
+        // The store NINJA is already an input, which is what makes this one
         // line rather than a resolver: the sub-build's XDG_DATA_DIRS carries
         // ninja's `share/`, so `extract_store_paths` put ninja-1.13.2 in
         // `task.input_srcs` and the sandbox already mounts it. Take the path
         // from there rather than from `which`, which is the resolver that
         // fails here by construction.
         //
-        // GATED ON THE STEP, never on the command or the input set. A gate on
+        // Gated on the step, never on the command or the input set. A gate on
         // the command would miss the build and install steps (no `-GNinja` in
         // their argv), and a gate on the input set would fire for every task
         // whose env carries the same XDG_DATA_DIRS - far more than the defect.
@@ -10564,12 +10564,12 @@ fn build_task_derivation<'t>(
         // steps and nothing else, and the PATH is emitted, so an ungated entry
         // re-keys every derivation this driver emits.
         //
-        // THE NAME IS NOT THE THING, so the candidate is found by asking each
+        // The name is not the thing, so the candidate is found by asking each
         // input whether it ships `bin/ninja` (`ninja_input`), not by matching
         // a name. See that function for the three name rules that were each
         // wrong on a real path in this store.
         //
-        // THE SUB-BUILD IS OPAQUE HERE: it runs real ninja, so the step is
+        // The sub-build is opaque here: it runs real ninja, so the step is
         // stored whole and not per translation unit. A task has no daemon to
         // give a nested driver. Where the caller supplies a drop-in `ninja`
         // the step is a local edge instead (`external_project_on_ninja`) and
@@ -10582,9 +10582,9 @@ fn build_task_derivation<'t>(
                 }
             }
         }
-        // A `g-ir-scanner` RUN EXECS `pkg-config` BY BARE NAME, and the wrapper
-        // that supplies it is ALREADY AN INPUT of these edges - it is only
-        // absent from the emitted `$PATH`. Measured 2026-10-15 on
+        // A `g-ir-scanner` run execs `pkg-config` by bare name, and the wrapper
+        // that supplies it is already an input of these edges - it is only
+        // absent from the emitted `$PATH`. Measured on
         // libayatana-appindicator 0.5.92, whose gir task carries
         // `j4nx9d7i...-pkg-config-wrapper-0.29.2` (which ships `bin/pkg-config`)
         // and died `pkg-config: error executing command
@@ -10593,8 +10593,8 @@ fn build_task_derivation<'t>(
         // giscanner resolves libraries through `ldd`, which SCRIPT_TOOLS already
         // carries for this reason.
         //
-        // ASKED OF THE INPUTS, NOT ADDED TO SCRIPT_TOOLS. Widening that list
-        // puts a tool on EVERY task's PATH and in EVERY task's inputs, and the
+        // Asked of the inputs, not added to SCRIPT_TOOLS. Widening that list
+        // puts a tool on every task's PATH and in every task's inputs, and the
         // pricer cannot tell a real widening from a no-op on a host where the
         // tool resolves outside the store. This arm is scoped to the edges whose
         // command runs the scanner, which is where the exec happens.
@@ -10610,7 +10610,7 @@ fn build_task_derivation<'t>(
             .insert(b"PATH"[..].into(), path.join(":").into_bytes().into());
     }
 
-    // A PROGRAM ONLY THE HOST HAS (Apple's Metal toolchain lives under
+    // A program only the host has (Apple's Metal toolchain lives under
     // /var/run on recent macOS) cannot run in a sandbox. Asked for, the task
     // that runs one is built without it; every other task keeps it, and with
     // the flag off nothing here changes what is emitted.
@@ -10691,7 +10691,7 @@ fn build_dynamic_task_derivation(
     let mut drv = Derivation::new(
         format!("{}.drv", input_drv.name).parse()?,
         input_drv.platform.clone(),
-        // THE DRIVER IS THE BUILDER HERE, so a dynamic task derivation keys on
+        // The driver is the builder here, so a dynamic task derivation keys on
         // the driver's store path exactly as a plain one keys on the task
         // binary's. The same treatment applies, and it has to: closing only
         // the plain half leaves every dynamic task re-keyed by a driver edit
@@ -10715,7 +10715,7 @@ fn build_dynamic_task_derivation(
     // Encode built inputs for NIX_NINJA_INPUTS so dynamic task can process them
     // Same ordering rule as build_task_derivation, same reason.
     InputLines::new(&built_inputs, store_dir).write_to(&mut drv);
-    // THE GENERATION BELONGS HERE TOO, and leaving it on the plain derivation
+    // The generation belongs here too, and leaving it on the plain derivation
     // alone closes half the class. A dynamic task derivation's OUTPUT is not
     // determined by the plain derivation it embeds: `-t dynamic-task` runs
     // the driver's own discovery inside the sandbox and resubmits, so a
@@ -10810,9 +10810,9 @@ fn build_dynamic_task_derivation(
 /// a dynamic task derivation or use the derivation directly.
 /// Print the driver's phase accounting, and persist the resolve cache.
 ///
-/// Called every 500 tasks AND once when the run finishes. It used to be only
+/// Called every 500 tasks and once when the run finishes. It used to be only
 /// the former, which meant two things nobody had said out loud: a build with
-/// fewer than 500 tasks printed NO accounting at all - which is every example
+/// fewer than 500 tasks printed no accounting at all - which is every example
 /// in this tree - and a build of 15,499 tasks reported its numbers as of task
 /// 15,000 and never its totals. Every figure this project has argued about
 /// came from a mid-run tick.
@@ -10835,7 +10835,7 @@ pub fn report_progress_final() {
 
 fn report_progress(n_tasks: u64) {
     use std::sync::atomic::Ordering;
-    // Read ONCE: two loads sample two instants and can print a count above
+    // Read once: two loads sample two instants and can print a count above
     // its own monotone total, the same trap the realise/nar counters had.
     let d = nix_builder_rpc_client::uploaded_drv_bytes();
     let rss_mib = self_rss_mib();
@@ -10859,7 +10859,7 @@ fn report_progress(n_tasks: u64) {
     // same build log, which is where bench/e2e.sh reads it from.
     //
     // UNCONDITIONAL, and it was briefly gated on NIX_NINJA_STATS_JSON, which
-    // could not work: this driver runs INSIDE a derivation, and the sandbox
+    // could not work: this driver runs inside a derivation, and the sandbox
     // does not carry an environment variable exported by whoever invoked
     // `nix build`. The first run after adding the gate emitted nothing, which
     // is the only reason the mistake was caught rather than shipped as a
@@ -10919,17 +10919,17 @@ fn report_progress(n_tasks: u64) {
     // one twice in an argument list samples two different instants
     // while other threads advance the counters - which can print a
     // sent count above its own total, or parsed above reached. Read
-    // each family ONCE into a tuple. Reported by the specification
+    // each family once into a tuple. Reported by the specification
     // session against scan_stats; realise and nar had it too, and
     // that is why all three are read here rather than the one that
     // was noticed.
-    // realise_stats is (ASKED, SENT) - the first element is ALREADY
+    // realise_stats is (asked, sent) - the first element is already
     // the total, unlike the other two, which are (hits, count) and
     // need summing. The original argument list encoded that
     // difference positionally and it is easy to lose in a rename.
     let (rl_asked, rl_sent, rl_joined) = nix_builder_rpc_client::realise_stats();
     let (nar_hits, nar_sent, nar_joined) = nix_builder_rpc_client::nar_upload_stats();
-    // UPSTREAM #18's premise, which was a suspicion with no instrument behind
+    // Upstream #18's premise, which was a suspicion with no instrument behind
     // it: the milliseconds derivation generation spends adding input files to
     // the store, over the calls that spent them. Printed in seconds beside
     // the counts already here, so the share of a run is readable rather than
@@ -10945,10 +10945,10 @@ fn report_progress(n_tasks: u64) {
     // after fixing the identical defect - the class does not announce
     // itself on the way back in.
     //
-    // AND THIS IS A TUPLE SYNTACTICALLY, NOT AN ATOMIC READ. The two
+    // And this is a tuple SYNTACTICALLY, not an atomic read. The two
     // loads are still two instants; what the binding buys is a window
     // of nanoseconds instead of one spanning a whole format call, which
-    // is enough for a figure a person reads and is NOT enough for one
+    // is enough for a figure a person reads and is not enough for one
     // code consumes. If a per-call number ever feeds a threshold or a
     // regression gate, pack ms and n into a single AtomicU64 (32/32
     // covers these magnitudes) or take a Mutex on the slow path. Said
@@ -10983,7 +10983,7 @@ fn report_progress(n_tasks: u64) {
          include search {pairs} pairs over {names} paths ({} MiB names)",
         name_bytes >> 20
     );
-    // Read ONCE: mallinfo2 walks every arena under the malloc lock, so the
+    // Read once: mallinfo2 walks every arena under the malloc lock, so the
     // tick below shares this sample instead of taking a second.
     let heap_now = self_heap_mib();
     let heap = match heap_now {
@@ -11090,11 +11090,11 @@ fn progress_tasks_fragment(n_tasks: u64, total: u64) -> String {
     }
 }
 
-/// A PRODUCED QRC IS READ FROM ITS REALISED COPY, and the source files it
+/// A produced QRC is read from its realised copy, and the source files it
 /// lists become inputs. On disk the qrc does not exist yet when its rcc
 /// consumer resolves, so the reader in `new_task` binds the qrc and reads
 /// none of it: breeze-icons 6.30.0's rcc passes got the qrc and none of the
-/// 14,026 source icons it lists (KDE round 2026-10-19, resolved task
+/// 14,026 source icons it lists (a KDE build, resolved task
 /// zrq04828: 44 inputs, no svg; `Cannot find file .../open-link.svg`).
 /// Local mode only, beside the `deps = gcc` arm's realise below: the
 /// producer must be built before the consumer runs either way. Members the
@@ -11205,7 +11205,7 @@ fn handle_derivation_result(
     mut lines: InputLines,
     config: &RunnerConfig,
 ) -> Result<SingleDerivedPath> {
-    // This function sits OUTSIDE new_task and therefore outside RESOLVE_US,
+    // This function sits outside new_task and therefore outside RESOLVE_US,
     // and it blocks the serial resolve loop on a daemon realise per dynamic
     // task. Round 86 reported 142 s of "total resolve time" against ~43
     // minutes of wall clock at the same task count, and the whole gap was
@@ -11249,14 +11249,14 @@ fn handle_derivation_result(
                 drv,
                 built_inputs,
             )?;
-            // THE THIRD add_drv_to_store, and the last untimed one. There are
+            // The third add_drv_to_store, and the last untimed one. There are
             // exactly three in this function - this one emitting the dynamic
             // task derivation inside the sandbox, DYN_ADDDRV_* on the local
             // discovery arm, and DYN_PLAIN_ADDDRV_* on the ordinary arm - and
             // until this pair existed a run could show `dyn` time that none
             // of the sub-timers accounted for.
             //
-            // Found by RUNNING example-dynamic-deps, not by reading: dyn
+            // Found by running example-dynamic-deps, not by reading: dyn
             // 53 ms against plain adddrv 37 ms and adddrv 0 calls left 16 ms
             // with nowhere to live. Separate counters again, because this arm
             // runs only for edges with generated inputs and pooling it with
@@ -11332,7 +11332,7 @@ fn handle_derivation_result(
                     )
                 },
             )?;
-            // THE COMPLETE VIEW DECIDES. Only here are the built inputs
+            // The complete view decides. Only here are the built inputs
             // realised and their trees expanded, so only here is an
             // unresolved spelling really unresolved (the static arm read
             // qtbase's Bootstrap compiles as missing QtCore headers they
@@ -11362,12 +11362,12 @@ fn handle_derivation_result(
             );
             DYN_DISCOVER_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-            // THE REMAINDER OF dyn WAS UNNAMED, AND AT TASK 15,500 OF ROUND 90
-            // IT WAS 33% OF IT: realise 3172 s + discover 750 s against dyn
+            // The remainder of dyn was unnamed, and at task 15,500 of round 90
+            // it was 33% of it: realise 3172 s + discover 750 s against dyn
             // 5869 s. That is addendum 721's shape arriving one level down -
             // there, handle_derivation_result sat outside RESOLVE_US and the
             // driver printed its smallest phase as the total. Two candidates
-            // sit here and they have DIFFERENT fixes, which is the whole
+            // sit here and they have different fixes, which is the whole
             // reason for measuring rather than picking:
             //
             //   update_derivation_with_discoveries rewrites the input set,
@@ -11375,13 +11375,13 @@ fn handle_derivation_result(
             //   round 90 alone, tasks x1.6 from 9,500 to 15,500 while realise
             //   asked x92. Its fix is depsets (plan item 2).
             //
-            //   add_drv_to_store is a DAEMON ROUND TRIP per dynamic task,
+            //   add_drv_to_store is a daemon round trip per dynamic task,
             //   the same class as the call 721 found. Its fix is a memo or a
             //   batch, not depsets.
             //
             // Naming them separately is what stops the next round tuning the
             // wrong one, which this campaign has already done twice.
-            // USED AGAINST DECLARED. The DENOMINATOR is counted here and
+            // Used against declared. The DENOMINATOR is counted here and
             // the numerator inside discover_c_includes, because the two sets
             // have to be drawn from one population or the ratio restates a
             // filter instead of measuring anything. `built_inputs` is what
@@ -11452,10 +11452,10 @@ fn handle_derivation_result(
             Ok(SingleDerivedPath::Opaque(drv_path))
         }
     } else {
-        // THE ARM THAT WAS NEVER TIMED, AND ON THREE EDITION LOGS IT IS THE
-        // ONLY ARM THAT RAN. The four sub-timers above all sit inside the
+        // The arm that was never timed, and on three edition logs it is the
+        // only arm that ran. The four sub-timers above all sit inside the
         // dynamic arm, while the DynDiscoveryTimer guard at the top of this
-        // function spans BOTH, so every task taking this branch landed in
+        // function spans both, so every task taking this branch landed in
         // `dyn` with nothing to account for it. Measured on a full
         // distribution build: dyn grew 0.084 s/task with realise, discover,
         // update and
@@ -11743,12 +11743,12 @@ fn recorded_inputs<'a>(mut build_paths: Vec<&'a str>, store_dir: &StoreDir) -> V
 /// Copy an output the edge declared inside the outer derivation's own output
 /// out of the store and into that output, once the task has written it.
 ///
-/// THE TASK CANNOT DO THIS AND NEITHER CAN DISCOVERY, for the same reason
+/// The task cannot do this and neither can discovery, for the same reason
 /// the include side stages from the driver: the outer output does not exist
 /// inside a task sandbox, and a task writing there would be writing into a
 /// path the daemon has not registered. The driver has it on disk.
 ///
-/// EAGER ON PURPOSE. A local-mode task is realised when something downstream
+/// EAGER on purpose. A local-mode task is realised when something downstream
 /// asks for it, and the package's own compiles reach these headers through
 /// an include path rather than through a declared input, so nothing asks.
 /// The include staging reads the real outer output off the driver's disk, so
@@ -11756,7 +11756,7 @@ fn recorded_inputs<'a>(mut build_paths: Vec<&'a str>, store_dir: &StoreDir) -> V
 /// population is edges that declare an output inside the outer output, which
 /// is empty for every package that does not do this.
 ///
-/// LOCAL MODE ONLY, and that is a gap rather than a choice: on the output
+/// Local mode only, and that is a gap rather than a choice: on the output
 /// derivation path the driver runs inside the outer derivation and the same
 /// staging has nowhere to copy to.
 fn place_outer_stage_outputs(
@@ -11803,12 +11803,12 @@ fn place_outer_stage_outputs(
 }
 
 /// Copy a staged store object into the outer output, turning the outer-output
-/// PLACEHOLDERS the task wrote back into the real paths first.
+/// placeholders the task wrote back into the real paths first.
 ///
-/// THE PLAIN COPY THIS REPLACES SHIPPED THE PLACEHOLDER VERBATIM. A task runs
+/// The plain copy this replaces shipped the placeholder verbatim. A task runs
 /// in a sandbox where the outer output does not exist, so it is given
 /// placeholders; `symlink_derived_files` restores them for every output it
-/// PLACES, and this path, which copies an output the edge declared INSIDE the
+/// places, and this path, which copies an output the edge declared inside the
 /// outer output, restored nothing at all. A generated file naming the install
 /// prefix therefore reached `$out` carrying a `/nix/store/<placeholder>-...`
 /// path that does not exist, and nothing downstream looks. That is the
@@ -11820,11 +11820,11 @@ fn place_outer_stage_outputs(
 /// derivation, which is also the only time this function has a real output to
 /// copy into, so the two conditions coincide.
 ///
-/// PERMISSIONS ARE THE COPY'S. `std::fs::copy` carries the source's bits and
+/// Permissions are the copy's. `std::fs::copy` carries the source's bits and
 /// the destination is inside `$out`, so writing a different mode would move
 /// the outer derivation's own output; the rewritten arm restores them.
-/// THIS IS THE OPPOSITE CHOICE FROM `local::write_restored`, DELIBERATELY.
-/// That one ORs `0o200` because it writes into the BUILD TREE, which the build
+/// This is the opposite choice from `local::write_restored`, deliberately.
+/// That one ORs `0o200` because it writes into the build tree, which the build
 /// has to keep writing to; this writes into the outer OUTPUT, where an added
 /// mode bit is a different output. The two look alike enough that a reader
 /// reconciling them would otherwise correct whichever they read second.
@@ -11848,7 +11848,7 @@ fn copy_restoring(src: &Path, dst: &Path, restore: &[(String, String)]) -> Resul
     Ok(())
 }
 
-/// A PATH lookup's answer (`which_store_path_opt`) as a required store path.
+/// A path lookup's answer (`which_store_path_opt`) as a required store path.
 fn in_store(
     store_dir: &StoreDir,
     binary_name: &str,
@@ -11863,14 +11863,14 @@ fn in_store(
     })
 }
 
-/// The gcc toolchain wrappers a command names by BARE NAME.
+/// The gcc toolchain wrappers a command names by bare name.
 ///
 /// `gcc-ar`, `gcc-nm` and `gcc-ranlib` are thin wrappers that load the LTO
 /// plugin, and meson names them unqualified in an archive command. They are
 /// the only three: the compiler drivers and the binutils themselves resolve
 /// through the wrapper's own `-B` search path, which never consults PATH.
 ///
-/// A name is taken only as a WHOLE token, so a path ending in the same
+/// A name is taken only as a whole token, so a path ending in the same
 /// characters is not a match and does not put a directory on the emitted
 /// PATH for a command that names no such tool.
 fn gcc_toolchain_tools_named(cmdline: &str) -> Vec<&'static str> {
@@ -12005,7 +12005,7 @@ fn store_object_of(
     store_path_of_binary(store_dir, binary_name, &canonical_path)
 }
 
-/// The store path holding CANONICAL, the fully resolved file a PATH lookup of
+/// The store path holding canonical, the fully resolved file a PATH lookup of
 /// BINARY_NAME found, or `None` when it lies outside the store.
 ///
 /// The store path is the first component below the store directory, however
@@ -12131,12 +12131,12 @@ pub(crate) fn extract_store_paths(store_dir: &StoreDir, s: &str) -> Result<Vec<S
         if c_include_parser::is_dir_once(&at).is_none() {
             continue;
         }
-        // THE OUTER DERIVATION'S OWN OUTPUTS ARE NEVER INPUTS. They do not
+        // The outer derivation's own outputs are never inputs. They do not
         // exist during the build phase, so the check above skipped them
         // and nothing noticed; at install time they exist on disk and are
         // not yet valid, so declaring one is an AddToStore the daemon
         // refuses ("path ... is not valid": alsa-lib, make install
-        // recompiling aserver.o, 2026-08-23). Same list remove_outer_rpath
+        // recompiling aserver.o). Same list remove_outer_rpath
         // reads.
         if outer_output_paths().iter().any(|o| at.as_os_str() == &**o) {
             continue;
@@ -12146,15 +12146,15 @@ pub(crate) fn extract_store_paths(store_dir: &StoreDir, s: &str) -> Result<Vec<S
     Ok(store_paths)
 }
 
-/// Whether this command line asks `lto-wrapper` for PARALLEL LTRANS, which is
+/// Whether this command line asks `lto-wrapper` for parallel LTRANS, which is
 /// the only case that needs `make` in the sandbox.
 ///
-/// ANY `-flto` spelling counts, which is narrower reasoning than it looks and
+/// Any `-flto` spelling counts, which is narrower reasoning than it looks and
 /// was measured after a first version got it wrong.
 ///
 /// That version excluded bare `-flto` and `-flto=1` on the belief that neither
 /// asks for parallelism. Both drive `make` in practice: `lto-wrapper` decides
-/// to parallelize from the PARTITION COUNT, not from the flag's argument, so a
+/// to parallelize from the partition count, not from the flag's argument, so a
 /// link with several partitions runs the makefile whatever the spelling. A
 /// round measured it directly - 341 links spelled `-flto=auto` emitted no
 /// warning because the gate fired, and all 18 spelled bare `-flto` emitted one
@@ -12170,10 +12170,10 @@ fn lto_needs_make(cmdline: &str, cc_dir: Option<&Path>) -> bool {
     }) {
         return true;
     }
-    // THE FLAG IS USUALLY NOT IN THE COMMAND LINE, and a gate that reads only
+    // The flag is usually not in the command line, and a gate that reads only
     // the argv is blind to most LTO links by construction. nixpkgs' cc-wrapper
     // injects `nix-support/cc-cflags-before` at exec time, so a distribution
-    // that puts `-flto=8` there produces links that ARE LTO links and whose
+    // that puts `-flto=8` there produces links that are LTO links and whose
     // logged argv says nothing about it. Measured on one consumer: 46
     // gcc-wrappers in the store, 15 carrying `-flto` there, against 13 command
     // lines mentioning LTO in a whole round beside 57 serial-LTRANS warnings.
@@ -12224,20 +12224,20 @@ pub(crate) fn diag_on() -> bool {
 pub static NOTHING_IS_PLACED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// THE OUTER OUTPUT PATHS ARE REWRITTEN TO SAME-LENGTH PLACEHOLDERS IN
-/// EVERYTHING A TASK SEES, AND BACK IN EVERYTHING IT PRODUCES.
+/// The outer output paths are rewritten to same-length placeholders in
+/// everything a task sees, and back in everything it produces.
 ///
 /// `$out` of the outer derivation moves with every change to that
 /// derivation, a one-line source edit included, and configure writes it
 /// into generated headers (`ALSA_CONFIG_DIR` in alsa-lib's config.h, which
-/// every TU includes) and into command lines. Measured 2026-08-23: one
+/// every TU includes) and into command lines. Measured: one
 /// edited .c file rebuilt 110 of 116 translation units. This is the same
 /// problem Nix solves for content-addressed outputs the same way: a
 /// placeholder of identical length stands in during the build, and the
 /// real path is substituted into the result afterwards. Same length
 /// because the substitution has to be valid inside an object file.
 ///
-/// The task derivation and its output carry ONLY the placeholder, which is
+/// The task derivation and its output carry only the placeholder, which is
 /// what makes the derivation stable and its cached output reusable under
 /// a different `$out`; the driver alone holds the mapping and applies it
 /// when it materializes an output into the build tree (`local.rs`).
@@ -12417,7 +12417,7 @@ pub fn rewrite_str(s: &str, map: &[(String, String)]) -> String {
 /// but for the hash, which is why the command line was twice read as the
 /// outer-output class before anyone opened the derivation.
 ///
-/// An absolute store path that NAMES something opens its token or follows a
+/// An absolute store path that names something opens its token or follows a
 /// separator (`-I`, `=`, a quote, a comma, whitespace). One embedded in a
 /// longer path is preceded by a path run that already contains a `/`, and
 /// that is the whole discriminator.
@@ -12610,10 +12610,10 @@ fn store_hash(path: &str) -> Option<&[u8]> {
 }
 
 /// The outer outputs restored in a placed file: each whole placeholder path,
-/// then each placeholder HASH wherever one survives whole. zziplib 0.13.80
+/// then each placeholder hash wherever one survives whole. zziplib 0.13.80
 /// writes `zzipmmapped.pc` with `sed -e 's/zziplib/zzipmmapped/' zziplib.pc`,
 /// which renames the output inside its own `prefix=` path, so the whole path
-/// no longer matches and placement refused the file (B, 2026-12-10). The hash
+/// no longer matches and placement refused the file (B). The hash
 /// is 32 characters of a SHA-256 digest: unlike the eight-character pieces a
 /// compiler leaves, which `placeholder_residue` still refuses, a whole one
 /// does not match by chance, and swapping it writes what a plain build ships,
@@ -12650,7 +12650,7 @@ fn restore_outer_bytes(
 /// A placed file's bytes with the outer outputs restored: None when it names
 /// none, and the placeholder as the error when the swaps leave one behind.
 ///
-/// The residue scan runs FIRST because it finds every placeholder the swaps
+/// The residue scan runs first because it finds every placeholder the swaps
 /// could reach, and most files hold none. Swapping first read each file about
 /// ten times over on one thread, with every task of the build finished:
 /// 519 s for the 20 largest products of clang 21.1.8.
@@ -12679,7 +12679,7 @@ pub fn restore_placed(
 /// `g_strdup (LIBDIR)` from a configure-written `config.h`, gcc records the
 /// literal in `.debug_info`, and `--compress-debug-sections=zlib` hid it from
 /// the restore while the residue scan, which inflates, refused the linked
-/// `libgstreamer-1.0.so` (B, 2026-12-14). The swaps keep the inflated length,
+/// `libgstreamer-1.0.so` (B). The swaps keep the inflated length,
 /// so `ch_size` stands; the stream is deflated again and written over the old
 /// one when it fits, else appended at the end of the file: such a section is
 /// never `SHF_ALLOC`, so no segment maps it and its offset is free. A piece a
@@ -12817,8 +12817,8 @@ pub fn raw_outer_paths_forced() -> bool {
 /// Window over a placeholder's hash that a split constant cannot hide.
 const RESIDUE_WINDOW: usize = 8;
 
-/// THE RESTORE IS A BYTE-FOR-BYTE SWAP AND A COMPILER DOES NOT KEEP A STRING
-/// WHOLE. A constant-length copy of a literal into a stack buffer is emitted as
+/// The restore is a byte-for-byte swap and a compiler does not keep a string
+/// whole. A constant-length copy of a literal into a stack buffer is emitted as
 /// immediate stores, so the path lands in the object as overlapping pieces
 /// with opcode bytes between them. llvm 22.1.8's llvm-config (`SmallString`
 /// from `LLVM_TOOLS_INSTALL_DIR`, gcc 16 `-march=znver4`) shipped the `out`
@@ -12827,11 +12827,11 @@ const RESIDUE_WINDOW: usize = 8;
 /// Measured on that shape: 22 of 25 eight-character windows survive vector
 /// stores, 3 of 25 survive 8-byte `movabs` stores (`-mno-sse`), and any
 /// chunking into 8-byte pieces leaves at least three whole.
-/// A COMPILER'S OWN COMPRESSION HIDES A PLACEHOLDER FROM EVERY BYTE SCAN,
+/// A compiler's own COMPRESSION hides a placeholder from every byte scan,
 /// including this one and the restore above it. gcc emits `.debug_*` sections
 /// with `SHF_COMPRESSED` set and zlib data (`78 9c`), and a `-D` literal
 /// lands inside them (pkg-config 0.29.2 shipped `B/nix/store/...-pkg
-/// config-0.29.2/lib` this way, 2026-10-09: raw scan zero, one `objcopy
+/// config-0.29.2/lib` this way: raw scan zero, one `objcopy
 /// --decompress-debug-sections` and the placeholder stood out). Scan those
 /// sections INFLATED. Read-only: the scan answers "is a placeholder in
 /// here"; placement refuses a file it finds one in.
@@ -13188,7 +13188,7 @@ pub fn outer_build_links_in(map: &[(String, String)], build_dir: &Path) -> Vec<S
     out
 }
 
-/// The outer derivation's output NAMES; one reader, shared with the
+/// The outer derivation's output names; one reader, shared with the
 /// scanner's store-metadata memo.
 fn outer_output_names() -> Vec<String> {
     deps_infer::c_include_parser::builder_output_names()
@@ -13207,7 +13207,7 @@ pub(crate) fn outer_output_paths() -> &'static [String] {
 /// critical path. Upstream #18 names exactly this. Bounded scoped threads,
 /// mirroring the include scanner's own pattern; the client's connection
 /// pool is the daemon-side bound, this const only caps threads per task.
-/// Duplicates are NOT deduped: a duplicate include previously produced a
+/// Duplicates are not deduped: a duplicate include previously produced a
 /// duplicate DerivedFile entry, and this helper must not change what the
 /// driver emits - an emission change moves every banked hash mid-campaign.
 /// The client's stamp cache makes the duplicate upload a map lookup anyway.
@@ -13247,12 +13247,12 @@ pub fn linker_arg_groups(cmdline: &str, rsp: Option<&str>) -> Vec<String> {
 /// existence check. `--flag=value` and `--flag,value` both parse.
 fn wl_file_candidates(group: &str) -> Vec<&str> {
     const OUTPUT_FLAGS: [&str; 4] = ["--dependency-file", "-Map", "--Map", "--out-implib"];
-    // A SONAME IS A NAME, NOT A FILE. `-soname,libx.so.1` names the library's
+    // A SONAME is a name, not a file. `-soname,libx.so.1` names the library's
     // own alias, and the alias exists on disk in any driver pass after the
     // one that placed it, so "the existence check rejects it" held only for
     // a first pass: in a second pass the alias was uploaded through its link
     // and registered under the alias's own node before the producing task
-    // reported (brotli, configuration B, 2026-09-04).
+    // reported (brotli, configuration B).
     const NAME_FLAGS: [&str; 3] = ["-soname", "--soname", "-h"];
     let mut out = Vec::new();
     let mut skip_next = false;
@@ -13271,7 +13271,7 @@ fn wl_file_candidates(group: &str) -> Vec<&str> {
             }
             continue;
         }
-        // A PATH INSIDE A -Wl GROUP MAY ARRIVE QUOTED, and the quotes are
+        // A path inside a -Wl group may arrive quoted, and the quotes are
         // ours to remove because this string is never shell-split. `cmdline`
         // here is the raw ninja text, so a project spelling the flag as
         // `"-Wl,--version-script,\"${MAP_PATH}\""` - libssh's
@@ -13281,7 +13281,7 @@ fn wl_file_candidates(group: &str) -> Vec<&str> {
         // dies on `cannot open linker script file` with the file present in
         // the outer tree. Silent, because a skipped candidate is how this
         // loop correctly ignores every non-path token.
-        // Stripped BEFORE the `-` test so a quoted flag is still skipped.
+        // Stripped before the `-` test so a quoted flag is still skipped.
         let cand = val.unwrap_or(el).trim_matches(|c| c == '"' || c == '\'');
         if !cand.is_empty() && !cand.starts_with('-') {
             out.push(cand);
@@ -13332,7 +13332,7 @@ pub(crate) fn new_opaque_files(
     new_opaque_files_because(rpc_client, build_dir, &paths, "")
 }
 
-/// `new_opaque_files` naming WHY the batch exists, so a repeat is countable
+/// `new_opaque_files` naming why the batch exists, so a repeat is countable
 /// from the log: the caller's reason (the walk, discovered includes for a
 /// seed, grd members, outer-staged headers) and the size. `what` is empty
 /// where the caller has nothing to add.
@@ -13397,7 +13397,7 @@ pub(crate) fn new_opaque_files_because(
 }
 
 /// `f` over `items` on at most `width` threads, results in input order and
-/// the first error IN INPUT ORDER returned. A thread per item paid a
+/// the first error in input order returned. A thread per item paid a
 /// thread creation for every upload, and on a wide edge nearly all of them
 /// are stamp-cache hits that need none (a qtwebengine host-route drive:
 /// about 1,400 NAR calls per task, 99.5% hits). Every item runs even after
@@ -13439,12 +13439,12 @@ pub(crate) fn in_order_by_workers<T: Sync, R: Send>(
 /// The store name for an opaque upload: the name of the file itself, where its
 /// path leads through links, without the hash of a store object's.
 ///
-/// A FILE HAS ONE NAME, whichever path asked first. An upload is remembered by
+/// A file has one name, whichever path asked first. An upload is remembered by
 /// its real path, and was named after the path it was asked for by: a link and
 /// the file it leads to, under another name, are asked about by several
 /// threads at once, or by the compile before. One command had two derivations.
 ///
-/// THE HASH GOES because a placed product is a link into the store. Uploaded
+/// The hash goes because a placed product is a link into the store. Uploaded
 /// as `<hash>-sgtts2.f.o` it is given a second one, and uploaded again a third.
 /// Each such name is another path, which a builder-rpc client's daemon mounts
 /// into the derivation's namespace: openblas ran into `fs/mount-max`, reported
@@ -13649,7 +13649,7 @@ fn new_opaque_file_first(
     // map is sound.
     let name = opaque_upload_name(&canonical_path);
     // An executable whose shebang is `#!/usr/bin/env <prog>` cannot be
-    // EXEC'd inside the task sandbox, which has no /usr/bin/env: protoc
+    // exec'd inside the task sandbox, which has no /usr/bin/env: protoc
     // execs protoc-gen-ts_proto.py as a plugin and reports "not found
     // or is not executable" (round 70). This is nixpkgs' patchShebangs
     // problem, solved the same way at the same layer: upload a copy
@@ -13687,11 +13687,11 @@ fn new_opaque_file_first(
                 None
             }
             Some(rewritten) => {
-                // UNIQUE PER CALL, not per pid: batched adds run this
+                // Unique per call, not per pid: batched adds run this
                 // concurrently, and two uploads of one file racing a
                 // pid-keyed tmp name hand the daemon a truncated stream
                 // ("string is too long" / "reached end of FramedSource",
-                // gperf 2026-08-23) - and the truncated moment is also
+                // gperf) - and the truncated moment is also
                 // where the empty-config.h spelling came from.
                 let tmp = std::env::temp_dir().join(format!(
                     "nn-outer-{}-{}-{}",
@@ -13711,28 +13711,28 @@ fn new_opaque_file_first(
     } else {
         upload_src
     };
-    // CMAKE'S DEPENDENCY-INFO JSON NAMES THE BUILD TREE ABSOLUTELY, AND
-    // NOTHING ELSE REWRITES A PATH INSIDE A FILE. `cmake -E
+    // CMAKE'S dependency-info JSON names the build tree absolutely, and
+    // nothing else rewrites a path inside a file. `cmake -E
     // cmake_ninja_dyndep` reads `--tdi=<target>.dir/FortranDependInfo.json`
-    // and follows its `linked-target-dirs` to a SIBLING target's
+    // and follows its `linked-target-dirs` to a sibling target's
     // FortranModules.json. Those entries are host-absolute
     // (`/tmp/<build>/CMakeFiles/myfort.dir`), and inside the sandbox only
     // the build tree's own subtree is mirrored, so the open fails:
     //     failed to open .../CMakeFiles/myfort.dir/FortranModules.json
     //         for module information
-    // The file it wants IS an input and IS materialized, at its build-dir
+    // The file it wants is an input and is materialized, at its build-dir
     // relative path - the graph declares it, and NIX_NINJA_INPUTS carries
     // it. Only the spelling inside the JSON is wrong.
     //
     // The command line already gets this treatment (rewrite_ancestor_paths);
-    // this is the same rule applied to a file's CONTENT, and it is done at
-    // UPLOAD so the rewritten form is what the task's input hash covers.
+    // this is the same rule applied to a file's content, and it is done at
+    // upload so the rewritten form is what the task's input hash covers.
     //
-    // ABSOLUTE, NOT RELATIVE, and that is not a preference. The first
+    // Absolute, not relative, and that is not a preference. The first
     // version rewrote the build directory to a relative path the way the
     // command line gets it, and cmake refused outright:
     //     -E cmake_ninja_dyndep --tdi= file has no absolute dir-cur-bld
-    // So the host build directory is replaced with the SANDBOX one, which
+    // So the host build directory is replaced with the sandbox one, which
     // keeps every entry absolute and makes them name paths that exist where
     // the command runs.
     //
@@ -13820,18 +13820,18 @@ fn mirror_build_dir(drv: &mut Derivation, build_dir: &Path, climb: usize) -> Res
 
 /// Where a task's build directory lives inside the sandbox.
 ///
-/// COUPLED TO `nix-ninja-task`'s `--build-dir` DEFAULT, deliberately and by
+/// COUPLED to `nix-ninja-task`'s `--build-dir` default, deliberately and by
 /// value rather than by import: the task crate is inside the task binary's
 /// fileset, so exporting a constant from it would re-key every banked
-/// per-TU output to share a string. This is `nix-ninja-task`'s DEFAULT, used
+/// per-TU output to share a string. This is `nix-ninja-task`'s default, used
 /// only when the driver passes no `--build-dir`. If it ever moves, the
 /// Fortran probe is what fails - `local/fortran-probe.sh` drives the one
 /// construct that reads a path out of a file rather than off the command
 /// line.
 ///
-/// SANDBOX ONLY. The task places its build tree under NIX_BUILD_TOP
+/// Sandbox only. The task places its build tree under NIX_BUILD_TOP
 /// (`build_root` in `nix-ninja-task`), which is `/build` inside a sandbox
-/// and elsewhere without one. A path written INTO a file with this value
+/// and elsewhere without one. A path written into a file with this value
 /// (the `*DependInfo.json` rewrite) is therefore right only in a sandbox; a
 /// build without one runs the task elsewhere and the file still names
 /// `/build/source/build`.
@@ -13911,7 +13911,7 @@ fn rewritten_uploads() -> &'static std::sync::Mutex<HashSet<PathBuf>> {
     SET.get_or_init(|| std::sync::Mutex::new(HashSet::default()))
 }
 
-/// The RAW upload of a build-dir file: no outer-output placeholder, and
+/// The raw upload of a build-dir file: no outer-output placeholder, and
 /// past the NAR stamp cache, which is keyed by canonical path and would
 /// otherwise hand back the placeholder-carrying object for the same
 /// path. Content-addressed on the daemon side, so a repeat costs one
@@ -14046,7 +14046,7 @@ pub fn carries_split_placeholder<'a>(
 /// section, so the placeholder is invisible to the byte search at the
 /// default level and the object is corrupted by the rewrite at
 /// -flto-compression-level=0 ("compressed stream: data error" from
-/// lto1, measured 2026-08-24). Nothing downstream can repair it either:
+/// lto1, measured). Nothing downstream can repair it either:
 /// the link that consumes the IR embeds the placeholder into the final
 /// binary, where it names a path that does not exist. bison under the
 /// make drop-in shipped PKGDATADIR as the placeholder and failed 698 of
@@ -14076,13 +14076,13 @@ fn scan_lto_flags(flags: &str, start: bool) -> bool {
 }
 
 /// The compiler's view, not the command line's. A stdenv can inject
-/// -flto from INSIDE its cc wrapper (nixpkgs `cc-cflags-before`), where
+/// -flto from inside its cc wrapper (nixpkgs `cc-cflags-before`), where
 /// neither the ninja edge nor the task env shows it, so a task whose
 /// command reads `gcc -O2 -c` is LTO all the same. The wrapper's order
 /// decides precedence and is reproduced here: the wrapper's own
 /// baseline first (NIX_NINJA_ASSUME_LTO=1, set by a stdenv that injects
 /// -flto globally), then the command line, then NIX_CFLAGS_COMPILE,
-/// which the wrapper appends AFTER the command line - so a package's
+/// which the wrapper appends after the command line - so a package's
 /// -fno-lto opt-out delivered that way wins, exactly as it does for gcc.
 fn task_is_lto(cmdline: &str, wrapper_vars: &HashMap<String, String>) -> bool {
     command_is_lto(cmdline, None, wrapper_vars)
@@ -14188,13 +14188,13 @@ fn upload_temp_done(upload_src: Option<PathBuf>) {
     }
 }
 
-/// An ABSOLUTE build_path is a sandbox escape: nix-ninja-task joins it
+/// An absolute build_path is a sandbox escape: nix-ninja-task joins it
 /// onto its build dir with Path::join, whose semantics DISCARD the
 /// prefix for absolute paths, so the task then mkdirs the host path
 /// inside the sandbox and dies EACCES (CMake's ${cmake_ninja_workdir}
 /// and GN actions both emit absolute workdir paths; meson never does,
 /// which is why five packages built before Chromium's graph hit this).
-/// Relativize against the build dir; refuse LOUDLY anything that
+/// Relativize against the build dir; refuse loudly anything that
 /// escapes it rather than silently relocating an unknown path.
 /// Number of leading `..` components of a relative path: how many
 /// levels above its base directory it reaches before descending.
@@ -14223,7 +14223,7 @@ pub fn rsp_tokens(content: &str, rsp_rel: &str) -> Vec<String> {
     })
 }
 
-/// One response-file token made build-dir-relative at its LEADING ancestor
+/// One response-file token made build-dir-relative at its leading ancestor
 /// only, under the same floor as `rewrite_ancestor_paths` (an ancestor of
 /// fewer than 3 components is never rewritten). The whole-content rewrite
 /// also replaces an ancestor in the middle of a token, and GN spells an
@@ -14263,8 +14263,8 @@ pub fn rsp_token_rebased(tok: &str, build_dir: &Path) -> String {
 /// re-launch each). Rewrite the cd target root-relative and the rest
 /// with the subdir's depth compensated; commands with no cd prologue
 /// keep the plain rewrite.
-/// Appends `.nn-rsp` to the `@rsp` tokens of the ORIGINAL command line,
-/// given their positions counted from the END of the argv discovery split.
+/// Appends `.nn-rsp` to the `@rsp` tokens of the original command line,
+/// given their positions counted from the end of the argv discovery split.
 /// From the end, because `rewrite_cmdline` drops a `cd` prologue whose target
 /// is above the build dir, so the discovery argv can be shorter than the
 /// original by its head; an index from the start then lands on the `cd`
@@ -14335,27 +14335,27 @@ fn rewrite_cmdline(cmdline: &str, build_dir: &Path) -> String {
                     rewrite_ancestor_paths_ups(tail, build_dir, depth)
                 );
             }
-            // A CD TARGET ABOVE THE BUILD DIR: DROP THE PROLOGUE RATHER
-            // THAN COMPENSATE FOR IT.
+            // A cd target above the build dir: drop the prologue rather
+            // than COMPENSATE for it.
             // CMake configured out-of-source at <src>/build emits rules
             // that cd into the SOURCE tree, and those used to fall through
             // to the plain rewrite - which rewrites the tail build-dir
-            // relative AND leaves the cd in place, so every path resolved
+            // relative and leaves the cd in place, so every path resolved
             // from the wrong directory:
             //     cd ../src/svg && cmake -DIN_FILE=src/svg/Svg.version.in ...
             // `Svg.version.in` is generated into the build dir, so CMake
             // reported "Input file ... doesn't exists" - a missing INPUT,
             // which is not what was wrong.
-            // The tail is ALREADY correct for a process running in the
+            // The tail is already correct for a process running in the
             // build dir, because that is what the plain rewrite produces.
             // So the prologue is not merely uncompensated, it is the
             // defect: remove it and the command is right.
-            // WHY NOT RE-EXPRESS THE TAIL AGAINST THE CD TARGET, which is
+            // Why not re-express the tail against the cd target, which is
             // the other obvious repair and was tried first: it changes the
-            // SPELLING of every path in the command, and several passes
+            // spelling of every path in the command, and several passes
             // below turn command tokens into input build paths by reading
-            // that spelling. Measured 2026-08-22 - every input in a qtsvg
-            // task registered TWICE, once correctly and once at a path one
+            // that spelling. Measured - every input in a qtsvg
+            // task registered twice, once correctly and once at a path one
             // component off, and the task then died materializing two
             // symlinks at one destination. Changing the emitted paths is a
             // wide change; deleting three characters is a narrow one, and
@@ -14371,7 +14371,7 @@ fn rewrite_cmdline(cmdline: &str, build_dir: &Path) -> String {
     rewrite_ancestor_paths(cmdline, build_dir)
 }
 
-/// Replace `needle` with `to` only where it is a WHOLE path rather than the
+/// Replace `needle` with `to` only where it is a whole path rather than the
 /// prefix of a longer name.
 ///
 /// `str::replace` would rewrite `/b/VerifyCFoo` on a needle of `/b/VerifyC`,
@@ -14406,7 +14406,7 @@ fn replace_path_token(haystack: &str, needle: &str, to: &str) -> String {
 
 /// Like rewrite_ancestor_paths, but every emitted `../` chain gets
 /// `extra_ups` more levels. For content resolved by a process whose cwd
-/// is `extra_ups` components BELOW the build dir (a `cd <subdir> &&`
+/// is `extra_ups` components below the build dir (a `cd <subdir> &&`
 /// command prologue), the compensation is what makes the rewritten
 /// relative paths land where the absolute originals pointed.
 fn rewrite_ancestor_paths_ups(cmdline: &str, build_dir: &Path, extra_ups: usize) -> String {
@@ -14429,9 +14429,9 @@ fn rewrite_ancestor_paths_ups(cmdline: &str, build_dir: &Path, extra_ups: usize)
         }
         if let Some(dir) = dir.to_str().filter(|dir| cmdline.contains(dir)) {
             cmdline = cmdline.replace(&format!("{dir}/"), &"../".repeat(ups));
-            // AND THE DIRECTORY ITSELF, which the pattern above cannot reach
+            // And the directory itself, which the pattern above cannot reach
             // because it requires a trailing separator. `-I<build_dir>` with
-            // nothing after it fell through to the PARENT rule and came out
+            // nothing after it fell through to the parent rule and came out
             // as `-I../<basename>`. That names the same directory on the
             // host, so it looks right and builds nothing: inside the sandbox
             // only the build directory's own subtree is mirrored, so `..` is
@@ -14489,17 +14489,17 @@ fn declares_syncqt_timestamp(outputs: &[PathBuf]) -> bool {
 /// its own parent the "common" root, which for `include/QtSvg/QtSvgDepends`
 /// is right and for anything else is a guess, so two is the floor.
 fn common_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
-    // CMAKE AUTOGEN IS THE SECOND WRITER OF AN UNDECLARED TREE. Its edge
+    // CMAKE AUTOGEN is the second writer of an undeclared tree. Its edge
     // declares `<T>_autogen/mocs_compilation.cpp` and a timestamp, and moc
     // writes every `<name>.moc` a source `#include`s into
     // `<T>_autogen/include/` - declared nowhere, consumed by the compile of
     // that source (qtsvg's imageformats plugin, `main.moc: No such file`,
-    // 2026-08-23). Same remedy as syncqt: the directory rides the declared
+    //). Same remedy as syncqt: the directory rides the declared
     // outputs as a co-output, and is_tree_path() recognizes it downstream.
     if let Some(r) = autogen_include_root(outputs) {
         return Some(r);
     }
-    // ONLY SYNCQT'S OWN EDGE, recognized by the timestamp it declares (every
+    // Only syncqt's own edge, recognized by the timestamp it declares (every
     // one of the 90 stored syncqt task derivations that carried the tree
     // declares `<M>_syncqt_timestamp`). Any other generator writing one file
     // under `include/<X>/` was handed the whole directory: glslang's
@@ -14528,13 +14528,13 @@ fn common_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
         return None;
     }
     let root = roots.remove(0);
-    // ONE NAMED OUTPUT IS THE FLOOR, NOT TWO, and the two-output version is
+    // One named output is the floor, not two, and the two-output version is
     // why this shipped inert. The rule it has to cover is syncqt, whose edge
-    // declares a timestamp and a SINGLE include file - so a floor of two
+    // declares a timestamp and a single include file - so a floor of two
     // rejected the one task that writes the tree, while firing happily on a
     // neighboring rule that declares several. Measured: exactly one tree
     // output in a whole qtsvg run, and not from the syncqt task, which is
-    // indistinguishable from the tree working until you check WHICH task
+    // indistinguishable from the tree working until you check which task
     // produced it.
     // A task with one include output now declares a directory holding that
     // file, which is redundant and correct - the same argument that lets
@@ -14553,9 +14553,9 @@ fn common_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
 fn autogen_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for o in outputs {
-        // ONLY THE AUTOGEN EDGE ITSELF, recognized by what it declares:
+        // Only the AUTOGEN edge itself, recognized by what it declares:
         // `<T>_autogen/mocs_compilation.cpp` or `<T>_autogen/timestamp`.
-        // The object that COMPILES mocs_compilation.cpp lives at
+        // The object that compiles mocs_compilation.cpp lives at
         // `CMakeFiles/<T>.dir/<T>_autogen/mocs_compilation.cpp.o`, which
         // also contains an `_autogen` component, and the first version of
         // this matched it and declared a tree that no task writes -
@@ -14582,20 +14582,20 @@ fn autogen_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
     if roots.len() != 1 {
         return None;
     }
-    // THE WHOLE `<T>_autogen` DIRECTORY, not only its include/ half: moc
+    // The whole `<T>_autogen` DIRECTORY, not only its include/ half: moc
     // writes `<T>_autogen/<HASH>/moc_x.cpp` and mocs_compilation.cpp
     // `#include`s them by that relative path (SvgWidgets: "EWIEGA46WW/
-    // moc_qsvgwidget.cpp: No such file", 2026-08-23). The declared outputs
+    // moc_qsvgwidget.cpp: No such file"). The declared outputs
     // sit inside it too, which is the redundant-and-correct case. The graph
     // node named `<T>_autogen` is CMake's phony; add_derived_file keys the
     // tree apart from it.
     Some(roots.remove(0))
 }
 
-/// The store path among a task's inputs that IS ninja, found by asking each
+/// The store path among a task's inputs that is ninja, found by asking each
 /// candidate whether it ships `bin/ninja` rather than by matching its NAME.
 ///
-/// THE NAME IS NOT THE THING, and this tree has paid for that lesson more than
+/// The name is not the thing, and this tree has paid for that lesson more than
 /// once. Two ninja packages are resident and both are legitimate -
 /// `ninja-1.13.2` and `python3.14-ninja-1.13.2` (python bindings) - plus a
 /// `-dist` variant of the second that is metadata, not the binary. Measured on
@@ -14606,7 +14606,7 @@ fn autogen_include_root(outputs: &[PathBuf]) -> Option<PathBuf> {
 /// program, and a `starts_with("ninja-")` would have missed the
 /// python-prefixed one.
 ///
-/// THE READ IS CHEAP AND HAPPENS ONCE: this runs only for an ExternalProject
+/// The read is cheap and happens once: this runs only for an ExternalProject
 /// step, over the handful of store paths that step already carries. It is a
 /// single `stat` per candidate, and the answer is the same on every machine
 /// because it is a property of the package's own output.
@@ -14614,10 +14614,10 @@ fn ninja_input(store_dir: &StoreDir, inputs: &[StorePath]) -> Option<StorePath> 
     input_shipping(store_dir, inputs, "bin/ninja")
 }
 
-/// The input whose output SHIPS the given relative path, asked by `is_file`
+/// The input whose output ships the given relative path, asked by `is_file`
 /// rather than by name.
 ///
-/// THE ASK IS THE WHOLE POINT. `ninja_input` documents it for `bin/ninja`: a
+/// The ask is the whole point. `ninja_input` documents it for `bin/ninja`: a
 /// name test takes this driver's own `nix-ninja-0.1.0` as the make program and
 /// misses `python3.14-ninja-1.13.2`. The same shape recurs for every tool a
 /// generator execs by bare name, and each one is a file already in the task's
@@ -14629,8 +14629,8 @@ fn input_shipping(store_dir: &StoreDir, inputs: &[StorePath], rel: &str) -> Opti
         .cloned()
 }
 
-/// THE HEADER OPENCV'S `cl2cpp.cmake` WRITES BESIDE THE ONE FILE ITS EDGE
-/// DECLARES. `OpenCVModule.cmake` declares `OUTPUT opencl_kernels_<m>.cpp`
+/// The header opencv's `cl2cpp.cmake` writes beside the one file its edge
+/// declares. `OpenCVModule.cmake` declares `OUTPUT opencl_kernels_<m>.cpp`
 /// ("don't add .hpp file here to optimize build process") and the script
 /// writes `<OUTPUT minus .cpp>.hpp` too; every TU of the module includes the
 /// header and reaches the generator only through the target's order-only
@@ -14689,7 +14689,7 @@ fn cl2cpp_header(cmdline: &str, build_dir: &Path) -> Option<PathBuf> {
 /// <xsd> <xml qrc> <dir>` writes its compressed syntax files into. The edge
 /// declares the index alone; `syntax-data.qrc` (configure-time) lists the
 /// files under `<dir>`, and the rcc edge, which depends on the index, found
-/// none of them (syntax-highlighting 6.30.0, KDE round 2026-10-19, task
+/// none of them (syntax-highlighting 6.30.0, a KDE build, task
 /// hkr2k8zp). Declared as a tree it rides the index's co-outputs.
 pub fn katehighlightingindexer_trees_checked(
     cmdline: &str,
@@ -14745,8 +14745,8 @@ struct Ki18nRun {
 /// every catalog below `-DPO_DIR` into `-DCOPY_TO`. `ki18n_install` runs both
 /// from custom targets that declare neither directory, and installs the tree
 /// with `install(DIRECTORY)`, which accepts the empty one configure made: the
-/// build succeeds and the package ships no translations (kwin 6.8.4, B,
-/// 2026-12-23: 0 inputs, the stamp the only output).
+/// build succeeds and the package ships no translations (kwin 6.8.4, B,:
+/// 0 inputs, the stamp the only output).
 ///
 /// `None` also where the directory holds nothing the script converts. Most
 /// packages carry no `scripts/`, the script then writes nothing, and the task
@@ -14833,8 +14833,8 @@ mod ends_command_tests;
 /// `<dest>/all-l10n.xml` (`docbookl10nhelper.cpp`, `destDir +
 /// "all-l10n.xml"`). It runs as the POST_BUILD of its own link edge, which
 /// declares the executable alone, so the task died `Could not write
-/// .../src/customization/xsl/all-l10n.xml` (kdoctools 6.30.0, KDE round
-/// 2026-10-19, task ssjpy476) and, written, the file would have stayed in
+/// .../src/customization/xsl/all-l10n.xml` (kdoctools 6.30.0, KDE round,
+/// task ssjpy476) and, written, the file would have stayed in
 /// the sandbox.
 pub fn docbookl10nhelper_writes_checked(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
     let toks = words_naming(cmdline, "docbookl10nhelper");
@@ -15013,7 +15013,7 @@ pub fn ical_glib_generator_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBu
 /// `<dir>/res/rhishaders/qtparticleshaders.qsbc` (`resourceFolder()` minus
 /// its `:/`, then `particleShaderCollectionFile()`), the qrc lists it, and
 /// the rcc consumer died `Cannot find file 'res/rhishaders//qtparticle
-/// shaders.qsbc'` (qtquick3d 6.11.2, KDE round 2026-10-19, task m2vvcf9k):
+/// shaders.qsbc'` (qtquick3d 6.11.2, a KDE build, task m2vvcf9k):
 /// the producer's store output held the qrc alone. Declared here it rides
 /// the qrc's co-outputs into the consumer.
 pub fn particleshadergen_writes(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
@@ -15439,7 +15439,7 @@ pub fn flex_undeclared_header(
 /// declares. kholidays 6.30.0's `bison -d -o <build>/src/holidayparserplan.cpp
 /// holidayparserplan.ypp` (lalr1.cc, `%locations`) declares the `.cpp` and
 /// `.hpp`, and the parser header includes `location.hh`, which stayed in the
-/// generator's sandbox (KDE round 2026-10-19, task l6jm02rl). Measured on
+/// generator's sandbox (a KDE build, task l6jm02rl). Measured on
 /// bison 3.8.2 over minimal grammars: with a header requested (`-d`,
 /// `--defines`, `--header`, `-H`, `%defines`, `%header`), lalr1.cc writes
 /// `stack.hh` unless `%require` is 3.2 or later; with `%locations` it writes
@@ -15535,7 +15535,7 @@ pub fn bison_side_headers(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 /// shaderc 2026.1's `shaderc-pkg-config` target is the extensionless form:
 /// it declares `CMakeFiles/shaderc-pkg-config`, its `write_pkg_config.cmake`
 /// ends `configure_file(${TEMPLATE_FILE} ${OUT_FILE} @ONLY)`, and the
-/// install step died `cannot find ".../build/shaderc.pc"` (B, 2026-12-20),
+/// install step died `cannot find ".../build/shaderc.pc"` (B),
 /// so a `configure_file` output counts as a write too. Gated on a stamp
 /// edge, dotted or extensionless, so an edge with a real declared output
 /// emits what it did; a write the script skips is created empty by the
@@ -15781,7 +15781,7 @@ fn riding_trees(declared: &[PathBuf], cmdline: &str, build_dir: &Path) -> Vec<Pa
 /// this list omits is stored and placed, but a consumer of the declared
 /// outputs never receives it: shaderc's `build-version.inc` reached the store
 /// beside the phony `CMakeFiles/build-version` while glslc's `main.cc`, which
-/// depends on that stamp, still compiled without it (B, 2026-12-20).
+/// depends on that stamp, still compiled without it (B).
 fn riding_files(
     declared: &[PathBuf],
     cmdline: &str,
@@ -15913,14 +15913,14 @@ mod doxygen_output_tests;
 /// build-dir-relative paths; empty for any other command.
 ///
 /// Qt 6.12 passes the path on the command line (`-DFINAL_PRL_FILE_PATH=`);
-/// earlier releases record it in the `-DIN_META_FILE` the command names. AN
-/// EDGE THAT RUNS THE SCRIPT AND YIELDS NO PATH IS AN ERROR, not an empty
+/// earlier releases record it in the `-DIN_META_FILE` the command names. An
+/// edge that runs the script and yields no path is an error, not an empty
 /// answer: when 6.12 dropped the meta file this returned nothing, the task
 /// placed only its declared step2 file, and the failure surfaced one pass
 /// later as qtbase's `file INSTALL cannot find .../lib/libQt6Core.prl`.
 /// The next interface change refuses the edge instead, naming it.
 pub fn qt_final_prl_paths(cmdline: &str, build_dir: &Path) -> Result<Vec<PathBuf>> {
-    // The script is the edge's only when cmake RUNS it (`-P <script>`); a
+    // The script is the edge's only when cmake runs it (`-P <script>`); a
     // command that merely names it writes no .prl.
     let runs = words_naming(cmdline, "QtFinishPrlFile.cmake")
         .windows(2)
@@ -16134,29 +16134,29 @@ fn undeclared_outputs(
                 v.push(dir);
             }
         }
-        // AN EXTERNALPROJECT DOWNLOAD EXTRACTS INTO `SOURCE_DIR` AND
-        // DECLARES ONLY ITS STAMP. curl-impersonate 2.1.1: the download edge
-        // runs `cmake -P extract-<name>.cmake`, whose FIRST statement is
+        // An EXTERNALPROJECT download EXTRACTS into `SOURCE_DIR` and
+        // declares only its stamp. curl-impersonate 2.1.1: the download edge
+        // runs `cmake -P extract-<name>.cmake`, whose first statement is
         // `get_filename_component(directory "<build>/deps/src/<name>"
         // ABSOLUTE)`, and unpacks the archive there. The task's store output
         // holds declared outputs only, so the whole source tree is discarded
         // and the patch step that follows starts on an empty directory:
         // `can't find file to patch` for every file in a valid patch (drv
-        // `xhfqi93w`, 2026-10-10). Real ninja shares one filesystem and
+        // `xhfqi93w`). Real ninja shares one filesystem and
         // never notices. Same family as the `create_symlink` below and as
-        // compiler-rt's `.syms`; here the side effect is a TREE, so it is
+        // compiler-rt's `.syms`; here the side effect is a tree, so it is
         // carried whole rather than as one path.
         //
-        // BOTH ExternalProject trees ride here: the extracted SOURCE_DIR and
-        // the CONFIGURE step's BINARY_DIR (`external_project_binary_dir`).
+        // Both ExternalProject trees ride here: the extracted SOURCE_DIR and
+        // the configure step's BINARY_DIR (`external_project_binary_dir`).
         // They are the same class - a tree a step writes and ninja never
         // declares - and a step carries whichever it writes.
         //
-        // THE BINARY-DIR READER IS GATED ON THE STEP, and that gate is the
+        // The binary-dir reader is gated on the step, and that gate is the
         // whole correctness argument rather than a performance detail. The
         // commit that added it CLAIMED both readers were gated on
-        // `external_project_step` and THAT CLAIM WAS FALSE: this function runs
-        // for EVERY task with a cmdline (both call sites below), and only the
+        // `external_project_step` and that claim was false: this function runs
+        // for every task with a cmdline (both call sites below), and only the
         // PATH/ninja arm carried the gate. The reader matched `-S` with `-B`,
         // and CMake emits exactly that pair on the REGENERATE edge every
         // CMake+Ninja project has:
@@ -16164,7 +16164,7 @@ fn undeclared_outputs(
         //   cmake --regenerate-during-build -S<src> -B<build>
         //
         // so on an ordinary cmake package the reader declared the binary dir
-        // as an undeclared output tree of a NON-ExternalProject task, changing
+        // as an undeclared output tree of a non-ExternalProject task, changing
         // that task's emission - the opposite of "no other shape moves". Found
         // by auditing the shipped commit, reproduced from the real edge cmake
         // writes, not by reasoning about it.
@@ -16209,8 +16209,8 @@ fn undeclared_outputs(
         // discards. The link is relative to the working directory in effect
         // where the `create_symlink` runs, which the `cd` walk below tracks.
         let toks = words_naming(c, "create_symlink");
-        // THE `cd` NEED NOT BE THE COMMAND'S FIRST WORD. cmake attaches an
-        // `add_custom_command(TARGET ... POST_BUILD)` to the END of the
+        // The `cd` need not be the command's first word. cmake attaches an
+        // `add_custom_command(TARGET ... POST_BUILD)` to the end of the
         // target's own rule, so the link edge reads
         // `... g++ -o StandAlone/glslang ... && cd <abs>/StandAlone && cmake
         // -E create_symlink glslang glslangValidator` (glslang 16.2.0, whose
@@ -16245,10 +16245,10 @@ fn undeclared_outputs(
     v
 }
 
-/// A BUILDER PATH THAT DOES NOT MOVE WHEN THE BUILDER DOES, when one is
+/// A builder path that does not move when the builder does, when one is
 /// configured, and `None` for the store path this has always used.
 ///
-/// WHY THIS EXISTS, measured rather than assumed. The task binary's store
+/// Why this exists, measured rather than assumed. The task binary's store
 /// path is in the key of every plain task derivation, as the `builder` string
 /// and again as an input, so one byte in it re-derives the whole bank. The
 /// outputs do not change: one ordinary compile driven at `37672a4` and at
@@ -16256,24 +16256,24 @@ fn undeclared_outputs(
 /// same object to the byte, sha256 `fd0a4751af5ddbf9a9d2a3824b77b6d2fbe0dc6c`
 /// `71b0acf242c9764ae87ac11b`. The rebuild recomputes bytes the store already
 /// holds. Content addressing does not save it either: early cutoff stops
-/// propagation ABOVE an unchanged output, and the cost here is the leaves.
+/// propagation above an unchanged output, and the cost here is the leaves.
 ///
-/// NIX ALREADY DOES THIS FOR THE SHELL. `/bin/sh` inside a sandbox is a
+/// NIX already does this for the shell. `/bin/sh` inside a sandbox is a
 /// stable path mapped from a store path by `sandbox-paths`, which is why a
 /// busybox upgrade does not re-key every derivation on the machine. The
 /// builder of a task derivation is the same kind of thing: build machinery,
 /// not an ingredient.
 ///
-/// WHAT IT COSTS, stated because it is a real trade and not a free lunch: a
-/// task derivation no longer records WHICH task binary built it, so two
+/// What it costs, stated because it is a real trade and not a free lunch: a
+/// task derivation no longer records which task binary built it, so two
 /// binaries that would write different bytes become indistinguishable by key.
 /// That is what `NIX_NINJA_TASK_ABI` is for, and it belongs in the emitted
 /// environment where it is in the key. A change that alters what a task
-/// WRITES bumps it and pays for a re-key once, deliberately; a change that
+/// writes bumps it and pays for a re-key once, deliberately; a change that
 /// fixes a task that previously FAILED has no banked output to invalidate and
 /// bumps nothing.
 ///
-/// OFF BY DEFAULT. Unset, every derivation is byte for byte what it was, so
+/// Off by default. Unset, every derivation is byte for byte what it was, so
 /// nothing is re-keyed by this existing.
 fn stable_task_builder() -> Option<String> {
     std::env::var("NIX_NINJA_TASK_BUILDER")
@@ -16282,7 +16282,7 @@ fn stable_task_builder() -> Option<String> {
 }
 
 /// The driver's counterpart to `stable_task_builder`, for the derivations the
-/// DRIVER builds. Separate variable because the two binaries are supplied to
+/// driver builds. Separate variable because the two binaries are supplied to
 /// the sandbox as separate mappings and either can be configured alone.
 fn stable_driver_builder() -> Option<String> {
     std::env::var("NIX_NINJA_DRIVER_BUILDER")
@@ -16328,7 +16328,7 @@ fn driver_builder_path(store_driver: &str) -> Result<String> {
     )
 }
 
-/// A CONFIGURED VALUE THAT CANNOT BE READ IS NOT A MISSING ONE. This parse
+/// A configured value that cannot be read is not a missing one. This parse
 /// used to fall back to the default, so a value that was set but unparseable
 /// ran with the blanket ON at the built-in limit. Gates set this to 0 to
 /// switch the implicit-input blanket off precisely so that a discovery
@@ -16353,7 +16353,7 @@ fn implicit_inputs_limit(raw: Option<String>, default: usize) -> Result<usize, S
 }
 
 /// The ABI generation a task derivation is keyed on, empty unless set.
-/// The generation to EMIT, which is not the same question as whether a
+/// The generation to emit, which is not the same question as whether a
 /// generation is configured. The ABI earns its place in the key only where a
 /// builder has left it: with both binaries still keyed on their store paths,
 /// a generation adds nothing a re-key does not already do, so emitting it
@@ -16388,10 +16388,10 @@ fn task_abi() -> Option<String> {
 /// has always used. PURE, so the choice is testable without setting a process
 /// wide variable: two tests in this file already race on exactly that.
 ///
-/// A STABLE BUILDER WITH NO GENERATION IS REFUSED, and the refusal is the
+/// A stable builder with no generation is refused, and the refusal is the
 /// point rather than a guard against a typo. Dropping the binary from the key
 /// is what makes the bank survive a bump; `NIX_NINJA_TASK_ABI` is then the
-/// ONLY thing distinguishing two binaries that write different bytes. Set the
+/// only thing distinguishing two binaries that write different bytes. Set the
 /// builder alone and every task derivation is keyed on a generation that does
 /// not exist, so a later change to what a task writes reuses banked outputs
 /// that were never rebuilt, with nothing in the log to say so. That failure
@@ -16422,7 +16422,7 @@ fn builder_path(
     }
 }
 
-/// SAY IT ONCE PER PROCESS, because a build log is the only place an operator
+/// Say it once per process, because a build log is the only place an operator
 /// can tell an ABI-keyed bank from a builder-keyed one, and the two produce
 /// identical logs otherwise. A run that was meant to use the stable paths and
 /// silently did not looks exactly like a run that used them; that ambiguity
@@ -16498,7 +16498,7 @@ fn task_builder_path(store_task: &str) -> Result<String> {
 
 /// The working directory a `cd <dir>` leaves behind, with `..` collapsed.
 ///
-/// `Path::join` KEEPS A `..` COMPONENT, and the driver itself rewrites an
+/// `Path::join` keeps a `..` Component, and the driver itself rewrites an
 /// ancestor cd target to a bare `..` (shaderc's check-copyright). Joined
 /// verbatim, an output under that directory is declared as `sub/../b`, a
 /// second spelling of a path that already has one, which is the collision
@@ -16568,7 +16568,7 @@ fn absolute_twin(
 /// (`cmake -E copy_if_different <gen> <json>`), configure has left a 0-byte
 /// placeholder there, and the upload of that placeholder won the node, so
 /// qmltyperegistrar read an empty file ("Failed to parse JSON"). The edge
-/// that PRODUCES a node owns it, as does a tree a later step edits in place.
+/// that produces a node owns it, as does a tree a later step edits in place.
 pub fn output_supersedes(edited_tree: bool, producer: Option<BuildId>, finished: BuildId) -> bool {
     edited_tree || producer == Some(finished)
 }
@@ -16620,13 +16620,13 @@ pub fn reached_tree_inputs(
 /// The files configure left inside a directory that a task carries as a
 /// written tree, for a task the implicit-input blanket does not reach.
 ///
-/// A DIRECTORY CAN HOLD WHAT THE PACKAGE PUT THERE BEFORE THE BUILD AND WHAT
-/// STEPS INSTALLED INTO IT. nixpkgs' curl-impersonate 2.1.1 builds libidn2
+/// A directory can hold what the package put there before the build and what
+/// steps installed into it. nixpkgs' curl-impersonate 2.1.1 builds libidn2
 /// with make before ninja runs, into the `deps/install` its ExternalProjects
 /// also install into. Real ninja's readers see both; a task carried only the
 /// installed trees, and with the blanket off (2078 build-dir files against
 /// 512) curl's build step failed `deps/install/lib/libidn2.a ... missing`
-/// (B, 2026-12-12). `walked` is the configure-time walk (`read_build_dir`),
+/// (B). `walked` is the configure-time walk (`read_build_dir`),
 /// which holds no produced node; a path the inputs already carry keeps its
 /// own route.
 pub fn files_left_in_trees<'a>(
@@ -16659,12 +16659,12 @@ pub fn files_left_in_trees<'a>(
 
 /// The trees that stay beside a new writer's tree at one build path.
 ///
-/// SEVERAL INDEPENDENT STEPS CAN WRITE ONE DIRECTORY. curl-impersonate
+/// Several independent steps can write one directory. curl-impersonate
 /// 2.1.1 installs boringssl, zstd, ngtcp2 and the rest through separate
 /// ExternalProjects into one `deps/install`; no install step reads that
 /// tree, so each task's output holds only its own files. Superseding kept
 /// the last writer (ngtcp2's) alone and curl's configure found no
-/// `OpenSSL::SSL`. A previous tree survives unless the new writer STARTED
+/// `OpenSSL::SSL`. A previous tree survives unless the new writer started
 /// from it (`consumed`: an edit in place, whose output contains it), which
 /// is the SOURCE_DIR download, patch, build chain `output_supersedes`
 /// exists for. The task binary merges every tree placed at one path
@@ -16879,7 +16879,7 @@ pub fn is_noop_command(cmdline: &str) -> bool {
 }
 
 /// For every edge `is_noop_command` accepts whose explicit inputs are all
-/// outputs of ONE other edge with a real command, that edge and the no-op
+/// outputs of one other edge with a real command, that edge and the no-op
 /// edge's build-relative outputs. Real ninja finds those files because the
 /// producer wrote them into the shared tree; here the producer declares
 /// them and the no-op edge copies each from the producer's output
@@ -17025,14 +17025,14 @@ mod path_defined_dirs_tests;
 #[cfg(test)]
 mod gir_included_girs_tests;
 
-/// A COMPILED ARTIFACT, as opposed to something a command might READ.
+/// A compiled artifact, as opposed to something a command might read.
 ///
 /// The phony filter below exists to stop GN's inputdeps phonies dragging
-/// generated OBJECTS and SOURCES into one TU's closure, and that is the
+/// generated objects and SOURCES into one TU's closure, and that is the
 /// whole list it may drop. Written as a header allowlist it also dropped
-/// DATA a translation unit includes: libid3tag's `src/genre.c` says
+/// data a translation unit includes: libid3tag's `src/genre.c` says
 /// `# include "genre.dat"` and openal-soft's `core/hrtf.cpp` says
-/// `#include "default_hrtf.txt"`, both GENERATED by a custom command that
+/// `#include "default_hrtf.txt"`, both generated by a custom command that
 /// reaches the compile edge only through a `cmake_object_order_depends_*`
 /// phony. Neither name is header-shaped, so the filter dropped it from the
 /// closure; the scan then found the include, resolved it against the task's
@@ -17040,7 +17040,7 @@ mod gir_included_girs_tests;
 /// file "is already a Built input of this task" - which this filter had just
 /// made false. The compile died on a file that was built and present.
 ///
-/// POLARITY, which is the reason this is a denylist and not a wider
+/// Polarity, which is the reason this is a denylist and not a wider
 /// allowlist. An extra input costs one upload; a missing one kills the task,
 /// and this filter gates what CORRECTNESS needs rather than what a build
 /// merely carries. The extension set below is the shapes a compile edge
@@ -17062,13 +17062,13 @@ fn compile_artifact_shaped(p: &Path) -> bool {
 /// Whether a compile drops `p`, reached through a phony expansion
 /// (`expanded`), as a generated object or source it merely sits beside. A
 /// file the edge declares itself (`declared`) is never dropped.
-/// A MODULE INCLUDE TREE IS HEADERS BY CONSTRUCTION and has no suffix to say
+/// A module include tree is headers by construction and has no suffix to say
 /// so: syncqt's `include/<Module>` rides its real outputs as a co-output
 /// (wait(), above), arrives here via_phony, and this filter dropped it from
 /// every compile task - so `cmake_pch.hxx`'s `#include <QtSvg/QtSvg>`, the
 /// undeclared master header the tree exists to carry, was absent from the
 /// SvgWidgets PCH task while the Svg syncqt task's log listed it among the
-/// tree's eight files (qtsvg, 2026-08-23). Same predicate wait() uses to
+/// tree's eight files (qtsvg). Same predicate wait() uses to
 /// recognize the tree.
 fn compile_filter_drops(
     expanded: bool,
@@ -17091,11 +17091,11 @@ const LINK_TOOLS: [&str; 15] = [
     "lld", "ar", "gcc-ar", "llvm-ar",
 ];
 
-/// The linker or archiver a link line RUNS, its tool name stem
+/// The linker or archiver a link line runs, its tool name stem
 /// (`x86_64-unknown-linux-gnu-gcc`, `gcc-16` and `/nix/store/.../gcc` all
 /// give `gcc`), or `None` when no word in program position is one.
 ///
-/// PROGRAM POSITION, not any argument: a path or operand named like a tool
+/// Program position, not any argument: a path or operand named like a tool
 /// (`-Wl,--version-script=gen/ar`, an operand `gen/cc`) is a file the link
 /// reads, and matching every argument made such a line a pure link in the
 /// unsafe direction. Program position is the first word, and the word after
@@ -17135,7 +17135,7 @@ fn link_tool_word(args: &[String]) -> Option<&str> {
             continue;
         }
         if wrapper_dd {
-            // the FIRST word after `--` is the exec'd program: a tool only
+            // the first word after `--` is the exec'd program: a tool only
             // as a bare or absolute name (a relative path is an operand)
             wrapper_dd = false;
             let bare_or_absolute = !a.contains('/') || a.starts_with('/');
@@ -17222,8 +17222,8 @@ fn source_shaped(p: &Path) -> bool {
 }
 // Not `.d`: CMake's link lines carry `-Wl,--dependency-file=<x>.d`.
 
-/// A task that ONLY links or archives: every output is a link product, the
-/// line RUNS a linker or archiver (program position, bare, version-suffixed
+/// A task that only links or archives: every output is a link product, the
+/// line runs a linker or archiver (program position, bare, version-suffixed
 /// or target-prefixed), and nothing on the line or among the explicit
 /// inputs is compiled.
 ///
@@ -17270,14 +17270,14 @@ fn is_pure_link<'a>(
 /// through a phony expansion (`expanded`), as a header or source it cannot
 /// open. A file the edge declares itself (`declared`) is never dropped.
 ///
-/// THE MEASURED CASE. GN's order-only inputdeps phonies expand into the
+/// The measured case. GN's order-only inputdeps phonies expand into the
 /// whole generated world, and only compiles shed it (`compile_filter_drops`).
 /// qtwebengine 6.140.0's `libhid.a` carried 32,334 inputs for an archive of
 /// one object, and the `v8_context_snapshot_generator` link 37,751 (16,328
 /// headers, 6,476 `.cc`): a 10.4 MB derivation whose placement realise held
 /// about 30 GiB of daemon memory.
 ///
-/// WHAT STAYS, AND WHY THE LIST IS SHORT. A linker opens the files it is
+/// What stays, and why the list is short. A linker opens the files it is
 /// named, files found along `-L` for `-l`, `DT_NEEDED` entries along
 /// `-rpath-link`, linker scripts and their `INPUT`/`GROUP` members, and the
 /// members of a thin archive by path. Every one of those is an object, an
@@ -17342,7 +17342,7 @@ mod link_filter_tests;
 
 /// The file names a set of translation units `#include`, by directive text
 /// alone (no resolution). A phony-reached generated file carrying one of
-/// these names is READ by the compile, whatever its suffix says, so the
+/// these names is read by the compile, whatever its suffix says, so the
 /// `compile_artifact_shaped` filter must let it through. Files that do not
 /// exist contribute nothing: a generated TU is not a reader of anything yet.
 fn tu_include_names<I: IntoIterator<Item = PathBuf>>(
@@ -17371,19 +17371,19 @@ mod tu_include_names_tests;
 #[cfg(test)]
 mod compile_artifact_shaped_tests;
 
-/// THE HEADER A MULTI-ARM MACRO RESOLVES TO, READ FROM THE FILE THAT
-/// DEFINES IT.
+/// The header a multi-arm macro resolves to, read from the file that
+/// defines it.
 ///
 /// `#include NAME` where NAME is defined in several `#if/#elif` arms is
 /// resolved by the scanner against the arms it collected while WALKING, and
 /// that walk keeps only the last `#define` of a name. mesa 25.x defines
 /// `_GLAPI_ENTRY_ARCH_TLS_H` three times in `glapi_priv.h` - x86, x86-64,
-/// ppc64le - and the compiler takes the FIRST arm while the walk kept the
-/// LAST, so the task carried `entry_ppc64le_tls.h` and died on
+/// ppc64le - and the compiler takes the first arm while the walk kept the
+/// last, so the task carried `entry_ppc64le_tls.h` and died on
 /// `glapi/entry_x86_tls.h`. gperftools is the same shape with ten
 /// `#define`/`#undef` pairs.
 ///
-/// THIS READS THE DEFINING FILE DIRECTLY, WHICH IS WHY IT CAN LIVE HERE.
+/// This reads the defining file directly, which is why it can live here.
 /// The driver already has the defining header in its input list - the scan
 /// declares it, and `glapi_priv.h` is in the failing task's own
 /// `NIX_NINJA_INPUTS` - so the arms are reachable without asking the frozen
@@ -17391,7 +17391,7 @@ mod compile_artifact_shaped_tests;
 /// binary, which is the `builder` of every banked plain task derivation;
 /// this reader is in the driver, which sits in no task derivation at all.
 ///
-/// EVERY RESOLVING ARM IS RETURNED, not the one the compiler would take.
+/// Every resolving arm is returned, not the one the compiler would take.
 /// The arms are not evaluated here, deliberately, and for the same reason
 /// the scanner does not evaluate them: an extra input costs one upload
 /// while a missing one kills the task. A file that exists is carried; one
@@ -17410,7 +17410,7 @@ fn macro_arm_headers<P: AsRef<Path>>(
     use rustc_hash::FxHashMap as HashMap;
 
     // Every arm of every string-valued object-like macro, per define site.
-    // EACH ARM REMEMBERS ITS DELIMITER, because the delimiter decides whether
+    // Each arm remembers its DELIMITER, because the delimiter decides whether
     // an un-declared arm needs carrying and the bare path cannot say which it
     // was. See the gate below the loop.
     let mut arms: HashMap<String, Vec<(String, bool)>> = HashMap::default();
@@ -17428,16 +17428,16 @@ fn macro_arm_headers<P: AsRef<Path>>(
 
     let mut out = Vec::new();
     for (_name, paths) in arms {
-        // THE DISCRIMINATOR IS THE DELIMITER, NOT THE ARM COUNT, and both
+        // The discriminator is the DELIMITER, not the arm count, and both
         // halves are pinned by a test with a failing control behind it.
         //
-        // A SINGLE QUOTED ARM IS THE WALK'S OWN ANSWER - `"simd-sse2.h"` is an
+        // A single quoted arm is the walk's own answer - `"simd-sse2.h"` is an
         // ordinary sibling include the normal scan resolves - so emitting it
         // would put a class input on every TU in every package for no reason.
         // `a_single_arm_macro_adds_nothing` holds that line.
         //
-        // A SINGLE ANGLE ARM IS NOT. `clc_fabs.h:12` is
-        // `#define __CLC_BODY <clc/math/unary_decl.inc>`, its ONLY define site,
+        // A single angle arm is not. `clc_fabs.h:12` is
+        // `#define __CLC_BODY <clc/math/unary_decl.inc>`, its only define site,
         // and an angle include is resolved on a search path no edge declares,
         // so the walk never resolved it and mesa-libclc died
         // `'clc/math/unary_decl.inc' file not found`. The earlier version
@@ -17446,7 +17446,7 @@ fn macro_arm_headers<P: AsRef<Path>>(
         // against and false for this one - a control that could not carry the
         // pair, which this file records as its own recurring class.
         //
-        // THE `is_file` TEST BELOW IS WHAT KEEPS THIS FROM OVER-DECLARING: an
+        // The `is_file` test below is what keeps this from over-declaring: an
         // arm is emitted only when it resolves to a regular file, the same
         // guard that drops which 2.25's `"/"` root arm and a directory arm.
         let single_angle = paths.len() == 1 && paths.iter().all(|(_, angled)| *angled);
@@ -17472,7 +17472,7 @@ fn macro_arm_headers<P: AsRef<Path>>(
                     None => build_dir.join(&p),
                 }
             };
-            // A FILE, not a name that merely exists. which 2.25's sys.h defines
+            // A file, not a name that merely exists. which 2.25's sys.h defines
             // `SLASHES` and `DEFAULT_HOMEDIR` once per platform and the
             // non-Windows arm of each is `"/"`: absolute, existing, and the
             // root - so it came back as a header, the upload added `/` as a
@@ -17507,7 +17507,7 @@ fn is_tree_path(p: &Path) -> bool {
     // `/.nn-tree` marker, and the graph node's consumers missed it in
     // derived_files - so every compile order-only-depending on it fell
     // through to a disk upload of a file that never exists outside the
-    // producer's sandbox (libvmaf, ninth class, 2026-08-23). The
+    // producer's sandbox (libvmaf, ninth class). The
     // extension is the discriminator: Qt module dirs have none.
     let may_be = p.as_os_str().as_bytes().starts_with(b"include");
     if may_be && one_below("include").is_some() && p.last_ext().is_none() {
@@ -17520,7 +17520,7 @@ fn is_tree_path(p: &Path) -> bool {
 }
 
 /// Classify one build-dir symlink for the alias carry. Accepts only a
-/// link whose TARGET TEXT is relative and stays inside the build dir
+/// link whose target text is relative and stays inside the build dir
 /// lexically (each `..` must not climb past the link's own directory),
 /// and whose link path and target both survive the `link=target`
 /// space-separated encoding. Everything else is skipped, and skipping is
@@ -17532,7 +17532,7 @@ enum BuildDirDisposition {
     Alias(String, String),
     /// A symlink to a FILE outside the build directory but inside the
     /// project tree: recreated as a link, for a task that holds the target
-    /// (a compile whose discovery placed the header), AND uploaded as
+    /// (a compile whose discovery placed the header), and uploaded as
     /// bytes, for a task that never will (x265's link task and the archive
     /// its sibling build made).
     AliasAndUpload(String, String),
@@ -17647,9 +17647,9 @@ pub fn configure_headers_under_include_dirs<'a, T: 'a>(
         .collect()
 }
 
-/// EXTRACTED SO THE WIRING CAN BE PINNED. Reverting the symlink arm to the
+/// Extracted so the wiring can be pinned. Reverting the symlink arm to the
 /// entry's own file type left the whole suite green, because every test
-/// covered `alias_symlink_entry` and nothing covered what the walk DOES with
+/// covered `alias_symlink_entry` and nothing covered what the walk does with
 /// the answer. `WalkDir` does not follow links, so `entry_is_file` is false
 /// for every symlink; the path, which does follow, decides whether there are
 /// bytes to upload.
@@ -17678,7 +17678,7 @@ fn build_dir_disposition(
             BuildDirDisposition::Skip
         };
     }
-    // THE DRIVER'S OWN STATE IS NOT A BUILD INPUT. The resolve cache and
+    // The driver's own state is not a build input. The resolve cache and
     // the NAR stamp file are written into the build directory by a local
     // drive (never inside a sandbox: persistence is off there), and the
     // stamp file is rewritten as the run proceeds. Swept in, it re-keyed
@@ -17733,13 +17733,13 @@ fn alias_target_climbs_out(build_dir: &Path, link_abs: &Path) -> bool {
     !abs.starts_with(build_dir)
 }
 
-/// A DECLARED INPUT THAT IS A RELATIVE LINK TO ANOTHER FILE IN THE PROJECT
-/// TREE, as the `link=target` pairs that recreate it (every hop of a chain)
+/// A declared input that is a relative link to another file in the project
+/// tree, as the `link=target` pairs that recreate it (every hop of a chain)
 /// and the build-dir spelling of the regular file the chain ends at, which is
 /// carried as content in the link's place. `None` keeps the input on the
 /// content upload it always had.
 ///
-/// Uploading the link copies THROUGH it, so the task sees two independent
+/// Uploading the link copies through it, so the task sees two independent
 /// files where the tree holds one file and a name for it. breeze-icons
 /// 6.30.0's qrc edge declares 14,026 `../icons/**` files, 8,391 of them
 /// links such as `accept_signal-symbolic.svg -> accept_signal.svg`, and its
@@ -17748,7 +17748,7 @@ fn alias_target_climbs_out(build_dir: &Path, link_abs: &Path) -> bool {
 /// relative link at any relative build path once inputs are placed, so the
 /// pairs ride there and the task binary needs nothing new.
 ///
-/// GATED TO A DECLARED INPUT OF A NON-COMPILE EDGE, and the gate is the
+/// Gated to a declared input of a non-compile edge, and the gate is the
 /// emission argument. Over the 6,643 task derivations kept from one round's
 /// trees, three carried a link of this shape as an upload: the two breeze
 /// qrc edges, which never built, and obs-browser's autogen edge, which built
@@ -17792,7 +17792,7 @@ pub fn declared_source_alias(
     if links.is_empty() {
         return None;
     }
-    // THE LEXICAL END MUST BE WHERE THE KERNEL LANDS. A directory link on the
+    // The lexical end must be where the kernel lands. A directory link on the
     // way makes `..` mean something else on disk than in the text, and the
     // task resolves the text; so does a chain the loop above gave up on.
     let end = build_dir.join(&at);
@@ -17810,8 +17810,8 @@ pub fn declared_source_alias(
 fn alias_symlink_entry(build_dir: &Path, link_abs: &Path) -> Option<(String, String)> {
     let mut target = std::fs::read_link(link_abs).ok()?;
     let rel_link = link_abs.strip_prefix(build_dir).ok()?;
-    // AN ABSOLUTE TARGET INSIDE THE PROJECT TREE IS RESPELLED RELATIVE TO
-    // THE LINK. rdma-core publishes every header as
+    // An absolute target inside the project tree is respelled relative to
+    // the link. rdma-core publishes every header as
     // `build/include/<dir>/<h> -> ${CMAKE_CURRENT_SOURCE_DIR}/<h>`, an
     // absolute path into the source tree; the sandbox holds that tree at
     // the same relative offset (`../<dir>/<h>`, placed by discovery) and
@@ -17841,11 +17841,11 @@ fn alias_symlink_entry(build_dir: &Path, link_abs: &Path) -> Option<(String, Str
     }
     // Lexical confinement. The target is resolved against the link's own
     // directory without touching the filesystem, and it may leave the
-    // build directory as long as it stays in the PROJECT tree: rdma-core
+    // build directory as long as it stays in the project tree: rdma-core
     // configures `build/include/ccan -> ../../ccan`, a link to the source
     // tree, and every `#include <ccan/...>` resolves through it; refusing
     // any climb left the sandbox without the link while the headers it
-    // reaches were placed at `../ccan` (configuration B, 2026-09-04). A
+    // reaches were placed at `../ccan` (configuration B). A
     // target leaving the project tree (`/etc`, `/nix/store`) is refused,
     // the same test the output normalizer applies.
     let mut resolved: Vec<std::ffi::OsString> = build_dir
@@ -17870,7 +17870,7 @@ fn alias_symlink_entry(build_dir: &Path, link_abs: &Path) -> Option<(String, Str
         .chain(resolved)
         .collect();
     // A climb out of the build directory stays an alias while the target
-    // is in the project tree. A link to a FILE out there is ALSO uploaded
+    // is in the project tree. A link to a FILE out there is also uploaded
     // by the walk (`AliasAndUpload`): rdma-core links every public header
     // into build/include from the source tree and a compile finds the
     // header through the link once discovery has placed the target, while
@@ -17892,7 +17892,7 @@ fn alias_symlink_entry(build_dir: &Path, link_abs: &Path) -> Option<(String, Str
     Some((l.to_string(), t.to_string()))
 }
 
-/// Resolve a reference that appears AFTER a `cd <subdir> &&` prologue to a
+/// Resolve a reference that appears after a `cd <subdir> &&` prologue to a
 /// path relative to the build root, which is what the upload path and the
 /// task's input map are expressed in. Without the prologue the reference is
 /// already build-root-relative and is returned unchanged. CMake writes
@@ -17910,12 +17910,12 @@ fn rebase_post_cd(cd_dir: &Path, arg: &str) -> PathBuf {
 /// resolved against the directory the command runs in: the directory the
 /// argv loop carries whole, or `None`.
 ///
-/// REBASED ONTO THE `cd`, as the file arm is. qmlcachegen's `-I <build>/bin/`
+/// Rebased onto the `cd`, as the file arm is. qmlcachegen's `-I <build>/bin/`
 /// after `cd src/qmlcontrols/graphicaleffects` arrives as `../../../bin/`;
-/// read against the build dir it is the HOST's /bin, the round carried
+/// read against the build dir it is the host's /bin, the round carried
 /// `/bin/sh` and deepened the task one level, and every source input then
-/// landed one name too deep (kdeclarative 6.30.0, KDE round 2026-10-19, task
-/// jmvma7pp). A pure `../` chain names a ROOT, not a directory of interest:
+/// landed one name too deep (kdeclarative 6.30.0, a KDE build, task
+/// jmvma7pp). A pure `../` chain names a root, not a directory of interest:
 /// GN passes the source root itself (round 35's `../../../..` hit the upload
 /// cap), so a named component must follow the climb. `import_roots` are
 /// protoc's `-I` roots, which its own reader resolves through: never carried
@@ -17972,7 +17972,7 @@ fn read_text(path: impl AsRef<Path>) -> std::io::Result<String> {
     })
 }
 
-/// Join a relative path onto a base LEXICALLY: each `..` pops a base
+/// Join a relative path onto a base lexically: each `..` pops a base
 /// component instead of surviving into the result, so
 /// gen/ui/webui/resources/js + ../../../../../../../../../../src/x
 /// becomes ../../../../../src/x against the build dir - resolvable by
@@ -17999,13 +17999,13 @@ pub(crate) fn lexical_join(base: &Path, rel: &Path) -> PathBuf {
     stack.iter().map(|c| c.as_os_str()).collect()
 }
 
-/// A build path with its `..` and `.` components resolved LEXICALLY, so two
+/// A build path with its `..` and `.` components resolved lexically, so two
 /// spellings of one file compare equal. `lexical_join` against the empty base
 /// does exactly that: each `ParentDir` pops a preceding `Normal` component,
 /// and `src/port/../include/pg_config_os.h` becomes `src/include/pg_config_os.h`.
 ///
-/// WHY LEXICAL AND NOT `canonicalize`. This KEYS a collision check, and the
-/// files it compares are frequently GENERATED - they do not exist when the
+/// Why lexical and not `canonicalize`. This keys a collision check, and the
+/// files it compares are frequently generated - they do not exist when the
 /// check runs, so `canonicalize` would fail on precisely the inputs the check
 /// exists for. The caller joins the result to the build dir when it needs a
 /// real path.
@@ -18073,16 +18073,16 @@ pub(crate) fn resolved_lexical(p: &Path) -> PathBuf {
         .collect()
 }
 
-/// THE COLLISION DETECTOR, split out so the KEYING is testable rather than only
+/// The collision detector, split out so the KEYING is testable rather than only
 /// the normalize helper. Two inputs that spell one build path differently must
-/// land in ONE group; a group of unrelated files must not.
+/// land in one group; a group of unrelated files must not.
 ///
 /// `bps` are the raw build paths, `contents` the identity of what each input
 /// holds (the encoded derived path), and both are parallel to the caller's
-/// input list. Returns, per collision, the KEY that was grouped by TOGETHER
-/// WITH the member indices - the key travels with the group so the caller
+/// input list. Returns, per collision, the KEY that was grouped by together
+/// with the member indices - the key travels with the group so the caller
 /// cannot re-derive a different spelling for the re-read. A group is returned
-/// only when it has two or more members that do NOT all share one content,
+/// only when it has two or more members that do not all share one content,
 /// i.e. one path, two different files.
 fn collision_groups(
     bps: &[impl AsRef<Path>],
@@ -18184,7 +18184,7 @@ pub fn pdl_baselines(build_dir: &Path, cd_dir: &Path, args: &[String]) -> Vec<St
 
 /// The implementation headers json_schema_compiler's `cpp-bundle-registration`
 /// generator tests for. `cpp_bundle_generator.py` `_APICCGenerator` includes a
-/// namespace's header only if it EXISTS under `--root`: the schema's
+/// namespace's header only if it exists under `--root`: the schema's
 /// `implemented_in` compiler option, else `<impl-dir>/<ns>/<ns>_api.h`. A
 /// missing `implemented_in` header raises; a missing default drops the include
 /// in silence while the namespace's registry entries stay. It only stats them,
@@ -18562,7 +18562,7 @@ fn msgfmt_invocation(args: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The DIRECTORIES of a `cmake -E copy | copy_if_different |
+/// The directories of a `cmake -E copy | copy_if_different |
 /// copy_directory` step, absolutized against the `cd` in effect where each
 /// runs. obs-studio 32.2.2's obs-browser link copies its CEF siblings from
 /// `/build/cef/...`, which no edge declares - and the absolute files among
@@ -18686,7 +18686,7 @@ mod qrc_copy_sourcedir_tests;
 
 fn msgfmt_its_referenced_paths(build_dir: &Path, cd_dir: &Path, dirs: &[String]) -> Vec<String> {
     // The trigger and the flag parse both live in `msgfmt_invocation`; this
-    // receives the DATADIR VALUES only. See the note in
+    // receives the DATADIR values only. See the note in
     // `swig_referenced_paths` for what repeating the trigger cost.
     let root = build_dir.join(cd_dir);
     let mut out = Vec::new();
@@ -18758,14 +18758,14 @@ fn its_rule_targets(text: &str) -> Vec<String> {
 /// The `.td` seed and include directories of a TableGen invocation, or None
 /// for any other command.
 ///
-/// KEYED ON THE TOOL, not on the `.td` extension. A tblgen command line also
+/// Keyed on the tool, not on the `.td` extension. A tblgen command line also
 /// carries `-d IntrinsicImpl.inc.d` and its output, so a key that matched
 /// any `.td`-shaped token would have every edge in the graph reading files.
 /// The tool is what makes the include language readable, exactly as `-P`
 /// and `--xinclude` are for the two readers beside this one.
 fn tablegen_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
-    // THE TOOL IS NOT args[0], AND READING IT THERE MADE THIS INERT ON THE
-    // PACKAGE IT WAS WRITTEN FOR. CMake emits its custom commands as
+    // The tool is not args[0], and reading it there made this inert on the
+    // package it was written for. CMake emits its custom commands as
     // `cd <subdir> && <tool> ...`, which this file already handles when it
     // resolves a binary, and llvm's tblgen edges are custom commands. A
     // positional read answers `cd`, whose name holds no `tblgen`, so the
@@ -18773,8 +18773,8 @@ fn tablegen_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
     // without the prefix - passed. The two readers beside this one scan all
     // arguments for their key and never had the defect.
     //
-    // LIMIT, stated because it is reachable: a command wrapped as
-    // `/bin/sh -c "..."` carries the whole script in ONE argument, so no
+    // Limit, stated because it is reachable: a command wrapped as
+    // `/bin/sh -c "..."` carries the whole script in one argument, so no
     // token is the tool and this declines. No tblgen edge observed takes
     // that shape; dtc's archive command does, which is why the limit is
     // worth naming rather than assuming away.
@@ -18806,7 +18806,7 @@ fn tablegen_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
 
 /// Every `.td` file a TableGen run reads, to fixpoint.
 ///
-/// TableGen's includes are discovered from a DEPFILE that the run itself
+/// TableGen's includes are discovered from a depfile that the run itself
 /// writes (`-d IntrinsicImpl.inc.d`), so on a first build nothing declares
 /// them and the sandbox holds only the seed. llvm-tblgen then dies with
 /// `could not find include file 'llvm/CodeGen/ValueTypes.td'` against a file
@@ -18814,21 +18814,21 @@ fn tablegen_invocation(args: &[String]) -> Option<(String, Vec<String>)> {
 /// directory: 3654 failing edges in one round, and every edition needs
 /// clang.
 ///
-/// TRANSITIVE, AND THAT IS THE WHOLE DIFFICULTY. TableGen aborts at the
-/// first include it cannot open, so the failure names ONE file however many
+/// Transitive, and that is the whole DIFFICULTY. TableGen aborts at the
+/// first include it cannot open, so the failure names one file however many
 /// are missing: `Intrinsics.td` includes `ValueTypes.td` on line 13 and
 /// `SDNodeProperties.td` on line 14, and the second name appears nowhere in
 /// a round's log because nothing got past the first. A reader that resolved
 /// one level would move the same failure one file along and report nothing.
 ///
-/// RESOLUTION ORDER IS TABLEGEN'S, read from `SourceMgr::OpenIncludeFile`
+/// Resolution order is tablegen's, read from `SourceMgr::OpenIncludeFile`
 /// rather than assumed: the filename is tried VERBATIM against the working
 /// directory first, then each `-I` directory in the order given. The
-/// INCLUDING FILE'S OWN DIRECTORY IS NOT SEARCHED, which is the opposite of
+/// including file's own directory is not searched, which is the opposite of
 /// the C preprocessor's rule for a quoted include and would have been the
 /// natural guess.
 ///
-/// NOT PINNED BY ANY TEST: that the emission path CALLS this. The three
+/// Not pinned by any test: that the emission path calls this. The three
 /// tests below cover the closure and the resolution order, and deleting the
 /// call site leaves all three green - the same gap `scan_seeds` has, and the
 /// same answer, which is a package driven through a real tblgen edge.
@@ -18874,10 +18874,10 @@ fn tablegen_include_closure(
         };
         for name in names.iter() {
             if let Some(p) = resolve(name) {
-                // ONE ENTRY PER FILE, NOT PER OCCURRENCE. A header included
+                // One entry per file, not per occurrence. A header included
                 // by dozens of files was pushed dozens of times, and each
                 // entry is a separate upload through `new_opaque_file`:
-                // `input_set` dedupes the RESULT and not the add, and a
+                // `input_set` dedupes the result and not the add, and a
                 // re-add takes a fresh bind mount in the task's namespace.
                 // That is failure class 18's multiplier, which exhausted
                 // `fs/mount-max` once already.
@@ -18917,10 +18917,10 @@ fn tablegen_include_names(text: &str) -> Vec<String> {
 /// The files under any of `unders` that an autogen plan's files reach by
 /// include resolution through its `MOC_INCLUDES`, followed transitively.
 ///
-/// THE WALK IS THE COMPILE DISCOVERY'S OWN (`retrieve_c_includes_checked`),
+/// The walk is the compile discovery's own (`retrieve_c_includes_checked`),
 /// handed the include list as `-I` flags rather than re-implemented: quoted
 /// names from the including file's directory first, then the list in order.
-/// A DIRECTIVE THE SCANNER CANNOT EXPAND REFUSES, and so does a plan file
+/// A directive the scanner cannot expand refuses, and so does a plan file
 /// absent from disk: either leaves a header it may need uncarried, and moc
 /// would drop that header in silence and generate different code; the sibling
 /// callers confirm with the compiler, which an autogen edge does not run.
@@ -18980,7 +18980,7 @@ pub fn autogen_reached_under(
 /// there, and the main file xi:includes its neighbors) and each
 /// `--headerdirs` entry gtkdoc-scan reads. flatpak 1.18.4's gtkdoc edge died
 /// `FileNotFoundError: .../doc/reference/libflatpak-docs.xml`. Values are the
-/// REWRITTEN spellings, resolved against the command's directory. A directory
+/// rewritten spellings, resolved against the command's directory. A directory
 /// inside the build dir is left out: its generated headers arrive as derived
 /// inputs, and uploading it would capture whatever is on disk at drive time.
 /// Only existing directories in this project's tree, never the store.
@@ -19013,17 +19013,17 @@ fn gtkdoc_dirs_to_carry(
         dirs.push(lexical_join(&abs(&src), Path::new(&sub)));
     }
     if let Some(h) = value("--headerdirs") {
-        // A RELATIVE `--headerdirs` ENTRY IS RESOLVED AGAINST `--sourcedir`,
+        // A relative `--headerdirs` entry is resolved against `--sourcedir`,
         // because that is what meson does. `gtkdochelper.build_gtkdoc` builds
         // `[join(source_root, d), join(build_root, d)]` for each entry, so
-        // `--headerdirs=src` names `<sourcedir>/src` FIRST and the build tree
+        // `--headerdirs=src` names `<sourcedir>/src` first and the build tree
         // only as a fallback. Resolving against the build dir instead sent the
         // reader to `<builddir>/src`, which does not exist, so the directory was
         // dropped and the task materialized a tree without it: libpsl's gtkdoc
         // edge died `FileNotFoundError: /build/source/src` (Saxum qtwebengine
-        // round, 2026-11-16, task r3y97n3i66njs2m9a803k7hybbj8vjp3).
+        // round, task r3y97n3i66njs2m9a803k7hybbj8vjp3).
         //
-        // THE FIXTURE ONLY EVER USED ABSOLUTE ENTRIES, which is why the rule
+        // The fixture only ever used absolute entries, which is why the rule
         // went untested; the arm beside it now carries a relative one.
         let src_root = value("--sourcedir").map(|s| abs(&s));
         dirs.extend(h.split("@@").filter(|d| !d.is_empty()).map(|d| {
@@ -19056,7 +19056,7 @@ fn gtkdoc_dirs_to_carry(
 }
 
 /// The `-I` directories of a `meson --internal gtkdoc` run's `--cflags`, which
-/// meson passes as ONE quoted argument, so `include_dirs_as_given` never sees
+/// meson passes as one quoted argument, so `include_dirs_as_given` never sees
 /// them. gtkdoc-scangobj compiles its scanner with them and
 /// `-Werror=missing-include-dirs`, so each one must exist: flatpak's died on
 /// `subprojects/libglnx/.`. Absolute and normalized.
@@ -19108,7 +19108,7 @@ fn gtkdoc_make_dirs(build_dir: &Path, cmdline: &str) -> Vec<String> {
 /// relative to the build dir, none of it declared by any edge: the
 /// directories `html` (meson's install copies it from the build tree) and
 /// `xml` (gtkdoc-mkdb's default output, which the main file xi:includes), and
-/// the files gtkdochelper COPIES there: the `--mainfile`, the module's
+/// the files gtkdochelper copies there: the `--mainfile`, the module's
 /// `-sections.txt` and `-overrides.txt` when the source doc dir has them, and
 /// each `--content-files` entry outside the build tree. gtkdoc-mkdb always
 /// writes three reports there, which `gtkdoc-check` reads as a test
@@ -19189,7 +19189,7 @@ fn gtkdoc_written_outputs(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The directory a command runs in, relative to the build dir, read from the
-/// leading `cd <dir> &&` of the REWRITTEN argv (`rewrite_cmdline` has already
+/// leading `cd <dir> &&` of the rewritten argv (`rewrite_cmdline` has already
 /// made an in-tree target relative); empty when there is none.
 fn rewritten_cd_dir(args: &[String]) -> PathBuf {
     if args.len() >= 3 && args[0] == "cd" && args[2] == "&&" && !args[1].starts_with('/') {
@@ -19202,7 +19202,7 @@ fn rewritten_cd_dir(args: &[String]) -> PathBuf {
 /// What a `cmake -P` run reads: the script itself as spelled, the paths its
 /// `set()` calls and `foreach` bodies compose, its module includes and its
 /// composed includes. None when the script cannot be read. `script` and the
-/// definitions are the REWRITTEN spellings, so a relative path here is
+/// definitions are the rewritten spellings, so a relative path here is
 /// relative to the command's own directory, `build_dir.join(cd_dir)`.
 fn cmake_p_references(
     build_dir: &Path,
@@ -19231,7 +19231,7 @@ fn cmake_p_references(
 /// A reader's candidate as a build-dir-relative path to a FILE that exists,
 /// or None: a relative candidate is relative to the command's directory, and
 /// either spelling must land inside this project's tree and not in the store.
-/// Both arms ask that of where a climb LANDS, resolved lexically, because a
+/// Both arms ask that of where a climb lands, resolved lexically, because a
 /// reader that spells a store hit relative to its cwd (protoc under
 /// `-I <store>`, valac under `--vapidir <store>`) otherwise uploads it as a
 /// climb out of the tree, and an absolute spelling under the build dir can
@@ -19269,7 +19269,7 @@ fn cmake_script_arg(args: &[String]) -> Option<&str> {
 
 /// Paths a `cmake -P` script COMPOSES from its own `-D` definitions.
 ///
-/// THE FILE IS NAMED BY NO ARGUMENT, WHICH IS WHY THE ARGUMENT SWEEP CANNOT
+/// The file is named by no argument, which is why the argument sweep cannot
 /// FIND IT. onetbb's edge creates library symlinks and chains a script after
 /// `&&`; the script reads a template it builds out of two definitions and a
 /// literal segment of its own:
@@ -19279,8 +19279,8 @@ fn cmake_script_arg(args: &[String]) -> Option<&str> {
 ///     set(INPUT_FILE "${SOURCE_DIR}/integration/${VARS_TEMPLATE}")
 /// ```
 ///
-/// So no token names `integration/linux/env/vars.sh.in`, and JOINING THE TWO
-/// DEFINITIONS DOES NOT PRODUCE IT EITHER - the `integration/` segment exists
+/// So no token names `integration/linux/env/vars.sh.in`, and joining the two
+/// definitions does not produce it either - the `integration/` segment exists
 /// only inside the script. `configure_file` then fails on a path that is
 /// present in the real tree and was staged by nothing. An argument-level
 /// heuristic that appeared to work here would be fitting the package.
@@ -19325,7 +19325,7 @@ fn cmake_script_referenced_paths(
 /// spellings. The elements climb out of the edge's own directory
 /// (`../../../common/man/freerdp-global-envvar.1`), no argument names the
 /// `.in` that exists, and the manpage edge died `Missing manpage section`
-/// (KDE round 2026-10-17, task `gpy1sk9l`). Only that split and that loop
+/// (a KDE build, task `gpy1sk9l`). Only that split and that loop
 /// form are read; each composed path is resolved lexically, since the
 /// caller keeps only what exists.
 fn cmake_script_foreach_paths(text: &str, vars: &HashMap<String, String>) -> Vec<String> {
@@ -19371,7 +19371,7 @@ fn cmake_script_foreach_paths(text: &str, vars: &HashMap<String, String>) -> Vec
                 let Some(value) = expand_cmake_vars(raw, &vars) else {
                     continue;
                 };
-                // RELATIVE TOO: production hands this the REWRITTEN argv, in
+                // Relative too: production hands this the rewritten argv, in
                 // which `rewrite_cmdline` has made `CURRENT_SOURCE_DIR` a climb
                 // from the command's own directory (`../../../../client/X11/man`),
                 // so an absolute-only test kept nothing on the real edge while
@@ -19398,7 +19398,7 @@ fn cmake_script_foreach_paths(text: &str, vars: &HashMap<String, String>) -> Vec
 ///
 /// Quotes are stripped from the value because `set(A "${B}/c")` and
 /// `set(A ${B}/c)` mean the same thing. A call with more than two arguments
-/// (list assignment, `CACHE`, `PARENT_SCOPE`) yields its FIRST value only,
+/// (list assignment, `CACHE`, `PARENT_SCOPE`) yields its first value only,
 /// which is what a composed path looks like.
 fn cmake_set_calls(text: &str) -> Vec<(String, String)> {
     cmake_call_bodies(text, "set")
@@ -19451,7 +19451,7 @@ fn cmake_script_included_modules(script: &Path, text: &str) -> Vec<String> {
 }
 
 /// Files a `cmake -P` script pulls in with an `include()` whose path is
-/// COMPOSED from variables, each read in turn so the next include can use
+/// composed from variables, each read in turn so the next include can use
 /// what the last one set.
 ///
 /// opencv's `opencv4.pc` edge runs `cmake -DCMAKE_HELPER_SCRIPT=<build>/
@@ -19463,7 +19463,7 @@ fn cmake_script_included_modules(script: &Path, text: &str) -> Vec<String> {
 /// module includes through `CMAKE_CURRENT_LIST_DIR`, and cmake stopped
 /// with `include could not find requested file`. A path with a reference
 /// no definition or earlier `set` explains is skipped, as is a bare name
-/// (`cmake_script_included_modules` reads those). Only an ABSOLUTE
+/// (`cmake_script_included_modules` reads those). Only an absolute
 /// expansion is opened and descended into; the caller keeps what exists.
 fn cmake_script_included_paths(
     script: &Path,
@@ -19517,7 +19517,7 @@ fn included_paths_walk(
                 .collect()
         })
         .unwrap_or_default();
-    // A FIND MODULE ON THE PROJECT'S MODULE PATH. qtwebengine 6.11.2's gn
+    // A find module on the project's module path. qtwebengine 6.11.2's gn
     // configure appends `${WEBENGINE_ROOT_SOURCE_DIR}/cmake` and then
     // `find_package(Ninja 1.7.2 REQUIRED)`, which only `cmake/FindNinja.cmake`
     // answers. The caller keeps only what exists, so a package found through
@@ -19566,7 +19566,7 @@ fn included_paths_walk(
             continue;
         }
         out.push(path.clone());
-        // A RELATIVE include is read against the directory the command runs
+        // A relative include is read against the directory the command runs
         // in, which is where cmake resolves it: `rewrite_cmdline` turns
         // opencv's `-DCMAKE_HELPER_SCRIPT=/build/source/build/...info.cmake`
         // into a bare name, and an absolute-only walk never read the helper
@@ -19585,7 +19585,7 @@ fn included_paths_walk(
         }
     }
     // A `configure_file` INPUT composed from what the includes set is read
-    // AFTER them, once their `set` calls are in `vars`: opencv's pkg-config
+    // after them, once their `set` calls are in `vars`: opencv's pkg-config
     // script builds `${OpenCV_SOURCE_DIR}/cmake/templates/opencv-XXX.pc.in`
     // from the helper's `set`, a path no argument names. The caller keeps only files
     // that exist.
@@ -19693,7 +19693,7 @@ fn fold_module_path(text: &str, vars: &mut HashMap<String, String>) {
 }
 
 /// The argument text of every `name(...)` call in file order, where the
-/// name begins a CALL rather than sitting inside a longer identifier
+/// name begins a call rather than sitting inside a longer identifier
 /// (`unset(`, `file(SET`, a comment mentioning it).
 pub(crate) fn cmake_call_bodies(text: &str, name: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -19820,7 +19820,7 @@ fn expand_cmake_vars(raw: &str, vars: &HashMap<String, String>) -> Option<String
 /// same-directory .py siblings (gcc_link_wrapper.py imports
 /// wrapper_utils.py; python resolves sibling imports from the script's
 /// own directory). Returns every DerivedFile created, main file first.
-/// This is THE upload path for referenced files: the ordering-ins loop,
+/// This is the upload path for referenced files: the ordering-ins loop,
 /// the cmdline scan's node branch and its non-node branch all route
 /// here, because the sibling rule was first added to only two of the
 /// three and the third is where GN's declared `| script` inputs go.
@@ -19839,7 +19839,7 @@ fn upload_referenced_file(
     Ok(out)
 }
 
-/// The python extension modules the graph PRODUCES, keyed by directory:
+/// The python extension modules the graph produces, keyed by directory:
 /// every produced `<module>.so` or `<module>.<abi tag>.so`, with its module
 /// name. A shared library has the same shape, which is harmless: it is
 /// carried only where a `.py` beside it imports its name.
@@ -19940,10 +19940,10 @@ fn import_line_segments(body: &str) -> Vec<String> {
 /// read_dir() for python closure: No such file or directory (os error 2)
 /// ```
 ///
-/// openh264 2.6.0, 2026-09-01. The empty parentheses in that message are
+/// openh264 2.6.0. The empty parentheses in that message are
 /// what identify it; the error otherwise reads as a missing interpreter.
 ///
-/// FIXED AT ONE CALL SITE AND NOT THE OTHERS, WHICH IS WHY IT CAME BACK.
+/// Fixed at one call site and not the others, which is why it came back.
 /// openh264 failed identically at the revision carrying that fix, because
 /// FOUR places take a parent and hand it to a directory read: the script
 /// closure's seed, the per-task python sibling pass, and two argument sweeps
@@ -19969,9 +19969,9 @@ fn listed_dir(e: &fs::DirEntry) -> bool {
     }
 }
 
-/// The directories BESIDE `dir`, sorted, with `dir` itself excluded.
+/// The directories beside `dir`, sorted, with `dir` itself excluded.
 ///
-/// THE FIFTH SITE OF THE EMPTY-PARENT CLASS, and the comment above listed
+/// The fifth site of the empty-parent class, and the comment above listed
 /// four. This one asked `dir.parent()` directly, so a one-component relative
 /// directory yielded `Some("")`, `read_dir("")` answered ENOENT, and the `?`
 /// took the whole invocation down with a message naming no file:
@@ -19979,17 +19979,17 @@ fn listed_dir(e: &fs::DirEntry) -> bool {
 /// and twelve dependents stood behind glib. A shared helper does not cover a
 /// call site that does not call it, and nothing made the fifth site call it.
 ///
-/// THE EXCLUSION COMPARES FILE NAMES RATHER THAN PATHS, and a path comparison
+/// The exclusion compares file names rather than paths, and a path comparison
 /// is the repair that looks right. Resolving the empty parent to `.` changes
 /// every entry's spelling: `./gio` is not `gio`, so `*p != dir` stops
 /// excluding the directory from its own sibling list and re-queues it under a
 /// second spelling. Every entry shares one parent here, so a file name
 /// identifies it exactly and no spelling can disagree.
 fn sibling_dirs_of(dir: &Path) -> Result<Vec<PathBuf>> {
-    // READ from the resolved root, SPELL from the caller's own parent, and
+    // Read from the resolved root, spell from the caller's own parent, and
     // the two differ only in the case this function exists for. A DirEntry's
     // path is the read root joined to the name, so reading `.` returns
-    // `./gobject` where the caller said `gio` - a SECOND SPELLING of one
+    // `./gobject` where the caller said `gio` - a second spelling of one
     // directory. Two sites key on the exact path: the capped walk's memo and
     // the closure's visited set, so a second spelling is a second full walk
     // and a second set of entries reaching the placer, which is the cost the
@@ -20001,12 +20001,12 @@ fn sibling_dirs_of(dir: &Path) -> Result<Vec<PathBuf>> {
     //
     // Joining onto an empty parent gives the bare name, and onto any real
     // parent gives exactly what the entry's own path would have been.
-    // A DIRECTORY WITH NO FILE NAME HAS NO IDENTIFIABLE SIBLINGS. `.`, `..`
+    // A directory with no file name has no IDENTIFIABLE siblings. `.`, `..`
     // and `/` all answer None, and the closure is SEEDED with `.` whenever a
     // command names a script with no directory component - openh264's shape,
     // which is why this is reachable rather than theoretical. Reading the
     // parent there answers a different question: the parent of `.` resolves
-    // to `.` itself, so every CHILD of the working directory comes back
+    // to `.` itself, so every child of the working directory comes back
     // described as a sibling, under a spelling the walk's own listing does
     // not use. The exclusion cannot catch it because there is no name to
     // compare against, and both keyed sites then hold one directory twice.
@@ -20115,7 +20115,7 @@ const PY_STDLIB: &[&str] = &[
 /// mechanism python has - sibling modules, sibling packages, uncle
 /// directories whose names need not match the module, sys.path splices
 /// assembled across statements, and vendored version-suffixed trees
-/// (beautifulsoup4-4.9.3/py3k/bs4) - and they do it TRANSITIVELY:
+/// (beautifulsoup4-4.9.3/py3k/bs4) - and they do it transitively:
 /// parse_html_deps.py, itself two packages deep, imports bs4. So every
 /// uploaded package directory gets the same scan its referencing script
 /// got, until the closure is dry. Bounded by a directory-count cap and
@@ -20161,7 +20161,7 @@ const DIR_UPLOAD_CAP: usize = 1024;
 /// more.
 const DATA_DIR_CAP: usize = 8192;
 
-/// syncqt flags naming a directory it WRITES into.
+/// syncqt flags naming a directory it writes into.
 const SYNCQT_OUTPUT_DIR_FLAGS: &[&str] = &[
     "-binaryDir",
     "-includeDir",
@@ -20173,7 +20173,7 @@ const SYNCQT_OUTPUT_DIR_FLAGS: &[&str] = &[
 ];
 
 /// Whether a syncqt args-file directory token is passed over: it follows a
-/// flag naming where syncqt WRITES, and it is too large to carry. Below the
+/// flag naming where syncqt writes, and it is too large to carry. Below the
 /// cap it is carried as before.
 fn syncqt_passes_over(flag: &str, dir: &Path, cap: usize) -> bool {
     SYNCQT_OUTPUT_DIR_FLAGS.contains(&flag) && dir_exceeds_files(dir, cap)
@@ -20181,7 +20181,7 @@ fn syncqt_passes_over(flag: &str, dir: &Path, cap: usize) -> bool {
 
 /// The argv indices of the four directory operands of `cmake -E
 /// cmake_transform_depfile <generator> <format> <top-src> <cur-src>
-/// <top-bin> <cur-bin> <in> <out>`, which CMake emits after every DEPFILE
+/// <top-bin> <cur-bin> <in> <out>`, which CMake emits after every depfile
 /// custom command under Ninja. CMake only respells the depfile's paths
 /// against them and never reads them: run with non-existent source dirs, the
 /// transform exits 0 and writes the same depfile.
@@ -20195,12 +20195,12 @@ fn transform_depfile_dir_operands(args: &[String]) -> Vec<usize> {
 
 /// Whether a directory argument's failed upload is passed over rather than
 /// aborting the edge: the argument is a `cmake_transform_depfile` directory
-/// operand AND the upload refused it as a data directory over
+/// operand and the upload refused it as a data directory over
 /// `DATA_DIR_CAP` (`DataDirRefused`). A top source dir beside the build dir
 /// rather than above it (LLVM inside rustc, `src/llvm-project/llvm` next to
 /// `build/<triple>/llvm/build`) has a named component after its climb, so
 /// the pure-climb root guard in the argv loop does not catch it, and every
-/// DEPFILE edge was refused. Decided on the upload's own answer, never a
+/// depfile edge was refused. Decided on the upload's own answer, never a
 /// prediction of it: every edge whose upload succeeds emits what it did.
 fn transform_operand_refused(operands: &[usize], arg_i: usize, e: &anyhow::Error) -> bool {
     operands.contains(&arg_i) && e.downcast_ref::<DataDirRefused>().is_some()
@@ -20229,11 +20229,11 @@ impl std::fmt::Display for DataDirRefused {
 
 impl std::error::Error for DataDirRefused {}
 
-/// Whether DIR holds more than CAP files, counted without uploading and
+/// Whether DIR holds more than cap files, counted without uploading and
 /// memoized per process. Asked where a directory too large to carry is
 /// passed over rather than refused: a `sys.path` root (Chromium's source
 /// root, reached through `build/PRESUBMIT_test.py`, whose modules have the
-/// ROOT as their directory) and a syncqt output dir.
+/// root as their directory) and a syncqt output dir.
 fn dir_exceeds_files(dir: &Path, cap: usize) -> bool {
     static MEMO: std::sync::OnceLock<std::sync::Mutex<HashMap<(PathBuf, usize), bool>>> =
         std::sync::OnceLock::new();
@@ -20263,7 +20263,7 @@ fn dir_exceeds_files(dir: &Path, cap: usize) -> bool {
 }
 
 /// One cap for every directory a python closure carries whole. A package
-/// dir used to have 512 and was SKIPPED over it, reported success, and left
+/// dir used to have 512 and was skipped over it, reported success, and left
 /// the import to fail inside the sandbox: catapult's `tracing/tracing`
 /// (1,180 files) and Chromium's `build` (1,191) were dropped from 93
 /// closures on qtwebengine 6.11.2's mojo and grit edges.
@@ -20295,7 +20295,7 @@ pub fn dedup_by_build_path(files: &mut Vec<DerivedFile>) {
 mod python_closure_dedup_tests;
 
 /// The memoized closure behind upload_python_closure, shared by Arc so
-/// a caller that only needs to CHECK membership (the per-task python
+/// a caller that only needs to check membership (the per-task python
 /// sibling pass) iterates the one canonical copy instead of cloning
 /// thousands of DerivedFiles per hit - the clone-on-hit was 15% of
 /// driver cycles (malloc/free) on round 65's profile.
@@ -20335,7 +20335,7 @@ fn python_closure_cached(
 
 /// Is this phony-expanded input ordering and nothing more?
 ///
-/// Asked only for a path the GRAPH does not produce - a graph-produced input
+/// Asked only for a path the graph does not produce - a graph-produced input
 /// is materialized from the store and is answered by `derived_files` before
 /// this is reached. What is left is a path that must already exist to be an
 /// input at all, so anything that is not a regular file is ordering.
@@ -20343,7 +20343,7 @@ fn python_closure_cached(
 /// CMake's `build X: phony || .` is the case it exists for: `.` joins to the
 /// build directory, which is a directory and materializes as nothing.
 ///
-/// RESOLVED AGAINST THE BUILD DIRECTORY, which is what `upload_referenced_file`
+/// Resolved against the build directory, which is what `upload_referenced_file`
 /// two lines below already does. A ninja path is spelled relative to the build
 /// directory, and reading it against the process working directory made the
 /// two agree only because the driver happens to set one from the other at
@@ -20366,7 +20366,7 @@ enum ClosureStep {
     Scan,
 }
 
-/// Dedup and cap are SEPARATE questions and were one expression, which made
+/// Dedup and cap are separate questions and were one expression, which made
 /// the cap self-feeding: a directory dropped for being over the cap had
 /// already been inserted, so the set kept growing while nothing more was
 /// scanned. Ordering is the defect, so ordering is what this pins.
@@ -20475,7 +20475,7 @@ fn upload_python_closure_uncached(
     // when it is popped, once per level of nesting).
     let carried: std::cell::RefCell<Vec<PathBuf>> = Default::default();
     let already_carried = |dir: &Path| is_below_carried(dir, &carried.borrow());
-    // OVER THE CAP IS A REFUSAL, like the closure's own directory cap: a
+    // Over the cap is a refusal, like the closure's own directory cap: a
     // skipped dependency is a partial closure.
     let upload_dir = |dir: &Path, out: &mut Vec<DerivedFile>| -> Result<bool> {
         if already_carried(dir) {
@@ -20505,7 +20505,7 @@ fn upload_python_closure_uncached(
         if step == ClosureStep::Seen {
             continue;
         }
-        // OVER THE CAP IS A REFUSAL, NOT A TRUNCATION. Dropping the rest
+        // Over the cap is a refusal, not a truncation. Dropping the rest
         // yields a closure missing modules the script imports, and this
         // crate's whole polarity is that under-declaring ships a wrong
         // artifact quietly while over-declaring costs an upload. It also
@@ -20525,7 +20525,7 @@ fn upload_python_closure_uncached(
         // package directories - which recurse, because their own files
         // import too.
         //
-        // SORTED, so the traversal is a function of the tree. readdir order
+        // Sorted, so the traversal is a function of the tree. readdir order
         // is filesystem order, and with a LIFO queue that decided which
         // directories were reached first.
         let mut entries: Vec<_> = fs::read_dir(&dir)
@@ -20567,16 +20567,16 @@ fn upload_python_closure_uncached(
             .collect();
         let self_spliced_names = python_self_spliced_names(&dir, &unsatisfied);
         {
-            // A PLAIN SCOPE. This was `if let Some(parent) = dir.parent()`,
+            // A plain scope. This was `if let Some(parent) = dir.parent()`,
             // whose binding both halves below have stopped using: the sibling
             // listing resolves its own root, and the ancestors walk seeds from
             // the caller's parent. The guard was never the point - it admitted
             // an empty parent and handed it to a directory read.
             if !unsatisfied.is_empty() {
                 // Uncles: a directory beside this one holding <name>.py
-                // (common/ holds models.py) or BEING the named package
+                // (common/ holds models.py) or being the named package
                 // (tracing/tracing_build/ answers import tracing_build).
-                // SORTED, like every other walk here: these are pushed onto
+                // Sorted, like every other walk here: these are pushed onto
                 // the queue, so readdir order decided which uncle was
                 // reached first and therefore what the closure contained.
                 for uncle in sibling_dirs_of(&dir)? {
@@ -20596,22 +20596,22 @@ fn upload_python_closure_uncached(
                 // hit per name; the deep scan runs only when the cheap
                 // probes miss, and only over third_party.
                 for name in &unsatisfied {
-                    // SEEDED FROM THE CALLER'S OWN PARENT, NOT THE RESOLVED
-                    // ROOT, which is the same read-from-root spell-from-caller
+                    // Seeded from the caller's own parent, not the resolved
+                    // root, which is the same read-from-root spell-from-caller
                     // split the sibling listing takes. Resolving a
                     // one-component relative directory's empty parent to `.`
                     // gives the loop one more level to walk: `.` has parent
                     // `""` where `""` has none, so a walk that used to break
-                    // immediately would probe the BUILD ROOT for every
+                    // immediately would probe the build root for every
                     // unsatisfied import and upload up to 8192 files the
                     // previous code never looked at.
-                    // That widening only ever ADDS inputs, so it makes tasks
+                    // That widening only ever adds inputs, so it makes tasks
                     // fatter and re-key more often rather than failing, which
                     // is the direction nothing reports. It was an accident of
                     // repairing the read below it and is kept out
                     // deliberately; widening the probed set is its own change
                     // with its own measurement.
-                    // A NAME THE SCRIPT PUTS ON sys.path ITSELF, through a path
+                    // A name the script puts on sys.path itself, through a path
                     // it builds at runtime (`sys.path.append(path.join(
                     // third_party_path(), 'node'))` inside devtools_paths'
                     // node_path), resolves where the script says, not where
@@ -20642,9 +20642,9 @@ fn upload_python_closure_uncached(
                                 break 'levels;
                             }
                         }
-                        // A vendored tree can hold SEVERAL copies of one
+                        // A vendored tree can hold several copies of one
                         // package - catapult carries a legacy
-                        // beautifulsoup4/ AND beautifulsoup4-4.9.3/py3k/,
+                        // beautifulsoup4/ and beautifulsoup4-4.9.3/py3k/,
                         // and its own sys.path assembly picks the py3 one
                         // across three statements no scan can chase. So
                         // collect every candidate and prefer the
@@ -20659,7 +20659,7 @@ fn upload_python_closure_uncached(
                         }
                     }
                 }
-                // Descendants: a sys.path.insert into the importer's OWN
+                // Descendants: a sys.path.insert into the importer's own
                 // subtree, carried through a variable the one-line splice
                 // reader cannot chase (json_schema_compiler inserts
                 // ppapi/generators and imports idl_parser from it; the
@@ -20700,7 +20700,7 @@ fn upload_python_closure_uncached(
                     queue.push(sp);
                     continue;
                 }
-                // A sys.path ROOT TOO LARGE TO CARRY WHOLE (Chromium's
+                // A sys.path root too large to carry whole (Chromium's
                 // `build/util/lastchange.py` splices the source root, 266,968
                 // files). Python reads from a root only the names imported
                 // through it, so resolve this directory's unsatisfied names
@@ -20721,7 +20721,7 @@ fn upload_python_closure_uncached(
             }
             // A *_project.py file is catapult's convention for a
             // vulcanize project definition: its os.path.join lines name
-            // the DATA roots the tool searches (tracing/, polymer
+            // the data roots the tool searches (tracing/, polymer
             // components), assembled from attributes no import scan can
             // see. Each join line's quoted segments resolve against the
             // file's own dir, its parent, and the parent's third_party;
@@ -20823,13 +20823,13 @@ fn grd_reference_candidates_at(read_from: &Path, grd: &Path) -> Result<Vec<PathB
                 continue;
             }
             let val = val.replace('\\', "/");
-            // A GRAPH NODE IS NAMED RELATIVE TO THE BUILD DIR, never by an
+            // A graph node is named relative to the build dir, never by an
             // absolute path: `lookup` keys on the graph's own spelling, so an
             // absolute candidate matched nothing and every produced member
             // was dropped in silence. `dir` is the grd's tree place, so the
             // join lands build-relative.
             //
-            // TWO SHAPES ARE REFUSED. A leading `/` is absolute. A climb
+            // Two shapes are refused. A leading `/` is absolute. A climb
             // deeper than `dir` leaves `ParentDir` in the join; it would
             // miss `lookup` anyway, and refusing it states the intent.
             let rel = Path::new(&val);
@@ -20855,8 +20855,8 @@ fn grd_reference_candidates_at(read_from: &Path, grd: &Path) -> Result<Vec<PathB
 // tool's own path token (it always ends `ui/webui/resources/tools/`
 // `generate_grd.py`), so the function is tree-layout-independent.
 // Existence-filtered: a name that resolves nowhere is a manifest entry
-// for a GENERATED file, which the edge's declared inputs already carry.
-// (These lines sit AFTER the function they describe, so they are comments
+// for a generated file, which the edge's declared inputs already carry.
+// (These lines sit after the function they describe, so they are comments
 // rather than doc comments - as `///` they documented the statics below.)
 //
 // Section buckets for new_task's serial-resolution cost, printed by the
@@ -20900,10 +20900,10 @@ fn self_rss_mib() -> u64 {
 /// the fix is in the resolve-phase data structures. Their difference is
 /// `fordblks`, the free-but-held bytes, which is the bloat itself.
 ///
-/// WHICH FIELDS, measured rather than assumed, because the obvious reading of
+/// Which fields, measured rather than assumed, because the obvious reading of
 /// the man page is wrong in the direction that reads as a measurement:
 ///
-/// - `in_use` is `uordblks + hblkhd`, NOT `uordblks`. Anything past the mmap
+/// - `in_use` is `uordblks + hblkhd`, not `uordblks`. Anything past the mmap
 ///   threshold bypasses the arena, so a 128 MiB allocation lands entirely in
 ///   `hblkhd` and leaves `uordblks` unmoved. A tick reporting `uordblks` alone
 ///   printed `0 -> 0 MiB` across a live 128 MiB vector; the first version of
@@ -20949,15 +20949,15 @@ fn self_heap_mib() -> Option<(u64, u64)> {
 /// preprocessor was observed to open. Their ratio is used-input pruning's
 /// whole case, and it had never been measured on this build.
 ///
-/// THE TWO SITES ARE NOT INTERCHANGEABLE and the first version of this got it
-/// wrong. `discovered_deps` is what the compile read AND was not already
+/// The two sites are not INTERCHANGEABLE and the first version of this got it
+/// wrong. `discovered_deps` is what the compile read and was not already
 /// declared - discover_c_includes drops the overlap - so comparing it against
 /// the declared set compares two sets that cannot intersect, and would have
 /// printed 100% prunable on any build. The numerator is therefore counted
-/// inside that filter's TAKEN branch, where membership in both sets is the
+/// inside that filter's taken branch, where membership in both sets is the
 /// branch condition and disjointness is impossible by construction.
 ///
-/// THE SEAM THAT WOULD REOPEN THIS, named because it is not a defect today
+/// The SEAM that would REOPEN this, named because it is not a defect today
 /// and so has nothing else to mark it. The numerator tests `header_like` on
 /// `include`; the denominator tests it on `input.build_path`. Those are one
 /// population only while `built_paths` is keyed by BUILD path. Key it by
@@ -20988,7 +20988,7 @@ pub(crate) static DISCOVERY_CACHE_HITS: std::sync::atomic::AtomicU64 =
 /// than quiet, which is worse: a spectacular number is the one that gets
 /// quoted. Refuse to print a ratio on it and say why.
 ///
-/// MORE USED THAN DECLARED IS THE SAME SIGNATURE FROM THE OTHER SIDE, and it
+/// More used than declared is the same signature from the other side, and it
 /// is live, not hypothetical: on qtwebengine every stats line from task
 /// 15,000 on read used above declared (round 070457 ended at 68,434,759 used
 /// against 59,492,054 declared), because the numerator is counted in
@@ -21020,7 +21020,7 @@ static TASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 /// The schedule's own size: edges with a command the want phase reached,
 /// set once the full graph closure is walked (build.rs) and moved again if
 /// a deferral wants a producer mid-run. Phonies are excluded, matching
-/// TASKS, which only counts the resolve path in `start` that phonies
+/// tasks, which only counts the resolve path in `start` that phonies
 /// return before. Zero means unset: stats lines print the bare count as
 /// before rather than a denominator of nothing.
 pub(crate) static TOTAL_TASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -21045,7 +21045,7 @@ pub(crate) fn set_total_tasks(n: u64) {
     TOTAL_TASKS.store(n, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Finished BUILDS, as opposed to TASKS, which counts resolved edges.
+/// Finished builds, as opposed to tasks, which counts resolved edges.
 /// Resolve and execution overlap, and a spin can resolve nothing new while
 /// burning CPU, so a liveness signal needs the completion side: the
 /// consumer's retry loop reads it off the heartbeat line instead of
@@ -21060,7 +21060,7 @@ static LAST_COMPLETED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 /// Record one finished build; returns the new completed count. Called on
 /// the `wait` success path only: a FAILED edge is not progress, a deferred
 /// one has not finished, and keep-going abandonments never reach here.
-/// The count increments BEFORE the timestamp stores, so a concurrent
+/// The count increments before the timestamp stores, so a concurrent
 /// heartbeat reader can see a new count with an old timestamp (age
 /// overstated, fail toward fault) and never an old count with a fresh one.
 fn note_build_completed() -> u64 {
@@ -21112,7 +21112,7 @@ fn parse_heap_limit(var: Option<&str>, phys_mem_mib: Option<u64>) -> u64 {
     phys_mem_mib.map(|m| m / 2).unwrap_or(u64::MAX)
 }
 
-/// Refuse a schedule whose resolve LIVE heap is past the limit. Called on
+/// Refuse a schedule whose resolve live heap is past the limit. Called on
 /// the progress tick, so the earliest refusal lands after 500 tasks -
 /// minutes, not the hours a full qtwebengine resolve burns before dying.
 /// A bail here aborts the run through `start`'s caller with the peak named,
@@ -21123,7 +21123,7 @@ fn parse_heap_limit(var: Option<&str>, phys_mem_mib: Option<u64>) -> u64 {
 /// MiB live against a 47,825 MiB limit, projecting 82,657 MiB from a sample
 /// that had not yet shown whether the schedule plateaus; the drive died in
 /// 74 s on a number no run ever reached. Growth from a prefix does not
-/// describe a schedule whose allocations are freed as it goes. LIVE, not
+/// describe a schedule whose allocations are freed as it goes. Live, not
 /// retained: the allocator's free-but-held high-water mark is not a working
 /// set and refusing on it would kill schedules with room to finish.
 fn check_heap_bound(n_tasks: u64) -> Result<()> {
@@ -21192,8 +21192,8 @@ fn phases_clause() -> String {
 // summary is now printed at the end of a run as well as every 500 tasks.
 static RESOLVE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_UPDATE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-// CALL COUNTS, not just totals, and the reason is a question the totals
-// cannot answer. Both calls fire once per DYNAMIC task rather than once per
+// Call counts, not just totals, and the reason is a question the totals
+// cannot answer. Both calls fire once per dynamic task rather than once per
 // task, so dividing either total by n_tasks understates it by whatever
 // fraction of the graph is dynamic. With the count, adddrv per call is the
 // discriminator: flat per call means a fixed round-trip cost and a batch
@@ -21212,9 +21212,9 @@ static DYN_SANDBOX_ADDDRV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::
 static DYN_SANDBOX_ADDDRV_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_PLAIN_ADDDRV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_PLAIN_ADDDRV_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-// OUTPUTS COPIED INTO THE OUTER OUTPUT, and how many of those needed a
-// placeholder restored. THE POPULATION OF THIS PATH WAS UNCOUNTABLE BEFORE
-// THESE: `place_outer_stage_outputs` prints nothing when it succeeds, and
+// Outputs copied into the outer output, and how many of those needed a
+// placeholder restored. The population of this path was UNCOUNTABLE before
+// these: `place_outer_stage_outputs` prints nothing when it succeeds, and
 // `OUTER_STAGE_DIR` never reaches a log line, so grepping a round for
 // `.nn-outer` returns zero whether or not an edge staged an output. Two
 // sessions read that zero as "no package does this", which it cannot be
@@ -21226,14 +21226,14 @@ static OUTER_STAGE_RESTORED_N: std::sync::atomic::AtomicU64 = std::sync::atomic:
 static DYN_ADDDRV_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_REALISE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_DISCOVER_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-// THE FOUR PHASES INSIDE THE DISCOVER SPAN, which had one timer over 674
+// The four phases inside the discover span, which had one timer over 674
 // lines and no breakdown. A round measured 773 s of `dyn_discover_ms` with
 // every candidate phase an inference from a cap: this says which of the
 // scan, the macro arms, the defer walk and the uploads the time is in.
 // Each accumulates independently and rounds to whole ms, so a child can read
 // Each accumulates independently and rounds to whole ms, so a child can read
 // 1-2 ms where the enclosing `dyn_discover_ms` reads 0: that is rounding,
-// not a contradiction. THEY ARE THREAD TIME, NOT SHARES OF ONE WALL CLOCK:
+// not a contradiction. They are thread time, not shares of one wall clock:
 // `handle_derivation_result` runs inside `std::thread::spawn` workers under a
 // permit, so both these and `dyn_discover_ms` sum elapsed time over tasks
 // that run CONCURRENTLY. The four can therefore exceed the span, and a
@@ -21248,7 +21248,7 @@ static DYN_SCAN_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 static DYN_MACRO_ARM_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_DEFER_WALK_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DYN_UPLOAD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-// THE REST OF `dyn_discover_ms` HAD NO NAME. On qtwebengine 6.14.0's core
+// The rest of `dyn_discover_ms` had no name. On qtwebengine 6.14.0's core
 // graph (round 6fd3wbd5, 24,334 tasks) discover was 12,360 s of thread time
 // and the four timers above summed to 4,752 s. These name the three steps
 // outside them: the preprocessor fallback (counted ok and failed apart,
@@ -21262,7 +21262,7 @@ pub(crate) static DYN_SCAN_INPUTS_US: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 pub(crate) static DYN_THROUGH_TREES_US: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
-// AND THOSE THREE NAMED 1,547 s. On round 152907 (pin 32625b9, the first to
+// And those three named 1,547 s. On round 152907 (pin 32625b9, the first to
 // carry them) discover was 12,474 s and every timer above summed to about
 // 6,960 s, so 5,517 s still had no name. These name the steps left inside
 // `discover_c_includes`: the deferral search, the deferral confirmation
@@ -21282,7 +21282,7 @@ static TREE_SIBLING_READERS_N: std::sync::atomic::AtomicU64 = std::sync::atomic:
 
 static DYN_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// A phase clock that reports ONCE. `report` consumes it, so a second add of
+/// A phase clock that reports once. `report` consumes it, so a second add of
 /// the same clock does not compile: the first version read one `Instant` at
 /// both upload sites, counted the first elapsed twice, and printed 35,261 ms
 /// inside a 13,277 ms span on a live round. The invariant the comment above
@@ -21318,7 +21318,7 @@ impl Drop for DynDiscoveryTimer {
     }
 }
 
-/// A RESOLVE THAT NEVER RETURNS PRINTS NOTHING, because every existing
+/// A resolve that never returns prints nothing, because every existing
 /// heartbeat sits after `new_task`: `SLOW RESOLVE` and the every-500-tasks
 /// stats line are both emitted on the way out. A resolve stuck inside the
 /// include scan or the confirming preprocessor therefore looks exactly like
@@ -21376,9 +21376,9 @@ struct ResolveWatch;
 
 /// Prints the line a resolve has earned, if it has.
 ///
-/// A RESOLVE CAN OUTLIVE ITS ONE LINE BY HOURS, and the first line names the
-/// phase it was in at 30 s, not the one it is stuck in. qtwebengine
-/// 2026-11-12: 35 minutes with the line printed once, and the phase it died in
+/// A resolve can outlive its one line by hours, and the first line names the
+/// phase it was in at 30 s, not the one it is stuck in. qtwebengine:
+/// 35 minutes with the line printed once, and the phase it died in
 /// never named. So it is printed again on every change of phase.
 fn resolve_tick() {
     use std::sync::atomic::Ordering::Relaxed;
@@ -21511,7 +21511,7 @@ fn python_join_segments(dir: &Path) -> Result<Vec<PathBuf>> {
 /// `<tp>/<pkg>/<subdir>/<name>`), preferring a python-3, version-suffixed
 /// copy; see the ancestors arm of `upload_python_closure_uncached`.
 ///
-/// Memoized per process on (TP, NAME). The closure asks it for every
+/// Memoized per process on (TP, name). The closure asks it for every
 /// unsatisfied import of every directory it queues, and each ask lists TP
 /// and every directory under it: at Chromium scale that listing was most of
 /// a drive's python closure time (statx and getdents64, 45% of samples on
@@ -21538,7 +21538,7 @@ fn vendored_package(tp: &Path, name: &str) -> Option<PathBuf> {
             }
             // No else: a direct hit must not hide a
             // deeper sibling copy of the same package
-            // (4.9.3/bs4 sits BESIDE 4.9.3/py3k/bs4,
+            // (4.9.3/bs4 sits beside 4.9.3/py3k/bs4,
             // and only the deeper one is python 3).
             if let Ok(subs2) = fs::read_dir(&sub) {
                 cands.extend(
@@ -21557,7 +21557,7 @@ fn vendored_package(tp: &Path, name: &str) -> Option<PathBuf> {
             .any(|c| c.contains('-') && c.chars().any(|ch| ch.is_ascii_digit()));
         u32::from(versioned) * 2 + u32::from(s.contains("py3"))
     };
-    // `max_by_key` returns the LAST maximum, so with an
+    // `max_by_key` returns the last maximum, so with an
     // unsorted candidate list two equally-scored vendored
     // copies were chosen by readdir order. Sorting makes
     // the tie-break the path, which is a property of the
@@ -21577,12 +21577,12 @@ fn find_module_below(root: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     for _ in 0..depth {
         let mut next = Vec::new();
         for d in frontier {
-            // SORTED, because this returns the FIRST hit: two sibling
+            // Sorted, because this returns the first hit: two sibling
             // directories each holding `<name>.py` were separated by readdir
             // order, and the winner is uploaded. That is which file wins, not
             // merely what order they are visited in.
             //
-            // NO TEST PINS THE SORT, and the reason is the sort's own point.
+            // No test pins the sort, and the reason is the sort's own point.
             // The filesystem here returns entries already ordered, measured
             // by creating twenty directories in reverse and reading them
             // back sorted, so a fixture cannot tell a sorted walk from an
@@ -21640,7 +21640,7 @@ fn python_syspath_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
         let Ok(body) = file_text(&p) else {
             continue;
         };
-        // A sys.path entry COMPUTED from `__file__` through named values
+        // A sys.path entry computed from `__file__` through named values
         // (`_SRC_PATH = abspath(join(dirname(__file__), '..', ...))`, then
         // `sys.path.append(join(_SRC_PATH, 'tools', 'grit'))`). The textual
         // reading below joins the quoted segments onto this directory and
@@ -21683,7 +21683,7 @@ fn python_syspath_dirs(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// A python path expression evaluated LEXICALLY, from `__file__`: string
+/// A python path expression evaluated lexically, from `__file__`: string
 /// literals, `os.pardir`/`os.curdir`, names already bound, and
 /// `join`/`dirname`/`abspath`/`normpath`/`realpath` spelled `os.path.X`,
 /// `path.X` or bare. A list literal yields each element. Anything else
@@ -21930,7 +21930,7 @@ fn py_path_eval(expr: &str, file: &Path, names: &HashMap<String, PathBuf>) -> Ve
         .collect()
 }
 
-/// The NAMES among `wanted` that a .py file in `dir` splices onto sys.path
+/// The names among `wanted` that a .py file in `dir` splices onto sys.path
 /// itself: a `sys.path.append`/`insert` line whose last quoted literal is
 /// the name (`path.join(third_party_path(), 'node')`) and which the
 /// evaluator cannot place. The script decides where those resolve.
@@ -22212,7 +22212,7 @@ fn py_logical_lines(body: &str) -> Vec<std::borrow::Cow<'_, str>> {
 /// Paths are spelled from `file`'s own spelling, so they resolve where it
 /// does.
 ///
-/// Memoized per process on (FILE, a hash of BODY): the python closure asks
+/// Memoized per process on (FILE, a hash of body): the python closure asks
 /// it for every file from three readers (`python_syspath_dirs`,
 /// `python_computed_carries`, `python_self_spliced_names`), and the line
 /// scan was the largest driver-side cost left after the vendored-package
@@ -22464,7 +22464,7 @@ fn python_computed_carries(dir: &Path) -> Result<Vec<PathBuf>> {
 /// What a computed path asks to be carried: a file, or for a file inside
 /// `node_modules` its whole package (node resolves the package's own
 /// requires: `typescript/bin/tsc` loads `typescript/lib`); a directory only
-/// when it IS a node_modules package or scope (`@types`). A repo root or
+/// when it is a node_modules package or scope (`@types`). A repo root or
 /// `node_modules` itself is never carried by being named.
 fn computed_path_carry(p: &Path) -> Option<PathBuf> {
     let comps: Vec<_> = p.components().collect();
@@ -22566,7 +22566,7 @@ pub fn merge_stamp_record(
 
 /// Upload every regular file under a directory the command names as an
 /// argument (recursive), capped so a mistaken match cannot ingest a
-/// source tree: past the cap the walk STOPS AND FAILS rather than
+/// source tree: past the cap the walk stops and fails rather than
 /// silently truncating - a partial package import fails stranger than a
 /// named refusal. 512 covers dawn's jinja2 (~60 files incl. templates);
 /// raise it deliberately if a real consumer needs more.
@@ -22646,7 +22646,7 @@ fn upload_referenced_dir_uncached(
     // (~60 files); the cap still refuses a mistaken source-tree match.
     match walk_dir_capped(rpc_client, build_dir, dir, DIR_UPLOAD_CAP)? {
         Some(mut files) => {
-            // A package dir uploaded wholesale may import SIBLING
+            // A package dir uploaded wholesale may import sibling
             // packages the command never names: jinja2 does
             // `from markupsafe import Markup`, dawn passes only
             // --jinja2-path, and upstream finds markupsafe beside it on
@@ -22674,19 +22674,19 @@ fn upload_referenced_dir_uncached(
         None => {
             // Over the cap. Two conventions share this shape: dawn passes
             // the package dir itself (small, handled above), and
-            // inspector_protocol passes the package's PARENT - all of
+            // inspector_protocol passes the package's parent - all of
             // chromium's third_party, 310 entries - to sys.path.insert it
             // and import jinja2. Measured: only 6 of those 310 are python
             // packages, ~50 files. So the over-cap fallback uploads just
             // the immediate subdirectories that are importable packages
             // (an __init__.py at their root), each itself capped; a
-            // package that ALSO busts the cap is a hard error, because a
+            // package that also busts the cap is a hard error, because a
             // partial package import fails stranger than a named refusal.
             let packages = importable_subpackages(dir)?;
-            // NO IMPORTABLE PACKAGE MEANS THIS IS NOT A sys.path ROOT, so
+            // No importable package means this is not a sys.path root, so
             // the convention this fallback implements does not apply and
             // there is nothing for it to do. Answering with an empty upload
-            // reports success and leaves the task running against an EMPTY
+            // reports success and leaves the task running against an empty
             // directory, which fails later and somewhere else, or quietly
             // produces less than it should.
             //
@@ -22701,14 +22701,14 @@ fn upload_referenced_dir_uncached(
             // separate decision about the cap, to be taken with the size in
             // hand rather than by a fallback that happens to return nothing.
             if packages.is_empty() {
-                // A DATA DIRECTORY, so carry it whole under its own cap.
+                // A data directory, so carry it whole under its own cap.
                 // Measured on gobject-introspection 1.86.0, the package this
                 // class was reported from: `tests/scanner` is 2,216 files and
                 // 9.5 MiB with no `__init__.py` anywhere, so it is 2.16 times
                 // the package cap rather than a runaway match, and the
                 // generator that names it cannot work without it.
                 //
-                // Safe to widen because of what the narrow path DID: over the
+                // Safe to widen because of what the narrow path did: over the
                 // cap with no package it uploaded nothing and reported
                 // success, and the task then died inside the sandbox on a
                 // path that was not there. Edges of this shape have no banked
@@ -22782,7 +22782,7 @@ fn grd_references(grd: &Path) -> Result<Vec<PathBuf>> {
     grd_references_at(grd, grd)
 }
 
-/// `grd_references` for a grd whose BYTES are somewhere else: `grd` is where
+/// `grd_references` for a grd whose bytes are somewhere else: `grd` is where
 /// the members resolve (its place in the build tree), `read_from` is the copy
 /// to parse. A generated grd is realised into the store, and its members live
 /// beside its tree path, not beside the store copy.
@@ -22814,7 +22814,7 @@ fn grd_references_at(read_from: &Path, grd: &Path) -> Result<Vec<PathBuf>> {
             if val.is_empty() || val.contains("://") {
                 continue;
             }
-            // grit reads a WINDOWS SEPARATOR as one: browser_resources.grd
+            // grit reads a windows separator as one: browser_resources.grd
             // names `resources\new_tab_page_incognito_guest\incognito_tab.html`,
             // which joined raw named no file and was never carried (task
             // rl2p1p5r, `Failed to open ... incognito_tab.html`).
@@ -22978,17 +22978,17 @@ fn walk_dir_capped(
     dir: &Path,
     cap: usize,
 ) -> Result<Option<Vec<DerivedFile>>> {
-    // Memoized process-wide: the python closure runs per TASK, and at
+    // Memoized process-wide: the python closure runs per task, and at
     // Chromium scale the same directories recur thousands of times -
     // including over-cap refusals, which cost a full capped walk each
     // (the chromium root was being re-walked to 8192 entries per task,
     // measured as the driver pinning a core while the build sat idle).
     // Store dedup makes repeat uploads cheap; this makes them free, and
-    // makes the NEGATIVE result free too, which is the half that
+    // makes the negative result free too, which is the half that
     // mattered.
     // Keyed by (directory, cap) because the cap changes which entries a walk
     // is allowed to return, so a hit under one cap is not a hit under another.
-    // None is a REMEMBERED NEGATIVE - the half that mattered, per the comment
+    // None is a remembered negative - the half that mattered, per the comment
     // above - not an absent entry.
     type WalkMemo = std::sync::Mutex<HashMap<(PathBuf, usize), Option<Vec<DerivedFile>>>>;
     static WALK_MEMO: std::sync::OnceLock<WalkMemo> = std::sync::OnceLock::new();
@@ -23034,10 +23034,10 @@ fn walk_dir_capped_uncached(
     // Upload only after the whole walk fits the cap, so an over-cap dir
     // costs a directory scan and zero store writes. Batched adds: a
     // node_modules tree is thousands of files at one round trip each.
-    // NAMED, for the same reason the include-scan upload is. Both paths end
+    // Named, for the same reason the include-scan upload is. Both paths end
     // in the same `canonicalize <path>` failure, and the chain is the only
-    // thing that says which one produced it: a file the WALK found is a
-    // different defect from a file DISCOVERY resolved, in different code. The
+    // thing that says which one produced it: a file the walk found is a
+    // different defect from a file discovery resolved, in different code. The
     // scan side gained this after svt-av1 died with a chain that could not be
     // attributed; this is its sibling, and it had none.
     let found_by = format!("the build-directory walk of {}", dir.display());
@@ -23053,7 +23053,7 @@ fn walk_dir_capped_uncached(
 /// bootstrap). It was never an input: on a failed upload, upload what is
 /// still there, once. A failure with every file present, or a second one,
 /// is fatal; an upload that succeeds never retries.
-/// DECIDED BY PRESENCE, NOT BY THE ERROR. A file gone between canonicalize
+/// Decided by presence, not by the error. A file gone between canonicalize
 /// and the NAR encoder's open comes back as `io::Error::other("IO error on
 /// <path>: ...")`: nix-nar rebuilds every open error that way
 /// (`annotate_err_with_path`), so no `NotFound` survives to be matched.
@@ -23102,15 +23102,15 @@ fn still_present(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths.into_iter().filter(|p| p.is_file()).collect()
 }
 
-/// THE REFUSAL WAS UNREACHABLE FOR THE SHAPE THE DRIVER PASSES, and two
-/// tests hid that by passing a RELATIVE build directory. `relative_from`
+/// The refusal was unreachable for the shape the driver passes, and two
+/// tests hid that by passing a relative build directory. `relative_from`
 /// hands an absolute path straight back when the base is relative, which is
 /// what produced the error they assert; with the absolute build directory
 /// production uses, every absolute output relativizes to a climbing path and
 /// is accepted. `/etc/passwd` declared as an output was silently relocated
 /// under `.nn-up`, which is the behavior the refusal exists to prevent.
 ///
-/// AND THE OBVIOUS REPAIR IS THE ONE THIS TREE ALREADY REJECTED: refusing a
+/// And the obvious repair is the one this tree already rejected: refusing a
 /// path that climbs would refuse openfec, whose link edge legitimately
 /// writes `../bin/Release/libopenfec.so.1.4.2` and for which the `.nn-up`
 /// mapping was built. Climbing is not the discriminator.
@@ -23121,7 +23121,7 @@ fn still_present(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 /// -path admission uses on the input side.
 /// Where an edge's declared output is written, staging or normalizing.
 ///
-/// TWO SITES DERIVE THIS FROM THE SAME GRAPH NAMES AND MUST NOT DISAGREE,
+/// Two sites derive this from the same graph names and must not disagree,
 /// which is the rule `store_rel_path` is a function for. `new_task` decides
 /// it when the derivation is built, and `normalized_task_outputs` decides it
 /// again from `task.outs()` when the result comes back. Staging only the
@@ -23159,16 +23159,16 @@ fn normalize_build_path(build_dir: &Path, p: PathBuf) -> Result<PathBuf> {
     }
 }
 
-/// rel_path IS A LOCATION INSIDE THE STORE OUTPUT AND MUST NOT CLIMB.
+/// rel_path is a location inside the store output and must not climb.
 /// An out-of-build-dir output (openfec's ../bin/Release/libopenfec.so)
-/// keeps its ../ in build_path, which is a SANDBOX location and is
+/// keeps its ../ in build_path, which is a sandbox location and is
 /// correct there - but carried verbatim into rel_path, the producer's
-/// copy target `$out/../bin/...` lands OUTSIDE the output (an empty
+/// copy target `$out/../bin/...` lands outside the output (an empty
 /// store dir that reads as success) and the consumer's symlink source
 /// `store-path/../bin/...` names a path that cannot exist. Map each
-/// `..` component to a literal `.nn-up` directory. BOTH construction
+/// `..` component to a literal `.nn-up` directory. Both construction
 /// sites - the producer's NIX_NINJA_OUTPUTS encoding and the consumer's
-/// new_built_file - must call this, and attempt 9 (2026-08-23) is why
+/// new_built_file - must call this, and attempt 9 is why
 /// that sentence is a function rather than a comment: only the consumer
 /// side learned .nn-up first, and the producer kept copying outside $out.
 fn store_rel_path(build_path: &Path) -> PathBuf {
@@ -23184,15 +23184,15 @@ fn store_rel_path(build_path: &Path) -> PathBuf {
         .collect()
 }
 
-/// UPSTREAM #17: WHICH tasks emit a depfile as a declared output, in ONE
+/// Upstream #17: which tasks emit a depfile as a declared output, in one
 /// place. Two sites need this answer - the derivation builder, which adds
 /// the path to the output list, and the collector, which records the
 /// finished output so local mode can materialize it - and a copy of the
 /// gate in each is how the two rel_path construction sites drifted before
 /// e9b9f68 folded them together.
 ///
-/// GATED ON THE COMMAND ASKING FOR A DEPFILE, NOT ON `deps = gcc`. A
-/// declared output the command does not produce FAILS the task, so the test
+/// Gated on the command asking for a depfile, not on `deps = gcc`. A
+/// declared output the command does not produce fails the task, so the test
 /// is whether the command carries a generation flag; `deps` only says how
 /// ninja stores the list (and meson's `CUSTOM_COMMAND_DEP` rule is a
 /// counterexample in the other direction, `deps = gcc` with the flag hiding
@@ -23212,9 +23212,9 @@ fn accepted_depfile_output(task: &Task) -> Option<PathBuf> {
     )
 }
 
-/// A depfile is adopted as a task output when the edge names one AND its
+/// A depfile is adopted as a task output when the edge names one and its
 /// command asks for one to be written. `deps = gcc` is not part of the test:
-/// it says how ninja STORES the list, not whether the command writes it.
+/// it says how ninja stores the list, not whether the command writes it.
 /// meson's cython rule is `depfile = $out.dep` with no `deps` line and the
 /// command `cython -M ... -o $out`, which writes `<out>.dep`; ninja then
 /// reads that file from disk on every check, so a tree without it reads
@@ -23244,7 +23244,7 @@ fn accepted_depfile_output_of(
     }
 }
 
-/// UPSTREAM #17, THE COLLECTION HALF. Every depfile a task emitted, as a
+/// Upstream #17, the collection half. Every depfile a task emitted, as a
 /// derived path that can be realized after the run.
 ///
 /// The read-back half already existed and could never fire on a fresh
@@ -23262,7 +23262,7 @@ static COLLECTED_DEPFILES: LazyLock<Mutex<Vec<DerivedFile>>> =
 /// Same shape as the depfiles above and for the same reason: a task's output
 /// is a content-addressed OUTPUT of its derivation, and it is not realised at
 /// the moment the build result arrives. Reading it in `wait` gets a
-/// PLACEHOLDER path, which is what the first version of this did.
+/// placeholder path, which is what the first version of this did.
 static COLLECTED_VERBOSE_LOGS: LazyLock<Mutex<Vec<DerivedFile>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -23286,7 +23286,7 @@ mod normalized_task_outputs_tests;
 /// Every declared output of an edge as a `DerivedFile`, or an error naming the
 /// one that could not be placed.
 ///
-/// EXTRACTED SO THE GUARANTEE CAN BE TESTED, and the guarantee is the point:
+/// Extracted so the guarantee can be tested, and the guarantee is the point:
 /// this loop used to print a bare `Error: {e}` - no prefix, no task, no
 /// filename - and CONTINUE, so the task reported SUCCESS with an output
 /// missing from its `DerivedFile`s. Every consumer of that output then
@@ -23346,7 +23346,7 @@ fn new_built_file(
 // store paths unless their content is also identical.
 /// nix's store-path name cap.
 ///
-/// A COPY, because `harmonia_store_path::MAX_NAME_LEN` is `pub(crate)`. The
+/// A copy, because `harmonia_store_path::MAX_NAME_LEN` is `pub(crate)`. The
 /// test `the_composed_name_is_accepted_by_the_real_validator` is what keeps
 /// the two honest: it parses the longest name this module can emit through
 /// `StorePathName`, so a cap that moves upstream fails a test here rather
@@ -23359,10 +23359,10 @@ const MAX_STORE_NAME_LEN: usize = 211;
 /// `<that>.drv`, but the file part takes only the room left over
 /// (`task_derivation_name`), so the floor, `ninja-build` and
 /// `ninja-build.drv`, is what an output name is budgeted against. `OutputPathName` renders a
-/// non-default output as `<drv name>-<output name>` and parses THAT as a
+/// non-default output as `<drv name>-<output name>` and parses that as a
 /// store path name, so the budget for the output name is the cap less the
 /// longer of the two derivation names and its separator. Taking the longer
-/// one everywhere keeps ONE rule for both classes.
+/// one everywhere keeps one rule for both classes.
 const LONGEST_TASK_DRV_NAME: &str = "ninja-build.drv";
 
 /// What one output name may occupy: 211 - 15 - 1 = 195.
@@ -23423,10 +23423,10 @@ fn normalize_output(output: &str) -> String {
 
 /// Bring an over-long output name under the store's cap, keeping it unique.
 ///
-/// THE GUARD IS THE WHOLE EMISSION ARGUMENT and it is why this is not a
+/// The guard is the whole emission argument and it is why this is not a
 /// global re-key: a name at or under the budget is returned untouched, byte
 /// for byte, so every task that builds today keeps the derivation it has. A
-/// name OVER the budget is one nix refuses, so the driver produced no
+/// name over the budget is one nix refuses, so the driver produced no
 /// derivation for it at all and there is no banked output to invalidate.
 ///
 /// meson reaches the cap without anything exotic: it names a generated test
@@ -23436,9 +23436,9 @@ fn normalize_output(output: &str) -> String {
 /// name length`, emitted nothing, and under keep-going took libxkbcommon,
 /// gtk+3, adwaita-icon-theme, libdecor and vte down with the package.
 ///
-/// TRUNCATION ALONE WOULD BE WRONG: two objects under one long target differ
+/// Truncation alone would be wrong: two objects under one long target differ
 /// only in their tail, so a prefix is exactly the part they share. The digest is
-/// taken over the FULL ORIGINAL path rather than the truncated or normalized
+/// taken over the full original path rather than the truncated or normalized
 /// form, so two paths that normalize alike still separate here.
 ///
 /// Slicing by byte is sound because `normalize_output` maps every character
@@ -23460,7 +23460,7 @@ fn fold_long_output_name(name: String, original: &str) -> String {
     format!("{}-{hex}", &name[..keep])
 }
 
-/// Whether a ninja edge is a COMPILE, for the four closure-narrowing rules
+/// Whether a ninja edge is a compile, for the four closure-narrowing rules
 /// that say "compile" and used to test `deps == gcc`. Kept a free function
 /// over names so the CMake case that broke the old test is expressible in a
 /// unit test without constructing a graph.
@@ -23472,7 +23472,7 @@ fn fold_long_output_name(name: String, original: &str) -> String {
 /// only carries more inputs.
 /// Whether a task's sandbox gets the compiler wrapper.
 ///
-/// A FREE FUNCTION SO THE OUTPUT-SHAPE ARM IS REACHABLE BY A TEST. Written as
+/// A free function so the output-shape arm is reachable by a test. Written as
 /// a three-way disjunction inline, a mutant deleting that arm survived every
 /// unit test and was caught only by a gate that builds, which is the shape
 /// this codebase calls pinning the wiring.
@@ -23496,13 +23496,13 @@ pub fn is_compile_task<'a>(deps: Option<&str>, outs: impl Iterator<Item = &'a st
 
 /// Every declared output is an object file, and there is at least one.
 ///
-/// THE DISCRIMINATOR BETWEEN A COMPILE AND A LINK, asked in two places that
+/// The discriminator between a compile and a link, asked in two places that
 /// had drifted apart. `is_compile_task` gained it when CMake began putting
-/// `deps = gcc` on its LINKER rules; `wants_dependency_discovery` asked the
+/// `deps = gcc` on its linker rules; `wants_dependency_discovery` asked the
 /// same question a different way (`deps == gcc || depfile.is_some()`) and
 /// kept answering yes for links, which routed every CMake link through the
 /// dynamic-task path. A dynamic task's output is named `out`, so the target
-/// handle `builtins.outputOf drv "hello"` found no such output and EVERY
+/// handle `builtins.outputOf drv "hello"` found no such output and every
 /// mkCMakePackage target was unresolvable - `example-cmake-hello` included,
 /// which is why the CMake route had no working example to test against.
 ///
@@ -23585,12 +23585,12 @@ fn depfile_read_back(
     } else {
         build_dir.join(d)
     };
-    // A SYMLINK INTO THE STORE IS ALWAYS STALE BY THIS TEST, which is why
+    // A symlink into the store is always stale by this test, which is why
     // this guard silently disabled the whole feature for a day. Store files
     // carry mtime 1 by construction, `fs::metadata` follows the symlink, and
     // every real source is newer than the epoch - so a collected depfile
     // materialized as a symlink took the `m > dep_m` branch every time and
-    // the scan ran anyway. `local.rs` now COPIES depfiles rather than
+    // the scan ran anyway. `local.rs` now copies depfiles rather than
     // symlinking them, and this refuses a store path outright rather than
     // pretending to compare against one.
     // The store prefix is a PARAMETER, not the `/nix/store` literal, because
@@ -23616,13 +23616,13 @@ fn depfile_read_back(
         return None;
     }
 
-    // FRESHNESS IS ABOUT WHAT THE DEPFILE SPEAKS FOR, WHICH IS THE HEADERS.
+    // Freshness is about what the depfile SPEAKS for, which is the headers.
     // This used to compare only against `sources` - the TU files - and the
     // headers are exactly what it claims to know. Editing a header to add an
     // `#include` does not touch the .c file, so a stale depfile passed the
     // guard and the new header was never declared: a silent under-declaration
     // and a wrong artifact, which is the one failure mode this module exists
-    // to prevent. Check the TUs AND every path the depfile names.
+    // to prevent. Check the TUs and every path the depfile names.
     // The TUs are strict: one that cannot be stat'd means this is not a
     // build directory we understand, and the scan should run.
     for srcf in sources {
@@ -23636,13 +23636,13 @@ fn depfile_read_back(
             return None;
         }
     }
-    // The HEADERS are checked leniently, and the asymmetry is deliberate.
+    // The headers are checked leniently, and the asymmetry is deliberate.
     // Strictness here re-creates the inert-feature bug in a new place: a
     // depfile names paths as the compiler spelled them, and one that does not
     // resolve from `build_dir` would make every read-back fail and every run
     // re-scan. A path we cannot stat is one whose freshness we cannot judge,
     // not evidence of staleness - and if it is genuinely gone, declaring it
-    // makes the upload fail LOUDLY, which is the direction this pipeline
+    // makes the upload fail loudly, which is the direction this pipeline
     // wants. A header that does resolve and is newer than the depfile is the
     // real case, and it is the one this loop exists for: editing a header to
     // add an include does not touch the .c file, so checking only the TUs
@@ -23654,18 +23654,18 @@ fn depfile_read_back(
             build_dir.join(hdr)
         };
         let Ok(m) = std::fs::metadata(&p).and_then(|md| md.modified()) else {
-            // A DEPFILE IS A RECORD OF THE WRITER'S FILESYSTEM, AND THIS IS
-            // WHERE IT STOPS BEING ONE. The task that wrote it ran in a
+            // A depfile is a record of the writer's filesystem, and this is
+            // where it stops being one. The task that wrote it ran in a
             // sandbox holding every input it had been given, including
             // generated headers materialized there. A later invocation reads
-            // it back against the OUTER build directory, which never received
+            // it back against the outer build directory, which never received
             // those - a graph output is produced into a task sandbox, and
             // only what is linked back exists here.
             //
             // A path that cannot be stat'd is fine when the graph still
             // accounts for it: a declared input is supplied by its producing
             // edge, and the upload filter skips it. One that is neither on
-            // disk NOR declared is a path this build cannot supply at all, so
+            // disk nor declared is a path this build cannot supply at all, so
             // the record does not describe this filesystem and using it
             // declares a file that will fail to upload. Fall back to the
             // scan, which resolves a generated header through the virtual
@@ -23691,7 +23691,7 @@ fn depfile_read_back(
 /// The files a command line forces into the translation unit with
 /// `-include` and `-imacros`, resolved to paths on disk.
 ///
-/// A FORCED INCLUDE APPEARS IN NO SOURCE FILE, which is the whole defect: the
+/// A forced include appears in no source file, which is the whole defect: the
 /// scan reads `#include` directives out of the TU and its headers, and gcc
 /// blames `<command-line>` rather than any file when it cannot find one, so
 /// nothing an include-reading scan produces can name it. meson writes it as
@@ -23705,15 +23705,15 @@ fn depfile_read_back(
 /// preprocessor state, and finding one member of a class without its sibling
 /// is how this file grows a second entry a month later.
 ///
-/// THE RESOLUTION IS GCC'S: the preprocessor's working directory first, which
+/// The resolution is GCC'S: the preprocessor's working directory first, which
 /// for a task is the build directory, then the quote chain in GCC's order
 /// (`include_dirs_quote_order`): `-iquote`, `-I`, `-isystem`, `-idirafter`. The first
-/// existing file wins, and a name that resolves nowhere yields NOTHING rather
+/// existing file wins, and a name that resolves nowhere yields nothing rather
 /// than a guess, because inventing a path here would turn a typo into a
 /// silently missing input instead of the compiler's own error.
 ///
-/// IT IS A SCAN SEED AND NOT AN INPUT BOLTED ON: handing it to the scanner
-/// declares the header AND everything it includes, which is what a header
+/// It is a scan seed and not an input BOLTED on: handing it to the scanner
+/// declares the header and everything it includes, which is what a header
 /// forced into every TU of a library needs. A PCH header named this way is
 /// already a seed, since the graph declares it, so this adds nothing there
 /// and the dedup below is what keeps that true.
@@ -23767,8 +23767,8 @@ mod forced_include_seeds_tests;
 /// discriminator rather than the presence of a `.gch` input, because the
 /// input list is what this decision is trying to get right.
 ///
-/// NOT `-Winvalid-pch`, which reads like the same signal and is not: meson
-/// puts it in the default warning set of EVERY C and C++ compile, so keying
+/// Not `-Winvalid-pch`, which reads like the same signal and is not: meson
+/// puts it in the default warning set of every C and C++ compile, so keying
 /// on it disabled the depfile read-back for every meson package in the
 /// distribution. Caught by building one package twice and counting what the
 /// second run read back.
@@ -23819,7 +23819,7 @@ mod bom_first_line_tests;
 #[cfg(test)]
 mod generated_not_yet_written_tests;
 
-/// The paths the upload loop skips as ALREADY DECLARED: the scan's seeds
+/// The paths the upload loop skips as already declared: the scan's seeds
 /// minus the forced-include headers among them. A forced header is seeded
 /// so its includes are walked and is declared by no edge, so it must reach
 /// the upload like anything else the walk found. One function so the test
@@ -23865,14 +23865,14 @@ fn one_spelling(p: &Path) -> Cow<'_, std::ffi::OsStr> {
 
 /// A discovered include that the caller declared virtual and that nothing
 /// has written yet: generated during the build, so it is a dependency with
-/// no bytes to upload. Gated on BOTH - a file that merely does not exist is
+/// no bytes to upload. Gated on both - a file that merely does not exist is
 /// a real defect and must still reach the upload, where it fails loudly.
 fn generated_not_yet_written(
     build_dir: &Path,
     include: &Path,
     virtual_declared: Option<&dyn Files>,
 ) -> bool {
-    // ONE PREDICATE, SHARED WITH THE SCANNER, not a second copy of it. This
+    // One predicate, shared with the scanner, not a second copy of it. This
     // was hand-written twice in two crates and the copies diverged within a
     // day: the scanner's dropped a `values()` fallback for cost and this one
     // kept it, so they disagreed for any non-identity map. No test could tell
@@ -23892,7 +23892,7 @@ fn generated_not_yet_written(
 /// Whether the preprocessor fallback should be skipped, and why, when the
 /// scan has already reported itself INCOMPLETE.
 ///
-/// THREE OUTCOMES, and the third is the whole point. The fallback's job is
+/// Three outcomes, and the third is the whole point. The fallback's job is
 /// to answer an incomplete scan, so the only safe reason to skip it is that
 /// it provably cannot help. A command that is certainly not a compile
 /// cannot. Anything the compile test cannot decide is AMBIGUOUS and keeps
@@ -23906,7 +23906,7 @@ fn generated_not_yet_written(
 /// because `respell_rsp_args` appends `.nn-rsp`, and
 /// `create_deps_command` has no rsp expansion at all.
 ///
-/// `tu_generated_absent` is a SEPARATE, older reason and still applies to a
+/// `tu_generated_absent` is a separate, older reason and still applies to a
 /// compile: gcc dies on a TU that is not on disk before it reaches any
 /// include, so the spawn cannot succeed whatever the scan said.
 ///
@@ -23928,7 +23928,7 @@ fn compile_test_says(cmdline: &str) -> CompileTest {
         // `@file` may carry the `-c` and every `-I`; the split argv cannot
         // see inside it, so this test cannot answer.
         //
-        // THIS SHORT-CIRCUITS A POSSIBLE `Yes`, and the ordering is the
+        // This SHORT-CIRCUITS a POSSIBLE `Yes`, and the ordering is the
         // point: any command carrying an `@`-path is Ambiguous even when it
         // is provably a compile, so the `Yes` branch is unreachable for an
         // edge whose flags live in a response file. Safe here (Ambiguous
@@ -23985,14 +23985,14 @@ fn fallback_tu_is_generated_absent(
 
 /// What one task's dependency discovery produced.
 ///
-/// `dotdot_dirs` is NOT an input list. It names directories the compiler
+/// `dotdot_dirs` is not an input list. It names directories the compiler
 /// walks through on its way to an input, which a sandbox that materializes
 /// only declared files does not otherwise have. Keeping it in a separate
 /// field is deliberate: folded into `deps` it would be uploaded as a file.
 /// Record the directories a `..` include spelling must traverse, so the task
 /// creates them before running its command.
 ///
-/// MERGED, never replaced: the dynamic pass adds to what the static pass
+/// Merged, never replaced: the dynamic pass adds to what the static pass
 /// already recorded, and a task discovered on both paths would otherwise keep
 /// only the later set.
 pub fn declare_dotdot_dirs(drv: &mut Derivation, build_dir: &Path, dirs: &[PathBuf]) {
@@ -24016,14 +24016,14 @@ pub fn declare_dotdot_dirs(drv: &mut Derivation, build_dir: &Path, dirs: &[PathB
 
 /// The value of `NIX_NINJA_MKDIRS`, given whatever is already there.
 ///
-/// SEPARATE FROM THE DERIVATION so it can be tested: the decision is about
+/// Separate from the derivation so it can be tested: the decision is about
 /// path spelling and merging, and constructing a derivation to ask it would
 /// be a test of the wrong thing.
 fn dotdot_dirs_env(existing: &str, build_dir: &Path, dirs: &[PathBuf]) -> String {
     let mut all: Vec<String> = existing.split_whitespace().map(|s| s.to_string()).collect();
     for d in dirs {
-        // RELATIVE TO THE BUILD DIRECTORY, because the prefix is derived on
-        // the HOST and created inside the SANDBOX, and those are the same
+        // Relative to the build directory, because the prefix is derived on
+        // the host and created inside the sandbox, and those are the same
         // string only when the build directory is already under /build. A
         // host absolute path would be silently skipped by the task's
         // confinement check on any other route - the reassuring direction,
@@ -24055,7 +24055,7 @@ fn dotdot_dirs_env(existing: &str, build_dir: &Path, dirs: &[PathBuf]) -> String
 mod dotdot_dirs_env_tests;
 
 /// Extra include flags mirroring every include directory the command names
-/// INSIDE the outer derivation's own output.
+/// inside the outer derivation's own output.
 ///
 /// A package that stages its headers into its own output and then compiles
 /// against them (nss: `-I$out/private/nss` on every command, and only the
@@ -24066,7 +24066,7 @@ mod dotdot_dirs_env_tests;
 /// output's own layout; this adds the matching search path so the compiler
 /// looks where they were put.
 ///
-/// Returns EMPTY for a command that names no outer output, which is every
+/// Returns empty for a command that names no outer output, which is every
 /// task of every package that does not do this. The emitted command line is
 /// then byte for byte what it was, so nothing else is re-keyed.
 fn outer_include_stage_dirs(cmdline: &str, outer: &[String]) -> Vec<(PathBuf, PathBuf)> {
@@ -24145,7 +24145,7 @@ fn files_under(dir: &Path, cap: usize) -> Vec<PathBuf> {
 /// build path: every file under `real`, except one an edge's output already
 /// places at that path. nss 3.125.1 copies `templates.c` into
 /// `$out/private/nss` with an edge, and its `utilwrap.o` compile carried that
-/// output AND an upload of the copy the outer build had placed, both at
+/// output and an upload of the copy the outer build had placed, both at
 /// `.nn-outer/private/nss/templates.c`; sandbox setup refused the pair (B,
 /// task `wrx0n7xg`). The edge's output is the one the build means, as in
 /// the shadowing pass above the staging.
@@ -24168,7 +24168,7 @@ fn outer_stage_uploads(
 /// carries mirror the outer output's own layout under it.
 pub const OUTER_STAGE_DIR: &str = ".nn-outer";
 
-/// Where an output the edge declares INSIDE the outer derivation's own
+/// Where an output the edge declares inside the outer derivation's own
 /// output is written instead, or `None` for every other output.
 ///
 /// nss's gyp build sets `-Dnss_dist_dir=$out` and copies headers there
@@ -24179,7 +24179,7 @@ pub const OUTER_STAGE_DIR: &str = ".nn-outer";
 /// beside the headers the include side already carries gives both halves
 /// one directory: a read finds what was staged in, a write lands beside it.
 ///
-/// A path EQUAL to an outer output root is not a member. The empty
+/// A path equal to an outer output root is not a member. The empty
 /// remainder would name the stage directory itself, which is a directory
 /// rather than a file and would collide with every other staged output.
 fn outer_stage_output_path(declared: &Path) -> Option<PathBuf> {
@@ -24298,8 +24298,8 @@ impl Stands {
 /// header, compiles that build today. One `-M -MG` run with the command's
 /// own flags answers which are live: the depfile lists a live include at its
 /// resolved path or, missing, under its spelling, and never one in a branch
-/// the build does not take. A failed run confirms nothing ABOUT WHICH
-/// CANDIDATES ARE LIVE, and keeps every one of them: the run failed because
+/// the build does not take. A failed run confirms nothing about which
+/// candidates are live, and keeps every one of them: the run failed because
 /// the produced header is absent, and a gate that needs the header present
 /// cannot be the precondition for the deferral that supplies it.
 fn preprocessor_confirmed(
@@ -24309,8 +24309,8 @@ fn preprocessor_confirmed(
     candidates: Vec<DeferMiss>,
 ) -> Vec<DeferMiss> {
     let Ok(deps) = preprocessor_deps(cmdline, build_dir, view) else {
-        // A RUN THAT CANNOT COMPLETE HAS NOT ANSWERED which candidates are
-        // live. It fails HERE because the header the index proved is absent
+        // A run that cannot complete has not answered which candidates are
+        // live. It fails here because the header the index proved is absent
         // from the disk, which is the case this deferral exists for, so
         // discarding every candidate on that failure made the gate
         // unsatisfiable: qtwebengine's `net/disk_cache/buildflags.h` is a
@@ -24380,9 +24380,9 @@ fn confirmed_on_the_tree(
 /// stderr when it fails. `-MG` because the driver's disk is not the task's
 /// input view: without it the run stopped at the first header a carried
 /// tree supplies in the sandbox and the disk lacks (qtbase gtk3's
-/// `qpa/qplatformthemeplugin.h`), and confirmed nothing. NOT deps-infer's
+/// `qpa/qplatformthemeplugin.h`), and confirmed nothing. Not deps-infer's
 /// `retrieve_c_includes`: that runs `-MM`, under which gcc treats a missing
-/// ANGLE header as a system header, exits 0 and lists nothing, so
+/// angle header as a system header, exits 0 and lists nothing, so
 /// `<QtWidgets/QWidget>` read as a dead branch; and deps-infer is in the task
 /// binary's fileset, so changing it would re-key every banked compile.
 fn preprocessor_deps(
@@ -24474,13 +24474,13 @@ fn preprocessor_deps(
 /// `discover_c_includes` below.
 ///
 /// The walk resolved every spelling it could - a spelling the walk could
-/// not resolve is NOT in `c_includes` - so the miss is found by re-asking
+/// not resolve is not in `c_includes` - so the miss is found by re-asking
 /// the question the scanner would have asked of the files it opened: for
 /// each seed file, take its directives and ask, in the compiler's own
 /// search order, whether each spelling resolves anywhere. The quoted
 /// spelling walks the includer's own directory first, then the command's
 /// directories; the angle spelling walks these only, and none of `-iquote`
-/// (`IncludeDirs::searched`). `Scan.incomplete` is NOT the miss signal: it is set
+/// (`IncludeDirs::searched`). `Scan.incomplete` is not the miss signal: it is set
 /// only for computed and macro includes that need real expansion, and a
 /// plain spelling that walks to nothing is the miss even when the scan
 /// reports itself complete.
@@ -24494,13 +24494,13 @@ fn find_unresolved_miss(
 ) -> Vec<DeferMiss> {
     let mut out: Vec<DeferMiss> = Vec::new();
     let dirs = searched_dirs(cmdline);
-    // EACH CANDIDATE IN THE COMPILER'S SEARCH ORDER, three questions in turn:
+    // Each candidate in the compiler's search order, three questions in turn:
     //
     //   held      the task carries it: a virtual-map key (the inputs) or a
     //             path inside a module tree it carries. Resolved. The static
     //             arm cannot look into a built tree, and qtbase's Bootstrap
     //             compiles read as missing the QtCore headers theirs supplies.
-    //   produced  the index says another edge writes it. THE MISS. Asked
+    //   produced  the index says another edge writes it. The miss. Asked
     //             before the disk: a copy a previous or parallel run placed
     //             in the build dir is exactly what the sandbox does not
     //             have, and qtbase's gtk3 compile read `QtWidgets/QWidget`
@@ -24654,7 +24654,7 @@ pub(crate) fn files_in_tree(dir: &Path) -> Arc<TreeFiles> {
     files
 }
 
-/// Project headers reached only THROUGH a carried directory tree, which no
+/// Project headers reached only through a carried directory tree, which no
 /// other walk declares.
 ///
 /// The include walk seeds from the realised Built inputs, and the static walk
@@ -24811,12 +24811,12 @@ pub(crate) fn tree_reached_headers(
 }
 
 /// The miss walk's file list: the seeds plus every scanned include, first
-/// occurrence first, store paths left out. MEMBERSHIP IS A SET, ORDER IS
-/// THE VEC: the walk feeds a 25k-file blink jumbo closure, and
-/// `Vec::contains` made this dedup quadratic in that (round qwe-...,
-/// 2026-10-25: tasks 15000-18000 resolved at ~1 s each and climbing,
+/// occurrence first, store paths left out. Membership is a set, order is
+/// the vec: the walk feeds a 25k-file blink jumbo closure, and
+/// `Vec::contains` made this dedup quadratic in that (round qwe-...,:
+/// tasks 15000-18000 resolved at ~1 s each and climbing,
 /// discover 91 s -> 3096 s, ticks 15-30 min apart reading as a stuck
-/// resolve while no SLOW RESOLVE fired because every resolve completed).
+/// resolve while no slow resolve fired because every resolve completed).
 /// The Vec keeps first-occurrence order, so the candidates - and which
 /// miss deferral names first - are unchanged.
 fn defer_walk<'a>(
@@ -24880,15 +24880,15 @@ pub fn discover_c_includes(
     view: &EdgeView,
 ) -> Result<(Discovered, Option<DeferMiss>)> {
     let _one_look = deps_infer::c_include_parser::OneLook::begin();
-    // UPSTREAM #17, THE READ-BACK HALF: a depfile already on disk is the
-    // COMPILER'S OWN answer to the question the BFS scan approximates, so
-    // when one exists and is FRESH it replaces the scan outright. Fresh
+    // Upstream #17, the read-back half: a depfile already on disk is the
+    // compiler's own answer to the question the BFS scan approximates, so
+    // when one exists and is fresh it replaces the scan outright. Fresh
     // means at least as new as every source it would speak for: a stale
     // depfile under-declares the include a later edit added, and the guard
     // fails toward the scan (the old behavior), never toward trusting a
     // stale answer. Incremental local builds are where this pays - ninja's
     // own model, a depfile per object from the previous run.
-    // WHICH ANSWER THE TASK GOT, when the task's own inputs say the answer
+    // Which answer the task got, when the task's own inputs say the answer
     // was wrong. zxing-cpp declared exactly its three graph-declared inputs
     // and nothing discovered, and no evidence in the log distinguished "the
     // read-back replaced the scan with a shorter answer" from "the scan ran
@@ -24899,24 +24899,24 @@ pub fn discover_c_includes(
     // Behind an env var and never on by default: at 16,000 tasks this is
     // 16,000 lines.
     let explain = std::env::var_os("NIX_NINJA_DEBUG_DISCOVERY").is_some();
-    // AHEAD OF BOTH ANSWERS, not only the scan. A depfile records the forced
+    // Ahead of both answers, not only the scan. A depfile records the forced
     // include, so a read-back already carries it, and seeding here keeps the
     // two paths agreeing on run one and run two rather than fixing whichever
     // one the reproduction happened to take.
-    // THE SEED IS ALSO AN INPUT, AND IT WAS SKIPPED AS ONE. `files` is the
-    // task's DECLARED inputs, already carried, and the upload loop below
+    // The seed is also an input, and it was skipped as one. `files` is the
+    // task's declared inputs, already carried, and the upload loop below
     // skips every path in it on the reasoning that a declared input needs
     // no second upload. A forced header is not declared by any edge; it
     // was pushed into `files` so the walk would open it, and the same
     // membership then skipped its upload, so the task received the
-    // header's INCLUDES and not the header. `<command-line>: fatal error:
+    // header's includes and not the header. `<command-line>: fatal error:
     // tracker-private.h` on the tree that carried the fix, measured the
     // first time the gate produced a verdict (2026-09-19, once the daemon
     // crash that had swallowed every earlier run was split away). Five
     // unit tests and a wiring test all stopped at the scan.
     //
     // So the forced seeds are kept apart: seeded for the scan, and then
-    // treated as DISCOVERED so they are uploaded like anything else the
+    // treated as discovered so they are uploaded like anything else the
     // walk found.
     let forced: Vec<PathBuf> = forced_include_seeds(cmdline, build_dir);
     for seed in &forced {
@@ -24932,7 +24932,7 @@ pub fn discover_c_includes(
     // Every branch below assigns exactly once, so this carries no initial
     // value to go stale.
     let answer_source: String;
-    // A DEPFILE UNDERSTATES A COMPILE THAT USES A PRECOMPILED HEADER, so the
+    // A depfile UNDERSTATES a compile that uses a precompiled header, so the
     // read-back must not speak for one. gcc does not open a header already
     // present in the PCH - the include-guard optimization - so the depfile
     // omits every header the PCH absorbed. That answer is correct only while
@@ -24940,7 +24940,7 @@ pub fn discover_c_includes(
     // gcc then falls back to processing the header textually and opens files
     // the depfile never named.
     //
-    // zxing-cpp 3.1.1, 2026-09-01, 80 translation units. Every one died on a
+    // zxing-cpp 3.1.1, 80 translation units. Every one died on a
     // header its own source includes by name - Point.h from ResultPoint.h,
     // CharacterSet.h from AZWriter.h - and both are in that target's
     // cmake_pch.hxx. The failing tasks declared exactly their three
@@ -24952,7 +24952,7 @@ pub fn discover_c_includes(
     // and its own includes are declared. Falling back to it is the behavior
     // every such edge had before the read-back existed.
     let depfile = depfile.filter(|_| !uses_precompiled_header(cmdline));
-    // THE PERSISTENT DISCOVERY CACHE answers from the previous attempt's map
+    // The persistent discovery cache answers from the previous attempt's map
     // before the scan runs. A hit replays the recorded `Discovered` with no
     // deferral: the task's Built inputs still order it behind its producers,
     // and producer outputs are deterministic for a fixed outer derivation,
@@ -24980,7 +24980,7 @@ pub fn discover_c_includes(
     let mut walk_seeds: Option<usize> = None;
     // The directories the seeds' `..` spellings enter, from the walk or, where
     // a depfile stands in for it, from the seeds alone. A depfile records the
-    // path the compiler RESOLVED, so the spelling that made the directory
+    // path the compiler resolved, so the spelling that made the directory
     // necessary is absent from it, and a read-back is the second run, where
     // the sandbox is fresh again: taking them from the walk only would fix
     // run one and break run two.
@@ -24994,7 +24994,7 @@ pub fn discover_c_includes(
     ) {
         Some(deps) => {
             dotdot_dirs = c_include_parser::seed_dotdot_dirs(cmdline, &files, virtual_paths);
-            // NAMING THE FILE, because "a read-back happened" leaves the
+            // Naming the file, because "a read-back happened" leaves the
             // next question unanswerable: nothing in this driver writes a
             // depfile into the build directory before the end of a run,
             // so one that is readable during resolution came from outside
@@ -25032,32 +25032,32 @@ pub fn discover_c_includes(
             // The walk's paths are kept for the process: copied where one is
             // uploaded, and nowhere else.
             let scanned: Vec<Cow<'static, Path>> = scanned.into_iter().map(Cow::from).collect();
-            // THE SCAN NOW SAYS WHEN IT CANNOT ANSWER, AND THIS IS WHAT
-            // ACTS ON IT. A computed include through a function-like macro
+            // The scan now says when it cannot answer, and this is what
+            // acts on it. A computed include through a function-like macro
             // needs real expansion against the command line's -D set, which
             // a textual parser cannot do and which the preprocessor does by
-            // definition. Measured 2026-08-24 on cmake-minimal's bootstrap:
+            // definition. Measured on cmake-minimal's bootstrap:
             // `#include KWSYS_HEADER(Directory.hxx)` with
             // -DKWSYS_NAMESPACE=cmsys, so every kwsys TU reached its task
             // with no cmsys/ header declared and died "No such file or
             // directory" - the scan's silence read as a complete answer.
             //
-            // It runs for those TUs ALONE. The scan is exact for the
+            // It runs for those TUs alone. The scan is exact for the
             // overwhelming majority, and paying a preprocess per object
             // would hand back the time per-TU derivations exist to save.
             //
             // The fallback's polarity is deliberate: if gcc itself fails
-            // here, keep the scan's answer and let the TASK fail loudly.
+            // here, keep the scan's answer and let the task fail loudly.
             // Substituting an empty or partial set on a failed preprocess
             // would turn a build error into a wrong artifact, which is the
             // one outcome worse than the bug being fixed.
             if incomplete {
-                // A GENERATED TU IS NEVER ON THE DRIVER'S DISK, so the
+                // A generated TU is never on the driver's disk, so the
                 // confirming preprocess cannot run for it: cc1plus dies on
                 // the TU itself before reaching any include, and the scan's
                 // answer is kept anyway. Spawning it anyway costs a dead
                 // cc1plus per TU (87 in one qtwebengine round, leaf
-                // 2026-11-05) and prints a loud warning the task's fate does
+                //) and prints a loud warning the task's fate does
                 // not deserve: the task carries the TU as a Built input
                 // (scheduler-ordered behind its producer) and the dynamic
                 // arm recovers the TU's content at build time from realised
@@ -25067,30 +25067,30 @@ pub fn discover_c_includes(
                 // exactly as before.
                 let tu_generated_absent =
                     fallback_tu_is_generated_absent(cmdline, build_dir, virtual_paths);
-                // A COMMAND THAT DOES NOT COMPILE HAS NO PREPROCESSOR TO OFFER.
+                // A command that does not compile has no preprocessor to offer.
                 // The fallback runs `-MM` through the command's own first word,
                 // so a generation step (grit, rollup, lit) asks a python
                 // interpreter for a depfile. `create_deps_command` refuses it
-                // BEFORE spawning (`gcc_depfile_parser.rs:78-85`), so no
+                // before spawning (`gcc_depfile_parser.rs:78-85`), so no
                 // process is wasted - but the refusal reached the log as
                 // `Unsupported compiler: .../python3.14` under a line saying
                 // the task "fails loudly", which sent four sessions hunting a
                 // defect that does not exist. Those edges keep a complete scan
                 // answer and build: 172 edges, 179 lines, 2026-11-13 round.
                 //
-                // ASKED AS A POSITIVE TEST, never a list of known
+                // Asked as a positive test, never a list of known
                 // non-compilers, which re-opens the class at the next
                 // generation tool. `command_is_compile` is the predicate
                 // `tree_reached_headers` already uses for the same reason; its
                 // documented blind spot (a compiler inside one quoted `sh -c`
-                // reads as NOT a compile) fails SAFE here, since such an edge
+                // reads as not a compile) fails safe here, since such an edge
                 // keeps today's behavior and still runs the fallback.
                 if let FallbackSkip::Skip(reason) =
                     fallback_skip_reason(cmdline, tu_generated_absent)
                 {
-                    // NOT behind `explain`: the line this replaces claimed a
+                    // Not behind `explain`: the line this replaces claimed a
                     // failure at full volume, so its replacement is too. The
-                    // `incomplete` flag rides it because an input COUNT cannot
+                    // `incomplete` flag rides it because an input count cannot
                     // tell "plenty" from "plenty and some known missing", and
                     // that flag is what makes the skip safe to read back.
                     answer_source = format!("the scan (preprocessor fallback skipped: {reason})");
@@ -25114,20 +25114,20 @@ pub fn discover_c_includes(
                     }
                     match preprocessed {
                         Ok(deps) => {
-                            // THE PREPROCESSOR ADDS TO THE SCAN, IT DOES NOT REPLACE IT.
+                            // The preprocessor adds to the scan, it does not replace it.
                             // `-MM` (include_system_headers: false) omits every header gcc
                             // considers a SYSTEM header, and that is a property of the
                             // FILE rather than of where it lives: gnulib writes
                             // `#pragma GCC system_header` into the replacement headers it
-                            // GENERATES INTO THE BUILD DIRECTORY. So the depfile answer
+                            // generates into the build directory. So the depfile answer
                             // silently drops build-dir files that must be materialized.
-                            // Measured 2026-08-24 on gnum4-1.4.21: `gcc -MM -I. quotearg.c`
+                            // Measured on gnum4-1.4.21: `gcc -MM -I. quotearg.c`
                             // declares 15 headers with lib/wchar.h and lib/limits.h absent,
                             // `gcc -M` lists both, and the textual scan finds both. The
                             // task then compiled against the SYSTEM wchar.h and died
                             // `implicit declaration of function 'mbszero'` - a wrong-header
                             // failure wearing a missing-prototype message, because an angle
-                            // include that was never materialized SUCCEEDS at finding the
+                            // include that was never materialized succeeds at finding the
                             // wrong file.
                             //
                             // Neither answer is a superset of the other: the scan is blind
@@ -25181,15 +25181,15 @@ pub fn discover_c_includes(
             }
         }
     };
-    // EVERY ARM OF A MULTI-ARM MACRO, RESOLVED FROM THE FILE THAT DEFINES
-    // IT. The walk keeps one arm per name and the compiler may take another,
-    // so the arms the walk dropped are added here. This runs in the DRIVER
+    // Every arm of a multi-arm macro, resolved from the file that defines
+    // it. The walk keeps one arm per name and the compiler may take another,
+    // so the arms the walk dropped are added here. This runs in the driver
     // and reads headers the task already carries, which is why it can close
     // the class without the frozen scanner keeping the arms: a scanner
     // change would move the task binary, and that path is the `builder` of
     // every banked plain task derivation.
     //
-    // Gated on the arms being REACHABLE, which is the whole cost control: a
+    // Gated on the arms being reachable, which is the whole cost control: a
     // translation unit whose macros have one arm each pays a walk over its
     // already-declared headers and nothing else.
     if walk_only.is_none_or(|(_, dirs_climb)| {
@@ -25208,25 +25208,25 @@ pub fn discover_c_includes(
     let scanned_includes = c_includes.len();
     let c_includes = {
         let mut v = c_includes;
-        // THE TRANSLATION UNIT'S OWN TEXT IS A DEFINE SITE TOO, and it was
+        // The translation unit's own text is a define site too, and it was
         // the one file the reader never read. `declaring` was drawn from
-        // `c_includes`, which is a unit's INCLUDES, so a macro defined ONLY
+        // `c_includes`, which is a unit's includes, so a macro defined only
         // in the unit's body reached the reader at no point: mesa-libclc's
         // `clc_native_log.cl:14` carries
         // `#define __CLC_BODY <clc/shared/unary_def.inc>` in its own body,
         // its includes define nothing, and `gentype.inc:89` then expands
-        // `#include __CLC_BODY` into a file nobody declared. MEASURED: 27 of
+        // `#include __CLC_BODY` into a file nobody declared. Measured: 27 of
         // this package's `clc/lib/generic` units do exactly that, and
-        // `clc/shared/unary_def.inc` has ZERO define sites in any header.
+        // `clc/shared/unary_def.inc` has zero define sites in any header.
         //
-        // `files` ALREADY HOLDS THE UNIT: it is the declared-input seed set
+        // `files` already holds the unit: it is the declared-input seed set
         // the scan runs over, and the caller filters it to files (a
-        // directory is not a translation unit). Only files that EXIST and
+        // directory is not a translation unit). Only files that exist and
         // are not already in the scan set are added, so a unit already in
         // `v` is not read twice.
-        // A PROPER DEDUP, not `Vec::dedup`, which removes only ADJACENT
+        // A PROPER dedup, not `Vec::dedup`, which removes only ADJACENT
         // repeats: the two lists overlap and a surviving duplicate would
-        // inflate the count the CAP below is compared against.
+        // inflate the count the cap below is compared against.
         //
         // The walk's own answer holds each file once, the unit among them, and
         // knows which it read define no name.
@@ -25249,19 +25249,19 @@ pub fn discover_c_includes(
             declaring.retain(|p| deps_infer::c_include_parser::is_dir_once(p) == Some(false));
         }
         if !declaring.is_empty() && declaring.len() <= MACRO_ARM_SCAN_CAP {
-            // THE ARM READER NEEDS THE DIRECTORIES THE COMMAND GIVES, NOT THE
-            // ONES THE TASK MUST CREATE. `include_dirs_named` answers the
+            // The arm reader needs the directories the command gives, not the
+            // ones the task must create. `include_dirs_named` answers the
             // second question: it keeps an absolute `-I` only when it falls
-            // under the build dir and DROPS the rest, which is right for a
+            // under the build dir and drops the rest, which is right for a
             // directory a task has to make and wrong here. mesa-libclc's
             // compile runs `cd /build/source/build` with
-            // `-I/build/source/clc/include`, which is ABOVE the build dir, so
-            // the reader was handed an EMPTY list, tried
+            // `-I/build/source/clc/include`, which is above the build dir, so
+            // the reader was handed an empty list, tried
             // `build_dir.join("clc/shared/unary_decl.inc")`, found nothing,
             // and dropped the arm in silence while the file it named sat on
             // disk two directories up.
             //
-            // KEPT AS A CLIMB, NOT AS AN ABSOLUTE PATH. An absolute spelling
+            // Kept as a climb, not as an absolute path. An absolute spelling
             // leaves this function and is then dropped by the wiring filters
             // (`starts_with(store_dir)`, `same_project_tree`) without a word,
             // so the input is missing and nothing says so. A
@@ -25279,16 +25279,16 @@ pub fn discover_c_includes(
         }
         v
     };
-    // UNRESOLVED-HEADER DEFERRAL, the graph edit instead of a store write.
+    // Unresolved-header deferral, the graph edit instead of a store write.
     // The walk resolved every spelling it could - a spelling it could not
-    // resolve is NOT in `c_includes` - so the miss is found by re-asking the
+    // resolve is not in `c_includes` - so the miss is found by re-asking the
     // question the scanner would have asked of the files it opened: for
     // each file the scan seeded, take its directives and ask, in the
     // compiler's own search order, whether each spelling resolves
     // anywhere. The quoted spelling walks the includer's own directory
     // first, then the `-I` directories in argv order (the
     // `include_dirs_as_given` list); the angle spelling walks the `-I`
-    // directories only. `Scan.incomplete` is NOT the miss signal: it is
+    // directories only. `Scan.incomplete` is not the miss signal: it is
     // set only for computed and macro includes that need real expansion,
     // and a plain spelling that walks to nothing is the miss even when
     // the scan reports itself complete.
@@ -25305,7 +25305,7 @@ pub fn discover_c_includes(
     // `canonicalize_cached` read the filesystem alone, and the rpc client
     // the upload needs never enters. The one call site is here; the tests
     // drive that function over fixture trees.
-    // EVERY FILE THE SCAN OPENED, not the seeds alone: both real misses sit
+    // Every file the scan opened, not the seeds alone: both real misses sit
     // in a header the translation unit reaches transitively (libsecret's
     // secret.h:24, qtbase's qgtk3interface_p.h:25), and a seeds-only walk
     // never saw them. Store paths are left out: a system header cannot spell
@@ -25406,7 +25406,7 @@ pub fn discover_c_includes(
     let outer_paths = outer_output_paths();
 
     // Convert input files to a set for filtering. A forced-include seed is
-    // NOT a declared input and must not be filtered as one; see above.
+    // not a declared input and must not be filtered as one; see above.
     let input_files = declared_skip_set(&files, &forced);
 
     // Declared-and-opened, deduped: a header reached twice in one preprocess
@@ -25457,7 +25457,7 @@ pub fn discover_c_includes(
         }
         // Skip input files - we only want to discover new dependencies
         if let Some(declared) = input_files.get(&include) {
-            // THIS BRANCH IS THE MEASUREMENT: reaching it means the include
+            // This branch is the measurement: reaching it means the include
             // was declared and the preprocessor opened it. See DECLARED_HEADERS.
             if header_like(&include) {
                 used_declared.insert(declared);
@@ -25476,7 +25476,7 @@ pub fn discover_c_includes(
             }
             let store_path = StorePath::from_bytes(hash_path.as_bytes())
                 .with_context(|| format!("the store object of {}", include.display()))?;
-            // THE OUTER DERIVATION'S OWN OUTPUTS ARE NEVER INPUTS, on
+            // The outer derivation's own outputs are never inputs, on
             // this route as well as `extract_store_paths`. A package
             // that stages headers into its own output and compiles
             // against them puts the outer output here the moment a
@@ -25487,11 +25487,11 @@ pub fn discover_c_includes(
             // only the libpkix objects fail, which are the ones that
             // include a header resident there.
             //
-            // THIS IS NOT THE WHOLE FIX FOR THAT PACKAGE. Excluding
+            // This is not the whole fix for that package. Excluding
             // the path leaves the header unreachable, so the daemon
             // rejection becomes an ordinary missing-include error.
             //
-            // Queuing the file for an opaque upload instead is NOT the
+            // Queuing the file for an opaque upload instead is not the
             // other half, though it reads like a one-line change. An
             // upload is staged at its path relative to the build
             // directory, and a file under the outer output is not
@@ -25517,17 +25517,17 @@ pub fn discover_c_includes(
             continue;
         }
 
-        // A GENERATED HEADER HAS NO BYTES TO UPLOAD YET, AND UPLOADING IT
-        // IS THE SECOND HALF OF THE SAME FAILURE. The scan now declares a
+        // A generated header has no bytes to upload yet, and uploading it
+        // is the second half of the same failure. The scan now declares a
         // declared-but-absent build-dir file instead of dying on it, which
-        // is correct - it IS a dependency - but the declaration then
+        // is correct - it is a dependency - but the declaration then
         // arrived here and `new_opaque_file` canonicalized it:
         //     canonicalize src/nix/nix.p/unpack-channel.nix.gen.hh
         //     No such file or directory (os error 2)
         // Measured driving example-nix on 2026-08-30, one layer past the
         // read that failed before it.
         //
-        // Skipping the upload does NOT drop the dependency, and that is the
+        // Skipping the upload does not drop the dependency, and that is the
         // whole reason this is safe rather than a silent under-declaration:
         // ninja declares the generated header ORDER-ONLY on the compile
         // edge, and `Task::new` reads `build.ordering_ins()`, which spans
@@ -25540,23 +25540,23 @@ pub fn discover_c_includes(
             continue;
         }
 
-        // A HOST PATH IS NOT THIS BUILD'S TO CARRY, AND DECLARING IT COSTS
-        // THE WHOLE SOURCE TREE. The scanner reads the BODIES of string
+        // A host path is not this build's to carry, and declaring it costs
+        // the whole source tree. The scanner reads the BODIES of string
         // macros, so a header that names a host file declares one: c-ares'
         // `ares_private.h` defines `PATH_HOSTS "/etc/hosts"` and
         // `PATH_RESOLV_CONF "/etc/resolv.conf"`, and both arrived here as
         // absolute includes. Declared, they are spelled from the build dir as
         // `../../../etc/hosts`, which climbs past `/build` - and the task's
         // own deepening guard then reads that as a cwd error and moves the
-        // working directory one level down, after which ALL THIRTY-FIVE
+        // working directory one level down, after which all thirty-five
         // legitimate inputs resolve a name too deep and the package's sources
         // and every `-I` directory vanish together:
         //
         //   ../../c-ares-1.34.8/src/lib/util/ares_threads.c
-        //     from /build/c-ares-1.34.8/build       -> .../src/lib/util/ares_threads.c  RIGHT
+        //     from /build/c-ares-1.34.8/build       -> .../src/lib/util/ares_threads.c  right
         //     from /build/c-ares-1.34.8/build/nnd0  -> .../c-ares-1.34.8/src/lib/...    one name too many
         //
-        // THE PREDICATE ALREADY EXISTS AND IS TESTED. `same_project_tree`
+        // The predicate already exists and is tested. `same_project_tree`
         // rules that a target sharing only the root with the build directory
         // (`/etc/...` against `/build/...`) is "outside the project tree and
         // not ours to upload", and its own test asserts `/etc/passwd` is
@@ -25564,7 +25564,7 @@ pub fn discover_c_includes(
         // handled above and a declared file is skipped above, so this is the
         // one gap: an absolute include that is neither.
         //
-        // ABSOLUTE ONLY. A relative include is resolved against the build
+        // Absolute only. A relative include is resolved against the build
         // directory above, so it is already this tree's by construction.
         if host_path_not_this_trees_to_carry(build_dir, &include) {
             continue;
@@ -25573,7 +25573,7 @@ pub fn discover_c_includes(
         // Regular file: queued for a batched store add below.
         to_upload.push(include.into_owned());
     }
-    // THE PROVENANCE TRAVELS WITH THE FAILURE, because a debug flag cannot
+    // The PROVENANCE travels with the failure, because a debug flag cannot
     // be turned on where this fails. The driver runs inside the package's own
     // derivation, so a variable exported next to `nix build` never reaches
     // it, and a silent run is indistinguishable from a path not taken - which
@@ -25584,7 +25584,7 @@ pub fn discover_c_includes(
     // scan, or which file was being scanned when it was resolved. Those are
     // different defects in different crates. The failure path costs one
     // format, runs once per failing task, and answers both.
-    // A NAMED SECTION, because this is where a round went silent: the
+    // A named section, because this is where a round went silent: the
     // qtwebengine 2026-11-12 driver spent 35 minutes here with no line in the
     // log, and only strace could see it. The watchdog names the phase; the
     // upload line above names the size.
@@ -25599,7 +25599,7 @@ pub fn discover_c_includes(
             &format!("discovered includes for {seed}{}", edge_clause(view.label)),
         )
         .with_context(|| {
-            // Absent and declared was skipped above. Absent and NOT declared
+            // Absent and declared was skipped above. Absent and not declared
             // means the step that writes the file never became an input of
             // this task: a defect of the input set, not of discovery.
             let absent: Vec<_> = to_upload
@@ -25621,7 +25621,7 @@ pub fn discover_c_includes(
         })?,
     );
 
-    // A HEADER THE PACKAGE STAGED INTO ITS OWN OUTPUT IS CARRIED AS BYTES.
+    // A header the package staged into its own output is carried as bytes.
     // Declaring the outer output as an input is what the daemon refuses
     // ("path ... is not valid"), and the upload's own build path is no use
     // either: it is not below the build directory, so it climbs out of it
@@ -25639,7 +25639,7 @@ pub fn discover_c_includes(
             discovered_deps.push(file);
         }
     }
-    // BOTH upload sites, one span: the discovered includes above and the
+    // Both upload sites, one span: the discovered includes above and the
     // outer-staged headers here are the two ways a discovery result becomes
     // store paths, and a round cannot tell which one it paid for.
     t_upload.report();
@@ -25695,12 +25695,12 @@ fn may_climb(
             .any(|(p, scan)| scan.climbs && !under(p, store_dir))
 }
 
-/// The seeds' climb dirs plus those a project header the scan REACHED needs
+/// The seeds' climb dirs plus those a project header the scan reached needs
 /// and no input supplies. plasma-activities 6.7.5's compile of the generated
 /// `activities_interface.cpp` reaches the generated `activities_interface.h`,
 /// whose `#include "../common/dbus/org.kde.ActivityManager.Activities.h"`
 /// resolves through `-I<src>/src/lib`; no input lives in `src/lib`, so the
-/// sandbox lacks it and the open fails ENOENT (KDE round 2026-10-19, task
+/// sandbox lacks it and the open fails ENOENT (a KDE build, task
 /// gy16q8l2). `seed_dotdot_dirs` reads only the seeds. Only a dir with no
 /// seed or include beneath it is added (an ordinary `"../x.h"` from a
 /// header climbs out of a dir that header already supplies), and never the
@@ -25726,7 +25726,7 @@ fn with_transitive_climbs(
     // A generated file is read from its realised copy: its build path exists
     // only in the map, and an unreadable file yields no climbs. What it
     // includes is looked for from its build path, as the compiler does.
-    // HASHED AND MEMOIZED, because this runs for every compile over every
+    // Hashed and memoized, because this runs for every compile over every
     // header the unit reaches (a Chromium unit reaches about two thousand):
     // a Vec dedup was quadratic in that, and each header was parsed again
     // per unit. The climbs a header yields depend only on the header and the
@@ -25756,7 +25756,7 @@ fn with_transitive_climbs(
     if scanned.is_empty() {
         return dirs;
     }
-    // EACH INCLUDE-DIR LIST IS STORED ONCE. The memo was keyed by the list's
+    // Each include-dir list is stored once. The memo was keyed by the list's
     // whole text and the header, so every entry kept its own copy of a list
     // that runs to kilobytes, and every lookup built one: retention grew with
     // lists x headers x list length. The list is interned to an id, and the
@@ -25797,7 +25797,7 @@ fn with_transitive_climbs(
         .filter(|(_, known)| known.is_none())
         .map(|(f, _)| *f)
         .collect();
-    // THE INCLUDE DIRS ABSOLUTE AND NORMALIZED. The command spells a source
+    // The include dirs absolute and normalized. The command spells a source
     // dir relative to the build dir (`../src/lib`), and a raw join that
     // begins with `..` has no prefix `dotdot_prefixes` will name; joined onto
     // the build dir and normalized it is `<src>/src/lib`, whose climb is.
@@ -25837,7 +25837,7 @@ fn with_transitive_climbs(
     let have: rustc_hash::FxHashSet<PathBuf> = dirs.iter().map(|x| abs(x)).collect();
     for d in cands {
         let d = abs(d);
-        // PASSED OVER is one that is there without this: one named already,
+        // Passed over is one that is there without this: one named already,
         // one at or above an include dir of the build dir (made by
         // NIX_NINJA_MAKE_DIRS), one above the build dir, and one that holds an
         // input; and one of the store or outside the project. Every other is
@@ -25887,7 +25887,7 @@ fn generate_frandom_seed(cmdline: &str) -> String {
 /// can be tested without standing up a Runner (which needs a store, an RPC
 /// client and a populated graph).
 /// Whether a dependency name is a runtime-library handle worth pulling
-/// into an executing task's closure: a RELATIVE `.so`/`.so.N` path (a
+/// into an executing task's closure: a relative `.so`/`.so.N` path (a
 /// store-path lib is already visible in every sandbox) or meson's SHSYM
 /// `.symbols` relink guard, the only edge-visible handle on the lib it
 /// certifies.
@@ -25967,7 +25967,7 @@ pub fn xkb_rules_generator_reads(root: &Path) -> Vec<PathBuf> {
 /// The xkb data directories, one per keymap section.
 const XKB_SECTIONS: [&str; 5] = ["keycodes", "compat", "geometry", "symbols", "types"];
 
-/// Every entry under ROOT's DIRS, recursively. A link is listed as a link
+/// Every entry under root's dirs, recursively. A link is listed as a link
 /// and not followed, so an alias can reach the task as link text.
 fn xkb_tree_entries(root: &Path, dirs: &[&str]) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -26093,7 +26093,7 @@ fn python_module_candidates(module: &str, roots: &[String]) -> Vec<String> {
 /// the real program off the sandbox PATH. GN quotes interpreter paths, and the
 /// shell strips those at exec time, so they are stripped here too.
 /// Does the command name a toolchain program, by the basename of any
-/// token? Matched by SPELLING, not by position: a link runs `gcc` after
+/// token? Matched by spelling, not by position: a link runs `gcc` after
 /// `&&`, meson archives with `gcc-ar` inside `sh -c`, and a compiler
 /// named by store path still ends in `/gcc`. The set is the C, C++ and
 /// Fortran drivers plus binutils, which the cc wrapper reaches through
@@ -26157,7 +26157,7 @@ fn toolchain_words(cmdline: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// True when the command names a toolchain program by ABSOLUTE PATH, which
+/// True when the command names a toolchain program by absolute path, which
 /// means it is exec'd from that path and needs no PATH lookup.
 ///
 /// This is the discriminator mesa-libclc needed and the name test above cannot
@@ -26165,7 +26165,7 @@ fn toolchain_words(cmdline: &str) -> impl Iterator<Item = &str> {
 /// refused with "`cc` is not on PATH, and this task names a compiler or binutils
 /// program" - a compiler the task never used. The name test is deliberately
 /// broad ("by basename, in any position and by any spelling", 5a540c7) and that
-/// breadth is right for choosing the closure. It is the REFUSAL that must not
+/// breadth is right for choosing the closure. It is the refusal that must not
 /// fire here, and only when nothing on the line needs resolving through PATH.
 fn names_only_absolute_toolchain(cmdline: &str) -> bool {
     let mut words = toolchain_words(cmdline).peekable();
@@ -26173,35 +26173,35 @@ fn names_only_absolute_toolchain(cmdline: &str) -> bool {
     words.peek().is_some() && words.all(|word| word.starts_with('/'))
 }
 
-/// WHETHER THIS TASK WILL LOOK `cc` UP ON PATH, and so must be refused when the
+/// Whether this task will look `cc` up on PATH, and so must be refused when the
 /// compiler is absent.
 ///
-/// THIS IS NOT `names_only_absolute_toolchain`, and the gap between them is a
+/// This is not `names_only_absolute_toolchain`, and the gap between them is a
 /// class of edges. That predicate reports whether a toolchain name is on the
-/// line and whether every one of them is absolute; a command naming NO toolchain
+/// line and whether every one of them is absolute; a command naming no toolchain
 /// makes it false, which reads as "needs a PATH-resolved cc". Two of the three
 /// reasons `needs_cc` is true do imply such a lookup and one does not:
 ///
-///   1. the command names a toolchain WITHOUT an absolute path. A bare `gcc`
+///   1. the command names a toolchain without an absolute path. A bare `gcc`
 ///      comes from PATH, so it must be refused while the compiler is absent -
 ///      the loud failure, rather than a task that dies later with `not found`.
 ///      IMPLIES a lookup.
-///   2. the command names NO toolchain and its outputs are OBJECT SHAPED. The
+///   2. the command names no toolchain and its outputs are object shaped. The
 ///      generator execs the compiler from inside its own process, which the
 ///      command line cannot show: glib's `dtrace -G -s gobject_probes.d -o
 ///      gobject_probes.o` (class 7, `3ec8201`). IMPLIES a lookup, and it is why
 ///      this cannot be a test on the command line alone.
-///   3. the command names NO toolchain and the edge is `deps = gcc`. The rule
+///   3. the command names no toolchain and the edge is `deps = gcc`. The rule
 ///      says a compiler was involved; the command says it is not asking PATH for
-///      one. Does NOT imply a lookup.
+///      one. Does not imply a lookup.
 ///
-/// MEASURED 2026-10-14, and the cost runs BOTH WAYS. rustc 1.98.1's vendored LLVM
+/// Measured, and the cost runs both ways. rustc 1.98.1's vendored LLVM
 /// runs 41 `llvm-min-tblgen` edges - an absolute path, no toolchain named, a
 /// `.inc` output - and reason 3 was read as a lookup, so every one was refused
 /// and the package aborted with the KDE stack behind it. The obvious one-line
 /// repair, making `names_only_absolute_toolchain` true when nothing is named,
 /// breaks reason 2 instead: `dtrace` loses `cc` from `$PATH` and dies `No such
-/// file or directory: 'gcc'`. The discriminator has to be WHY the compiler is
+/// file or directory: 'gcc'`. The discriminator has to be why the compiler is
 /// needed, never whether a name is on the line.
 fn cc_lookup_is_implied<'a>(cmdline: &str, outs: impl Iterator<Item = &'a str>) -> bool {
     names_named_toolchain_needs_path(cmdline)
@@ -26233,11 +26233,11 @@ fn names_carried_prefixed_toolchain(cmdline: &str) -> bool {
     })
 }
 
-/// Programs a generator script is HANDED by bare name through a tool flag
+/// Programs a generator script is handed by bare name through a tool flag
 /// and execs itself: blink's `gperf.py` gets `--gperf gperf` and runs it,
 /// and the task died `Command not found` (exit 127; qtwebengine 6.11.2, task
 /// fqp6nz8v). Only flags naming a program, only a value with no `/`. The
-/// same script also takes the program as its FIRST OPERAND
+/// same script also takes the program as its first operand
 /// (`gperf.py gperf --key-positions=*`, color_data.cc, task zmhq4i04), so a
 /// `<tool>.py` followed by the bare `<tool>` names it too.
 pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
@@ -26269,7 +26269,7 @@ pub fn tool_flag_bare_programs(cmdline: &str) -> Vec<String> {
     out
 }
 
-/// The code generator plugin a capnp run execs by BARE NAME: `capnp compile
+/// The code generator plugin a capnp run execs by bare name: `capnp compile
 /// -o<lang>` runs `capnpc-<lang>` from PATH, and Lix's `capnpc_wrapper`
 /// composes the same name from `--language=<lang>` at run time
 /// (`f"capnpc-{args.language}"`), so no scan of the script's text finds it.
@@ -26389,7 +26389,7 @@ pub fn compiler_assignment_bare_programs(cmdline: &str) -> Vec<String> {
     out
 }
 
-/// Programs `cmdline` runs by BARE NAME through text the driver can read:
+/// Programs `cmdline` runs by bare name through text the driver can read:
 /// - a shell script it runs: the first `.sh` token that is the program or
 ///   follows `sh`/`bash`;
 /// - each inline `sh -c`/`bash -c` string: zziplib 0.13.80's `manpages.tar`
@@ -26448,11 +26448,11 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
 /// `&&`. Read where the command spells it, absolute or against the command's
 /// leading `cd`, which is returned beside the text.
 ///
-/// A RELATIVE SCRIPT RESOLVES AGAINST THE COMMAND'S `cd`, not this process's
+/// A relative script resolves against the command's `cd`, not this process's
 /// cwd: kde-gtk-config 6.7.5 runs `cd <src>/kded/scss &&
 /// ./build_decorations_css.sh <out>`, the read missed, and its task died
-/// `sass: not found` with sass among the package's inputs (KDE round
-/// 2026-10-19, task zisa14gn). gyp writes the same as `cd <dir>; <cmd>`: nss
+/// `sass: not found` with sass among the package's inputs (KDE round,
+/// task zisa14gn). gyp writes the same as `cd <dir>; <cmd>`: nss
 /// 3.125.1's certdata action is `cd ../../lib/ckfw/builtins; python3
 /// certdata.py ...`, and its task died `FileNotFoundError: ... 'perl'` with
 /// the script's default program read nowhere (B, task `p215lpa8`).
@@ -26954,7 +26954,7 @@ fn shell_programs(text: &str, out: &mut Vec<String>) {
     }
 }
 
-/// A GENERATOR THAT SHELLS OUT TO THE COMPILER BY BARE NAME, writing
+/// A generator that shells out to the compiler by bare name, writing
 /// something that is not object shaped.
 ///
 /// The output-shape arm above cannot see these: it exists for `dtrace -G`,
@@ -26962,27 +26962,27 @@ fn shell_programs(text: &str, out: &mut Vec<String>) {
 /// command naming no toolchain that execs one anyway. `g-ir-scanner` is the
 /// member that proved the split. It reaches `distutils`' `UnixCCompiler`
 /// through `giscanner/ccompiler.py`, which shells bare `gcc` to preprocess,
-/// and it writes a `.gir`. Measured 2026-10-16 on libayatana-appindicator
+/// and it writes a `.gir`. Measured on libayatana-appindicator
 /// 0.5.92, task `cnayivpcpxk9j6dgd7abvjndj7cvh5gf`: the scanner resolved its
 /// sources and ran, then died `FileNotFoundError: [Errno 2] 'gcc'` through
 /// `spawn.py` and `subprocess._execute_child`, with ten PATH entries and no
-/// `cc` among them. The command names the scanner by ABSOLUTE store path, so
+/// `cc` among them. The command names the scanner by absolute store path, so
 /// the name test is silent by construction, and the output is a `.gir`, so
 /// the object arm is silent too.
 ///
-/// KEYED ON THE PROGRAM, NOT ON A WIDER TOOLCHAIN LIST. Adding `gcc` to the
+/// Keyed on the program, not on A wider toolchain list. Adding `gcc` to the
 /// name test would fire on every command that merely MENTIONS the word -
 /// `--c-include=...gcc...`, a `-D` value, a filename - and would carry the
 /// 27-path compiler closure on tasks that never exec it. The discriminator
 /// is which program runs, the same one the `ninja_input` and `pkg-config`
 /// arms use.
 ///
-/// THE POPULATION IS ONE PROGRAM TODAY. `g-ir-scanner` is the only member
+/// The population is one program today. `g-ir-scanner` is the only member
 /// measured; a second would be added here with its own failing task, not
 /// guessed from a family resemblance.
 fn generator_execs_cc_unnamed(cmdline: &str) -> bool {
     const GENERATORS: [&str; 1] = ["g-ir-scanner"];
-    // A COMMAND MESON WRAPPED RUNS `meson`, NOT THE SCANNER: gobject-
+    // A command MESON wrapped runs `meson`, not the scanner: gobject-
     // introspection 1.86.0's own girs are `meson --internal exe --unpickle
     // .../meson_exe_g-ir-scanner_<sha1>.dat` (task `1mv901l3`, died `command
     // 'gcc' failed` with no compiler among its PATH entries).
@@ -27071,7 +27071,7 @@ fn meson_exe_builds_with_cargo(cmdline: &str, build_dir: &Path) -> bool {
             .any(|w| matches!(value(w).as_deref(), Some("build" | "cbuild")))
 }
 
-/// The directories, build-relative, that an argument spelling a CARRIED
+/// The directories, build-relative, that an argument spelling a carried
 /// input passes through and nothing creates. The kernel resolves `..`
 /// physically, so each level must exist though nothing is read from it:
 /// libcamera's `gen-gst-controls.py` (pickled by meson) opens
@@ -27142,7 +27142,7 @@ fn meson_pickled_scanner_argv(
 }
 
 /// `giscanner/gdump.c` beside the build-tree `tools/` of a `g-ir-scanner`
-/// that runs FROM THE BUILD TREE, build-relative; None for an installed
+/// that runs from the build tree, build-relative; None for an installed
 /// scanner and for any other command. gobject-introspection's tool template
 /// takes its "running uninstalled inside meson" branch there and reads
 /// `<build>/giscanner/gdump.c` if it is a file, else the not-yet-installed
@@ -27203,7 +27203,7 @@ fn meson_pickle_cmd_args(b: &[u8]) -> Option<Vec<String>> {
     while let Some(&op) = b.get(i) {
         i += 1;
         match op {
-            // PROTO, FRAME: a version byte, a frame length.
+            // Proto, frame: a version byte, a frame length.
             0x80 => i += 1,
             0x95 => i += 8,
             // SHORT_BINUNICODE, BINUNICODE, BINUNICODE8.
@@ -27238,7 +27238,7 @@ fn meson_pickle_cmd_args(b: &[u8]) -> Option<Vec<String>> {
             }
             b'(' => stack.push(V::Mark),
             b']' => stack.push(V::List(Vec::new())),
-            // EMPTY_TUPLE, EMPTY_DICT, NONE.
+            // EMPTY_TUPLE, EMPTY_DICT, none.
             b')' | b'}' | b'N' => stack.push(V::Other),
             // STACK_GLOBAL, NEWOBJ: two operands, one object.
             0x93 | 0x81 => {
@@ -27246,7 +27246,7 @@ fn meson_pickle_cmd_args(b: &[u8]) -> Option<Vec<String>> {
                 stack.pop()?;
                 stack.push(V::Other);
             }
-            // APPEND, APPENDS: only strings onto a list; anything else is
+            // Append, appends: only strings onto a list; anything else is
             // past `cmd_args` and ends the walk with the stack as it was.
             b'a' | b'e' => {
                 let from = if op == b'a' {
@@ -27290,14 +27290,14 @@ fn meson_pickle_cmd_args(b: &[u8]) -> Option<Vec<String>> {
     }
 }
 
-/// True when the command names a toolchain program WITHOUT an absolute path,
+/// True when the command names a toolchain program without an absolute path,
 /// which is the only spelling the NAME test can prove needs a PATH lookup.
 ///
-/// Distinct from `names_only_absolute_toolchain`, which is also false when NO
+/// Distinct from `names_only_absolute_toolchain`, which is also false when no
 /// toolchain is named: that case is silent about a lookup and is decided by
 /// `cc_lookup_is_implied`'s output-shape arm instead.
 fn names_named_toolchain_needs_path(cmdline: &str) -> bool {
-    // A LONG OPTION'S VALUE NAMES NO PROGRAM. appstream-qt 1.1.3's
+    // A long option's value names no program. appstream-qt 1.1.3's
     // `glib-compile-resources ... --c-name as ...` read as the assembler, the
     // edge was refused for want of `cc` in every round since 2026-10-17
     // (task pnq3krj6). Only the refusal reads this; emission's need for the
@@ -27416,7 +27416,7 @@ fn command_program(cmdline: &str) -> Option<&str> {
 /// Whether a `-D`/`-U` argument names an outer output path: such a literal
 /// reaches the object as a string constant, and gcc at `-march=znver4`
 /// splits constant-length copies of one into overlapping vector stores
-/// (nss `secload.c` `-DNIX_NSS_LIBDIR="<out>/lib/"`, measured 2026-11-03:
+/// (nss `secload.c` `-DNIX_NSS_LIBDIR="<out>/lib/"`, measured:
 /// 21 of 25 residue windows survive, so the swap misses it and placement
 /// refuses). A bare occurrence elsewhere (an `-I` path, the output itself)
 /// still takes the placeholder: only `-D`/`-U` literals are compiled into
@@ -27425,7 +27425,7 @@ fn define_names_outer_path(cmdline: &str, outer: &[String]) -> bool {
     let Ok(args) = command_words(cmdline) else {
         return false;
     };
-    // A bare `-D`/`-U` takes its value from the NEXT argument (`gcc -D
+    // A bare `-D`/`-U` takes its value from the next argument (`gcc -D
     // FOO="<out>/lib"`), so the scan carries one argument of state.
     let mut prev_bare = false;
     args.iter().any(|a| {
@@ -27610,7 +27610,7 @@ pub(crate) fn command_argv(
             tok if is_shell_assignment(tok) => {
                 toks.next();
             }
-            // A QUOTED assignment is one word however many spaces it holds:
+            // A quoted assignment is one word however many spaces it holds:
             // meson wraps pipewire 1.6.12's doc edge in `env ... 'LIBPIPEWIRE_
             // MODULES=<ul><li>\ref page_module_access "..."</li>...'`, and
             // its second token was resolved as the program (`Failed to find
@@ -27653,7 +27653,7 @@ pub(crate) fn is_shell_assignment(tok: &str) -> bool {
 /// An absolute path candidate in a cmdline argument: the arg itself, or
 /// the value of a `VAR=/abs` token (CMake `-D INPUT_FILE=/...`). CMake
 /// CUSTOM_COMMAND edges reference source files by absolute path and may
-/// declare no inputs at all (svt-av1's version-header step, 2026-08-23),
+/// declare no inputs at all (svt-av1's version-header step),
 /// so absolute spellings need their own discovery route.
 fn absolute_file_candidate(arg: &str) -> Option<&str> {
     if arg.starts_with('/') {
@@ -27664,22 +27664,22 @@ fn absolute_file_candidate(arg: &str) -> Option<&str> {
         .filter(|v| v.starts_with('/'))
 }
 
-/// Whether an include the scanner found is a HOST PATH this build must not
+/// Whether an include the scanner found is a host path this build must not
 /// carry, rather than a file belonging to the tree being compiled.
 ///
-/// THE SCANNER READS THE BODIES OF STRING MACROS, so a header that names a
+/// The scanner reads the bodies of string macros, so a header that names a
 /// host file declares one. c-ares' `ares_private.h` carries
 /// `PATH_HOSTS "/etc/hosts"` and `PATH_RESOLV_CONF "/etc/resolv.conf"`, and
 /// both arrived as absolute includes. Declared, they were spelled from the
 /// build dir as `../../../etc/hosts` - a climb past the root - so
 /// `nix-ninja-task`'s deepening guard read that as a cwd error, moved the
 /// working directory to `build/nnd0`, and then every one of the package's
-/// thirty-five REAL inputs resolved a name too deep. The source tree and all
+/// thirty-five real inputs resolved a name too deep. The source tree and all
 /// three `-I` directories vanished together, and the compile died on
 /// `util/ares_threads.c: No such file or directory` with the file present in
 /// the input set.
 ///
-/// ABSOLUTE ONLY, and that is the whole of the added predicate. A relative
+/// Absolute only, and that is the whole of the added predicate. A relative
 /// include was resolved against the build directory by the caller, so it
 /// already belongs to this tree by construction; only an absolute spelling
 /// can name something outside it. `same_project_tree` is the test, and it
@@ -27704,7 +27704,7 @@ fn host_path_not_this_trees_to_carry(build_dir: &Path, include: &Path) -> bool {
 /// its sandbox and fails there, loudly. "Outside the project tree" is
 /// `same_project_tree`, which compares first path components, so on a
 /// platform whose temporary and host paths share one (`/private` on macOS)
-/// a host program under it reads as in-tree. A RELATIVE program is never a
+/// a host program under it reads as in-tree. A relative program is never a
 /// host program, even one climbing to a host path; that task keeps its
 /// sandbox and fails there.
 // ponytail: lexical split, no shell parser; parse the command when a real
@@ -27723,7 +27723,7 @@ pub fn host_commands<'a>(store_dir: &StoreDir, build_dir: &Path, cmdline: &'a st
 }
 
 /// Whether a task is built without the sandbox: only when the build allowed
-/// host commands AND this task's command runs one.
+/// host commands and this task's command runs one.
 pub fn needs_no_chroot(allow: bool, store_dir: &StoreDir, build_dir: &Path, cmdline: &str) -> bool {
     allow && !host_commands(store_dir, build_dir, cmdline).is_empty()
 }
@@ -27782,21 +27782,21 @@ fn defers_on_misses(is_gcc_task: bool, cmdline: Option<&str>) -> bool {
             .is_some_and(|b| matches!(b, "bindgen" | "mesa_clc"))
 }
 
-/// Whether a compile command will actually WRITE a depfile. CMake's LTO
+/// Whether a compile command will actually write a depfile. CMake's LTO
 /// capability probe (`_CMakeLTOTest-CXX`) generates an edge declaring
 /// `deps = gcc` and a depfile while its command carries no -MD/-MF, so
 /// gcc never writes the file and a task that declared it as an output
 /// dies collecting it (`canonicalize(...o.d): No such file`). The edge
-/// declaration is a promise about the RULE; the command is the truth.
+/// declaration is a promise about the rule; the command is the truth.
 /// -MMD implies -MD's writing behavior; -MF names the file explicitly
 /// (spaced or fused). The rspfile is part of the command line.
-/// Does this command actually WRITE a dependency file?
+/// Does this command actually write a dependency file?
 ///
-/// `-MF` DOES NOT ANSWER THAT, and treating it as though it did cost a real
+/// `-MF` does not answer that, and treating it as though it did cost a real
 /// package. `-MF` names where a depfile would go; `-MQ` and `-MT` set the
 /// target inside it. Only a dependency-GENERATION flag makes one appear.
 ///
-/// gcc does not merely skip the depfile in that case, it REFUSES the compile:
+/// gcc does not merely skip the depfile in that case, it refuses the compile:
 /// `cc1: error: to generate dependencies you must specify either '-M' or
 /// '-MM'`. So no gcc command line reaching this function can have a bare
 /// `-MF` and still be a command that runs.
@@ -27806,7 +27806,7 @@ fn defers_on_misses(is_gcc_task: bool, cmdline: Option<&str>) -> bool {
 /// exits 0, and writes nothing. #17 then declared the depfile a
 /// content-addressed output and the task failed collecting an output the
 /// command never produces: `canonicalize(...cpuid.obj.ndep): No such file or
-/// directory`. Measured 2026-08-30 driving libvmaf, the package that named
+/// directory`. Measured driving libvmaf, the package that named
 /// failure class 3. This is the exact hazard the gate exists to prevent, and
 /// it was in the gate.
 fn command_writes_depfile(cmdline: Option<&str>, rsp: Option<&str>) -> bool {
@@ -27814,7 +27814,7 @@ fn command_writes_depfile(cmdline: Option<&str>, rsp: Option<&str>) -> bool {
         // Generation flags. `-M`/`-MM` write to stdout unless redirected
         // by `-MF`, and both are dependency modes, so both count.
         words_starting(s, "-M").any(|t| ["-M", "-MM", "-MD", "-MMD", "-MG"].contains(&t))
-            // The LINKER spelling: CMake 3.27+ link edges write their
+            // The linker spelling: CMake 3.27+ link edges write their
             // depfile via `-Wl,--dependency-file=...` (capstone's LTO
             // link died writing link.d into a directory only the
             // declared-output path used to create).
@@ -27925,7 +27925,7 @@ fn resolve_target_in(
         // named after the prefix it installs into), and a caller gets both.
         if let Some(df) = derived_files.get(&next) {
             out.push(df.clone());
-            // AN EDGE'S OTHER DECLARED OUTPUTS COME WITH IT. Each output of
+            // An edge's other declared outputs come with it. Each output of
             // one edge is its own store object, so materializing only the
             // one a target names leaves the rest in the store. Under real
             // ninja every output of a run edge is written into the tree, and
@@ -27933,7 +27933,7 @@ fn resolve_target_in(
             // declares `libopenfec.so.1.4.2` with `libopenfec.so.1` and
             // `libopenfec.so` beside it, `all` names only the versioned
             // file, and `install` failed on a name that had been built and
-            // never placed. The failure lands a PHASE LATER and names
+            // never placed. The failure lands a phase later and names
             // cmake's install rather than anything here.
             // Siblings go through the same walk, so an alias that is itself
             // an alias resolves, and the seen-set stops the cycle.
@@ -27955,15 +27955,15 @@ mod prune_gate_tests;
 #[cfg(test)]
 mod self_rss_tests;
 
-/// $out and the other outer output variables are PROCESS globals and cargo
+/// $out and the other outer output variables are process globals and cargo
 /// runs tests on parallel threads, so every arm that sets them to a
-/// DIFFERENT value races: whichever writes last wins under the others'
+/// different value races: whichever writes last wins under the others'
 /// assertions. Latent until the sandboxed check phase hit the interleaving
 /// (remove_outer_rpath saw the rewrite-map test's $out and stripped
 /// nothing). Poisoning is survivable: a panicking holder must not fail the
 /// other tests twice.
 ///
-/// ONE LOCK, DECLARED WHERE BOTH MODULES CAN REACH IT. It lived inside
+/// One lock, declared where both modules can reach it. It lived inside
 /// ninja_pool_tests, so an arm in another module could not take it and did
 /// not: `a_path_under_the_outer_output_is_not_an_input` set and cleared the
 /// same variables unlocked, which failed the pair inside `nix build` while
@@ -27971,17 +27971,17 @@ mod self_rss_tests;
 #[cfg(test)]
 pub(crate) static OUT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// THE SAME DEFECT AS THE LOCK ABOVE, ONE LEVEL DOWN, and it is why this file
+/// The same defect as the lock above, one level down, and it is why this file
 /// has a second file-scope lock rather than a second per-module one. The
 /// process working directory is global, cargo runs tests on threads, and
-/// `CHDIR_LOCK` lived INSIDE `create_symlink_undeclared_output_tests`, so every
+/// `CHDIR_LOCK` lived inside `create_symlink_undeclared_output_tests`, so every
 /// chdir test in `macro_arm_headers_tests` could not take it and took nothing.
 /// They were green only while nothing overlapped their window; adding two
 /// tests anywhere in the file shifted the schedule and three of them began
 /// failing at random (`an_arm_above_the_build_dir_resolves_through_the_include_
 /// chain`, `a_define_in_the_translation_units_own_body_names_its_arm`,
-/// `angle_include_resolves_against_dash_i_dot`). MEASURED 2026-10-14: the same
-/// flake reproduces on the commit BEFORE the change that exposed it, 3 runs in
+/// `angle_include_resolves_against_dash_i_dot`). Measured: the same
+/// flake reproduces on the commit before the change that exposed it, 3 runs in
 /// 6, so it is the lock's scope and not the new tests.
 #[cfg(test)]
 static CHDIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -28064,7 +28064,7 @@ mod macro_arm_headers_tests;
 #[cfg(test)]
 mod build_path_collision_key_tests;
 
-/// THE RETURNED KEY IS THE SPELLING THE TASK WILL PLACE. The grouper detects by
+/// The returned key is the spelling the task will place. The grouper detects by
 /// a normalized key and the caller re-reads through `new_opaque_file`, whose
 /// `build_path` is `relative_from(path, build_dir)`. If that round trip did not
 /// return the normalized spelling, the task would still place the file at the
@@ -28129,7 +28129,7 @@ mod script_bare_programs_tests;
 #[cfg(test)]
 mod vapigen_outputs_tests;
 
-/// THE UNORDERED-HEADER DEFERRAL, driven through the PRODUCTION function.
+/// The unordered-header deferral, driven through the production function.
 /// The miss-detection half of `discover_c_includes` is the one function both
 /// discovery arms route through (the static arm in `build_task_derivation`
 /// and the local-mode arm through `handle_derivation_result`), so these
@@ -28138,7 +28138,7 @@ mod vapigen_outputs_tests;
 /// array, the libsecret compile's `-Ilibsecret` family, the flatpak
 /// compile's `-Iapp` family).
 ///
-/// A CONTROL READS A DIFFERENT SOURCE THAN ITS SUBJECT: the negative
+/// A control reads a different source than its subject: the negative
 /// controls build the fixture from the same argv but put the header where
 /// the compiler would open it (an earlier include dir, the carried set),
 /// so the miss answers nothing for a reason the production code computed,

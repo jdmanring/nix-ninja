@@ -167,7 +167,7 @@ fn another_command_or_a_root_without_symbols_reads_nothing() {
 }
 
 /// The argv of the failing 2.47 edge (leaf `kg891f1w`), with the source
-/// root moved to ROOT.
+/// root moved to root.
 fn options_args(script: &str, root_flag: &[&str]) -> Vec<String> {
     let mut a: Vec<String> = [
         "meson",

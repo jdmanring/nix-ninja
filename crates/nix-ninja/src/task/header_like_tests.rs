@@ -1,7 +1,7 @@
 use super::header_like;
 use std::path::{Path, PathBuf};
 
-/// THE ONE THAT MATTERED. CMake generates `cmake_pch.hxx`, and `.hxx`
+/// The one that mattered. CMake generates `cmake_pch.hxx`, and `.hxx`
 /// was in none of the three copies of this list. A generated header
 /// reached through a phony would have been dropped from the compile's
 /// inputs and the task would have died on its own include, which is the
@@ -22,7 +22,7 @@ fn the_conventional_spellings_are_headers() {
     }
 }
 
-/// THE FILTER'S PURPOSE, which is why this list is an allowlist rather
+/// The filter's purpose, which is why this list is an allowlist rather
 /// than an inverted test: expanding a phony otherwise drags generated
 /// objects and sources into one translation unit's closure.
 #[test]

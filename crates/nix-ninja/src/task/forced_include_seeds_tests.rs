@@ -1,7 +1,7 @@
 use super::{forced_include_seeds, Scratch};
 use std::fs;
 
-/// GCC'S CHAIN ORDER, not argv order: the same name in an `-iquote` and an
+/// GCC'S chain order, not argv order: the same name in an `-iquote` and an
 /// `-I` directory resolves to the `-iquote` one whichever comes first, and
 /// an `-I` directory beats an `-isystem` or `-idirafter` one named before
 /// it (each measured with `gcc -E`, gcc 16.2.1).
@@ -57,9 +57,9 @@ fn a_bare_name_resolves_through_the_include_chain() {
     );
 }
 
-/// GCC LOOKS IN THE WORKING DIRECTORY FIRST, which for a task is the
+/// GCC looks in the working directory first, which for a task is the
 /// build directory, so a build-tree copy wins over a source-tree one of
-/// the same name. Both exist here, and the assertion is WHICH.
+/// the same name. Both exist here, and the assertion is which.
 #[test]
 fn the_build_directory_wins_over_the_include_chain() {
     let d = Scratch::new(format!("nn-fi-order-{}", std::process::id()));
@@ -89,7 +89,7 @@ fn imacros_is_read_the_same_way() {
     assert_eq!(forced_include_seeds(cmd, &build), vec![build.join("m.h")]);
 }
 
-/// THE ZERO CASE WITH ITS CONTROL. A name that resolves nowhere yields
+/// The zero case with its control. A name that resolves nowhere yields
 /// nothing rather than a composed path, because inventing one turns a
 /// typo into a silently missing input instead of the compiler's own
 /// error. The control is the same command over a fixture where the file
@@ -108,7 +108,7 @@ fn a_name_that_resolves_nowhere_yields_nothing() {
     );
 }
 
-/// A SUBSTRING IS NOT A FLAG, the same trap the PCH predicate records:
+/// A substring is not a flag, the same trap the PCH predicate records:
 /// -includedir= and a source file whose name ends in -include must read
 /// as neither.
 #[test]

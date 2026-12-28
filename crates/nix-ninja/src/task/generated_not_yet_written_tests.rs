@@ -15,7 +15,7 @@ fn a_declared_virtual_file_that_is_absent_is_skipped() {
     assert!(generated_not_yet_written(&bd, &g, Some(&vp)));
 }
 
-/// NEGATIVE CONTROL ONE: absent but never declared virtual. This is a
+/// Negative control one: absent but never declared virtual. This is a
 /// real missing input and must still reach the upload, where it fails
 /// loudly rather than vanishing from the task's inputs.
 #[test]
@@ -27,8 +27,8 @@ fn an_absent_file_nobody_declared_is_not_skipped() {
     assert!(!generated_not_yet_written(&bd, &missing, None));
 }
 
-/// NEGATIVE CONTROL TWO, and it is the one that would silently corrupt
-/// a build: a file that IS declared virtual but exists on disk is a
+/// Negative control two, and it is the one that would silently corrupt
+/// a build: a file that is declared virtual but exists on disk is a
 /// real file and must still be uploaded. Skipping it would drop its
 /// bytes from the task.
 #[test]
@@ -43,11 +43,11 @@ fn a_declared_virtual_file_that_exists_is_still_uploaded() {
     std::fs::remove_dir_all(&bd).ok();
 }
 
-/// The qtwebengine 6.11.2 jumbo shape (leaf 2026-11-05): the compile
+/// The qtwebengine 6.11.2 jumbo shape (leaf): the compile
 /// names a generated TU that is declared on the edge but unwritten at
 /// resolve time. The fallback gcc would die on the TU itself, so it is
 /// skipped and the scan's answer stands.
-/// THE LINE THIS GUARD REPLACES SAID THE TASK WOULD FAIL, and it did not:
+/// The line this guard replaces said the task would fail, and it did not:
 /// 172 generation edges in the 2026-11-13 qtwebengine round kept a
 /// complete scan answer and built.
 ///
@@ -72,16 +72,16 @@ fn a_non_compile_skips_the_fallback_and_nothing_else_does() {
         fallback_skip_reason("/bin/sh -c \"python3 tool.py --out gen/a.cc\"", false),
         FallbackSkip::Skip("the command is not a compile")
     );
-    // NEGATIVE CONTROL ON THE SUBJECT: a real compile must NOT be
+    // Negative control on the subject: a real compile must not be
     // skipped. Delete the `command_is_compile` arm and this fails.
     assert_eq!(
         fallback_skip_reason("gcc -c a.c -o a.o -I.", false),
         FallbackSkip::Run
     );
-    // THE ROW THE FIRST VERSION GOT WRONG. `respell_rsp_args` appends
+    // The row the first version got wrong. `respell_rsp_args` appends
     // `.nn-rsp`, so the split argv shows no `-c` even when the rspfile
     // carries it; `create_deps_command` has no rsp expansion. The test
-    // cannot answer, so the fallback RUNS.
+    // cannot answer, so the fallback runs.
     assert_eq!(
         fallback_skip_reason("gcc @args.nn-rsp", false),
         FallbackSkip::Run,
@@ -106,20 +106,20 @@ fn a_non_compile_skips_the_fallback_and_nothing_else_does() {
         fallback_skip_reason("/nix/store/x-python3/bin/python3.14 tool.py", true),
         FallbackSkip::Skip("generated TU not yet written")
     );
-    // THE LINK ROW. `gcc -shared` IS provably not a compile, so this
+    // The link row. `gcc -shared` is provably not a compile, so this
     // predicate says Skip - and the row is asserted because that answer
-    // is correct HERE and would be dangerous if this function were the
+    // is correct here and would be dangerous if this function were the
     // only guard. It is not: `wants_dependency_discovery` refuses such an
-    // edge discovery entirely (link-shaped output AND no visible `-c`),
+    // edge discovery entirely (link-shaped output and no visible `-c`),
     // so this row cannot be reached in production. Both facts belong
     // together, or a later change to either one reads as safe.
     assert_eq!(
         fallback_skip_reason("gcc -shared -o lib.so a.o", false),
         FallbackSkip::Skip("the command is not a compile")
     );
-    // THE ROW THAT KEEPS THE ABOVE SAFE: a compile that NAMES its output
+    // The row that keeps the above safe: a compile that names its output
     // like a library reaches discovery (`command_is_compile` is true), so
-    // it must run the fallback. The row below it is a DIFFERENT branch:
+    // it must run the fallback. The row below it is a different branch:
     // an `@`-path short-circuits the compile test entirely, so that edge
     // arrives as Ambiguous rather than Yes and runs for that reason.
     assert_eq!(
@@ -144,7 +144,7 @@ fn a_generated_tu_absent_from_disk_skips_the_fallback() {
     assert!(fallback_tu_is_generated_absent(&cmd, &bd, Some(&vp)));
 }
 
-/// NEGATIVE CONTROL ONE: the TU exists, so the fallback must still run
+/// Negative control one: the TU exists, so the fallback must still run
 /// (a computed include in a present TU is what it exists for).
 #[test]
 fn a_present_tu_still_runs_the_fallback() {
@@ -159,7 +159,7 @@ fn a_present_tu_still_runs_the_fallback() {
     std::fs::remove_dir_all(&bd).ok();
 }
 
-/// NEGATIVE CONTROL TWO: the TU is absent but nobody declared it. That
+/// Negative control two: the TU is absent but nobody declared it. That
 /// is a broken edge, not a generated one, and the fallback must still
 /// run loud rather than vanish into a skip.
 #[test]
@@ -178,7 +178,7 @@ fn an_undeclared_absent_tu_still_runs_the_fallback() {
     ));
 }
 
-/// NEGATIVE CONTROL THREE: the output must not read as the TU. The
+/// Negative control three: the output must not read as the TU. The
 /// fallback's own rule takes the last non-flag dotted word skipping
 /// the values of `-o` and the other flags that take a file; this pins the
 /// same rule, so a TU followed by `-o out.o` still resolves to the TU.

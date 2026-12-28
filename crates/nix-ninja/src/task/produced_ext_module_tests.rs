@@ -39,7 +39,7 @@ build giscanner/user: cc giscanner/_vendored.so
     assert_eq!(ext_module_name(Path::new("9x.so")), None);
 }
 
-/// The import spellings that load a sibling extension, and the CONTROL:
+/// The import spellings that load a sibling extension, and the control:
 /// a file mentioning the name outside an import line names nothing.
 #[test]
 fn import_lines_name_the_extension_in_every_spelling() {

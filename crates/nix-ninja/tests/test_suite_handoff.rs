@@ -1,4 +1,4 @@
-//! A TEST SUITE'S OWN BUILD GOES TO REAL NINJA, ARGUMENTS UNCHANGED.
+//! A test suite's own build goes to real NINJA, arguments unchanged.
 //!
 //! meson-python's tests build meson projects under pytest through whatever
 //! `ninja` is on PATH, which under the consumer's drop-in is this driver, and

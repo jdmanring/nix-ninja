@@ -16,7 +16,7 @@ nix_ninja_task::start!(run);
 /// announced by a line the grep could not match.
 ///
 /// The token is ABORTED rather than FAILED, and the distinction is a
-/// counting one: `FAILED` is emitted once per failed EDGE by the scheduler,
+/// counting one: `FAILED` is emitted once per failed edge by the scheduler,
 /// and a consumer counts those to size a round's damage. An invocation that
 /// dies is one event about the whole run, so reusing the token would add one
 /// phantom task per failing package to every such count.

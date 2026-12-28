@@ -283,8 +283,8 @@ fn grd_scaled_image_resolves_through_context_dir() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A GENERATED grd's bytes live in the store, its members in the tree:
-/// both readers join against the grd's TREE place, never the realised
+/// A generated grd's bytes live in the store, its members in the tree:
+/// both readers join against the grd's tree place, never the realised
 /// copy's directory. Joining against the copy found nothing beside it
 /// and carried no member; joining against an absolute spelling matched
 /// no graph node. The second argument decides the base in both calls.
@@ -329,8 +329,8 @@ fn a_realised_grd_resolves_its_members_against_the_tree() {
     fs::remove_dir_all(&base).unwrap();
 }
 
-/// A MANIFEST VALUE IS JOINED AGAINST THE GRD'S PLACE, NEVER THE BUILD
-/// ROOT OR THE FILESYSTEM ROOT. An absolute value discards the base and
+/// A manifest value is joined against the GRD'S place, never the build
+/// root or the filesystem root. An absolute value discards the base and
 /// a long climb pops every component of it, so either names a file
 /// outside the tree. Both are dropped rather than joined.
 #[test]
@@ -365,7 +365,7 @@ fn a_grd_candidate_never_escapes_the_grd_directory() {
 // wayland-protocols 1.45 has five test objects whose ninja output path is
 // 228 characters, because meson names a generated test object after the
 // protocol XML twice. The driver reported `invalid name length`, emitted
-// NO derivation, and failed the package.
+// no derivation, and failed the package.
 
 /// The package's own shape, at its own length.
 fn wayland_protocols_object() -> String {
@@ -377,7 +377,7 @@ fn wayland_protocols_object() -> String {
 
 #[test]
 fn a_name_within_the_budget_is_untouched() {
-    // THE EMISSION PROPERTY, and the reason this fix re-keys nothing that
+    // The emission property, and the reason this fix re-keys nothing that
     // builds today. Exactly at the budget must pass through byte for byte.
     let at = "a".repeat(MAX_OUTPUT_NAME_LEN);
     assert_eq!(normalize_output(&at), at);
@@ -403,11 +403,11 @@ fn an_over_long_name_is_folded_under_the_budget() {
 
 #[test]
 fn the_composed_name_is_accepted_by_the_real_validator() {
-    // THE WIRING TEST. Every assertion above is against this module's own
+    // The wiring test. Every assertion above is against this module's own
     // copy of the cap; this one runs the name through the validator that
     // actually refused the package, composed the way `OutputPathName`
     // composes it for a non-default output. A cap that moves upstream
-    // fails HERE rather than in a round.
+    // fails here rather than in a round.
     use harmonia_store_path::StorePathName;
     let name = normalize_output(&wayland_protocols_object());
     for drv in ["ninja-build", "ninja-build.drv"] {
@@ -449,7 +449,7 @@ fn a_task_derivation_is_named_after_its_first_output() {
 #[test]
 fn every_name_hung_off_a_task_derivation_name_fits_the_store() {
     use std::path::Path;
-    // THE WIRING TEST for the name, as the one above is for output names:
+    // The wiring test for the name, as the one above is for output names:
     // each name composed from it, the way the store composes it, through
     // the real validator, for every output-name length the fold allows.
     use harmonia_store_path::StorePathName;
@@ -491,7 +491,7 @@ fn every_name_hung_off_a_task_derivation_name_fits_the_store() {
 
 #[test]
 fn two_long_paths_sharing_a_prefix_do_not_collide() {
-    // TRUNCATION ALONE WOULD MERGE THESE. meson's doubled naming means the
+    // Truncation alone would merge these. meson's doubled naming means the
     // shared part is the PREFIX, so the digest is what separates them, and
     // it is taken over the full original path.
     let stem = "x".repeat(200);
@@ -505,11 +505,11 @@ fn two_long_paths_sharing_a_prefix_do_not_collide() {
 
 #[test]
 fn two_long_paths_that_normalize_alike_still_separate() {
-    // The map to the store charset is MANY TO ONE, so a space and a dash
+    // The map to the store charset is many to one, so a space and a dash
     // in one position give the same name. Short names are allowed to
     // collide that way and the content hash separates the store paths.
-    // A FOLDED name cannot rely on that, because the digest is the only
-    // thing carrying the difference, so it is taken over the ORIGINAL
+    // A folded name cannot rely on that, because the digest is the only
+    // thing carrying the difference, so it is taken over the original
     // path. A mutant digesting the normalized name survives every other
     // test in this module and is caught here.
     let stem = "x".repeat(200);
@@ -532,7 +532,7 @@ fn two_long_paths_that_normalize_alike_still_separate() {
 fn a_long_path_with_multibyte_characters_does_not_split_a_boundary() {
     // The fold slices by byte. That is sound only because the map above
     // emits one ASCII `-` per non-ASCII char, and this is what holds it:
-    // a naive slice of the ORIGINAL would panic mid-character.
+    // a naive slice of the original would panic mid-character.
     let path = format!("{}/x.c.o", "\u{e9}\u{4e2d}".repeat(120));
     let name = normalize_output(&path);
     assert!(name.len() <= MAX_OUTPUT_NAME_LEN);

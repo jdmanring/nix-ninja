@@ -1,4 +1,4 @@
-//! The RPATH retention rule, pinned WHERE IT IS APPLIED.
+//! The RPATH retention rule, pinned where it is applied.
 //!
 //! This file lives in `crates/nix-ninja` on purpose. `nix-ninja-task`'s `src`
 //! fileset allowlist covers its own crate, so a test added there re-keys the
@@ -8,13 +8,13 @@
 use nix_ninja_task::patchelf::assemble_rpath;
 use std::path::Path;
 
-/// THE CASE TWO PACKAGES DIED ON, and the reason this file's central
+/// The case two packages died on, and the reason this file's central
 /// assertion is the reverse of what it was.
 ///
 /// CMake reserves space for its install-time RPATH rewrite by padding the
-/// build-time RPATH with a run of EMPTY entries sized to the install value,
+/// build-time RPATH with a run of empty entries sized to the install value,
 /// and `file(RPATH_CHANGE)` records the padding as part of `OLD_RPATH`. The
-/// rewrite is in place, so the reservation IS the allocation. Dropping the
+/// rewrite is in place, so the reservation is the allocation. Dropping the
 /// padding removed it, and openexr and libjpeg-turbo both failed to install
 /// a library this code had rewritten.
 ///
@@ -53,7 +53,7 @@ fn cmake_padding_survives_assembly() {
     );
 }
 
-/// `$ORIGIN` STAYS, AND THE ASSERTION HERE USED TO BE THE OPPOSITE. Its
+/// `$ORIGIN` stays, and the assertion here used to be the opposite. Its
 /// reason was that the entry is relative to an output which moves into the
 /// store, and that much is true: after the move it names a directory inside
 /// our own output and usually resolves to nothing. What does not follow is
@@ -75,7 +75,7 @@ fn origin_survives_assembly() {
     );
 }
 
-/// WHAT THE RULE COSTS, asserted rather than left to be discovered. An empty
+/// What the rule costs, asserted rather than left to be discovered. An empty
 /// entry means the current directory, so a binary CMake never rewrites
 /// carries a cwd library search into the store.
 ///
@@ -110,7 +110,7 @@ fn nothing_new_means_leave_the_binary_alone() {
 }
 
 /// nix 2.36.0's `nix` binary: libnixstore carries an `$ORIGIN`-relative
-/// RUNPATH, so the task places it as a COPY, and a NEEDED entry resolving
+/// RUNPATH, so the task places it as a copy, and a NEEDED entry resolving
 /// to the copy canonicalizes into the build dir. The copy must map back to
 /// its store object; a symlinked input (libnixutil) needs no entry.
 #[test]
@@ -170,7 +170,7 @@ fn a_placed_copy_maps_to_its_store_object_and_a_link_does_not() {
 }
 
 /// The same case at the call site: a program linked against a library the
-/// task placed as a COPY must come out of `fix_rpaths` with the copy's
+/// task placed as a copy must come out of `fix_rpaths` with the copy's
 /// store directory on its RPATH. Without the map the NEEDED entry resolves
 /// to the copy, its directory is already on the RPATH, and nothing is added:
 /// the program then loads from a build directory that does not exist at run

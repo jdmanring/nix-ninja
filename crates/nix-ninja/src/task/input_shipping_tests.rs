@@ -5,17 +5,17 @@ use std::path::{Path, PathBuf};
 // Nix's own hash alphabet: no `e`, `o`, `u` or `t`, so these decode as hashes.
 const HASH_WRAPPER: &str = "0123456789abcdfghijklmnpqrsvwxyz";
 
-/// A second hash, DERIVED from the alphabet rather than typed, so its length
+/// A second hash, derived from the alphabet rather than typed, so its length
 /// cannot drift from the 32 the parser requires.
 fn hash_bash() -> String {
     HASH_WRAPPER.chars().rev().collect()
 }
 
-/// A store object the arm BUILDS, in a directory the arm owns, optionally
+/// A store object the arm builds, in a directory the arm owns, optionally
 /// shipping one relative file.
 ///
-/// THE ARM BUILDS ITS SUBJECT, and that is the whole point of this helper.
-/// Its first version named two LITERAL store paths that happened to be
+/// The arm builds its subject, and that is the whole point of this helper.
+/// Its first version named two literal store paths that happened to be
 /// resident on the machine the test was written on, so it passed there and
 /// FAILED on any host where those exact objects were not in the store - the
 /// reader was fine and the fixture was a property of one machine. It was
@@ -43,10 +43,10 @@ fn temp_store(tag: &str) -> (StoreDir, PathBuf) {
     (StoreDir::new(root.clone()).unwrap(), root)
 }
 
-/// THE ASK IS BY FILE, NOT BY NAME. `bin/ninja` is the case the helper was
+/// The ask is by file, not by name. `bin/ninja` is the case the helper was
 /// extracted from: a name test takes this driver's own `nix-ninja-0.1.0`
 /// for the make program and misses a second resident ninja. The shipping
-/// object is SECOND in the list here, so an ask that returns the first input
+/// object is second in the list here, so an ask that returns the first input
 /// cannot pass.
 #[test]
 fn an_input_is_found_by_the_file_it_ships() {
@@ -73,9 +73,9 @@ fn an_input_is_found_by_the_file_it_ships() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// THE NEGATIVE CONTROL. An input that does not ship the file contributes
+/// The negative control. An input that does not ship the file contributes
 /// nothing, so the arm cannot be satisfied by returning the first input. The
-/// object here is REAL and exists; it simply ships a different file.
+/// object here is real and exists; it simply ships a different file.
 #[test]
 fn an_input_that_does_not_ship_the_file_is_not_returned() {
     let (store_dir, root) = temp_store("absent");

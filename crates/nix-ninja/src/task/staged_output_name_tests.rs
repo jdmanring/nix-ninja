@@ -1,5 +1,5 @@
-// THE STAGED PATH IS THE FIRST `.nn-outer` SPELLING TO BECOME A
-// DERIVATION OUTPUT NAME. The include side's staged files are opaque
+// The staged path is the first `.nn-outer` spelling to become a
+// derivation output name. The include side's staged files are opaque
 // uploads and never get one, so nothing had asked whether a name
 // beginning with a period survives the daemon. `normalize_output`
 // prefixes such a name rather than passing it through, and the

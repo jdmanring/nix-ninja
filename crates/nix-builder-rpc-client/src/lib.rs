@@ -55,7 +55,7 @@ pub const SOCKET_ENV: &str = "NIX_REMOTE";
 const DEFAULT_DAEMON_SOCKET: &str = "/nix/var/nix/daemon-socket/socket";
 
 /// Waits between connect attempts, in seconds. A connect failure means the
-/// daemon is DOWN rather than busy, and the commonest cause is a restart:
+/// daemon is down rather than busy, and the commonest cause is a restart:
 /// s6 stops it, the new one starts, and the socket is refused in between.
 /// A flat 10s x 3 gave up in half a minute and lost a 45-minute round.
 const CONNECT_BACKOFF_S: [u64; 6] = [5, 10, 20, 30, 60, 60];
@@ -79,7 +79,7 @@ pub enum Error {
     Nar(String),
     // "string is too long" from the daemon names neither the string nor
     // the call; this wrapper names the object being added so the failing
-    // upload is identifiable from the build log (libconfig, 2026-08-23).
+    // upload is identifiable from the build log (libconfig).
     #[error("add_to_store of {name:?} ({detail}): {source}")]
     AddToStore {
         name: String,
@@ -98,11 +98,11 @@ pub enum Error {
     #[error("daemon returned no build result for {0}")]
     MissingBuildResult(String),
     // The variant name leads the Display text deliberately: the shell
-    // monitors grep the LOG for "DaemonStalled", and the log only ever
+    // monitors grep the log for "DaemonStalled", and the log only ever
     // sees this error through Display - a message without the name is a
     // stall the monitoring cannot match.
-    // THE TEXT NAMED A CAUSE THIS SITE CANNOT ESTABLISH. `connect_failures`
-    // counts only where `pool.acquire` fails, so a worker that ACCEPTS the
+    // The text named a cause this site cannot ESTABLISH. `connect_failures`
+    // counts only where `pool.acquire` fails, so a worker that accepts the
     // connection and then dies leaves it at zero and arrives here as a
     // connection-level IO error; nothing waited, and four crashed workers
     // exhaust the counter in under a second. "daemon-side wedge" and a
@@ -126,7 +126,7 @@ pub enum Error {
     },
 }
 
-/// A daemon error with the daemon's TRACE lines kept.
+/// A daemon error with the daemon's trace lines kept.
 ///
 /// harmonia receives nix's traces (`RemoteError::traces`) but displays only
 /// the message, so `could not start program "..."` reached the build log
@@ -150,11 +150,11 @@ fn daemon_error_text(e: &DaemonError) -> String {
     }
 }
 
-/// The OTHER failures in the same batch, named.
+/// The other failures in the same batch, named.
 ///
 /// A realise is a batch and the scheduler keeps going, so a task reporting
 /// "1 dependency failed" is usually accompanied in the same reply by the
-/// result that says WHICH one. Reporting only the target's own message
+/// result that says which one. Reporting only the target's own message
 /// discarded that, leaving a failure whose cause is named nowhere and no
 /// derivation to run `nix log` against (libssh and onetbb, round 14).
 ///
@@ -199,7 +199,7 @@ mod co_failure_summary_tests {
         super::co_failure_summary(&sd, failures, &own)
     }
 
-    /// THE CASE IT EXISTS FOR. The target says only that a dependency failed;
+    /// The case it exists for. The target says only that a dependency failed;
     /// the dependency's own result is in the same reply and names itself.
     #[test]
     fn a_siblings_failure_is_named() {
@@ -221,7 +221,7 @@ mod co_failure_summary_tests {
         assert_eq!(co_failure_summary(&[]), "");
     }
 
-    /// THE CAP MUST ANNOUNCE ITSELF. A truncated list that does not say it was
+    /// The cap must ANNOUNCE itself. A truncated list that does not say it was
     /// truncated is read as the whole set, which is the shape that has
     /// produced a wrong count in this project more than once.
     #[test]
@@ -239,7 +239,7 @@ mod co_failure_summary_tests {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// How long a caller keeps retrying a stalled realise, which is a property of
-/// WHAT THE CALL IS FOR and cannot be read off the paths.
+/// what the call is for and cannot be read off the paths.
 ///
 /// The escalating schedule exists for work a build cannot proceed without: a
 /// task's inputs are worth 185 minutes of retry because the alternative is a
@@ -322,8 +322,8 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// Runs FUT to completion unless no daemon frame arrives for ALLOWANCE:
-/// LAST holds the `now_ms` of the latest frame and the caller stamps it.
+/// Runs FUT to completion unless no daemon frame arrives for allowance:
+/// last holds the `now_ms` of the latest frame and the caller stamps it.
 /// `Err(())` is that silence. A realise is one call however large its
 /// closure, and the daemon reports each build it starts and finishes on the
 /// connection, so a wall-clock bound over the whole call dropped a working
@@ -418,13 +418,13 @@ impl BuildTimes {
     }
 }
 
-/// Reads a realise's log frames to their end, stamping LAST at each.
+/// Reads a realise's log frames to their end, stamping last at each.
 ///
-/// A BUILDER AT WORK SENDS NOTHING unless it prints. A local step has a
+/// A builder at work sends nothing unless it prints. A local step has a
 /// connection of its own, so no other step's frames cover for it, and outside
 /// a build the 300 s allowance dropped the connection, which killed a compile
 /// at five minutes and began it again. Between a build's start and stop
-/// frames LAST is therefore stamped each TICK, for up to MAX of silence.
+/// frames last is therefore stamped each tick, for up to MAX of silence.
 async fn follow_frames(
     frames: impl futures::Stream<Item = LogMessage>,
     last: &std::sync::atomic::AtomicU64,
@@ -470,7 +470,7 @@ async fn follow_frames(
     }
 }
 
-/// `idle_timeout` over a ladder of allowances on ONE future. A rung that
+/// `idle_timeout` over a ladder of allowances on one future. A rung that
 /// passes in silence calls ON_QUIET with its index and allowance, and the
 /// same future runs on into the next rung; nothing is dropped or re-sent.
 /// `Err(n)` is all n rungs spent in silence. A rung's silence is counted from
@@ -512,8 +512,8 @@ fn upload_allowance() -> std::time::Duration {
 /// A connection pool whose every acquisition carries a deadline.
 ///
 /// `ConnectionPool::acquire` waits for a free slot INDEFINITELY, and it sits
-/// BEFORE any watchdog the caller arms - so a bare acquire is an unbounded
-/// wait the logging cannot see. Production code reaches the pool ONLY
+/// before any watchdog the caller arms - so a bare acquire is an unbounded
+/// wait the logging cannot see. Production code reaches the pool only
 /// through this wrapper, which makes a bare acquire a type error rather
 /// than a property a test has to count occurrences of. (That test was
 /// written first, and it failed four times on its own needles: the fix's
@@ -521,19 +521,19 @@ fn upload_allowance() -> std::time::Duration {
 /// the assertion message matched itself.) The one exception is the reaper's
 /// `close_idle`, which holds the inner pool and bounds its own acquire.
 ///
-/// THE ACQUIRE WAS THE ONE UNBOUNDED WAIT. A pool connection is held for
+/// The acquire was the one unbounded wait. A pool connection is held for
 /// the whole of a build, so a request that finds every connection busy
 /// waits on the pool rather than on the daemon, and the timeout around
-/// `guard.execute` has not started yet when it parks. Measured 2026-10-15:
+/// `guard.execute` has not started yet when it parks. Measured:
 /// a peer's round burned one stall of 43 minutes with the driver's CPU
-/// frozen at 00:02:32 and NO watchdog line at all - only the periodic
+/// frozen at 00:02:32 and no watchdog line at all - only the periodic
 /// peak-in-flight - while the main thread sat in `futex_do_wait` and two
 /// tokio workers sat on futexes beside it. The daemon's own log named the
 /// cause at the matching cadence: `entering sandbox user namespace: Bad
 /// file descriptor`, a child that dies holding its connection, so every
 /// later request queues behind a guard that will never be released.
 ///
-/// A TIMEOUT HERE IS NOT THE SAME EVENT AS A TIMEOUT ON THE EXCHANGE, and
+/// A timeout here is not the same event as a timeout on the exchange, and
 /// the message says which: no request was sent, so there is no wedged
 /// exchange to drop (a connect cut off mid-handshake is discarded by the
 /// pool with the timed-out future). What the caller gets is
@@ -562,8 +562,8 @@ struct BoundedPool(
 type BegunConnection =
     tokio::task::JoinHandle<std::result::Result<PooledConnectionGuard, DaemonError>>;
 
-/// Close the connections parked idle in POOL, stopping as soon as a release
-/// moves LAST past SEEN or nothing is left parked, and return how many
+/// Close the connections parked idle in pool, stopping as soon as a release
+/// moves last past seen or nothing is left parked, and return how many
 /// acquires here closed one. A parked connection already past the pool's
 /// idle expiry is discarded by the pop itself and not counted. A request
 /// that takes or releases a connection between the check and the acquire
@@ -622,7 +622,7 @@ pub static REAPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 pub static RECYCLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Build requests in this process currently awaiting a daemon reply,
-/// counted AFTER the pool grants a connection: it reads daemon-side
+/// counted after the pool grants a connection: it reads daemon-side
 /// concurrency (bounded by pool size) and is blind to pool-queued requests,
 /// which is the concurrency the wedge cares about. Public because a request
 /// in flight is the driver's evidence that a permit holder is working: on
@@ -703,11 +703,11 @@ const RECYCLE_EVERY: u64 = 499;
 /// unchanged.
 const RECYCLE_DRV_BYTES: u64 = 128 << 20;
 
-/// The host route's pool configuration for a reaper with quiet spell QUIET.
+/// The host route's pool configuration for a reaper with quiet spell quiet.
 /// A trickle of exchanges never lets the pool go quiet. Expiring a parked
 /// connection idle past twice the quiet spell on pop trims the pool under a
 /// slow trickle, but the pool reuses first in, first out, so a serial
-/// trickle every T seconds keeps about 2 * QUIET / T + 1 connections fresh,
+/// trickle every T seconds keeps about 2 * quiet / T + 1 connections fresh,
 /// and a trickle faster than that keeps the whole pool; the release quota
 /// retires those. Twice the spell keeps connections parked together clear
 /// of the reaper, which fires between one and one and a half spells after
@@ -744,7 +744,7 @@ struct Lease(
 );
 
 impl Lease {
-    /// Counts BYTES of derivations this exchange realised against the
+    /// Counts bytes of derivations this exchange realised against the
     /// pool's byte quota.
     fn charge(&mut self, bytes: u64) {
         self.6 += bytes;
@@ -816,9 +816,9 @@ impl BoundedPool {
     }
 
     /// A pool whose parked connections are closed once no lease has been
-    /// released for QUIET, whose every EVERY-th released connection is
+    /// released for quiet, whose every EVERY-th released connection is
     /// closed, and whose released connection is closed each time the
-    /// derivation bytes realised through it pass a multiple of BYTES. The
+    /// derivation bytes realised through it pass a multiple of bytes. The
     /// reaper runs on RT for the pool's lifetime.
     fn new_reaped(
         path: &Path,
@@ -847,7 +847,7 @@ impl BoundedPool {
         pool
     }
 
-    /// Hold a slot WITHOUT a deadline, for the test that proves a full
+    /// Hold a slot without a deadline, for the test that proves a full
     /// pool reports instead of parking. Production has no path to this:
     /// it exists so the arm can construct the state the defect produces -
     /// every connection held - against the same pool the bound call uses.
@@ -978,12 +978,12 @@ mod bounded_exchange_tests {
         );
     }
 
-    /// THE ACQUIRE IS THE WAIT THE WATCHDOG CANNOT SEE, and it is now a
+    /// The acquire is the wait the watchdog cannot see, and it is now a
     /// TYPE rather than a count. `BuilderRpcClient::pool` is a
     /// `BoundedPool`, whose only acquisition takes a deadline, so a bare
     /// `pool.acquire()` does not compile and no test has to look for one.
     ///
-    /// THE COUNTING VERSION WAS TRIED FIRST AND FAILED FOUR TIMES, each on
+    /// The counting version was tried first and failed four times, each on
     /// its own needle: the fix's name contains the counted substring
     /// (`acquire_bounded(` contains `bounded(`), one production call spans
     /// a line break, the assertion message matched itself, and the test
@@ -1004,19 +1004,19 @@ mod bounded_exchange_tests {
         );
     }
 
-    /// THE BOUND FIRES ON THE REAL POOL, not on a stub: a one-slot pool
+    /// The bound fires on the real pool, not on a stub: a one-slot pool
     /// whose only connection is held by another guard leaves `acquire`
     /// with no free slot and nothing to connect, so it parks exactly as
     /// it does when every connection is held by a build that has not
     /// returned - the state the defect produces - and the timeout is the
     /// only thing that ends it.
     ///
-    /// A POOL OF ZERO IS NOT THE SAME THING: the constructor asserts
+    /// A pool of zero is not the same thing: the constructor asserts
     /// positive capacity, so zero is unreachable and testing it proves
     /// nothing. A test that mocked the pool would prove the timeout wraps
     /// a future, which was never in doubt.
     ///
-    /// NEEDS THE MACHINE'S DAEMON for the held guard to exist: with no
+    /// Needs the machine's daemon for the held guard to exist: with no
     /// socket the first acquire fails at connect and nothing is held, so
     /// where none is listening the arm is skipped rather than failed.
     #[test]
@@ -1041,7 +1041,7 @@ mod bounded_exchange_tests {
                     ..PoolConfig::default()
                 },
             );
-            // Held against the SAME pool the bound call uses: with the
+            // Held against the same pool the bound call uses: with the
             // only slot taken, `acquire` has nothing to grant and nothing
             // to connect, which is the state the defect produces.
             let held = match pool.hold_raw().await {
@@ -1066,8 +1066,8 @@ mod bounded_exchange_tests {
     }
 
     /// The control for the arm above: the same call with an allowance that
-    /// has not elapsed must NOT report, or the arm is satisfied by a
-    /// helper that always fails. Driven with a pool that HAS a slot, so
+    /// has not elapsed must not report, or the arm is satisfied by a
+    /// helper that always fails. Driven with a pool that has a slot, so
     /// the only difference from the subject is the state.
     #[test]
     fn a_pool_with_a_free_slot_does_not_report_a_stall() {
@@ -1102,8 +1102,8 @@ mod bounded_exchange_tests {
         });
     }
 
-    /// THE REAPER CLOSES EVERY PARKED CONNECTION ONCE THE POOL GOES QUIET,
-    /// AND NONE WHILE RELEASES KEEP COMING. An idle expiry inside the
+    /// The reaper closes every parked connection once the pool goes quiet,
+    /// and none while releases keep coming. An idle expiry inside the
     /// reaper's window would discard the parked connections uncounted and
     /// make the reaper connect a fresh one to close; two parked connections and the
     /// reaper's own count tell those apart, where one could not. The
@@ -1147,7 +1147,7 @@ mod bounded_exchange_tests {
             let before = REAPED.load(Relaxed);
             // Twelve releases 400 ms apart outlast the quiet spell twice
             // over, so a reaper that ignores the gate, or a lease that never
-            // stamps it, closes a connection in here. Read AFTER each pause:
+            // stamps it, closes a connection in here. Read after each pause:
             // a premature close lands between releases, on a reaper tick.
             // At the reaper's latest tick the older connection has idled
             // 3.4 s against the 4 s expiry, the margin a loaded machine gets.
@@ -1180,7 +1180,7 @@ mod bounded_exchange_tests {
         });
     }
 
-    /// AN UNREAPED POOL (INSIDE A BUILD) DOES NOT RETRY A FAILED CONNECT:
+    /// An unreaped pool (inside a build) does not retry a failed connect:
     /// its first refusal comes straight back, where a reaped pool would
     /// wait 5 s before its first retry. No daemon is needed, since a socket
     /// that does not exist refuses at once.
@@ -1211,7 +1211,7 @@ mod bounded_exchange_tests {
         );
     }
 
-    /// A REAPED POOL (THE HOST ROUTE) DOES RETRY: on the same missing
+    /// A reaped pool (the host route) does retry: on the same missing
     /// socket it is still in its backoff two seconds later, where the
     /// unreaped pool above had already returned.
     #[test]
@@ -1303,7 +1303,7 @@ mod bounded_exchange_tests {
         std::fs::remove_file(&at).unwrap();
     }
 
-    /// THE ROUTE DECIDES THE POOL: a client inside a build gets the default
+    /// The route decides the pool: a client inside a build gets the default
     /// pool, one on the host route the reaped one. Read off the client the
     /// production constructor builds; it connects nothing.
     #[test]
@@ -1323,7 +1323,7 @@ mod bounded_exchange_tests {
         );
     }
 
-    /// THE REALISE CHARGES ITS LEASE. The pool tests prove a charged lease
+    /// The realise CHARGES its lease. The pool tests prove a charged lease
     /// retires; this is the arm that fails if the charge at the realise
     /// site is deleted, which leaves every pool test green. Needles
     /// assembled at run time so this test's own text is not a match.
@@ -1336,7 +1336,7 @@ mod bounded_exchange_tests {
         assert_eq!(src.matches(&computed).count(), 1, "byte reads");
     }
 
-    /// THE FLAG IS NOT DECORATION: a client built with retention off must not
+    /// The flag is not DECORATION: a client built with retention off must not
     /// retain, and the only reader (`clone_drv`) must then answer None. This
     /// is the arm that fails if the `retain_drvs` guard is deleted while the
     /// field stays, which is the half the source-text test cannot see.
@@ -1366,8 +1366,8 @@ mod bounded_exchange_tests {
         );
     }
 
-    /// EVERY QUOTA-TH RELEASE CLOSES ITS CONNECTION AND EVERY OTHER PARKS
-    /// IT. A one-slot pool makes each reading exact: after a retiring
+    /// Every quota-th release closes its connection and every other parks
+    /// it. A one-slot pool makes each reading exact: after a retiring
     /// release nothing is parked, after any other the one connection is.
     #[test]
     fn a_busy_connection_is_retired_after_its_quota() {
@@ -1414,8 +1414,8 @@ mod bounded_exchange_tests {
         });
     }
 
-    /// THE RELEASE THAT CARRIES THE POOL'S REALISED BYTES PAST A MULTIPLE
-    /// OF THE BYTE QUOTA CLOSES ITS CONNECTION. Quota 100, 60 bytes a
+    /// The release that carries the pool's realised bytes past a multiple
+    /// of the byte quota closes its connection. Quota 100, 60 bytes a
     /// lease: 60, 120, 180, 240 cross at the second and fourth release
     /// only; an uncharged lease never retires.
     #[test]
@@ -1623,7 +1623,7 @@ mod watchdog_policy_tests {
         assert!(super::builder_silence(false) > ms(3_600_000));
     }
 
-    /// The in-build route waits on ONE request through quiet rungs: a
+    /// The in-build route waits on one request through quiet rungs: a
     /// request that answers after two silent rungs is polled to its answer
     /// (no re-send, which in a build is a second copy in the worker), and a
     /// request that never answers spends every rung, equal rungs included.
@@ -1673,7 +1673,7 @@ mod watchdog_policy_tests {
         );
     }
 
-    // The shell monitors grep the LOG for these substrings, and the log
+    // The shell monitors grep the log for these substrings, and the log
     // only ever sees an error through Display - a pattern verified
     // against the SOURCE (which names the variant) rather than an
     // emitted line matched nothing for a whole campaign. So: format the
@@ -1690,7 +1690,7 @@ mod watchdog_policy_tests {
             line.contains("DaemonStalled"),
             "monitor grep would miss: {line}"
         );
-        // THE MONITORED SUBSTRING IS NOT THE ONLY THING THIS PINS. The
+        // The MONITORED substring is not the only thing this pins. The
         // message exists to stop a reader concluding the daemon was busy,
         // so the pointer to the evidence is part of the contract: a reword
         // that drops it puts the misdiagnosis back.
@@ -1703,7 +1703,7 @@ mod watchdog_policy_tests {
 
     /// The polarity that motivated `Patience`: a best-effort call must not
     /// be entitled to the escalation an essential one gets. Asserted as the
-    /// TOTAL each is willing to wait, because that is the number the round
+    /// total each is willing to wait, because that is the number the round
     /// pays - 185 minutes against 5.
     #[test]
     fn a_best_effort_call_gets_one_allowance() {
@@ -1756,7 +1756,7 @@ pub struct BuilderRpcClient {
 
     /// Whether uploaded ATerm bytes are retained at all.
     ///
-    /// `clone_drv` is the ONLY reader, and it serves two call sites, both in
+    /// `clone_drv` is the only reader, and it serves two call sites, both in
     /// the outer driver: `submit_outer_output` (one drv, the outer's) and
     /// `-t drv` (one drv, the named target's). Retention is therefore
     /// worthwhile only for a client that will read one back.
@@ -1782,7 +1782,7 @@ pub struct BuilderRpcClient {
     /// the local header scan, and neighboring tasks share nearly all of
     /// them - the generated-header set of one component is an input to every
     /// TU in it. Without this the driver pays a daemon round trip per task
-    /// for paths it realised seconds earlier, on the SERIAL resolve loop, and
+    /// for paths it realised seconds earlier, on the serial resolve loop, and
     /// that repetition was the whole gap between round 86's 142 s of counted
     /// resolve time and its ~43 minutes of wall clock.
     ///
@@ -1791,7 +1791,7 @@ pub struct BuilderRpcClient {
     /// The only way a hit goes stale is the store path being collected, so a
     /// hit is confirmed by existence before it is used - one stat against one
     /// round trip.
-    /// The bool is EXISTENCE ALREADY CONFIRMED. See `build_paths`: the
+    /// The bool is existence already confirmed. See `build_paths`: the
     /// check that guards against a collected path used to run on every
     /// hit, which made it O(paths asked) rather than O(paths).
     realised: Mutex<HashMap<SingleDerivedPath, (StorePath, bool)>>,
@@ -1805,12 +1805,12 @@ pub struct BuilderRpcClient {
     failed: Mutex<HashMap<String, String>>,
 
     /// Derivations a request of this client is realising right now. `failed`
-    /// only stops a request sent AFTER a failure; two requests for one
+    /// only stops a request sent after a failure; two requests for one
     /// derivation sent together went to two daemon workers, the second waited
     /// on the output lock and then built the derivation again. The
     /// QtWebEngineCore link failed in 16 minutes and was then rebuilt for a
     /// second waiter that had been in flight beside it from the same minute
-    /// (qtwebengine, 2026-12-08). A success is not rebuilt (the outputs are
+    /// (qtwebengine). A success is not rebuilt (the outputs are
     /// valid by then), so the cost is a failure paid once per concurrent
     /// waiter.
     in_flight: InFlight,
@@ -1851,7 +1851,7 @@ pub struct BuilderRpcClient {
 
 // Wall-clock attribution for the realise RPC.
 //
-// The driver timed four sub-phases of task RESOLUTION and nothing at all
+// The driver timed four sub-phases of task resolution and nothing at all
 // around the daemon round trip, so a round that spent 85% of its wall clock
 // inside one `build_paths` reported 129 s of "total resolve time" and looked
 // idle. Three rounds were then tuned against memory, which was never the
@@ -1877,7 +1877,7 @@ pub fn realise_stats() -> (u64, u64, u64) {
 /// rss 90 -> 459 MiB against heap 83 MiB live. The map's own comment forbids
 /// the extrapolated size figure (one was falsified by a falling RSS), so the
 /// instrument reports the map's size directly: the next leaf log answers
-/// whether the retained gap IS this map without a heap dump. The two memos
+/// whether the retained gap is this map without a heap dump. The two memos
 /// beside it (realise, nar) hold keys and store paths, not payload bytes,
 /// and their byte cost is bounded by the same count.
 pub fn uploaded_drv_bytes() -> (u64, u64) {
@@ -1899,13 +1899,13 @@ static UPLOADED_DRV_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 ///
 /// A demoted hit is appended after the original misses, so `miss_slots` is no
 /// longer ascending; `merge_hits_and_misses` pairs `miss_slots[k]` with
-/// `built[k]` and a disagreement returns a real store path for the WRONG
+/// `built[k]` and a disagreement returns a real store path for the wrong
 /// input, which fails three layers away in a compile.
 ///
 /// `len` is the caller's path count: a slot outside it is a bug here, not
 /// upstream, and is dropped rather than allowed to index out of bounds.
 ///
-/// Returns ONE vector, not two. It returned `(v.clone(), v)` - the same order
+/// Returns one vector, not two. It returned `(v.clone(), v)` - the same order
 /// twice - which made the caller's destructuring read as though the slot order
 /// and the request order could differ, which is exactly the divergence this
 /// function exists to prevent. A signature that suggests two orders invites
@@ -1917,7 +1917,7 @@ fn reorder_misses(miss_slots: &[usize], len: usize) -> Vec<usize> {
     v
 }
 
-/// Indices of `paths` grouped by the DERIVATION they name, in first-seen
+/// Indices of `paths` grouped by the derivation they name, in first-seen
 /// order; every opaque path is its own group. The groups partition
 /// `0..paths.len()` and each group's indices are ascending, which is what
 /// lets the caller write results back by index without a second pass.
@@ -1973,7 +1973,7 @@ pub const PLACEMENT_WIDTH_ENV: &str = "NIX_NINJA_PLACEMENT_WIDTH";
 /// (linear in concurrent requests on the fan-in fixture). At qtwebengine's
 /// placement of 80,266 outputs, six requests took the build cgroup's worker
 /// from 5.1 to 35.5 GiB in four minutes beside a 38 GiB driver, and the round
-/// was stopped at the cgroup's swap limit (stage 3, 2026-11-30).
+/// was stopped at the cgroup's swap limit (stage 3).
 ///
 /// A variable rather than a memory reading because a builder cannot see the
 /// reading that matters: the sandbox has no /sys, so the build cgroup the
@@ -2119,7 +2119,7 @@ fn built_drv(store_dir: &StoreDir, p: &SingleDerivedPath) -> Option<String> {
     }
 }
 
-/// The bytes of the derivations PATHS asks to realise, each derivation
+/// The bytes of the derivations paths asks to realise, each derivation
 /// counted once however many of its outputs are asked for: what a request
 /// costs a worker grows with the derivations it realises, not with the
 /// outputs named, and one request can name hundreds of outputs of one
@@ -2167,7 +2167,7 @@ fn split_by_derivation(store_dir: &StoreDir, paths: &[SingleDerivedPath]) -> Vec
 ///
 /// Extracted and generic so it can be tested: the daemon-facing half of the
 /// memo needs a live daemon, but the half that can silently corrupt an answer
-/// does not. A misaligned slot returns the WRONG store path for a real input
+/// does not. A misaligned slot returns the wrong store path for a real input
 /// and every later failure points somewhere else - the caller symlinks it and
 /// a compile fails on a missing header three layers away.
 ///
@@ -2245,7 +2245,7 @@ pub fn realise_calls() -> u64 {
 /// A single realise slower than this names itself immediately, with the path
 /// count, rather than waiting for a total nobody reads mid-round.
 const SLOW_REALISE_MS: u64 = 30_000;
-// The band this threshold has to sit in, checked when the crate COMPILES
+// The band this threshold has to sit in, checked when the crate compiles
 // rather than when a test runs. It was written as a #[test] full of literal
 // comparisons against the constant, which clippy reads as an assertion with a
 // constant value and is right to: nothing in it could fail at run time, so it
@@ -2272,10 +2272,10 @@ impl RealiseTimer {
 
 /// `realise`, saying once an interval how long it has run.
 ///
-/// The line is the only evidence a realise is still RUNNING: SLOW REALISE
+/// The line is the only evidence a realise is still running: slow realise
 /// prints from `RealiseTimer::drop`, so it can only describe a call that
 /// ENDED, and a nested driver parked in one realise for 30 minutes read
-/// identically to a driver that had exited (qtwebengine, 2026-11-07).
+/// identically to a driver that had exited (qtwebengine).
 ///
 /// A timer on the request itself, not a thread that sleeps: a compile is one
 /// process and one request, and started that thread to end a moment later.
@@ -2426,7 +2426,7 @@ mod split_by_derivation_tests {
         assert_eq!(all, vec![0, 1, 2, 3], "a partition of the request");
     }
 
-    /// A DERIVATION IS CHARGED ONCE HOWEVER MANY OUTPUTS ARE ASKED FOR: two
+    /// A derivation is charged once however many outputs are asked for: two
     /// outputs of a 10-byte derivation and one of a 7-byte one charge 17,
     /// an opaque path nothing, and a derivation absent from the store
     /// nothing.
@@ -2457,7 +2457,7 @@ mod split_by_derivation_tests {
         assert_eq!(got, 17);
     }
 
-    /// THE COMMON CASE IS ONE GROUP, and the caller keeps the single
+    /// The common case is one group, and the caller keeps the single
     /// request for it, so a per-task realise is unchanged by the split.
     #[test]
     fn a_single_derivation_request_is_one_group() {
@@ -2556,7 +2556,7 @@ impl BuilderRpcClient {
         // and has no purpose outside a nix derivation.
         //
         // NIX_NINJA_RPC_HOST_ROUTE=1 forces the host route with NIX_BUILD_TOP
-        // set, so a driver run OUTSIDE a build can carry the build's own
+        // set, so a driver run outside a build can carry the build's own
         // NIX_BUILD_TOP and key what the build keys: the gcc wrapper's
         // preprocessor fallback reads it (`unbound variable` without it).
         let build_top = std::env::var_os("NIX_BUILD_TOP").is_some();
@@ -2585,7 +2585,7 @@ impl BuilderRpcClient {
     /// one, so this is a concurrency bound in its own right and it must not
     /// be left to sit below `-j`: `PoolConfig::default()` is
     /// `available_parallelism() + 1`, a number nobody chose, and a `-j`
-    /// above it silently becomes that instead. Measured 2026-08-20 on a
+    /// above it silently becomes that instead. Measured on a
     /// 24-thread machine: the default is 25, so every `-j` from 26 up ran
     /// at 25 with no message.
     pub fn connect_unix_sized(path: &Path, in_drv: bool, pool_max: usize) -> Result<Self> {
@@ -2713,7 +2713,7 @@ impl BuilderRpcClient {
     /// The ATerm bytes of an uploaded derivation.
     ///
     /// Inside a derivation the uploaded .drv is not materialized, so the only
-    /// copy is the one `add_drv_to_store` kept. OUTSIDE one the store path is
+    /// copy is the one `add_drv_to_store` kept. Outside one the store path is
     /// a readable file, so the bytes are read back on demand and nothing is
     /// retained - see `add_drv_to_store` for why that matters.
     pub fn clone_drv(&self, store_dir: &StoreDir, store_path: &StorePath) -> Option<Vec<u8>> {
@@ -2777,11 +2777,11 @@ impl BuilderRpcClient {
         })?;
 
         // Retained only where a reader exists: `clone_drv`, whose two call
-        // sites are both in the outer driver and each want ONE drv. Outside
+        // sites are both in the outer driver and each want one drv. Outside
         // a derivation the file is on disk and `clone_drv` reads it back, so
         // retaining there is cost with no reader.
         //
-        // NO SIZE FIGURE HERE ON PURPOSE. The first version of this comment
+        // No size figure here on purpose. The first version of this comment
         // claimed ~6 GiB, extrapolated from a 384 KiB mean over every
         // ninja-build.drv in the store, and the next progress tick falsified
         // it: driver RSS fell from 13,335 to 4,568 MiB between two 500-task
@@ -3084,7 +3084,7 @@ impl BuilderRpcClient {
     /// power cycle.
     ///
     /// Admission control could not have saved it, and that is the part worth
-    /// keeping: a memory taper refuses NEW work, while the memory here is
+    /// keeping: a memory taper refuses new work, while the memory here is
     /// committed by work already admitted and grows after admission. Rate
     /// limits do not bound a peak whose cost arrives later - the buffer had
     /// to stop existing.
@@ -3197,7 +3197,7 @@ impl BuilderRpcClient {
                     )
                     .await
                 };
-                // Join AFTER the RPC: the daemon drains the pipe, so joining
+                // Join after the RPC: the daemon drains the pipe, so joining
                 // first deadlocks on any NAR larger than the buffer. A producer
                 // error must not be swallowed - an encoder that failed mid-tree
                 // otherwise looks like a short but valid NAR.
@@ -3239,7 +3239,7 @@ impl BuilderRpcClient {
     /// because everything below - the merged output specs, the printed-length
     /// split, the watchdog, the output pooling that maps a CA reply back to a
     /// request - is interdependent and correct. Wrapping it leaves all of that
-    /// untouched and makes the saving a property of what is ASKED rather than
+    /// untouched and makes the saving a property of what is asked rather than
     /// of how the asking works.
     pub fn build_paths<P: std::borrow::Borrow<SingleDerivedPath>>(
         &self,
@@ -3251,10 +3251,10 @@ impl BuilderRpcClient {
             SingleDerivedPath::Opaque(p) => Some(p),
             SingleDerivedPath::Built { .. } => None,
         }))?;
-        // THE HIT PATH WAS O(PATHS ASKED) IN SYSCALLS, UNDER A GLOBAL LOCK.
+        // The hit path was O(paths asked) in SYSCALLS, under a global lock.
         //
         // It computed a key string, then called `.exists()` on the cached
-        // store path, for EVERY path of EVERY call, with `self.realised`
+        // store path, for every path of every call, with `self.realised`
         // held across the whole loop. Round 90 measured 6,082,577 paths asked
         // against 38,378 sent - so the memo had removed 99.4% of the daemon
         // round trips and kept a stat and an allocation per ask, serialised.
@@ -3263,11 +3263,11 @@ impl BuilderRpcClient {
         // blocked on this mutex, not computing.
         //
         // The path itself is the key, so an ask allocates none, and the
-        // existence check is KEPT rather than dropped: a collected path
+        // existence check is kept rather than dropped: a collected path
         // symlinked here fails later and further from the cause.
         //
-        //   Existence is confirmed ONCE PER PATH instead of once per ask,
-        //   and the stat runs with the lock RELEASED. What the check defends
+        //   Existence is confirmed once per path instead of once per ask,
+        //   and the stat runs with the lock released. What the check defends
         //   against is a collection during this run; a path re-asked for the
         //   thousandth time has already been confirmed, and re-confirming it
         //   is what made the cost scale with the input set rather than with
@@ -3311,8 +3311,8 @@ impl BuilderRpcClient {
                 }
             }
             if !confirmed.is_empty() {
-                // MARK THE PATH THAT WAS STAT'D, NOT WHATEVER IS UNDER THE KEY
-                // NOW. The lock is released across the stat, so between the
+                // Mark the path that was stat'd, not whatever is under the key
+                // now. The lock is released across the stat, so between the
                 // check and this write another thread can demote, remove and
                 // re-realise the same key; a bare `get_mut(&key).1 = true`
                 // would then stamp "existence confirmed" on a StorePath nobody
@@ -3331,7 +3331,7 @@ impl BuilderRpcClient {
             }
             // A demotion appends out of order; the merge below pairs
             // `miss_slots[k]` with `built[k]`, so the two must agree.
-            // Extracted rather than inlined because THIS is where a bug would
+            // Extracted rather than inlined because this is where a bug would
             // hide and `build_paths` cannot be unit-tested without a daemon.
             miss_slots = reorder_misses(&miss_slots, paths.len());
             misses = miss_slots
@@ -3368,9 +3368,9 @@ impl BuilderRpcClient {
             return Ok(out.into_iter().map(|o| o.expect("all hits")).collect());
         }
 
-        // ONE DERIVATION PER REQUEST, and the reason is a daemon bug this
+        // One derivation per request, and the reason is a daemon bug this
         // client cannot see past. nix 2.36.0pre segfaults a worker in
-        // DerivationBuilderImpl::cleanupBuild whenever ONE
+        // DerivationBuilderImpl::cleanupBuild whenever one
         // BuildPathsWithResults names two or more derivations that both
         // FAIL: the goal set's teardown after the first failure clears a
         // pointer the second failed goal's cleanup then reads. Isolated
@@ -3381,13 +3381,13 @@ impl BuilderRpcClient {
         // one worker per attempt, which is the four-in-a-row signature the
         // DaemonStalled abort reports as a wedge.
         //
-        // So a request naming more than one DERIVATION is split by
+        // So a request naming more than one derivation is split by
         // derivation. Opaque paths and the outputs of one derivation stay
         // batched, since the merge below is what keys results correctly
         // for those. The cost is one round trip per derivation at the sites
         // that ask for several at once, which are the placement passes at
         // the end of a run; the per-task realise path asks for one.
-        // A DERIVATION THAT ALREADY FAILED IN THIS RUN IS NOT BUILT AGAIN:
+        // A derivation that already failed in this run is not built again:
         // the same request fails with the same error, at once.
         if let Some(e) = failed_earlier(&self.failed.lock().unwrap(), store_dir, &misses) {
             return Err(e);
@@ -3400,11 +3400,11 @@ impl BuilderRpcClient {
             self.build_paths_uncached(store_dir, &misses, patience)
                 .inspect_err(|e| note_failure(&misses, e))?
         } else {
-            // THE GROUPS RUN CONCURRENTLY, ONE REQUEST EACH. Serial, the
+            // The groups run concurrently, one request each. Serial, the
             // end-of-run placement of a restarted round asked the daemon for
             // every banked output one derivation at a time on one connection
             // while the rest of the pool sat idle: three drivers at 0 CPU for
-            // over 30 minutes with no task in flight (KDE round, 2026-10-17).
+            // over 30 minutes with no task in flight (KDE round).
             // Each request still names one derivation, so the crash above
             // cannot be reached; width is the pool's, so no request waits on
             // an acquire deadline for a connection that cannot come.
@@ -3453,7 +3453,7 @@ impl BuilderRpcClient {
         patience: Patience,
     ) -> Result<Vec<StorePath>> {
         let _realise_timer = RealiseTimer::start(paths.len());
-        // Dedupe per derivation with MERGED output specs: requesting the
+        // Dedupe per derivation with merged output specs: requesting the
         // same drv once per output (a codegen drv producing dozens of
         // headers appears dozens of times among a task's inputs) makes
         // the daemon merge them into one result whose DerivedPath key -
@@ -3503,10 +3503,10 @@ impl BuilderRpcClient {
         // output set prints as `drv^o1,o2,...` past that bound fails the
         // whole request as `io error: an error occurred when formatting
         // an argument` - fmt::Error with the real cause erased. A task
-        // inheriting hundreds of outputs of ONE producer drv (the
+        // inheriting hundreds of outputs of one producer drv (the
         // configure set) crosses it. Split any oversized entry into
         // several Built entries for the same drv, budgeted by the
-        // PRINTED length; the daemon accepts duplicates and the reply
+        // printed length; the daemon accepts duplicates and the reply
         // handling below pools realisations by output name anyway.
         const MAX_SPEC_CHARS: usize = 4096;
         let merged: Vec<DerivedPath> = merged
@@ -3545,13 +3545,13 @@ impl BuilderRpcClient {
             })
             .collect();
 
-        // Watchdog against a daemon-side wedge, measured 2026-08-20 on the
+        // Watchdog against a daemon-side wedge, measured on the
         // qtwebengine graph: under ~20 concurrent build requests, daemon
         // children go dead-asleep mid-build - build locks held, zero CPU,
         // zero context switches over 20s, no kernel lock waiters, no
         // builder processes, nothing in the daemon log - while the client
         // side parks forever awaiting the reply. Root cause is on the
-        // daemon side of the socket and unreachable from here; what IS
+        // daemon side of the socket and unreachable from here; what is
         // reachable is the connection: closing it kills the stuck daemon
         // child, which releases its locks (verified - every driver kill
         // unwedged the daemon). So: bound the wait, drop the wedged
@@ -3576,7 +3576,7 @@ impl BuilderRpcClient {
         // because the gauge only ever printed after the fact.
         static PEAK_IN_FLIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         use std::sync::atomic::Ordering::Relaxed;
-        // WHAT THE WAIT IS FOR. A stall message naming only a duration and a
+        // What the wait is for. A stall message naming only a duration and a
         // count says the same thing every time it fires, so eleven timeouts
         // across four packages in one round were indistinguishable from each
         // other and from a hang with no subject. Named by the first path
@@ -3613,7 +3613,7 @@ impl BuilderRpcClient {
         };
         let realise = async {
             // Two counters, deliberately not one: with a shared budget,
-            // COUNTS THIS CALL, NOT THIS RUN, and the message now says so.
+            // counts this call, not this run, and the message now says so.
             // `stall_attempts` is a local of the per-call retry loop, so round
             // 90's three watchdog timeouts each printed "stalls 1" and the run
             // total of 3 was recoverable only by counting log lines - a number
@@ -3652,7 +3652,7 @@ impl BuilderRpcClient {
                     Err(Error::DaemonStalled { .. }) => {
                         // The pool never granted a connection: every one is
                         // held by a build that has not returned. That is a
-                        // STALL, not a failed connect, so it spends the
+                        // stall, not a failed connect, so it spends the
                         // stall budget with its escalating allowance, not
                         // the connect one. There is no guard to drop -
                         // nothing was sent - and the retry re-reads the pool.
@@ -3685,9 +3685,9 @@ impl BuilderRpcClient {
                             break Err(e);
                         }
                         // Backoff rather than a flat 10s: the failure this
-                        // covers is the daemon being DOWN, not busy, and a
-                        // restart is not over in 30 seconds. Measured
-                        // 2026-08-20: a restart to install a config change
+                        // covers is the daemon being down, not busy, and a
+                        // restart is not over in 30 seconds. Measured:
+                        // a restart to install a config change
                         // killed a round that was 45 minutes in and had
                         // 15,000 tasks resolved, at "connect failures 1".
                         // The whole ladder is ~3 minutes, which rides a
@@ -3701,7 +3701,7 @@ impl BuilderRpcClient {
                              stalls this call {stall_attempts})",
                             now_s(),
                         );
-                        // Sleep OUTSIDE the gate permit: holding one of the
+                        // Sleep outside the gate permit: holding one of the
                         // two recovery lanes through the backoff starves the
                         // other retryers for no reason, and the wait is now
                         // up to 60s rather than the flat 10s this comment
@@ -3716,7 +3716,7 @@ impl BuilderRpcClient {
                     eprintln!("nix-ninja: [{}] WATCHDOG peak in-flight {in_now}", now_s());
                 }
                 let started_wall = now_s();
-                // THE ALLOWANCE IS FOR SILENCE, NOT FOR THE CALL: every frame
+                // The allowance is for silence, not for the call: every frame
                 // the daemon sends while it builds (activity start, result,
                 // stop, log lines) restamps `last`, and so does a builder at
                 // work (`follow_frames`), so a long closure that is building
@@ -3734,7 +3734,7 @@ impl BuilderRpcClient {
                     .await;
                     rl.await
                 });
-                // IN A BUILD, WAIT ON THE SAME REQUEST; NEVER RE-SEND. The
+                // In a build, wait on the same request; never re-send. The
                 // drop below frees a host daemon child's locks, but through a
                 // build's recursive socket the abandoned request keeps running
                 // in the worker, so a re-send is a second copy and buys
@@ -3786,13 +3786,13 @@ impl BuilderRpcClient {
                         break Ok(res);
                     }
                     Ok(Err(e)) => {
-                        // A mid-execute CONNECTION error is the wedge family
+                        // A mid-execute connection error is the wedge family
                         // wearing an error instead of a hang, and recovery
                         // itself inflicts it on siblings: dropping a wedged
                         // connection kills a daemon child, and the reaping
                         // daemon resets its neighbors. Retry those on a
                         // fresh connection exactly like a timeout. A daemon-
-                        // REPORTED error (Remote) is a real verdict about
+                        // reported error (Remote) is a real verdict about
                         // the request and stays terminal.
                         let connection_level = matches!(
                             e.kind(),
@@ -3802,7 +3802,7 @@ impl BuilderRpcClient {
                                 | DaemonErrorKind::NoSinkForLoggerWrite
                                 | DaemonErrorKind::NoSourceForLoggerRead
                         );
-                        // NAMED daemon-reported races are transient (the
+                        // Named daemon-reported races are transient (the
                         // daemon's own build-cgroup handling racing its
                         // other workers, and its user-lock euid check; see
                         // `transient_daemon_error`): upstream nix bugs, not
@@ -3814,10 +3814,10 @@ impl BuilderRpcClient {
                         }
                         drop(guard);
                         stall_attempts += 1;
-                        // PATIENCE DOES NOT GATE THIS ARM, and gating it
+                        // PATIENCE does not gate this arm, and gating it
                         // was a defect. A mid-execute connection error is
                         // not a stalled daemon: the common cause is a
-                        // SIBLING's watchdog dropping a wedged connection,
+                        // sibling's watchdog dropping a wedged connection,
                         // which this call recovers from by reconnecting and
                         // which costs no wall clock. Sharing `stall_attempts`
                         // with the timeout arm spent a best-effort call's one
@@ -3849,7 +3849,7 @@ impl BuilderRpcClient {
                     Err(()) => {
                         drop(guard);
                         stall_attempts += 1;
-                        // A BEST-EFFORT CALL GETS ONE ALLOWANCE. Its caller
+                        // A best-effort call gets one allowance. Its caller
                         // treats failure as a cache miss, so retrying spends
                         // the package's wall clock on work nobody waits for.
                         if stall_attempts > patience_limit(patience) {
@@ -3875,21 +3875,21 @@ impl BuilderRpcClient {
             .runtime
             .block_on(with_heartbeat(realise, REALISE_HEARTBEAT, beat))?;
 
-        // The daemon replies keyed by the RESOLVED drv path while the
+        // The daemon replies keyed by the resolved drv path while the
         // request carries the unresolved one (CA derivations), so no
         // path-keyed map can match in general. Pool every returned
-        // realisation by OUTPUT NAME - names derive from file paths and
+        // realisation by output name - names derive from file paths and
         // are unique within one request - and keep the path-keyed map
         // as a first-chance failure reporter where paths do agree.
         let mut by_key: HashMap<String, _> = HashMap::default();
         let mut out_pool: HashMap<OutputName, StorePath> = HashMap::default();
-        // ALL failures, not the last one: with two failed derivations a
+        // All failures, not the last one: with two failed derivations a
         // single slot names one of them nondeterministically, and the
-        // missing-result classification below needs to know whether ANY
+        // missing-result classification below needs to know whether any
         // failure occurred, not which arrived last.
         //
-        // EACH ONE CARRIES THE PATH THAT FAILED, and dropping it is what ends
-        // a diagnosis. A realise is a BATCH, so when a task dies of
+        // Each one carries the path that failed, and dropping it is what ends
+        // a diagnosis. A realise is a batch, so when a task dies of
         // "1 dependency failed" the dependency's own result is usually in this
         // same reply; keeping only the message reported the target that
         // depended on the failure and never the derivation that produced it,
@@ -3965,7 +3965,7 @@ impl BuilderRpcClient {
                         }
                     }
                     SingleDerivedPath::Built { drv_path, output } => {
-                        // A WATCHED DERIVATION WITH NO RESULT OF ITS OWN is
+                        // A watched derivation with no result of its own is
                         // counted as built. Nix keys every result by the
                         // path requested, so this does not happen; if a
                         // daemon ever replied otherwise, a count must fail
@@ -3996,7 +3996,7 @@ impl BuilderRpcClient {
                             }
                         }
                         out_pool.get(output).cloned().ok_or_else(|| {
-                            // A CA derivation's reply is keyed by the RESOLVED
+                            // A CA derivation's reply is keyed by the resolved
                             // path, so a genuine build failure misses both maps
                             // and used to surface as MissingBuildResult - the
                             // right facts under the wrong error. When any
@@ -4078,7 +4078,7 @@ pub fn nar_upload_stats() -> (u64, u64, u64) {
 
 /// Wall clock inside the file-add path, and the calls that spent it.
 ///
-/// UPSTREAM #18 opens with a suspicion, that derivation generation is slowed
+/// Upstream #18 opens with a suspicion, that derivation generation is slowed
 /// by adding almost every input file to the store synchronously, and nothing
 /// here could confirm or refute it: the memo's hit and upload counts say how
 /// often the daemon was reached and never how long it took. A change made on
@@ -4089,7 +4089,7 @@ pub fn nar_upload_stats() -> (u64, u64, u64) {
 /// cache hit is part of what the phase spends and an optimization that only
 /// moves misses off the critical path has to be visible as such.
 ///
-/// THE TOTAL IS THREAD TIME AND NOT WALL CLOCK. Adds already run eight wide
+/// The total is thread time and not wall clock. Adds already run eight wide
 /// under `new_opaque_files`, and each call adds its own elapsed time, so
 /// concurrent calls each contribute in full and the sum can exceed the phase
 /// that contains it. A figure larger than the generation window is evidence
@@ -4120,7 +4120,7 @@ pub fn file_add_stats() -> (u64, u64, u64) {
 
 /// Times one file-add call into the counters above.
 ///
-/// ONE CALL MUST PASS THROUGH ONE OF THESE. Every public entry point is
+/// One call must pass through one of these. Every public entry point is
 /// wrapped, so an entry point that reaches another one counts its work twice
 /// and nests the inner duration inside the outer; the internal `*_inner`
 /// spellings exist for exactly that reason and are what a wrapped path calls.
@@ -4308,7 +4308,7 @@ const _: () = assert!(
 mod connect_backoff_tests {
     use super::{CONNECT_BACKOFF_S, CONNECT_RETRIES};
 
-    /// The retry count is DERIVED from the ladder. If someone raises the
+    /// The retry count is derived from the ladder. If someone raises the
     /// count alone, the index clamp silently repeats the last wait instead
     /// of erroring, so the coupling is the thing worth asserting.
     #[test]
@@ -4350,11 +4350,11 @@ mod realise_timer_tests {
 
     /// These tests read and bump the process-global `BUILD_PATHS_CALLS`, and
     /// cargo runs them as threads in one process, so an unserialised pair
-    /// makes the delta assertion fail intermittently. FILE SCOPE, as the
+    /// makes the delta assertion fail intermittently. File scope, as the
     /// suite convention requires for locks over process-global state.
     static TIMER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// The guard must record on EVERY exit, which is the whole reason it is a
+    /// The guard must record on every exit, which is the whole reason it is a
     /// Drop impl and not a timed block. An early return that skips the
     /// accounting would understate exactly the slow call worth catching.
     #[test]
@@ -4529,12 +4529,12 @@ mod realise_memo_tests {
         assert!(matches!(f.claim(owned(&["b.drv"])), Claim::Held(_)));
     }
 
-    /// The function was extracted because THIS is where a bug would hide, and
-    /// then nothing tested it. A demotion pushes a slot AFTER the original
+    /// The function was extracted because this is where a bug would hide, and
+    /// then nothing tested it. A demotion pushes a slot after the original
     /// misses, so the input is not ascending; the caller rebuilds the request
     /// vector from the result and `merge_hits_and_misses` pairs
     /// `miss_slots[k]` with `built[k]`, so a non-ascending return hands a real
-    /// store path to the WRONG input and fails three layers away in a compile.
+    /// store path to the wrong input and fails three layers away in a compile.
     #[test]
     fn a_demoted_slot_is_sorted_back_into_place() {
         // Slots 1 and 4 missed outright; slot 0 was a hit demoted by the stat,
@@ -4612,13 +4612,13 @@ mod uploaded_drv_retention_tests {
     ///
     /// The gate was `in_drv` alone until the qtwebengine OOM, which showed the
     /// map costing 16,020 MiB at 20,000 tasks with nothing on that route ever
-    /// reading it back. `in_drv` is now the DEFAULT and the driver's own
+    /// reading it back. `in_drv` is now the default and the driver's own
     /// knowledge of its reader is the override.
     ///
     /// Asserted on the source because the branch needs a live daemon to
     /// exercise and the INVARIANT is what must not drift.
     ///
-    /// MATCHED LINE-WISE, NOT ON EXACT INDENTATION. The first version searched
+    /// Matched line-wise, not on exact INDENTATION. The first version searched
     /// for the map name followed by a newline and exactly sixteen spaces, so
     /// any reformat made the search return None and the test panicked with
     /// "the retaining insert must still exist" - naming a deletion that had
@@ -4638,7 +4638,7 @@ mod uploaded_drv_retention_tests {
     }
 
     /// The check above must fail when the guard is gone, or it asserts
-    /// nothing - and it must NOT fail merely because the code was reformatted,
+    /// nothing - and it must not fail merely because the code was reformatted,
     /// which is how the previous version broke. Both directions, on the two
     /// matchers the live check uses, so the control cannot drift from it.
     #[test]
@@ -4668,7 +4668,7 @@ mod uploaded_drv_retention_tests {
         assert_eq!(find_guard(&unguarded, insert), None, "no guard to find");
     }
 
-    /// The line retaining the uploaded .drv, found by CONTENT rather than by
+    /// The line retaining the uploaded .drv, found by content rather than by
     /// indentation. The window is what separates it from the read a few lines
     /// above: both name the map, only one of them inserts.
     ///
@@ -4776,7 +4776,7 @@ mod nar_streaming_tests {
                 Ok(())
             });
             let mut sink = Vec::new();
-            // Drain FIRST, join second - the order the real call site uses.
+            // Drain first, join second - the order the real call site uses.
             reader.read_to_end(&mut sink).await.unwrap();
             producer.await.unwrap().unwrap();
             sink.len()
@@ -4872,10 +4872,10 @@ mod nar_upload_memo_tests {
     }
 }
 
-/// Record an upload against its key, ONLY when the key could be stamped.
+/// Record an upload against its key, only when the key could be stamped.
 ///
 /// An unstattable key must stay a miss forever rather than be remembered
-/// under a stamp of zero. A zero-stamped entry can never be HIT - the hit
+/// under a stamp of zero. A zero-stamped entry can never be hit - the hit
 /// path needs a stamp too - so the damage is not a wrong answer: it is that
 /// `nar_stamps_to_save` persists the entry, the next run seeds it, and the
 /// cache carries a growing set of entries no lookup can ever use.
@@ -4891,7 +4891,7 @@ mod nar_upload_memo_tests {
 /// enclosing upload needs a connection and this decision does not, so a
 /// test of the decision would otherwise have to assert around one.
 ///
-/// It answers only on a stamp that matches in BOTH size and mtime. Size
+/// It answers only on a stamp that matches in both size and mtime. Size
 /// alone would adopt a same-length rewrite of a file, which is the shape an
 /// edit to a version string or a generated header takes; mtime alone would
 /// adopt a restored copy. The `None` stamp is the unstattable key, which can
@@ -4986,40 +4986,40 @@ fn remember_nar_stamp(map: &Stamps, key: &Path, stamp: Option<(u64, u128)>, sp: 
 ///
 /// - cgroup race: nix's `destroyCgroup` checks that a build cgroup and its
 ///   files exist and then uses them, and a worker can lose that window to
-///   another worker tearing down the same cgroup (libxcrypt under make -j,
-///   2026-08-23: ENOENT opening `cgroup.kill`). Its mirror is a create
-///   that finds a cgroup a dying worker has not yet removed (fftw,
-///   2026-08-23: EEXIST). `cgroup_race` lists every step nix master
+///   another worker tearing down the same cgroup (libxcrypt under make -j,:
+///  ENOENT opening `cgroup.kill`). Its mirror is a create
+///   that finds a cgroup a dying worker has not yet removed (fftw,:
+///  EEXIST). `cgroup_race` lists every step nix master
 ///   (2984107c2527) can lose it at and how nix words each.
 /// - user-lock euid race: "the Nix user should not be a member of
 ///   'nixbld'" from SimpleUserLock::acquire's sanity check
 ///   (lock->uid == getuid() || geteuid()) inside the multithreaded
 ///   daemon worker, whose euid another thread can hold at a build
 ///   user's uid at the instant the recursive daemon thread acquires a
-///   lock. Measured 2026-08-23: one refusal among concurrent successes
+///   lock. Measured: one refusal among concurrent successes
 ///   in the same gnutar sandbox, unreproducible serially on the same
 ///   derivation; no nixbld member shares a uid with the daemon, so a
 ///   clean acquire cannot throw. An upstream nix bug, not a verdict.
 ///   Polarity: a GENUINE misconfiguration (a root-uid group member)
 ///   fails every retry and still surfaces after the bounded ladder.
 fn transient_daemon_error(msg: &str) -> bool {
-    // THE GROUP CLAUSE IS SCOPED THE WAY THE CGROUP ONE IS, and it was not.
+    // The group clause is scoped the way the cgroup one is, and it was not.
     // `should not be a member of` alone is an unanchored substring, and this
-    // function is handed daemon error text that CARRIES A FAILING BUILD'S OWN
-    // OUTPUT, so a diagnostic using that phrase would be read as the nixbld
+    // function is handed daemon error text that carries a failing build's own
+    // output, so a diagnostic using that phrase would be read as the nixbld
     // race. The polarity is the dangerous one: a false TRUE here suppresses a
     // verdict and retries a build that genuinely failed, where a false FALSE
     // only reports the race as terminal. Unwitnessed, and tightened because
     // the consumer hit the same shape in an audit arm whose `/nonexistent`
     // literal matched the English phrase `inactive/nonexistent` in a kernel
-    // UAPI doc comment (2026-10-03). Nix's own text names the user and the
+    // UAPI doc comment. Nix's own text names the user and the
     // group; a compiler cannot.
     cgroup_race(&without_sgr(msg))
         || (msg.contains("should not be a member of") && msg.contains("Nix user"))
 }
 
 /// Whether a daemon-reported error is one of [`transient_daemon_error`]'s
-/// races, read from the message WITH its traces. Nix sends a failed
+/// races, read from the message with its traces. Nix sends a failed
 /// `writeFile`'s operation and errno as the message ("write of 1 bytes: No
 /// such device") and the file as a trace ("writing file ..."), and
 /// harmonia's `Display` carries only the message.
@@ -5191,7 +5191,7 @@ mod daemon_error_text_tests {
         assert!(text.contains("Argument list too long"), "{text}");
     }
 
-    /// THE CLASSIFIER READS THE TRACES. Nix master sends a failed
+    /// The classifier reads the traces. Nix master sends a failed
     /// `cgroup.kill` write as the message "write of 1 bytes: No such
     /// device" and the file as a trace, so a classifier handed only the
     /// message (harmonia's `Display`) could never see the race.
@@ -5253,7 +5253,7 @@ mod transient_error_tests {
     const CG: &str =
         "/sys/fs/cgroup/nixbuild/nix-daemon/nix-build@mv5ywykr0p8kfr8d3xcq6v0s7ql1na2n-872415232";
 
-    /// The two texts recorded when the clauses were written (2026-08-23),
+    /// The two texts recorded when the clauses were written,
     /// older nix with uncoloured paths.
     #[test]
     fn the_recorded_cgroup_race_texts_are_transient() {
@@ -5402,11 +5402,11 @@ mod transient_error_tests {
         assert!(!transient_daemon_error(
             "missing system features: builder-rpc-v0"
         ));
-        // A File exists OUTSIDE the cgroup path is a real collision.
+        // A File exists outside the cgroup path is a real collision.
         assert!(!transient_daemon_error(
             "copying '/build/out' to '/nix/store/x': File exists"
         ));
-        // THE GROUP PHRASE INSIDE A BUILD'S OWN OUTPUT IS NOT THE RACE. The
+        // The group phrase inside a build's own output is not the race. The
         // daemon's error text carries the failing build's log, so an
         // unanchored match on the phrase alone retried a real failure.
         assert!(!transient_daemon_error(
@@ -5455,11 +5455,11 @@ mod nar_stamp_hit_tests {
 
     #[test]
     fn an_unstattable_key_cannot_hit_a_zero_stamped_entry() {
-        // The zero case, and the entry is stamped ZERO on purpose. Stamped
+        // The zero case, and the entry is stamped zero on purpose. Stamped
         // anything else the assertion holds for the wrong reason, since the
         // comparison fails on the values and the missing stamp is never the
         // thing under test; a mutant substituting a zero default for the
-        // absent stamp survived exactly that fixture. Here the default WOULD
+        // absent stamp survived exactly that fixture. Here the default would
         // match, so only refusing to compare at all keeps this green, which
         // is the guard remember_nar_stamp's note relies on.
         let k = Path::new("/build/vanished.c");

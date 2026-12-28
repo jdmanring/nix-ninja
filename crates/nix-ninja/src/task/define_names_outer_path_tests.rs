@@ -23,7 +23,7 @@ fn a_separate_d_and_path_takes_the_raw_arm() {
     ));
 }
 
-// THE ZERO CASE: an -I path and the output itself keep the placeholder.
+// The zero case: an -I path and the output itself keep the placeholder.
 #[test]
 fn an_include_of_the_outer_output_keeps_the_placeholder() {
     assert!(!define_names_outer_path(
@@ -65,10 +65,10 @@ fn an_include_in_nix_cflags_compile_keeps_the_placeholder() {
     assert!(!defines_outer(&vars, &outer()));
 }
 
-// The rewritten value must NOT take the raw arm: after the placeholder
+// The rewritten value must not take the raw arm: after the placeholder
 // rewrite the real path is gone and nothing compiled-time remains.
 // The runner asks before it rewrites the values for exactly this
-// reason (nss secload, 2026-11-04: the predicate fired on raw
+// reason (nss secload: the predicate fired on raw
 // values and never in production until then).
 #[test]
 fn a_rewritten_define_keeps_the_placeholder() {

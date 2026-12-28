@@ -1,5 +1,5 @@
-//! The lookup `new_task` hands `rebind_produced_inputs`. WHAT THESE
-//! ASSERTIONS CANNOT REACH IS THE CALL'S POSITION: it must run after every
+//! The lookup `new_task` hands `rebind_produced_inputs`. What these
+//! assertions cannot reach is the call's position: it must run after every
 //! upload route in `new_task`, and only `-t drv` over the real edge (or a
 //! package build) witnesses that.
 use super::produced_output;

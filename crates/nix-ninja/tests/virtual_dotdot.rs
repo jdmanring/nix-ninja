@@ -1,4 +1,4 @@
-//! A GENERATED HEADER SPELLED WITH `..` NEVER MATCHES ITS DECLARATION.
+//! A generated header spelled with `..` Never matches its declaration.
 //!
 //! `virtual_paths` is keyed by the path the build graph declares, and
 //! `canonicalize_cached` probes it with `include_dir.join(spelling)` exactly
@@ -8,7 +8,7 @@
 //! it yet.
 //!
 //! `lexical_normalize` already exists a few lines above for this, and is
-//! applied to the SPELLING recorded for the compiler and not to the KEY. The
+//! applied to the spelling recorded for the compiler and not to the KEY. The
 //! two are different paths through the same function.
 //!
 //! Reached from `crates/nix-ninja` on purpose: the fix lives in
@@ -112,7 +112,7 @@ fn a_preprocessed_fortran_source_declares_the_original_it_was_made_from() {
          compile runs in a sandbox without it: {got:?}"
     );
 
-    // NEGATIVE CONTROL, and it is the half that matters: the same markers in
+    // Negative control, and it is the half that matters: the same markers in
     // a file that is not CMake's `-pp.` spelling must declare nothing, or
     // every preprocessed C source drags its whole system include set in.
     let plain = dir.join("plain.f");

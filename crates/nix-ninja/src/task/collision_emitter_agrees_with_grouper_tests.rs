@@ -1,7 +1,7 @@
 use super::{collision_groups, relative_from};
 use std::path::PathBuf;
 
-/// Drive the REAL detector to get the key, then the REAL round trip the
+/// Drive the real detector to get the key, then the real round trip the
 /// emitter uses, so both halves of the agreement are exercised.
 #[test]
 fn the_detected_key_survives_the_emitter_round_trip() {

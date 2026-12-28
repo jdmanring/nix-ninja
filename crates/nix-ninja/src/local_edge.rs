@@ -1,4 +1,4 @@
-//! LOCAL EDGES: the few edges the outer driver runs itself, in the package
+//! Local edges: the few edges the outer driver runs itself, in the package
 //! sandbox, instead of emitting a task derivation for them.
 //!
 //! qtwebengine's CMake layer drives a second build system. A `cmake -P
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(local_edge(NESTED, false, is_drop_in, false), None);
     }
 
-    /// The pair the guard reads: drop-in AND `-C`. Without `-C` the drop-in
+    /// The pair the guard reads: drop-in and `-C`. Without `-C` the drop-in
     /// builds the outer tree itself.
     #[test]
     fn the_drop_in_without_a_directory_is_not() {

@@ -24,7 +24,7 @@ pub struct BuildConfig {
     pub is_output_derivation: bool,
     /// `--allow-host-commands`.
     pub allow_host_commands: bool,
-    /// A subtool asked what the driver WOULD emit. `-t drv` and `-t compdb`
+    /// A subtool asked what the driver would emit. `-t drv` and `-t compdb`
     /// answer a question about the graph, so the step they are asked about is
     /// not built and nothing is placed in the outer derivation's output. A
     /// generated header a compile reads is still built, because what it
@@ -41,8 +41,8 @@ pub struct BuildConfig {
 
 /// The nix system string for the machine this driver is running on.
 ///
-/// UPSTREAM #14 (aarch64 support). This was the literal `"x86_64-linux"`, and
-/// it is stamped into `drv.platform` of EVERY emitted derivation, so on any
+/// Upstream #14 (aarch64 support). This was the literal `"x86_64-linux"`, and
+/// it is stamped into `drv.platform` of every emitted derivation, so on any
 /// other host nix-ninja emitted derivations that host could not build. That
 /// is one of the things #14 needs and it is not the only one - see
 /// `docs/todo.md` for what remains, which is mostly testing this on real
@@ -52,9 +52,9 @@ pub struct BuildConfig {
 /// both are for cross and remote-builder setups that legitimately want a
 /// platform that is not the host's.
 ///
-/// Where that override IS and IS NOT reachable, because the first draft of
+/// Where that override is and is not reachable, because the first draft of
 /// this comment claimed more than it had: it works for a bare `nix-ninja`
-/// invocation, which is local mode. It does NOT reach the driver running
+/// invocation, which is local mode. It does not reach the driver running
 /// inside a derivation - the sandbox does not carry the invoker's
 /// environment, and neither `mkMesonPackage` nor `mkCMakePackage` plumbs it
 /// through. Reproducing #14's emission path under the packaged helpers needs
@@ -99,7 +99,7 @@ pub fn resolve_system(flag: Option<&str>, env: Option<&str>, arch: &str, os: &st
 
 /// The nix system string for a compile-target arch and OS.
 ///
-/// These are the driver's COMPILE TARGET, not a runtime reading of the
+/// These are the driver's compile target, not a runtime reading of the
 /// machine. They agree for a natively built binary and disagree under binfmt
 /// emulation or when a remote builder runs a foreign binary; the override is
 /// the escape hatch for those.
@@ -221,12 +221,12 @@ pub fn build(
     config: BuildConfig,
     rpc_client: &Arc<BuilderRpcClient>,
 ) -> Result<Built> {
-    // THE BUILD-DIR WALK IS OFF FOR A ONE-EDGE COMPILE. The compiler drop-in
+    // The build-dir walk is off for a one-edge compile. The compiler drop-in
     // (a `cc` shim) starts one driver per `cc -c` under
     // make's own -j, and every file in the tree registered as an opaque
     // input, per driver, is both the cost that dominates a small compile and
     // a race: libtool's transient `x.loT` vanished between the walk listing
-    // it and canonicalize (alsa-lib, 2026-08-23). A gcc task takes no
+    // it and canonicalize (alsa-lib). A gcc task takes no
     // implicit-input blanket, so the walk bought it nothing; its headers
     // arrive through deps = gcc.
     let walk = std::env::var_os("NIX_NINJA_NO_BUILD_DIR_SCAN").is_none();
@@ -296,7 +296,7 @@ pub fn build(
         })?;
     }
 
-    // THE STATIC PRODUCER INDEX, built before the schedule starts and
+    // The static producer index, built before the schedule starts and
     // shared read-only with the worker threads. A miss that an unordered
     // producer answers defers the task instead of emitting a derivation
     // that would fail in the sandbox; the index is the static answer.
@@ -305,7 +305,7 @@ pub fn build(
 
     let mut scheduler = Scheduler::new(&mut loader.graph, &mut runner);
 
-    // DYNDEP, AND IT HAS TO HAPPEN BEFORE ANY REAL TARGET IS WANTED.
+    // Dyndep, and it has to happen before any real target is wanted.
     //
     // A dyndep file is produced by one edge and amends others: a Fortran
     // compile that writes `mymodule.mod` declares it as an implicit
@@ -314,7 +314,7 @@ pub fn build(
     //
     // Ninja loads each dyndep file when an edge bound to it becomes
     // ready. That is not enough here, and the ground truth says why: the
-    // consuming edge's ONLY order-only input is its OWN dyndep file, so
+    // consuming edge's only order-only input is its own dyndep file, so
     // nothing orders it after the dyndep file of the target that produces
     // the module. Loading lazily would let a consumer be scheduled while
     // `mymodule.mod` still has no producing edge, and a module with no
@@ -359,7 +359,7 @@ pub fn build(
     }
     for (_, fid) in &target_fids {
         // Was `let _ = scheduler.want_file(fid)`. want_file is what detects a
-        // dependency CYCLE, so discarding its Result turned the one error it
+        // dependency cycle, so discarding its Result turned the one error it
         // exists to raise into a build that proceeds and fails later
         // somewhere else.
         scheduler.want_file(*fid)?;
@@ -389,7 +389,7 @@ pub fn build(
     }
 
     // Persist the cross-run caches at end of run, not only on the
-    // 500-task tick: a drop-in driver runs ONE task per invocation and
+    // 500-task tick: a drop-in driver runs one task per invocation and
     // so never reached the tick, which left the resolve cache and the
     // NAR stamp cache inert for exactly the mode with the most restarts.
     if let Err(e) = task::persist_resolve_caches(rpc_client, &config.store_dir) {
@@ -418,11 +418,11 @@ pub fn build(
             }
         }
         if resolved.is_empty() {
-            // AN EMPTY PHONY TARGET IS A SUCCESSFUL NO-OP, not a missing
+            // An empty phony target is a successful no-op, not a missing
             // file. A header-only CMake project emits `build all: phony`
             // with zero inputs (opencl-headers 2026.05.29: every real edge
             // is a utility target outside `all`), and real ninja exits 0
-            // having done nothing. Only a target that is NOT a phony and
+            // having done nothing. Only a target that is not a phony and
             // still resolved to nothing is the defect this error names.
             if runner.is_phony(fid) {
                 eprintln!("nix-ninja: target {name} is an empty phony; nothing to build");
@@ -447,14 +447,14 @@ pub fn build(
             }
         }
     }
-    // EVERY TASK OUTPUT, not only the requested targets', when asked. The
-    // drop-in's install step runs in the OUTER derivation: CMake's
+    // Every task output, not only the requested targets', when asked. The
+    // drop-in's install step runs in the outer derivation: CMake's
     // cmake_install.cmake copies libraries, plugins, the syncqt include
     // tree and generated .pri files out of the build dir by absolute path,
     // and `ninja install` through this driver cannot do that - a task
     // sandbox has no $out and no view of the other tasks' outputs
     // (qtsvg: "file INSTALL cannot find .../lib/libQt6Svg.so.6.11.1",
-    // 2026-08-23). So the build dir has to look built before the installer
+    //). So the build dir has to look built before the installer
     // runs, and `all` alone leaves every intermediate absent. Opt-in by
     // environment because it is what the ninja drop-in wants and not what
     // a plain `nix-ninja <target>` caller expects to find on disk.
@@ -479,7 +479,7 @@ pub fn build(
     let outputs = runner.with_sibling_trees(outputs);
 
     // The edges real ninja would consult for this tree: every non-phony build
-    // whose outputs are ALL in the placed set. The CLI writes ninja's state for
+    // whose outputs are all in the placed set. The CLI writes ninja's state for
     // them once placement succeeds (`ninja_state`).
     let placed: HashSet<&Path> = outputs.iter().map(|df| df.build_path.as_path()).collect();
     let edges: Vec<ninja_state::Edge> = loader
@@ -514,7 +514,7 @@ pub fn build(
     // useless without the sibling, and the sibling is not a requested
     // target when only the alias is (openfec: `all` names the alias phony,
     // the installer copies through it, and the library it pointed at was
-    // never placed; configuration B, 2026-09-04).
+    // never placed; configuration B).
     let all: HashMap<PathBuf, DerivedFile> = std::mem::take(&mut runner.derived_files)
         .into_values()
         .map(|df| (df.build_path.clone(), df))
@@ -556,7 +556,7 @@ fn phony_members(graph: &Graph, target: FileId) -> Vec<FileId> {
 /// nothing. Placement realises shallowest first (`local::realise_in_waves`), so a request goes
 /// in over inputs that are already valid: a request over an UNBUILT
 /// closure peaks the daemon worker at about twice the valid one's memory
-/// (fan-in fixture, 2026-12-03: 5,654 against 2,631 MiB). A cycle member's
+/// (fan-in fixture: 5,654 against 2,631 MiB). A cycle member's
 /// back edge is ignored rather than followed.
 pub fn placement_depths(graph: &Graph, placed: &HashSet<&Path>) -> HashMap<PathBuf, u32> {
     // 0 for an edge not come to, 1 for one its own inputs are asked for, else
@@ -620,7 +620,7 @@ pub fn targets_to_build(
 
 /// The named targets less the manifest this run loaded.
 ///
-/// A REQUEST FOR THE LOADED MANIFEST IS ALREADY ANSWERED. qemu 11.1.2's
+/// A request for the loaded manifest is already answered. qemu 11.1.2's
 /// GNUmakefile runs `ninja build.ninja` to refresh a stamp, and real ninja
 /// answers "no work to do" because configure has just written the file. The
 /// driver judges no freshness, so it built meson's regeneration edge as a
@@ -879,7 +879,7 @@ struct BuildStates {
 
     /// Edges with a command the want phase reached: the denominator
     /// `resolved n/total` prints against. Counted separately from
-    /// `total_pending` because phonies never resolve (TASKS only counts
+    /// `total_pending` because phonies never resolve (tasks only counts
     /// the resolve path in `start` that phonies return before), so a
     /// denominator that included them could never converge.
     total_wanted: usize,
@@ -1006,7 +1006,7 @@ impl BuildStates {
 
         self.set(bid, state);
         // First visit only (the early return above skips the visited):
-        // an edge with a command is one `start` will resolve and TASKS
+        // an edge with a command is one `start` will resolve and tasks
         // will count, so the denominator converges with the numerator.
         if build.cmdline.is_some() {
             self.total_wanted += 1;
@@ -1191,7 +1191,7 @@ impl<'a> Scheduler<'a> {
         new: &[n2::graph::FileId],
     ) -> Result<()> {
         task::uncount_deferred_resolve();
-        // THE CYCLE GUARD, before any graph edit. A candidate can be a
+        // The cycle guard, before any graph edit. A candidate can be a
         // spelling in a branch the build never takes, kept because the
         // confirming preprocessor run could not finish, so a cycle through
         // its producer is no reason to stop a build real ninja completes. A
@@ -1204,7 +1204,7 @@ impl<'a> Scheduler<'a> {
             );
         }
         if new.is_empty() {
-            // NOTHING NEW TO ADD: the re-run missed again with the producer's
+            // Nothing new to add: the re-run missed again with the producer's
             // output already an input, so that output does not supply the
             // header (a dead `#if` spelling inside a module tree). The task
             // did not emit, so returning here would leave the edge Running
@@ -1226,7 +1226,7 @@ impl<'a> Scheduler<'a> {
         for fid in &new {
             dyndep::add_implicit_input(self.graph, consumer, *fid);
         }
-        // WANT THE PRODUCER. A target-only run (`nix-ninja <one object>`)
+        // Want the producer. A target-only run (`nix-ninja <one object>`)
         // never wanted an edge outside that object's closure, and an
         // Unneeded producer is never scheduled: the consumer would wait in
         // Want forever and the run would stop with it unbuilt.
@@ -1268,7 +1268,7 @@ impl<'a> Scheduler<'a> {
     fn run(&mut self) -> Result<usize> {
         // NIX_NINJA_KEEP_GOING=1 is ninja's -k: a failed task abandons its
         // dependents (they stay unready forever) while every independent
-        // subtree drains, so ONE run surfaces every distinct failure -
+        // subtree drains, so one run surfaces every distinct failure -
         // built for the qtwebengine campaign, where each run otherwise
         // costs a round trip per undeclared-input convention. The run
         // still exits nonzero, with the failure count.
@@ -1324,7 +1324,7 @@ impl<'a> Scheduler<'a> {
             running -= 1;
             if ok {
                 if let Some(defer) = defer {
-                    // A DISCOVERED DEFERRAL: the task's own miss was answered
+                    // A discovered deferral: the task's own miss was answered
                     // by the producer index before any store write, so the
                     // edge is re-queued with the producer's node added as an
                     // implicit input. The re-run resolves that input like
@@ -1367,7 +1367,7 @@ mod system_tests {
     /// gets stamped into `drv.platform` on the machine everything was built
     /// on. `host_nix_system()` replaced a literal, and a replacement for a
     /// literal is only free if it returns the same string.
-    // Both tests mutate ONE process-wide variable, and cargo runs them as
+    // Both tests mutate one process-wide variable, and cargo runs them as
     // threads in one process. Without this lock they interleave and the
     // platform guard reads "aarch64-linux" and fails - intermittently, which
     // is the worst outcome for a test whose entire job is to fail loudly if
@@ -1447,7 +1447,7 @@ mod system_tests {
     }
 }
 
-/// THE DEFERRAL REQUEUE, run on the production state machine without a
+/// The deferral requeue, run on the production state machine without a
 /// Runner. `handle_deferred_input` is the scheduler half; it needs a
 /// `Scheduler`, which needs a `Runner`, which needs a store. What the
 /// design pins here is the state the graph edit must leave behind, and
@@ -1467,7 +1467,7 @@ mod deferred_input_tests {
     use n2::graph::BuildId;
 
     /// A Running edge moves back to Want with the pending count
-    /// UNTOUCHED, and then to Ready, which queues it. The mutant this
+    /// untouched, and then to Ready, which queues it. The mutant this
     /// catches: `set` decrementing `total_pending` on Running->Want (the
     /// run would end early, abandoning the edge) or skipping the Ready
     /// push (the edge would never run).

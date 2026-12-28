@@ -84,7 +84,7 @@ fn a_builder_path_is_the_store_one_unless_a_stable_one_is_configured() {
     // derivation has always carried, and the ABI is irrelevant there:
     // the store path is already the generation. This is the arm that
     // says the knob costs nothing while it is off, and it is taken with
-    // the ABI BOTH ways so a guard written on the wrong condition, one
+    // the ABI both ways so a guard written on the wrong condition, one
     // refusing whenever the ABI is unset, fails here rather than passing
     // as a stricter rule.
     assert_eq!(
@@ -139,14 +139,14 @@ fn a_builder_path_is_the_store_one_unless_a_stable_one_is_configured() {
     );
 }
 
-/// THE MISCONFIGURATION THE KNOB MAKES REACHABLE, and it is the one
+/// The MISCONFIGURATION the knob makes reachable, and it is the one
 /// failure this design adds rather than removes. A stable builder with no
 /// generation keys every task derivation on nothing, so a later change to
 /// what a task writes reuses banked outputs silently and forever. The
 /// three arms above are the control this one needs: an unconditional
 /// error satisfies the refusal and fails them, which is what a guard
 /// written as "no ABI, no emission" would be.
-/// THE BINARY IS NOT REQUIRED ON PATH WHERE IT IS NOT KEYED. A consumer
+/// The binary is not required on PATH where it is not keyed. A consumer
 /// that reads the driver through the sandbox mount drops it from its
 /// inputs, so it is absent from PATH; resolving it anyway failed every
 /// task. The control arm proves the unset case still resolves, so the
@@ -170,7 +170,7 @@ fn a_stable_builder_needs_no_binary_on_path() {
     assert_eq!(keyed_store_path(&store_dir, &None), "");
 }
 
-/// TWO TOOL RULES A ROUND FAILED ON, pinned through `Tools::resolved_by`
+/// Two tool rules a round failed on, pinned through `Tools::resolved_by`
 /// with a fixture lookup, so no PATH is touched. hicolor-icon-theme has no
 /// compile edge and no `cc` on PATH, so building `Tools` must not need
 /// one (`7fb756e`), while a task that does is still refused. colord's and
@@ -234,7 +234,7 @@ fn a_stable_builder_without_a_generation_is_refused() {
     );
 }
 
-/// A NON-ABSOLUTE VALUE USED TO BE DISCARDED IN SILENCE, which is the
+/// A non-absolute value used to be discarded in silence, which is the
 /// same end state as the refusal above reached by a typo: the reader
 /// filtered on a leading slash, so the builder stayed the store path, the
 /// keying report stayed quiet because no builder read as configured, and
@@ -268,7 +268,7 @@ fn a_non_absolute_stable_builder_is_refused_rather_than_discarded() {
     );
 }
 
-/// THE GENERATION IS NOT A KEY ON ITS OWN. With both binaries still keyed
+/// The generation is not a key on its own. With both binaries still keyed
 /// on their store paths a generation distinguishes nothing, so emitting
 /// it is a global re-key with no benefit, and `report_keying_once` is
 /// silent about it because neither builder is configured.
@@ -282,7 +282,7 @@ fn a_generation_alone_does_not_reach_the_key() {
     assert_eq!(abi_in_key(true, None), None);
 }
 
-/// A SET BUT UNPARSEABLE LIMIT USED TO READ AS AN UNSET ONE, which is the
+/// A set but unparseable limit used to read as an unset one, which is the
 /// silent-discard class the builder path readers had: a configured value
 /// dropped for being unreadable, with the default supplying a verdict.
 /// Gates set this to 0 so that a discovery mechanism is tested rather than
@@ -302,7 +302,7 @@ fn an_unparseable_implicit_limit_is_refused_rather_than_defaulted() {
 #[test]
 fn a_cd_walk_normalises_dotdot_and_a_leading_relative_cd() {
     let bd = Path::new("/build/source/build");
-    // `..` REACHES THIS CODE: the driver rewrites an ancestor cd target
+    // `..` Reaches this code: the driver rewrites an ancestor cd target
     // to a bare `..` (shaderc). `Path::join` does not collapse it, and a
     // declared output spelled `sub/../b` is a second spelling of a path
     // that already has one, which is the collision the dav1d and dtc rows
@@ -313,7 +313,7 @@ fn a_cd_walk_normalises_dotdot_and_a_leading_relative_cd() {
         bd,
     );
     assert_eq!(v, vec![PathBuf::from("b")]);
-    // A leading RELATIVE cd composes against the build dir rather than
+    // A leading relative cd composes against the build dir rather than
     // being taken as the base outright.
     let v = undeclared_outputs(&[], Some("cd sub && cmake -E create_symlink a b"), bd);
     assert_eq!(v, vec![PathBuf::from("sub/b")]);
@@ -321,11 +321,11 @@ fn a_cd_walk_normalises_dotdot_and_a_leading_relative_cd() {
 
 #[test]
 fn preprocessor_fallback_adds_to_the_scan_rather_than_replacing_it() {
-    // gnum4-1.4.21, 2026-08-24. quotearg.c trips the computed-include
+    // gnum4-1.4.21. quotearg.c trips the computed-include
     // detector, so the driver fell back to `gcc -MM`. That depfile omits
     // every header gcc marks as a system header, and gnulib writes
-    // `#pragma GCC system_header` into the wchar.h it GENERATES INTO THE
-    // BUILD DIRECTORY - so the fallback dropped a file that had to be
+    // `#pragma GCC system_header` into the wchar.h it generates into the
+    // build directory - so the fallback dropped a file that had to be
     // materialized, the task compiled against the system wchar.h, and it
     // died on an implicit declaration of mbszero.
     //
@@ -366,7 +366,7 @@ fn preprocessor_fallback_adds_to_the_scan_rather_than_replacing_it() {
 /// and the error propagates out of the closure walk, so the whole
 /// invocation dies naming no file. Twelve dependents stood behind glib.
 ///
-/// CALLS THE LISTING RATHER THAN THE HELPER, because the helper was
+/// Calls the listing rather than the helper, because the helper was
 /// already correct and already tested while this site did not ask it.
 /// The assertion is the fourth site's shape: no input yields a path that
 /// cannot be opened.
@@ -377,7 +377,7 @@ fn preprocessor_fallback_adds_to_the_scan_rather_than_replacing_it() {
 #[test]
 fn a_one_component_relative_dir_lists_siblings_and_excludes_itself() {
     let _g = CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    // NOT KEYED ON THE PID ALONE: a name that recurs across runs makes a
+    // Not keyed on the PID alone: a name that recurs across runs makes a
     // stale directory another run's fixture, which is a live flake in
     // this repository's own suite.
     let uniq = std::time::SystemTime::now()
@@ -405,7 +405,7 @@ fn a_one_component_relative_dir_lists_siblings_and_excludes_itself() {
              spelled as: {names:?}"
     );
 
-    // THE SPELLING IS THE SECOND HALF, and it is the residual the first
+    // The spelling is the second half, and it is the residual the first
     // version of this fix shipped. A returned `./glib` is a second name
     // for one directory; the capped walk's memo and the closure's visited
     // set both key on the exact path, so one directory under two
@@ -416,7 +416,7 @@ fn a_one_component_relative_dir_lists_siblings_and_excludes_itself() {
         "a sibling of a bare name must be spelled as a bare name: {got:?}"
     );
 
-    // A DIRECTORY WITH NO NAME HAS NO SIBLINGS. The closure is seeded
+    // A directory with no name has no siblings. The closure is seeded
     // with `.` for a script named with no directory component, and
     // reading the parent of `.` returns the working directory's own
     // CHILDREN - described as siblings, spelled unlike the walk's own
@@ -433,20 +433,20 @@ fn a_one_component_relative_dir_lists_siblings_and_excludes_itself() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-// LIVES IN THIS CRATE ON PURPOSE, NOT IN deps-infer WHERE ITS SUBJECT IS.
-// nix-ninja-task's src fileset covers crates/deps-infer, so ANY edit
+// Lives in this crate on purpose, not in deps-infer where its subject is.
+// nix-ninja-task's src fileset covers crates/deps-infer, so any edit
 // there - a test included - re-keys the task binary, and the task binary
-// is an input of every per-TU derivation. Measured 2026-08-24: adding
+// is an input of every per-TU derivation. Measured: adding
 // this test to c_include_parser.rs moved nix-ninja-task's drvPath from
 // 2ai4n9fh to da3j2y88 and would have invalidated all 37,704 banked
-// outputs of the campaign. crates/nix-ninja is NOT in that fileset, and
+// outputs of the campaign. crates/nix-ninja is not in that fileset, and
 // the function under test is pub, so the coverage costs nothing.
 #[test]
 fn angle_include_resolves_against_dash_i_dot() {
-    // m4-1.4.21, 2026-08-24, the first REAL failure of the campaign that
-    // was not a daemon disconnect. gnulib GENERATES a replacement
+    // m4-1.4.21, the first real failure of the campaign that
+    // was not a daemon disconnect. gnulib generates a replacement
     // `wchar.h` into the build directory and declares `mbszero` in it;
-    // quotearg.c reaches it as `#include <wchar.h>`, an ANGLE include
+    // quotearg.c reaches it as `#include <wchar.h>`, an angle include
     // resolved through `-I.` alone, since automake's DEFAULT_INCLUDES is
     // exactly `-I.`. If that header is not materialized into the task,
     // the angle include silently finds the SYSTEM wchar.h, which has no
@@ -455,9 +455,9 @@ fn angle_include_resolves_against_dash_i_dot() {
     //
     // The failure direction is what makes it worth a test: a quoted
     // include that is missing fails as "No such file", loudly and at the
-    // right place. An angle include that is missing SUCCEEDS at finding
+    // right place. An angle include that is missing succeeds at finding
     // the wrong file.
-    // A POISONED LOCK IS RECOVERED FROM, NOT PROPAGATED. One failing test
+    // A POISONED lock is recovered from, not PROPAGATED. One failing test
     // would otherwise turn every other chdir test into a lock error, and
     // the panic it reports names the mutex rather than the assertion that
     // failed - which is the wrong place to send a reader.
@@ -501,7 +501,7 @@ fn angle_include_resolves_against_dash_i_dot() {
         names.iter().any(|n| n == "wchar.h"),
         "the generated wchar.h reached only through -I. was not collected: {names:?}"
     );
-    // The quoted include is the POSITIVE CONTROL. Without it a walk that
+    // The quoted include is the positive control. Without it a walk that
     // collected nothing at all would fail the assertion above for a
     // reason that has nothing to do with angle includes.
     assert!(

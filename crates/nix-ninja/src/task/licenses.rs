@@ -56,7 +56,7 @@ pub(super) fn licenses_invocation(args: &[String]) -> Option<String> {
 /// Options that change what `licenses.py credits` reads. Unmodelled ones
 /// refuse the edge; accepting them silently would ship a short credits page.
 pub(super) fn licenses_check_options(args: &[String]) -> Result<()> {
-    // Template overrides are NOT modelled: changing either changes the
+    // Template overrides are not modelled: changing either changes the
     // bytes the script writes. Every option that reaches this check except
     // the explicit Linux target-os arm is therefore refused.
     const KNOWN: [&str; 3] = ["--target-os=linux", "--enable-warnings", "--format=txt"];
@@ -263,12 +263,12 @@ pub(super) fn licenses_special_file_list(files: Option<&str>) -> Vec<String> {
     names
 }
 
-/// sha256 of the script's BODY: every byte after a leading `#!` line, or
+/// sha256 of the script's body: every byte after a leading `#!` line, or
 /// the whole file when it has none. The drift guard names it on refusal.
 /// Kept apart from the resolver so fixtures can bypass the guard with their
 /// own script text.
 ///
-/// THE INTERPRETER LINE IS NOT THE SCRIPT. nixpkgs' patchShebangs rewrites
+/// The interpreter line is not the script. nixpkgs' patchShebangs rewrites
 /// line 1 to the build's python store path, so a whole-file hash keyed the
 /// reader on the consumer's python env (`4ecf0783...` was the patched file,
 /// not Chromium's `eafbddd2...`): any python bump refused the edge with
@@ -433,7 +433,7 @@ pub(super) fn licenses_find_dirs(root: &Path, declared: &mut Vec<PathBuf>) -> Re
                 let mut added = Vec::new();
                 licenses_maybe_add_dir(root, &sub, &mut claimed, &mut added)?;
                 declared.extend(added);
-                // Keep walking BELOW a kept third_party child: nested
+                // Keep walking below a kept third_party child: nested
                 // `third_party` dirs below it are found by the same walk. A
                 // child reached through a link is offered but not entered,
                 // the way os.walk without followlinks lists it in `dirs`
@@ -465,7 +465,7 @@ pub(super) fn licenses_find_dirs(root: &Path, declared: &mut Vec<PathBuf>) -> Re
 }
 
 /// `ParseMetadataFile` plus `ProcessMetadata`'s license-path resolution.
-/// Fields the script does not recognize are ignored the same way. A DUPLICATE
+/// Fields the script does not recognize are ignored the same way. A duplicate
 /// field is an `InvalidMetadata` upstream, which only omits that dependency
 /// with exit 0; refusing the edge instead is the safe choice, since a partial
 /// declaration would otherwise be a silent short page.
@@ -623,7 +623,7 @@ pub(super) fn licenses_emit_spellings(
     out
 }
 
-/// The declared set as ABSOLUTE paths under the Chromium root. No layout
+/// The declared set as absolute paths under the Chromium root. No layout
 /// string lives here: the single caller relativizes each one against the
 /// build dir with `relative_from`, the helper the other readers use, so the
 /// spelling is right for whatever build dir the edge ran under. Separate
@@ -676,7 +676,7 @@ pub fn licenses_resolved_paths(root: &Path, declared: &mut Vec<PathBuf>) -> Resu
                 }
             }
         }
-        // The script's COPYING fallback applies to a special case too
+        // The script's copying fallback applies to a special case too
         // (`process_license_files` runs for every dependency).
         if !resolved {
             let copying = licenses_abs(root, special, "COPYING");

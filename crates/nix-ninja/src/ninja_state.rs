@@ -1,4 +1,4 @@
-//! NINJA'S OWN STATE FILES, WRITTEN FOR A TREE THIS DRIVER BUILT.
+//! NINJA'S own state files, written for a tree this driver built.
 //!
 //! A caller that asks real ninja whether a tree is up to date (`ninja -n`,
 //! meson-python's editable install) gets its answer from `.ninja_log` and
@@ -7,14 +7,14 @@
 //! deleting the deps log makes every `deps = gcc` edge dirty. This driver wrote
 //! neither, so real ninja reported work for every tree it built.
 //!
-//! WHY THIS CANNOT MAKE A TREE WITH WORK READ CLEAN. Each record asserts only
+//! Why this cannot make a tree with work read clean. Each record asserts only
 //! that an output exists, was produced by a command, and has an mtime; ninja
 //! re-checks all three itself (`RecomputeOutputDirty`, `LoadDepsFromLog`):
 //! an input newer than the output, a command hashing differently, a deps
 //! record older than its output, a dependency that is missing - each still
 //! reads as dirty. So every way this file can be wrong fails toward "work to
 //! do", and an edge is recorded only when every one of its outputs was placed
-//! by THIS run.
+//! by this run.
 //!
 //! Formats are ninja 1.13.2's, read from its source: `build_log.cc`
 //! (`# ninja log v7`, start, end, mtime in ns, path, rapidhash of
@@ -41,10 +41,10 @@ pub struct Edge {
 
 static COLLECTED: Mutex<Vec<Edge>> = Mutex::new(Vec::new());
 
-/// THE RUN'S START, ON THE FILESYSTEM'S CLOCK, taken before any input is read.
+/// The run's start, on the filesystem's clock, taken before any input is read.
 /// It is what ninja records (`command_start_time_`, from a touched temp file):
 /// an input edited after it is newer than every record and reads dirty. A
-/// stamp taken at the END hid exactly that edit for the whole run. The file's
+/// stamp taken at the end hid exactly that edit for the whole run. The file's
 /// own mtime, not `SystemTime::now()`, because the kernel stamps files with a
 /// coarse clock that can lag the precise one.
 pub fn mark_start(build_dir: &Path) -> Option<std::time::SystemTime> {
@@ -165,12 +165,12 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()>
     std::fs::rename(&tmp, path)
 }
 
-/// Stamp every output with the run's START, then write both files from
+/// Stamp every output with the run's start, then write both files from
 /// scratch. Returns how many edges were recorded.
 ///
-/// ONE MTIME, because placement order is not dependency order: a library
+/// One mtime, because placement order is not dependency order: a library
 /// placed before its objects would read older than its own inputs. Equal is
-/// not older in ninja's comparison. It is the START (`mark_start`) so an input
+/// not older in ninja's comparison. It is the start (`mark_start`) so an input
 /// edited during the run is newer than the output built from its old bytes.
 /// ponytail: rewritten whole each run, so an edge built by an earlier run and
 /// not placed by this one loses its record and reads dirty; merge with the
@@ -286,7 +286,7 @@ mod tests {
         crate::task::Scratch::new(format!("nn-ninja-state-{name}-{}", std::process::id()))
     }
 
-    /// An input edited DURING the run must read newer than the output built
+    /// An input edited during the run must read newer than the output built
     /// from its old bytes, so the stamp and the record are the run's start.
     #[test]
     fn records_are_stamped_with_the_run_start_not_its_end() {

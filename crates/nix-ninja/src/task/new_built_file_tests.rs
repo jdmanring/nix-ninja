@@ -13,7 +13,7 @@ fn dummy_drv() -> SingleDerivedPath {
 
 #[test]
 fn wl_groups_yield_files_and_skip_output_flags() {
-    // json-c, 2026-08-23: the version script travels inside a -Wl
+    // json-c: the version script travels inside a -Wl
     // group. Both spellings parse; output-taking flags' values are
     // never candidates in either spelling; a soname's value is a NAME
     // and never a candidate (a file of that name exists in any pass
@@ -45,7 +45,7 @@ fn wl_groups_yield_files_and_skip_output_flags() {
 /// `target_link_libraries(ssh PRIVATE "-Wl,--version-script,\\"${MAP_PATH}\\"")`
 /// puts literal double quotes inside LINK_LIBRARIES, so build.ninja
 /// carries them and this parser sees them - the cmdline at that call site
-/// is raw ninja text and is never shell-split. The map is named ONCE in
+/// is raw ninja text and is never shell-split. The map is named once in
 /// the whole ninja file, inside that flag, so nothing else can declare it.
 ///
 /// The failure names a file that is present the whole time:
@@ -54,7 +54,7 @@ fn wl_groups_yield_files_and_skip_output_flags() {
 /// with the map 14,965 bytes in the outer tree and absent from the task's
 /// 98 declared inputs.
 ///
-/// THE CONTROL SAYS QUOTES AND NOT PLACEMENT. Twenty unquoted links in
+/// The control says quotes and not placement. Twenty unquoted links in
 /// the same round succeeded, one of them
 /// `-Wl,--version-script,/build/source/p11-kit/p11-module.map`, which is
 /// also a source-root file outside the build directory. Across 425,031
@@ -113,7 +113,7 @@ fn a_quoted_wl_path_is_still_a_candidate() {
         super::wl_file_candidates("--version-script,'/src/json-c.sym'"),
         vec!["/src/json-c.sym"]
     );
-    // Stripping happens BEFORE the leading-dash test, so a quoted flag is
+    // Stripping happens before the leading-dash test, so a quoted flag is
     // still not a candidate. Without that ordering this widening would
     // hand every quoted linker option to an existence check.
     assert_eq!(
@@ -183,11 +183,11 @@ fn an_upload_is_named_for_its_file_without_a_store_hash() {
 #[test]
 fn rel_path_never_climbs() {
     // An out-of-build-dir output keeps its climb in build_path (a
-    // sandbox location) and must NOT keep it in rel_path (a location
+    // sandbox location) and must not keep it in rel_path (a location
     // inside the store output): carried verbatim, the producer copies
     // to $out/../... (outside the output, silently empty result) and
     // the consumer reads store-path/../... (cannot exist). openfec,
-    // server edition attempt 8, 2026-08-23.
+    // server edition attempt 8.
     let df = new_built_file(
         dummy_drv(),
         PathBuf::from("../bin/Release/libopenfec.so.1.4.2"),

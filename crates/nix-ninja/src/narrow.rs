@@ -1,12 +1,12 @@
 //! Compile-input narrowing (ROADMAP item 10), opt-in.
 //!
 //! With `NIX_NINJA_NARROW_COMPILE_INPUTS=1` a compile on the local discovery
-//! arm carries only the header-shaped inputs a walk ROOTED AT ITS
-//! TRANSLATION UNIT reaches, plus every non-header input. That is the set
+//! arm carries only the header-shaped inputs a walk rooted at its
+//! translation unit reaches, plus every non-header input. That is the set
 //! the scan-coverage and output-identity gates measured
 //! (`local/probes/scangate`): every header the compiler read covered in
 //! 1,494 of 1,494 sampled compiles, objects byte identical in every narrowed
-//! compile measured. The discovery arm's own sets are NOT that set: it seeds
+//! compile measured. The discovery arm's own sets are not that set: it seeds
 //! from every Built input, so its reach answers "files some generated input
 //! includes" rather than what this unit pulls in.
 //!
@@ -111,7 +111,7 @@ pub fn enabled() -> bool {
 /// C and C++ only: Objective-C units are not narrowed.
 const UNIT_EXTENSIONS: &[&str] = &["c", "cc", "cpp", "cxx", "c++", "C"];
 
-/// Flags whose value is the NEXT argument, so the value is never read as a
+/// Flags whose value is the next argument, so the value is never read as a
 /// source operand.
 const TAKES_VALUE: &[&str] = &[
     "-o",
@@ -151,7 +151,7 @@ pub fn compile_unit(cmdline: &str) -> Option<PathBuf> {
 /// as text whenever its `.gch` is not usable. The `.gch` is not header
 /// shaped, so it always stays. `-imacros` in either spelling is refused.
 fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str> {
-    // On the RAW text: a shell operator glued to a word (`x.o;cmd`,
+    // On the raw text: a shell operator glued to a word (`x.o;cmd`,
     // `2>log`) survives tokenizing as part of one argument.
     if cmdline.contains([';', '|', '&', '`', '>', '<', '\n']) || cmdline.contains("$(") {
         return Err("operator");
@@ -208,7 +208,7 @@ fn compile_roots(cmdline: &str) -> Result<(PathBuf, Vec<PathBuf>), &'static str>
             units.push(PathBuf::from(a));
         }
     }
-    // THE OPERAND OF `-c` AND THE ONLY ONE: GN, CMake and meson all write
+    // The operand of `-c` and the only one: GN, CMake and meson all write
     // the unit directly after `-c`, and a second source-shaped operand
     // (a value of a flag this table does not know) means the command was
     // not read correctly.
@@ -392,7 +392,7 @@ fn line_kind(line: &[u8]) -> Option<Line<'_>> {
 /// is no input of the step either.
 /// Paths are compared absolute (relative ones joined onto `build_dir`),
 /// lexically. Returns the count dropped, or, changing nothing, every
-/// carried header the walk did not reach whose build path ENDS WITH one of
+/// carried header the walk did not reach whose build path ends with one of
 /// `spelled` (the include spellings written in the reached files): the
 /// compiler may have taken that file where the walk took another of its
 /// name, and what it includes in turn has not been walked.
@@ -403,7 +403,7 @@ pub fn narrow_to_reached(
     spelled: &[impl AsRef<Path>],
 ) -> Result<usize, Vec<PathBuf>> {
     let store_dir = lines.store_dir();
-    // ONE ABSOLUTE FORM FOR BOTH SIDES: a header outside the build dir is
+    // One absolute form for both sides: a header outside the build dir is
     // carried as `../src/s.h` and a walk through an absolute `-I` reports
     // `/build/source/src/s.h`; joining onto the build dir names both alike.
     // Compared by bytes, which is the same question once both are normal.
@@ -518,11 +518,11 @@ fn narrow_compile_timed(
     if outside.iter().any(|t| t.contains("__has_include")) {
         return keep_whole("__has_include", cmdline, ", the command line");
     }
-    // THE VIEW UNDER BOTH SPELLINGS: it is keyed by relative build path, and
+    // The view under both spellings: it is keyed by relative build path, and
     // a walk through an absolute `-I` onto the build dir (CMake's form) asks
     // for `/build/.../gen/g.h`, missed it, and reported itself complete.
     let view = Made::within(view, build_dir);
-    // GCC'S RESOLUTION, as discovery does it: the working directory, then
+    // GCC'S resolution, as discovery does it: the working directory, then
     // the `-I` chain (`forced_include_seeds`). A name it resolves nowhere,
     // or a duplicate, keeps the task whole: a root the walk lacks would let
     // its headers drop.
@@ -530,8 +530,8 @@ fn narrow_compile_timed(
     if roots.len() != forced.len() {
         return keep_whole("forced include", cmdline, "");
     }
-    // A CARRIED HEADER OF A SPELLED NAME THE WALK DID NOT REACH IS WALKED
-    // TOO, and kept. Where a header exists twice under one name the
+    // A carried header of a spelled name the walk did not reach is walked
+    // too, and kept. Where a header exists twice under one name the
     // compiler may read either copy, and where a file only asks about a
     // name (`__has_include`) the walk reads nothing. Each such header
     // stays, with what it includes, and the walk is run again from them
@@ -543,7 +543,7 @@ fn narrow_compile_timed(
     // adds a header; a walk still adding them at the bound keeps the
     // compile whole.
     //
-    // THE WALK SEARCHES THE WRAPPER'S DIRECTORIES TOO. The compiler does:
+    // The walk searches the wrapper's directories too. The compiler does:
     // its wrapper adds an `-isystem` for every build input, and a header
     // found only there can include one of the package's own, which the
     // walk would otherwise never reach and the compile would lose. Where
@@ -984,7 +984,7 @@ fn inspect_reached(
                 macros.values().filter(|k| **k == Asks::Opaque).count(),
             )
     };
-    // A STORE HEADER GIVES SPELLINGS ONLY. Vetoing on its directives
+    // A store header gives spellings only. Vetoing on its directives
     // would keep nearly every compile whole (a dependency's headers use
     // `__has_include` freely), while its spellings, `#include_next`
     // operands included, keep any tree header it could reach. The outer
@@ -1023,7 +1023,7 @@ fn inspect_reached(
         spell(&f.spellings);
         facts.push(f);
     }
-    // A MACRO THAT STANDS FOR `__has_include` asks wherever it is used,
+    // A macro that stands for `__has_include` asks wherever it is used,
     // which may be another file than the one defining it, a store header
     // among them (googletest's `GTEST_INTERNAL_HAS_INCLUDE`). A macro that
     // asks in any other form (glibc's `__glibc_has_include(header)`) is
@@ -1053,7 +1053,7 @@ fn inspect_reached(
             }
         }
     }
-    // A MACRO THAT ASKS, NAMED OUTSIDE THE FILES: the command line can give
+    // A macro that asks, named outside the files: the command line can give
     // it another name (`-DHAS=GTH`), and a use under that name is a
     // question no file here defines.
     if macros

@@ -19,14 +19,14 @@
 //! build) moves the journaled paths aside before it reads the directory and
 //! puts them back once it has placed its own outputs (`Rewind`). Only the
 //! driver's own placements move: a file a hook or the build system wrote
-//! between phases stays where it is. A PATH CONFIGURE LEFT THAT PLACEMENT
-//! REPLACED (a 0-byte placeholder a generator's output lands on, qtbase's
+//! between phases stays where it is. A path configure left that placement
+//! replaced (a 0-byte placeholder a generator's output lands on, qtbase's
 //! `qt6core_metatypes.json`) is snapshotted before placement replaces it
 //! (`keep_originals`), and a later pass reads configure's version for its
 //! duration. A changed build.ninja is a re-configure: no record answers for
 //! it and the walk records afresh.
 //!
-//! A RETRY REUSES THE KILLED ATTEMPT'S RECORD. A signal-9 kill takes the
+//! A retry reuses the killed attempt's record. A signal-9 kill takes the
 //! sandbox filesystem with it, so the next attempt starts with no local
 //! state and re-derives every task. Where the retry loop names an explicit
 //! directory outside the build (`NIX_NINJA_DISCOVERY_CACHE_DIR`, the same
@@ -163,7 +163,7 @@ struct Pass {
     /// Outputs of edges this pass refused and re-derived: a consumer resolved
     /// after one must not reuse a derivation keyed on the pre-pass input
     /// (meson-python's link reused its recorded drv while the compile it
-    /// reads rebuilt, 2026-11-04). The reuse decision for a consumer runs at
+    /// reads rebuilt). The reuse decision for a consumer runs at
     /// entry, before the producer rebuilds, so only this set carries it.
     replaced_outputs: rustc_hash::FxHashSet<String>,
     /// For each recorded edge, the tree files it read, as indices into
@@ -240,13 +240,13 @@ fn task_key(outputs: &[PathBuf]) -> Option<String> {
 
 /// Decides, before anything is read, whether this is a later pass (a record
 /// of configure exists) and loads the task derivations earlier passes
-/// wrote. AN ERROR on a later pass whose task record is unreadable: deriving
+/// wrote. An error on a later pass whose task record is unreadable: deriving
 /// every edge again is what reuse exists to prevent. Configure's and the
 /// invocation's records with no task record at all are a first pass that
 /// never recorded its tasks (killed before its exit), and this pass runs as
 /// the first.
 ///
-/// ONLY WHERE EARLIER RUNS ARE NOT TRUSTED (`reuse_allowed`: inside a nix
+/// Only where earlier runs are not trusted (`reuse_allowed`: inside a nix
 /// build, where passes are the phases of one build of one tree). Outside
 /// one, a later run follows an edit to a source, and reusing would place
 /// the output from before it.
@@ -259,7 +259,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
     let state = state_dir(build_dir);
     STRICT.store(reuse_allowed, std::sync::atomic::Ordering::Relaxed);
     let recorded = reuse_allowed && read_lines(&state.join("configure.v1"), build_dir)?.is_some();
-    // A FIRST PASS KILLED BEFORE ITS EXIT. A first pass writes the invocation
+    // A first pass killed before its exit. A first pass writes the invocation
     // record here, then the walk saves configure's record before anything is
     // placed, and every return of the run writes the task record
     // (`pass_report`) unless that write itself fails. So both records with no
@@ -289,7 +289,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
         write_lines(&inv, build_dir, &[invocation.to_string()], false)?;
     } else if reuse_allowed {
         match read_lines(&inv, build_dir)? {
-            // A DIFFERENT DRIVER ALONE derives every edge again rather than
+            // A different driver alone derives every edge again rather than
             // stop: a kept tree swept with a fixed driver must build what
             // that driver emits, and reusing the recorded tasks would build
             // the old driver's instead. A record written before the field
@@ -314,7 +314,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
                     first.join(" ")
                 )))
             }
-            // THE SAME DRIVER, and the only branch that used to be silent.
+            // The same driver, and the only branch that used to be silent.
             // A sweep sums `later-pass reused` across every class of a kept
             // tree, so it cannot tell a pass that reused state the MAPPED
             // driver wrote from one that reused another driver's. Branch 1
@@ -874,9 +874,9 @@ fn input_written_at(build_dir: &Path, p: &str) -> String {
 /// Whether placement manages `p`: it is a recorded output, or a directory
 /// holding one. Component-wise, so `gen2/x.h` is not inside `gen`.
 ///
-/// THE SCAN HERE WAS THE WHOLE COST OF A REUSE PASS. This used to read
+/// The scan here was the whole cost of a reuse pass. This used to read
 /// `managed.iter().any(|o| o.starts_with(&format!("{p}/")))`, which allocates
-/// one String per element on every MISS, and it is called once per recorded
+/// one String per element on every miss, and it is called once per recorded
 /// input of every edge considered for reuse. Chromium compile edges record
 /// thousands of headers each, so the pass did edges x inputs x |managed|
 /// allocations, about 29k elements deep: qtwebengine spent 31 minutes on
@@ -944,7 +944,7 @@ fn journal_edge(key: &str, drv: &str, inputs: &[&str]) {
     let Some(dir) = dir else { return };
     let build_dir = PASS.lock().unwrap().as_ref().map(|p| p.build_dir.clone());
     let Some(build_dir) = build_dir else { return };
-    // HASHED BEFORE THE BUFFER IS LOCKED. A first-seen input is read whole
+    // Hashed before the buffer is LOCKED. A first-seen input is read whole
     // (a directory walked), and every task-emitting thread shares this lock,
     // so hashing under it serialized all emission on the tree's reads. The
     // block still lands contiguous: it is pushed under one lock below.
@@ -1162,7 +1162,7 @@ fn load_inputs(state: &Path, build_dir: &Path) -> std::io::Result<InputRecord> {
 
 /// At exit, success or not. Every pass adds the tasks it derived to the
 /// record, an earlier pass's entry kept (first writer wins), under the
-/// build dir's lock. A LATER PASS SAYS WHAT IT REUSED AND WHAT IT DERIVED,
+/// build dir's lock. A later pass says what it reused and what it derived,
 /// zero included, so a round reads the line's absence as "not a later
 /// pass", never as "nothing to report": `F` is pass-1 work done again (a
 /// recorded task missing from the store, or one whose outputs had to be
@@ -1247,7 +1247,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
             });
             edges.insert(k.clone(), ix.collect());
         }
-        // AN INPUT FILE ABSENT AT ITS WRITER'S EXIT (a generated header a
+        // An input file absent at its writer's exit (a generated header a
         // pass that placed only its targets left in the store) takes the
         // content of the first exit that holds placement's bytes there (its
         // stamp is the journal's), which is what the task was given: not a
@@ -1368,14 +1368,14 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
     let mut pass = pass;
     pass.fallback
         .extend(nix_builder_rpc_client::built_watched());
-    // A REUSED EDGE A TREE FILE OF WHICH CHANGED SINCE IT WAS WRITTEN (a
+    // A reused edge a tree file of which changed since it was written (a
     // hook edited a generated file between phases) is not rebuilt, as reuse
     // is the point; it is counted, so the round sees it. A source edited
     // between passes never reaches here: `reuse` refuses its edge, which
     // derives again. Compared here, at exit, as the record was taken:
     // placement has put this pass's outputs back and the rewind has
     // finished, so both sides see the tree as a pass leaves it.
-    // A HOOK'S EDIT PLACEMENT WROTE OVER (what the hook left differs from
+    // A hook's edit placement wrote over (what the hook left differs from
     // what the pass leaves) counts for every input it is, is inside (a
     // directory input) or is behind (a link input), matched by resolved
     // path. One that left the same bytes, or that this pass left standing,
@@ -1432,7 +1432,7 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
         })
         .map(|(_, d)| d.clone())
         .collect();
-    // AN EDIT WRITTEN OVER IS GONE AFTER THIS PASS: every recorded reader
+    // An edit written over is gone after this pass: every recorded reader
     // counts now, reused here or not (a pass whose target is the generated
     // file itself reuses only its generator), with or without a baseline,
     // since a later pass that reuses it finds placement's bytes and nothing
@@ -1455,8 +1455,8 @@ pub fn pass_report() -> std::io::Result<Option<String>> {
         );
     }
     let first3 = |v: Vec<&str>| v.into_iter().take(3).collect::<Vec<_>>().join(" ");
-    // EDGES AN EARLIER PASS RECORDED THAT THIS PASS DERIVED AGAIN. They are
-    // in `replaced` and in `emitted`, and in NEITHER `reused` nor `fresh`:
+    // Edges an earlier pass recorded that this pass derived again. They are
+    // in `replaced` and in `emitted`, and in neither `reused` nor `fresh`:
     // `fresh` counts only keys no earlier pass recorded. Without this field
     // the columns do not sum to the schedule and a round cannot see that a
     // recorded edge came back (a source edited between passes, 87d6c6b).
@@ -1518,7 +1518,7 @@ fn left_by(record: Option<&ConfigureState>, build_dir: &Path, path: &Path) -> bo
 }
 
 fn left_in(r: &ConfigureState, build_dir: &Path, path: &Path) -> bool {
-    // THE RECORD KNOWS ONLY WHAT THE WALK ENTERED: not a directory the walk
+    // The record knows only what the walk entered: not a directory the walk
     // skips (`walk_skips`), and nothing outside the build dir, which the
     // listing reads.
     match landing(build_dir, path, r) {
@@ -1588,7 +1588,7 @@ pub enum Landing {
 }
 
 /// Where `spelled` (relative to `build_dir`, or absolute) lands on a later
-/// pass, ONE ANSWER FOR EVERY PASS: inside the tree it asks only configure's
+/// pass, one answer for every pass: inside the tree it asks only configure's
 /// record `r`, never the disk, which hooks and placement change between
 /// phases. It climbs as the kernel did when configure left the tree: from
 /// the build dir's real location, through every symlink configure left
@@ -1720,7 +1720,7 @@ fn same_entry(a: &Path, b: &Path) -> bool {
 /// path, and every one below it when the path is a directory configure
 /// left. Called before anything is written; no record (the compiler route,
 /// a first walk that never ran) means nothing to keep.
-/// AN ERROR WHERE A LATER PASS WOULD READ THE PLACED FILE: configure's
+/// An error where a later pass would read the placed file: configure's
 /// copy that cannot be kept, or a path configure left that is gone before
 /// placement replaces it.
 pub fn keep_originals<'a>(
@@ -1808,7 +1808,7 @@ pub fn use_manifest(manifest: &Path) {
     let _ = MANIFEST.set(manifest.to_path_buf());
 }
 
-/// What identifies one configure: a hash of the CONTENT of the manifest and
+/// What identifies one configure: a hash of the content of the manifest and
 /// every file it includes or subninjas (CMake keeps its rules in
 /// `CMakeFiles/rules.ninja`, and writes each file only when it changed), so
 /// a touch is not a re-configure and a changed rule is. Hashed again only
@@ -2064,7 +2064,7 @@ fn load_in(state: &Path, build_dir: &Path) -> std::io::Result<Option<ConfigureSt
     Ok(Some(s))
 }
 
-/// Writes `s` as this configure's record. AN ERROR when it cannot: without
+/// Writes `s` as this configure's record. An error when it cannot: without
 /// a record a later pass would read the directory as it stands, placed
 /// files and all.
 pub fn save(build_dir: &Path, s: &ConfigureState) -> std::io::Result<()> {
@@ -2143,7 +2143,7 @@ fn stamp(meta: &std::fs::Metadata) -> String {
 /// it was placed with. Called once placement is over, also when a step failed
 /// under keep-going: at a path left unplaced there is then nothing, configure's
 /// file, which is not journaled, or an earlier run's output, which is. `held`
-/// says the caller's `Rewind` already holds the build dir's lock. AN ERROR
+/// says the caller's `Rewind` already holds the build dir's lock. An error
 /// when the journal cannot be written: a later pass would read what this
 /// one placed.
 /// DEFER(a placed output outside the build dir carries a placeholder a later
@@ -2216,11 +2216,11 @@ fn journal_in<'a>(
         let Some(key) = written.at(rel) else {
             continue;
         };
-        // A FILE CONFIGURE LEFT, WRITTEN WITHOUT ITS COPY KEPT: placement
+        // A file configure left, written without its copy kept: placement
         // reached it through a link this pass placed, which did not exist
         // when the copies were taken. A later pass could not put it back.
         //
-        // ONLY A FILE THIS PASS WROTE. The list names every output the run
+        // Only a file this pass wrote. The list names every output the run
         // knows, placed or not, and an output left in the store leaves
         // configure's file untouched: qtwebengine's empty
         // `*_metatypes.json`, refused although nothing wrote it. Placement
@@ -2264,7 +2264,7 @@ fn journal_in<'a>(
         }
         placed_keys.push(key.clone());
     }
-    // EVERY PATH PLACEMENT REPLACED, with the stamp of what is there now;
+    // Every path placement replaced, with the stamp of what is there now;
     // one holding exactly configure's version is no change (a generator
     // that rewrote identical bytes) and is not journaled.
     let orig = originals(state);
@@ -2280,7 +2280,7 @@ fn journal_in<'a>(
         if e.file_type().is_dir() || !confined(&key) || key.contains('\n') {
             continue;
         }
-        // ONLY THIS PASS'S PLACEMENT MOVES A LINE, as for every other kind:
+        // Only this pass's placement moves a line, as for every other kind:
         // a path it did not place keeps the earlier pass's line, whether the
         // pass put configure's version back there or a hook edited it (that
         // edit stays visible to every later pass, as an edited F path does).
@@ -2375,7 +2375,7 @@ impl Rewind {
     /// Puts back anything a run that never finished left aside, then, when
     /// earlier invocations' state is not trusted, moves aside what earlier
     /// runs journaled as placed. None when there is nothing to do.
-    /// AN ERROR WHERE THIS PASS WOULD READ ANOTHER TREE THAN THE FIRST: a
+    /// An error where this pass would read another tree than the first: a
     /// placed file that cannot be set aside, configure's version that cannot
     /// be put back, a record of removed directories that cannot be written.
     /// Everything already moved comes back before it is returned.
@@ -2394,7 +2394,7 @@ impl Rewind {
         let lock = lock.map_err(|e| {
             std::io::Error::other(format!("no rewind state at {} ({e})", state.display()))
         })?;
-        // ANOTHER DRIVER IN THIS BUILD DIR is waited for, never read past:
+        // Another driver in this build dir is waited for, never read past:
         // reading the directory as it stands would read its placements.
         if lock.try_lock().is_err() {
             eprintln!(
@@ -2462,7 +2462,7 @@ impl Rewind {
             });
             real_path(src).ok().and_then(|c| m.get(&c).cloned())
         };
-        // EVERY NOTE IS TAKEN BEFORE ANYTHING MOVES, while the tree is as the
+        // Every NOTE is taken before anything moves, while the tree is as the
         // hook left it: the journal is in line order, not path order, so a
         // link's target or a directory's members may otherwise go aside
         // first and the note read what the rewind did, not the hook.
@@ -2471,7 +2471,7 @@ impl Rewind {
         let mut o_left: rustc_hash::FxHashMap<&str, Option<String>> = Default::default();
         // Edits that kept the stamp, whose journal lines are marked changed.
         let mut kept_stamp: Vec<&str> = Vec::new();
-        // AN EDIT THAT KEPT THE STAMP is a changed file too: its inode
+        // An edit that kept the stamp is a changed file too: its inode
         // changed after the last settle and its bytes are none an edge read
         // there. Its line is marked, since once put back and settled nothing
         // but the journal would tell it from placement's.
@@ -2493,8 +2493,8 @@ impl Rewind {
                     let Ok(meta) = std::fs::symlink_metadata(&src) else {
                         continue;
                     };
-                    // A FILE CHANGED SINCE PLACEMENT IS NOT PLACEMENT'S ANY
-                    // MORE (a hook edited it, or replaced it with a
+                    // A file changed since placement is not placement's any
+                    // more (a hook edited it, or replaced it with a
                     // directory): it stays visible, as it was before.
                     if placed_stamp != Some(stamp(&meta).as_str()) {
                         changed += 1;
@@ -2556,7 +2556,7 @@ impl Rewind {
             moved += 1;
         }
         dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-        // Recorded BEFORE any goes, so a run that dies meanwhile recreates
+        // Recorded before any goes, so a run that dies meanwhile recreates
         // them; recreating one that was never removed changes nothing.
         let candidates: String = rewind
             .removed_dirs
@@ -2572,7 +2572,7 @@ impl Rewind {
                 rewind.removed_dirs.push(rel);
             }
         }
-        // A PATH CONFIGURE LEFT GETS CONFIGURE'S VERSION BACK, after the
+        // A path configure left gets configure's version back, after the
         // directories (one placed where configure left a file is gone by now).
         for (rel, placed_stamp) in replaced {
             let (src, dest) = (build_dir.join(rel), rewind.aside.join(rel));
@@ -2643,7 +2643,7 @@ impl Rewind {
     /// this pass placed again stays as placed), and recreates the
     /// directories set aside with them.
     fn restore(&mut self) -> std::io::Result<()> {
-        // CONFIGURE'S VERSION GIVES WAY to what is set aside at its path (a
+        // Configure's version gives way to what is set aside at its path (a
         // file or tree in `aside`, or an emptied directory in `removed_dirs`),
         // first, since the placed thing may be a directory. Asked of the
         // files themselves, not of a record written after the copy, so a run
@@ -2788,16 +2788,16 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    /// THE PRECOMPUTED ANCESTOR SET ANSWERS EXACTLY WHAT THE SCAN DID, AND
-    /// THE `obj` ROW IS THE CONTROL THAT MAKES THAT A CLAIM RATHER THAN A
+    /// The PRECOMPUTED ancestor set answers exactly what the scan did, and
+    /// the `obj` row is the control that makes that a claim rather than a
     /// HOPE. A naive "does any managed path start with p" reports `obj` as
     /// holding `obj2/a.o`, which the old code's trailing `/` prevented and
-    /// this one's component-wise prefixes prevent. WITHOUT that row THIS TEST
-    /// PASSES AGAINST THE NAIVE IMPLEMENTATION, measured rather than assumed:
-    /// the first version used `gen2` as its control, and `gen2` as a QUERY is
+    /// this one's component-wise prefixes prevent. Without that row this test
+    /// passes against the naive implementation, measured rather than assumed:
+    /// the first version used `gen2` as its control, and `gen2` as a query is
     /// a different string from `gen` as a query, so it discriminated nothing.
     /// The disagreement is on the MANAGED side, and the query has to be a
-    /// directory that holds nothing while a SIBLING name starts with it.
+    /// directory that holds nothing while a sibling name starts with it.
     #[test]
     fn the_ancestor_set_answers_what_the_scan_answered() {
         let managed: rustc_hash::FxHashSet<String> = [
@@ -2826,7 +2826,7 @@ mod tests {
         assert!(hit("gen"));
         assert!(hit("gen/sub"));
         assert!(hit("objs"));
-        // THE CONTROL: nothing is under `obj`, though `objs/a.o` starts with
+        // The control: nothing is under `obj`, though `objs/a.o` starts with
         // it. A prefix test says `obj` holds that file; a component-wise test
         // says it does not.
         assert!(!hit("obj"));
@@ -2950,7 +2950,7 @@ mod tests {
         );
     }
 
-    /// THE CALL SITE'S SHAPE: the driver's output map holds the walk's and
+    /// The call site's shape: the driver's output map holds the walk's and
     /// the scan's uploads (Opaque) beside edge outputs (Built). Only Built
     /// entries and collected depfiles were placed; journaling an upload
     /// would set aside a file a hook wrote between passes.
@@ -2984,7 +2984,7 @@ mod tests {
         assert_eq!(got, ["foo.o", "app", "foo.o.d"].map(Path::new));
     }
 
-    /// THE QT SHAPE, end to end through the journal. Configure left
+    /// The QT shape, end to end through the journal. Configure left
     /// `include/Foo/fooexports.h` and an empty `CMakeFiles/foo.dir`; the
     /// build pass placed a whole tree output `include/Foo` (its interior
     /// `a.h` and `b.h` no edge declares), an object into the empty
@@ -3140,8 +3140,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A PATH CONFIGURE LEFT THAT PLACEMENT REPLACED READS AS CONFIGURE LEFT
-    /// IT on a later pass, and as placed once the pass ends. qtbase's shape:
+    /// A path configure left that placement replaced reads as configure left
+    /// it on a later pass, and as placed once the pass ends. qtbase's shape:
     /// configure writes a 0-byte `qt6core_metatypes.json`, the moc edge's
     /// output lands on it, and the install pass uploaded the placed copy
     /// where the build pass had uploaded the placeholder, re-keying syncqt
@@ -3326,7 +3326,7 @@ mod tests {
         }
     }
 
-    /// A LINK LANDING BACK IN THE BUILD DIR is asked as where it lands: the
+    /// A link landing back in the build dir is asked as where it lands: the
     /// file configure left there is read through it, a file written there
     /// between phases is not.
     #[test]
@@ -3352,8 +3352,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// THE PASS AFTER A PASS THAT PLACED NOTHING STILL READS CONFIGURE'S
-    /// VERSION. stdenv runs check before install, and a check pass whose
+    /// The pass after a pass that placed nothing still reads configure's
+    /// version. stdenv runs check before install, and a check pass whose
     /// targets leave out the replaced output journals without placing it;
     /// dropping the earlier pass's line then had the install pass read the
     /// placed file. A re-configure (a new record) forgets the old originals,
@@ -3425,7 +3425,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// WHEN CONFIGURE'S VERSION CANNOT GIVE WAY the placed file is kept
+    /// When configure's version cannot give way the placed file is kept
     /// aside and the run fails; it is never discarded as "placed again".
     #[test]
     fn a_placed_file_is_kept_when_configures_version_cannot_give_way() {
@@ -3485,7 +3485,7 @@ mod tests {
         (d, bd, state)
     }
 
-    /// A PASS THAT COVERS THE PATH WITHOUT WRITING IT (it places the tree
+    /// A pass that covers the PATH without writing it (it places the tree
     /// around it, and the file already there is skipped) keeps the earlier
     /// pass's line, so the pass after it reads configure's version too.
     #[test]
@@ -3502,7 +3502,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A PLACED PATH SPELLED `./D/m.json` keeps configure's version as
+    /// A placed path spelled `./D/m.json` keeps configure's version as
     /// `D/m.json` does: the journal takes either spelling.
     #[test]
     fn a_leading_dot_placed_path_keeps_configures_version() {
@@ -3513,7 +3513,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// CONFIGURE'S VERSION THAT CANNOT BE PUT BACK STOPS THE PASS, with the
+    /// Configure's version that cannot be put back stops the pass, with the
     /// placed file back in its place, never an empty path read as if
     /// nothing were there. A copy a killed run left beside it goes.
     #[test]
@@ -3536,7 +3536,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// PLACEMENT THROUGH A LINK CONFIGURE LEFT writes the file the link
+    /// Placement through a link configure left writes the file the link
     /// reaches, so that file's copy is kept and its line journaled: through
     /// a chain of links and through a link with an absolute target alike,
     /// pass 2 reads configure's version where pass 1 did.
@@ -3587,7 +3587,7 @@ mod tests {
         }
     }
 
-    /// NOTHING TO KEY A RECORD ON, OR A RECORD MISSING LINES, STOPS THE RUN:
+    /// Nothing to key a record on, or a record missing lines, stops the run:
     /// with no build.ninja every pass would be a first pass, and a record
     /// that dropped lines would answer for a tree pass 1 never saw. A state
     /// dir that cannot be opened stops a later pass the same way.
@@ -3608,7 +3608,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A LINK THIS PASS PLACED, written through: the journal keys the file
+    /// A link this pass placed, written through: the journal keys the file
     /// the write reached, so pass 2 sets aside both the link and that file,
     /// not a path below a link it has already moved.
     #[test]
@@ -3635,7 +3635,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A LATER PASS REUSES WHAT EARLIER PASSES WROTE, except an edge whose
+    /// A later pass reuses what earlier passes wrote, except an edge whose
     /// recorded inputs read differently now. Pass 1 records its tasks and
     /// prints nothing; pass 2, after an edit to a source, refuses the edited
     /// edge and derives it again (a recorded task gone from the store is a
@@ -3925,7 +3925,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A RETRY REUSES THE KILLED ATTEMPT'S RECORD. The first pass journals to
+    /// A retry reuses the killed attempt's record. The first pass journals to
     /// the loop's explicit directory and merges on exit; the retry, with no
     /// local state left, reuses the merged record (a torn journal alone
     /// reuses what its whole blocks hold). A corrupt record reads as none.
@@ -4023,7 +4023,7 @@ mod tests {
     /// tree files it reads when derived fresh.
     type Edge<'a> = (&'a str, &'a str, &'a [&'a str]);
 
-    /// A PASS AS THE DRIVER RUNS ONE: `begin_pass`, configure's record kept
+    /// A pass as the driver runs one: `begin_pass`, configure's record kept
     /// on the first pass and the rewind on a later one, each edge reused
     /// where recorded and noted fresh where not, placement writing `place`
     /// (configure's copies kept first, then journaled; `<dir>` places a
@@ -4137,7 +4137,7 @@ mod tests {
     /// derivation was keyed on the pre-pass input bytes, and the entry-time
     /// read matched only because the producer rebuilds after this check runs
     /// (meson-python's link reused its recorded drv while its compile
-    /// rebuilt, so the module kept the pre-edit bytes, 2026-11-04).
+    /// rebuilt, so the module kept the pre-edit bytes).
     #[test]
     fn a_consumer_of_a_replaced_edge_rederives() {
         let _g = super::PASS_TEST_LOCK.lock().unwrap();
@@ -4163,7 +4163,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A FILE THE PACKAGE PUT IN PLACE OF A BUILT ONE STANDS, as with ninja:
+    /// A file the package put in place of a built one stands, as with ninja:
     /// the step that made it is not taken again, and every reader is derived
     /// on the new bytes, once. An input that is newer takes the step again; a
     /// step that leaves more than its outputs is not answered for by them.
@@ -4216,7 +4216,7 @@ mod tests {
         }
     }
 
-    /// ONE LOOK PER INPUT, and a change in the middle of a pass is still seen:
+    /// One look per input, and a change in the middle of a pass is still seen:
     /// steps run while later ones are being decided.
     #[test]
     fn an_input_many_edges_read_is_hashed_once_until_it_changes() {
@@ -4259,7 +4259,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// STALE IS COUNTED AGAINST WHAT EACH EDGE READ, at exit, as the record
+    /// Stale is counted against what each edge read, at exit, as the record
     /// was taken: a removed source counts (absent reuses), and so does a
     /// managed file a hook edited; a source a hook changed re-derives
     /// instead, as does a file inside a directory input, so neither counts.
@@ -4304,7 +4304,7 @@ mod tests {
             line.contains("fff-x.drv") && line.contains("ggg-x.drv"),
             "{line}"
         );
-        // THE RE-DERIVED EDGES ARE NAMED, though they are in neither
+        // The re-derived edges are named, though they are in neither
         // `reused` nor `fresh`: both were recorded by pass 1, so `fresh`
         // (keys no earlier pass recorded) cannot see them. Without this
         // field the columns could not sum and a round could not tell a
@@ -4330,7 +4330,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A HOOK'S EDIT THE PASS LEAVES STANDING is the tree the exit reads:
+    /// A hook's edit the pass leaves standing is the tree the exit reads:
     /// the edge reused over it counts on every pass, an edge derived after
     /// it on none (the rewind notes the edit again on every pass).
     #[test]
@@ -4355,7 +4355,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A HOOK'S EDIT PLACEMENT WROTE OVER counts for an input it is inside
+    /// A hook's edit placement wrote over counts for an input it is inside
     /// (a directory) or behind (a link); bytes rewritten unchanged, only
     /// touched, or removed and placed again count for nothing.
     #[test]
@@ -4413,7 +4413,7 @@ mod tests {
         }
     }
 
-    /// AN INPUT ABSENT AT ITS WRITER'S EXIT (a pass placed only its
+    /// An input absent at its writer's exit (a pass placed only its
     /// targets) counts nothing while absent and nothing when a later pass
     /// first places it, and from then on a hook's edit to it counts.
     #[test]
@@ -4447,7 +4447,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// NOTHING COUNTS WHERE NOTHING CHANGED, whatever each pass places:
+    /// Nothing counts where nothing changed, whatever each pass places:
     /// everything, nothing, everything, nothing (MATERIALIZE_ALL on and
     /// off), with a file, a placed directory, a file inside it and a soname
     /// chain of links. Every note is taken before the rewind moves anything:
@@ -4480,7 +4480,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A LINK A HOOK MADE AGAIN, UNCHANGED, whose target the journal lists
+    /// A link a hook made again, unchanged, whose target the journal lists
     /// first: hashed after the target went aside, it read as removed and
     /// then written over, and its reader counted.
     #[test]
@@ -4514,7 +4514,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// WHAT THE REWIND PUTS BACK IS NOT READ AGAIN on the pass after: its
+    /// What the rewind puts back is not read again on the pass after: its
     /// renames move each file's change time, and the rewind settles after
     /// them.
     #[test]
@@ -4546,7 +4546,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A HOOK'S EDIT WRITTEN OVER COUNTS FOR AN INPUT WITH NO BASELINE: a
+    /// A hook's edit written over counts for an input with no baseline: a
     /// directory absent at its writer's exit stays unknown, and an edit to
     /// a placed file inside it that placement wrote back over still counts.
     #[test]
@@ -4565,7 +4565,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A HOOK THAT ONLY CHANGES MODE OR OWNER (no executable bit) counts
+    /// A hook that only changes mode or owner (no executable bit) counts
     /// nothing, the file placed again or not.
     #[test]
     fn a_mode_or_owner_change_counts_nothing() {
@@ -4591,7 +4591,7 @@ mod tests {
         }
     }
 
-    /// NOTHING COUNTS WHERE NOTHING CHANGED across runs that die between
+    /// Nothing counts where nothing changed across runs that die between
     /// journaling and finishing (the drop puts back), over files, a placed
     /// directory, a soname chain, a directory placed over configure's file
     /// and a path placed over configure's file.
@@ -4643,7 +4643,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A CLEAN REWIND HASHES NO PATH PLACED OVER CONFIGURE'S FILE but a
+    /// A clean rewind hashes no path placed over configure's file but a
     /// directory, which must be hashed before its members go aside.
     #[test]
     fn a_clean_rewind_hashes_only_a_directory_over_configures_file() {
@@ -4674,7 +4674,7 @@ mod tests {
         assert_eq!(n, 1, "a clean rewind hashed {n} path(s)");
     }
 
-    /// A MARK THAT CANNOT BE WRITTEN fails nothing: everything came back.
+    /// A mark that cannot be written fails nothing: everything came back.
     #[test]
     fn an_unwritable_settled_mark_fails_nothing() {
         let _g = super::PASS_TEST_LOCK.lock().unwrap();
@@ -4688,7 +4688,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A HOOK THAT TURNS A PLACED FILE INTO A DIRECTORY counts while it
+    /// A hook that turns a placed file into a directory counts while it
     /// stands, and nothing once the original bytes are back.
     #[test]
     fn a_file_turned_into_a_directory_and_back() {
@@ -4717,7 +4717,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A REMOVAL PLACEMENT UNDID, the same bytes back, is what every reader
+    /// A removal placement undid, the same bytes back, is what every reader
     /// read, as a rewrite of the same bytes is; left removed, it counts.
     #[test]
     fn a_removal_placement_undid_counts_nothing() {
@@ -4749,7 +4749,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT WRITTEN OVER UNDER `gen2` is not inside an input `gen`: a
+    /// An edit written over under `gen2` is not inside an input `gen`: a
     /// path is matched by components, not as a string.
     #[test]
     fn a_sibling_sharing_a_name_prefix_counts_nothing() {
@@ -4766,7 +4766,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A FILE A HOOK WROTE where an input absent at its writer's exit
+    /// A file a hook wrote where an input absent at its writer's exit
     /// belongs is not the content the task was given: no baseline is taken
     /// from it, and the first exit that holds placement's bytes gives one.
     #[test]
@@ -4788,7 +4788,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT THAT KEPT THE STAMP (`cp -p`, `touch -r`): the file is read
+    /// An edit that kept the stamp (`cp -p`, `touch -r`): the file is read
     /// again where its inode changed after the journal was written, and
     /// counts where its bytes are not what an edge read.
     #[test]
@@ -4840,7 +4840,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT THAT KEPT THE STAMP, found by a pass that neither places
+    /// An edit that kept the stamp, found by a pass that neither places
     /// the file again nor reuses its reader (a check phase building other
     /// targets), still counts on the pass that writes placement's bytes back
     /// over it, and on one after a run that died.
@@ -4879,7 +4879,7 @@ mod tests {
         }
     }
 
-    /// A PATH PLACED OVER CONFIGURE'S FILE (an `O` line): a hook's edit
+    /// A path placed over configure's file (an `O` line): a hook's edit
     /// placement wrote back over counts, and once placed again, with
     /// configure's version put back and replaced on every pass, nothing does.
     #[test]
@@ -4931,7 +4931,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A DIRECTORY PLACED WHERE CONFIGURE LEFT A FILE is emptied and
+    /// A directory placed where configure left a file is emptied and
     /// removed by the rewind, which is no hook's removal: a pass that does
     /// not place it again counts nothing for its reader.
     #[test]
@@ -4955,7 +4955,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT WRITTEN OVER COUNTS EACH READER ONCE, through every input
+    /// An edit written over counts each reader once, through every input
     /// shape: a link, a directory, an absolute spelling, a `./` spelling,
     /// and an edge reading several of them.
     #[test]
@@ -4997,7 +4997,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT WRITTEN OVER COUNTS READERS WITH NO BASELINE (pass 1 placed
+    /// An edit written over counts readers with no baseline (pass 1 placed
     /// nothing): a directory input and a file inside it.
     #[test]
     fn an_edit_written_over_counts_unknown_baselines() {
@@ -5018,7 +5018,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN UNREADABLE EDIT LEFT STANDING is no edit written over: it counts
+    /// An unreadable edit left standing is no edit written over: it counts
     /// for a reader reused over it, as any edit left standing does, and for
     /// none on a pass that reuses no reader; written over, it counts.
     #[test]
@@ -5045,7 +5045,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A FILE PLACED THROUGH A LINK THAT LEAVES THE TREE fills an unknown
+    /// A file placed through a link that leaves the tree fills an unknown
     /// input: the journal spells it as written, and a later edit counts.
     #[test]
     fn a_file_placed_through_a_link_out_of_the_tree_fills() {
@@ -5065,7 +5065,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDGE DERIVED AGAIN (its recorded task gone) whose input a hook
+    /// An edge derived again (its recorded task gone) whose input a hook
     /// edited and placement wrote over is named by what this pass wrote.
     #[test]
     fn a_replaced_edge_is_named_by_its_replacement() {
@@ -5101,7 +5101,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A TREE HASH SEES WHAT AN UPLOAD KEEPS: a script's executable bit,
+    /// A tree hash sees what an upload keeps: a script's executable bit,
     /// and a symlink's text inside a directory input.
     #[test]
     fn a_tree_hash_sees_the_mode_and_links() {
@@ -5137,7 +5137,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A RECORD THAT CANNOT BE WRITTEN STOPS THE FIRST PASS: without it a
+    /// A record that cannot be written stops the first pass: without it a
     /// later pass would read the tree as it stands, placed files and all.
     #[test]
     fn a_record_that_cannot_be_written_stops_the_first_pass() {
@@ -5154,7 +5154,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A PLACEMENT THAT CANNOT BE JOURNALED STOPS THE RUN, as one that
+    /// A placement that cannot be journaled stops the run, as one that
     /// cannot keep configure's copy does: unjournaled, the next pass would
     /// read the placed file where pass 1 read configure's.
     #[test]
@@ -5184,7 +5184,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A PLACED FILE THAT CANNOT BE SET ASIDE STOPS THE PASS: reading it
+    /// A placed file that cannot be set aside stops the pass: reading it
     /// would read another tree than the first pass did.
     #[test]
     fn a_placed_file_that_cannot_be_set_aside_stops_the_pass() {
@@ -5206,7 +5206,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A FILE CONFIGURE LEFT THAT IS GONE when placement replaces it has no
+    /// A file configure left that is gone when placement replaces it has no
     /// copy to keep: the run stops rather than leave a later pass reading
     /// the placed one.
     #[test]
@@ -5229,7 +5229,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A DIRECTORY THAT CANNOT BE RECREATED STAYS ON THE RECORD: configure's
+    /// A directory that cannot be recreated stays on the record: configure's
     /// file at its path went first, so dropping the record loses both, and
     /// a new configure's record does not clear the originals meanwhile.
     #[test]
@@ -5268,7 +5268,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A HOOK'S EDIT OF A REPLACED PATH between passes reads the same on
+    /// A hook's edit of a replaced path between passes reads the same on
     /// every later pass, as an edited placed file does: the edit is not
     /// journaled as a placement, so no later pass sets it aside.
     #[test]
@@ -5302,7 +5302,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// AN EMPTY DIRECTORY PLACED WHERE CONFIGURE LEFT A FILE comes back at
+    /// An empty directory placed where configure left a file comes back at
     /// the end of a pass that placed nothing; and a record written while a
     /// pass holds files aside does not clear configure's versions.
     #[test]
@@ -5367,7 +5367,7 @@ mod tests {
             .unwrap();
     }
 
-    /// A REWIND THAT FAILED BEFORE IT BEGAN DOES NOT SETTLE: an edit that
+    /// A rewind that failed before it began does not settle: an edit that
     /// kept the stamp, found but not yet marked (the journal could not be
     /// written), is found again by the next pass, which counts it when it
     /// writes over it; as it does after a rewind that began and died.
@@ -5409,7 +5409,7 @@ mod tests {
         }
     }
 
-    /// AN EDIT THAT KEPT THE STAMP, WRITTEN OVER, counts once: placement's
+    /// An edit that kept the stamp, written over, counts once: placement's
     /// line replaces the marked one, and nothing counts after.
     #[test]
     fn a_kept_stamp_edit_written_over_counts_once() {
@@ -5436,7 +5436,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT THAT KEPT THE STAMP of a path placed over configure's file
+    /// An edit that kept the stamp of a path placed over configure's file
     /// is read again and counts when written over, as a file's does.
     #[test]
     fn an_edit_that_kept_the_stamp_over_configures_file_counts() {
@@ -5466,7 +5466,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT WRITTEN OVER BY A PASS THAT REUSES NONE OF ITS READERS (its
+    /// An edit written over by a pass that reuses none of its readers (its
     /// target is the generated file itself) counts them there: the pass
     /// after finds placement's bytes and nothing to compare.
     #[test]
@@ -5488,7 +5488,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A REWIND THAT FAILED TO MARK AN EDIT THAT KEPT THE STAMP does not
+    /// A rewind that failed to mark an edit that kept the stamp does not
     /// settle, after passes that each reused and placed: the next pass
     /// finds the edit again.
     #[test]
@@ -5516,7 +5516,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN UNREADABLE EDIT (mode 0200) WRITTEN OVER, placement renaming a
+    /// An unreadable edit (mode 0200) written over, placement renaming a
     /// new file into place, is no removal: it counts.
     #[test]
     fn an_unreadable_edit_written_over_counts() {
@@ -5534,7 +5534,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// AN EDIT THAT KEPT THE STAMP OVER CONFIGURE'S FILE, found by the
+    /// An edit that kept the stamp over configure's file, found by the
     /// pass that writes over it, counts once, and nothing once placed again.
     #[test]
     fn a_kept_stamp_edit_over_configures_file_counts_once() {
@@ -5555,7 +5555,7 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A FILE A HOOK LEFT THAT CANNOT BE READ is something left, not
+    /// A file a hook left that cannot be read is something left, not
     /// nothing: placement's bytes written over it count.
     #[test]
     fn an_unreadable_file_a_hook_left_counts() {

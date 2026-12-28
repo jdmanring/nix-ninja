@@ -2,7 +2,7 @@
 //!
 //! This existed as a silent no-op until 2026-08-30, sharing an arm with the
 //! tools that really are no-ops here. `compdb` is not one of them: it is the
-//! only subtool besides `drv` whose whole purpose is to WRITE DATA to stdout,
+//! only subtool besides `drv` whose whole purpose is to write data to stdout,
 //! and returning `Ok(())` without printing gave every caller an empty
 //! `compile_commands.json` and an exit status of zero, where
 //! silence reads as data.
@@ -32,7 +32,7 @@ pub struct Entry {
 /// Phony edges carry no `cmdline` and are skipped, which is also how ninja
 /// treats them.
 ///
-/// `ninja -t compdb` takes optional RULE names to filter by, and n2 does not
+/// `ninja -t compdb` takes optional rule names to filter by, and n2 does not
 /// retain rule names on a `Build`, so we cannot honor them. Emitting a
 /// superset is harmless for every consumer of this format - they look entries
 /// up by `file` - but ACCEPTING an argument and quietly not applying it is
@@ -50,7 +50,7 @@ pub fn entries(graph: &Graph, build_dir: &Path, expand_rspfile: bool) -> Vec<Ent
         let Some(cmdline) = build.cmdline.as_ref() else {
             continue;
         };
-        // Only edges that ask for DEPENDENCY SCANNING. `depfile`/`deps` are
+        // Only edges that ask for dependency scanning. `depfile`/`deps` are
         // set by the generator when a command discovers its own includes,
         // which in practice only compilers do, and that is exactly the set a
         // compilation database is for.
@@ -61,13 +61,13 @@ pub fn entries(graph: &Graph, build_dir: &Path, expand_rspfile: bool) -> Vec<Ent
         // `file` of `PHONY` or `all` - not files at all. A consumer indexing
         // that gets entries it cannot act on.
         //
-        // ninja takes rule NAMES to make this selection, and n2 does not
+        // ninja takes rule names to make this selection, and n2 does not
         // retain rule names on a `Build`, so this is the same choice made
         // from what the graph does keep.
         if build.depfile.is_none() && build.deps.is_none() {
             continue;
         }
-        // ninja keys an entry on the edge's first EXPLICIT input: the
+        // ninja keys an entry on the edge's first explicit input: the
         // translation unit. Implicit inputs are headers and tools, and an
         // entry keyed on one of those would point a consumer at the wrong
         // file.
@@ -87,12 +87,12 @@ pub fn entries(graph: &Graph, build_dir: &Path, expand_rspfile: bool) -> Vec<Ent
     out
 }
 
-/// ninja's `EvaluateCommandWithRspfile` (src/ninja.cc): the FIRST occurrence
+/// ninja's `EvaluateCommandWithRspfile` (src/ninja.cc): the first occurrence
 /// of the rspfile path is replaced, together with the prefix naming it, by
 /// the content with each newline turned into a space. The prefixes are `@`,
 /// `-f ` and `--option-file=`, tried in that order. `@` counts wherever it is
 /// the byte before the path; the two word prefixes count only where their
-/// FIRST occurrence in the command sits directly before the path. Any other
+/// first occurrence in the command sits directly before the path. Any other
 /// command is returned as is, because a path named any other way is the file
 /// itself, not its expansion.
 ///
@@ -193,15 +193,15 @@ build prog: link a.o b.o
 build all: phony prog
 ";
 
-    /// The entry is keyed on the TRANSLATION UNIT, never on an implicit
+    /// The entry is keyed on the translation unit, never on an implicit
     /// input.
     ///
     /// `c.o` is what gives this test teeth, and the first version had none.
-    /// Asserting only that `a.o` (`cc a.c | header.h`) keys on `a.c` SURVIVES
+    /// Asserting only that `a.o` (`cc a.c | header.h`) keys on `a.c` survives
     /// swapping `explicit_ins` for `dirtying_ins`: explicit inputs sort first
     /// in that slice, so `.first()` returns the same id either way. The
     /// mutation was run, and it lived. The distinction is observable only on
-    /// an edge with NO explicit inputs, where `explicit_ins` yields nothing
+    /// an edge with no explicit inputs, where `explicit_ins` yields nothing
     /// and the edge is skipped, while `dirtying_ins` yields the header and
     /// emits an entry telling a consumer that a `.h` is a translation unit.
     #[test]
@@ -226,7 +226,7 @@ build all: phony prog
             !es.iter().any(|e| e.file == "prog"),
             "phony edge emitted: {es:#?}"
         );
-        // a.o and b.o. `prog` LINKS - no depfile, so not a compile - and
+        // a.o and b.o. `prog` links - no depfile, so not a compile - and
         // `all` is phony.
         assert_eq!(es.len(), 2, "{es:#?}");
         assert!(
@@ -244,7 +244,7 @@ build all: phony prog
         assert!(es.iter().all(|e| e.directory == "/somewhere/build"));
     }
 
-    /// The output has to be a JSON ARRAY of objects with exactly the three
+    /// The output has to be a JSON array of objects with exactly the three
     /// keys the format defines, and a command containing quotes must survive
     /// the trip. This is the guard against hand-rolled string building.
     #[test]
@@ -283,7 +283,7 @@ build r.o: cc_rsp r.c
         assert_eq!(plain[0].command, "cc @r.o.rsp -c r.c -o r.o");
     }
 
-    /// Newlines become spaces, and a path named WITHOUT `@` is the file
+    /// Newlines become spaces, and a path named without `@` is the file
     /// itself (ninja leaves the command alone).
     #[test]
     fn rspfile_newlines_and_a_bare_path() {
@@ -300,7 +300,7 @@ build r.o: cc_rsp r.c
     }
 
     /// ninja's other two spellings, and its rule that a word prefix counts
-    /// only at its FIRST occurrence: a `-f ` earlier in the command disarms
+    /// only at its first occurrence: a `-f ` earlier in the command disarms
     /// the one before the path, exactly as `command.find("-f ")` does there.
     #[test]
     fn option_file_and_dash_f_spellings() {
@@ -326,7 +326,7 @@ build r.o: cc_rsp r.c
     }
 
     /// The rest of the rule's shape: an earlier `--option-file=` disarms the
-    /// one before the path, a prefix AFTER the path names nothing, word
+    /// one before the path, a prefix after the path names nothing, word
     /// prefixes join newlines like `@`, and the one input where ninja itself
     /// crashes (path at byte 2, no prefix) is left alone.
     #[test]

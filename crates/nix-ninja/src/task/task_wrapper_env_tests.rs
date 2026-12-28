@@ -18,7 +18,7 @@ fn env(cmdline: &str, lto_raw: bool) -> HashMap<String, String> {
         .collect()
 }
 
-/// THE SUBJECT AND ITS CONTROL IN ONE CALL: the linker flags of a lone
+/// The subject and its control in one call: the linker flags of a lone
 /// compile keep the placeholder, while the compile flags beside them are
 /// still restored, so a function that stopped restoring altogether
 /// fails the second assertion.

@@ -8,7 +8,7 @@ use deps_infer::last_name::LastName;
 /// (`generate-24px-versions.py <src> <build>/breeze/icons`,
 /// `generate-symbolic-dark ... <build>/breeze/icons-dark`) and declares only
 /// the qrc, so the generated icons the qrc names stayed in the producer's
-/// sandbox (breeze-icons 6.30.0, KDE round 2026-10-19). Declared as trees
+/// sandbox (breeze-icons 6.30.0, KDE round). Declared as trees
 /// they ride the qrc's co-outputs into the rcc passes. Source dirs (outside
 /// the build dir) are not outputs and are skipped.
 pub fn qrcalias_trees(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
@@ -445,10 +445,10 @@ pub fn qml_module_files(
         .collect())
 }
 
-/// A QT `rcc` RUN NAMES ITS `.qrc` FILES ON THE COMMAND LINE, and the files
+/// A QT `rcc` run names its `.qrc` files on the command line, and the files
 /// they list are read by no other route (breeze-icons 6.30.0's
 /// `icons/breeze-icons.qrc`, qttools 6.11.2's `.qt/rcc/*.qrc`, qtquick3d
-/// 6.11.2's generated `.qrc`, KDE round 2026-10-18: every one died
+/// 6.11.2's generated `.qrc`, a KDE build: every one died
 /// `RCC: Error ... Cannot find file`). Same undeclared-read family as the
 /// swig `%include` and protoc import readers; the trigger returns the `.qrc`
 /// spellings the way the filelist trigger returns its file.
@@ -514,9 +514,9 @@ pub(super) fn qrc_file_entries(text: &str) -> Vec<String> {
 /// producer-index routing below (a generated member exists nowhere at scan
 /// time), and the climb prefixes to create.
 ///
-/// THE PREFIXES ARE THE WHOLE FIX FOR ONE MEMBER. qttools' generated qrc
+/// The prefixes are the whole fix for one member. qttools' generated qrc
 /// spells its images `/build/.../src/designer/src/designer/../../../shared/
-/// ...`: the kernel resolves each `..` against a directory that must EXIST,
+/// ...`: the kernel resolves each `..` against a directory that must exist,
 /// and `src/designer/src/designer` is declared by nothing, so the open dies
 /// ENOENT although the normalized target is materialized (measured
 /// 2026-10-18 on the kept task sandbox: the un-normalized path resolves
@@ -596,7 +596,7 @@ pub(super) fn qrc_members(
             };
             let mut placed = false;
             for raw in &raws {
-                // Judged where the path LANDS: breeze-icons' qrcAlias writes
+                // Judged where the path lands: breeze-icons' qrcAlias writes
                 // `../../../../../nix/store/<h>-index.theme`, lexically in the
                 // tree and resolving into the store; uploaded, it took a
                 // climbing build path that collided with the store input.
@@ -692,7 +692,7 @@ pub(super) fn qrc_candidate_rels(
     };
     let mut out = Vec::new();
     for raw in &raws {
-        // NORMALIZED BEFORE RELATIVIZING: a climbing entry
+        // Normalized before relativizing: a climbing entry
         // (`../icons/gen.dat`) joins lexically (`.qt/rcc/../icons/gen.dat`),
         // which never matches the producing edge's output spelling
         // (`icons/gen.dat`), so the candidate silently binds nothing. The
@@ -751,7 +751,7 @@ pub(super) fn push_climb_prefixes(build_dir: &Path, raw: &Path, dirs: &mut Vec<S
 /// The `AutogenInfo.json` a `cmake -E cmake_autogen` invocation is handed, as
 /// spelled on the command line.
 ///
-/// THE PLAN IS ON THE COMMAND LINE and its CONTENTS are the inputs: cmake's
+/// The plan is on the command line and its contents are the inputs: cmake's
 /// autogen driver resolves every header it will include from the lists inside
 /// this file, and no ninja edge declares them, because at configure time they
 /// were reachable on a shared filesystem. Same family as the `-P` script, the
@@ -765,15 +765,15 @@ pub(super) fn cmake_autogen_info_arg(args: &[String]) -> Option<&str> {
 /// The source directories an `AutogenInfo.json` names, which is where its
 /// headers live.
 ///
-/// MEASURED 2026-10-14 on qtbase 6.11.2, and it blocks every Qt package and the
+/// Measured on qtbase 6.11.2, and it blocks every Qt package and the
 /// KDE stack behind them: the autogen task for `Core` carried 470 inputs and
-/// NONE of them was under `src/3rdparty/`, so `cmake_autogen` died
+/// none of them was under `src/3rdparty/`, so `cmake_autogen` died
 /// `The header file "SRC:/src/3rdparty/forkfd/forkfd.h" does not exist` and all
 /// 475 downstream `Core.dir` translation units failed with it. Of the 116
-/// `MOC_INCLUDES` entries, FOUR were absent from the task's tree: `forkfd`,
+/// `MOC_INCLUDES` entries, four were absent from the task's tree: `forkfd`,
 /// `tinycbor/src`, `kernel` and `mkspecs/linux-g++`.
 ///
-/// THE LISTS ARE DIRECTORIES rather than files, so the caller uploads them the
+/// The lists are directories rather than files, so the caller uploads them the
 /// way it uploads a directory argument - `MOC_INCLUDES` names a directory and
 /// cmake expands it to the headers inside. `CMAKE_LIST_FILES` is read too
 /// because a `CMakeLists.txt` can be regenerated between the two passes.
@@ -799,9 +799,9 @@ pub fn cmake_autogen_referenced_dirs(text: &str) -> Vec<String> {
 
 /// The files an `AutogenInfo.json` lists in `HEADERS` and `SOURCES`, each
 /// entry `[path, flags, ...]`. cmake_autogen checks every one exists before
-/// it runs moc. MEASURED 2026-10-16 on qtbase 6.11.2 (KDE round, task
+/// it runs moc. Measured on qtbase 6.11.2 (KDE round, task
 /// `cckhnws9`): `QTlsBackendCertOnlyPlugin` lists
-/// `src/plugins/tls/shared/qasn1element_p.h`, a SIBLING of its own source
+/// `src/plugins/tls/shared/qasn1element_p.h`, a sibling of its own source
 /// dir that no `MOC_INCLUDES` directory covers, and died `The header file
 /// "SRC:/src/plugins/tls/shared/qasn1element_p.h" does not exist`.
 pub fn cmake_autogen_referenced_files(text: &str) -> Vec<String> {
@@ -828,14 +828,14 @@ pub fn cmake_autogen_referenced_files(text: &str) -> Vec<String> {
 /// Which of an autogen plan's include directories carry the include closure
 /// (`autogen_reached_under`) instead of their own tree.
 ///
-/// NONE, UNLESS THE PLAN NAMES A BUILD-DIR DIRECTORY OVER `DATA_DIR_CAP`. Such
+/// None, unless the plan names a build-dir directory over `DATA_DIR_CAP`. Such
 /// a plan refused the edge outright before this existed, so its tasks were
 /// never emitted and nothing banked keys on them; every other plan keeps the
 /// whole-tree route unchanged. The gate is per emission, read from the tree the
 /// driver sees then: a directory that grows past the cap between passes makes
 /// the same edge refuse under the old route, so it also takes this one.
 ///
-/// THEN EVERY DIRECTORY OVER `DIR_UPLOAD_CAP`, source or build. moc exits 0 on
+/// Then every directory over `DIR_UPLOAD_CAP`, source or build. moc exits 0 on
 /// an include it cannot resolve and omits it from its dependency file, so a
 /// missing header changes the generated code rather than failing the task: a
 /// `#if BUILDFLAG(...)` reads differently without the buildflags header, and

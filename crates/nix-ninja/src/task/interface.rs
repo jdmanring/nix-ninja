@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// A `protoc` RUN RESOLVES ITS IMPORTS ITSELF. The trigger returns the
+/// A `protoc` run resolves its imports itself. The trigger returns the
 /// `-I` roots and the positional `.proto` files, so a separate function can
 /// read the imports (the same split as swig's trigger/reader pair, and for
 /// the same reason: the trigger is testable without a filesystem).
@@ -21,7 +21,7 @@ pub(super) fn protoc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Str
             // positional branch or the DIRECTORY would masquerade as a file,
             // and the joined branch below cannot see it: `strip_prefix("-I")`
             // on a bare `-I` yields an empty value and returns None, so the
-            // separated check must run FIRST.
+            // separated check must run first.
             if let Some(v) = it.next() {
                 if !v.is_empty() {
                     incs.push(v.clone());
@@ -46,7 +46,7 @@ pub(super) fn protoc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Str
         }
     }
     // Chromium's protoc_wrapper.py hands protoc `--proto_path <proto-in-dir>`
-    // and every positional proto JOINED to that dir, so a positional name is
+    // and every positional proto joined to that dir, so a positional name is
     // relative to the root, not to the cwd.
     let (in_dir, roots) = protoc_wrapper_roots(args);
     incs.extend(roots);
@@ -67,7 +67,7 @@ pub(super) fn protoc_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Str
 /// `--proto-in-dir` (also the dir the positional protos are joined to) and
 /// every `--import-dir`, returned as (proto-in-dir, all roots).
 ///
-/// A ROOT IS NOT A DATA DIRECTORY. Read as an ordinary directory argument,
+/// A root is not a data directory. Read as an ordinary directory argument,
 /// `--proto-in-dir ../../third_party/perfetto/` asked for all of perfetto
 /// (over 4096 files) and the edge was refused; what protoc reads below a root
 /// is the import closure `protoc_referenced_paths` resolves.
@@ -100,14 +100,14 @@ pub(super) fn protoc_wrapper_roots(args: &[String]) -> (Option<String>, Vec<Stri
 
 /// The import targets inside a `.proto` file.
 ///
-/// THREE QUALIFIERS ARE IN USE and this function first enumerated two of
+/// Three QUALIFIERS are in use and this function first enumerated two of
 /// them, which silently dropped the third. Over protobuf 36.2's own tree the
 /// population is `import "` 247, `import option "` 33, `import public "` 27;
 /// the first version stripped only ` public` and ` weak`, so `import
 /// option "upb/test/custom_options.proto"` fell through to the quote test
-/// with its `o` still attached and was skipped WITHOUT A WORD. That is the
+/// with its `o` still attached and was skipped without a word. That is the
 /// `edition = "2024"` spelling, and it is the 162-task KDE failure at pin
-/// `16a3e01` (drv `cf8igx44`, 2026-10-10): the reader reported nothing for a
+/// `16a3e01` (drv `cf8igx44`): the reader reported nothing for a
 /// proto whose only imports were `import option`, reading as a wired reader
 /// that found nothing to carry.
 ///
@@ -170,7 +170,7 @@ pub(super) fn protoc_referenced_paths(
         })
         .collect();
     // Seed: the argv protos. A positional proto is itself a declared input
-    // (the edge carries it), but resolving its IMPORTS needs it on disk
+    // (the edge carries it), but resolving its imports needs it on disk
     // here, and one spelled relative to the cwd may exist while a
     // re-rooted spelling does not.
     let mut queue: Vec<PathBuf> = protos
@@ -269,7 +269,7 @@ pub(super) fn swig_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Strin
     Some((files, incs))
 }
 
-/// A FLATBUFFERS SCHEMA COMPILER RUN READS ITS OWN `include` TARGETS. Same
+/// A FLATBUFFERS schema compiler run reads its own `include` TARGETS. Same
 /// family as the swig `%include` and protoc `import` readers: the edge
 /// declares the top schema and flatc opens what it includes. Chromium's GN
 /// runs it behind `gn_run_binary.py host/flatc`, so the trigger is the
@@ -406,12 +406,12 @@ fn swig_include_names(text: &str) -> Vec<(&str, bool)> {
 }
 
 /// The schemas a flatc run's `include "..."` lines name, walked as a
-/// CLOSURE: flatc parses an included schema with that file as the source, so
+/// closure: flatc parses an included schema with that file as the source, so
 /// an include of an include is opened exactly the same way (`DoParse` calls
 /// itself). A one-level read carries the first and drops the second, and the
 /// run dies on it with the same `unable to load include file`.
 ///
-/// RESOLUTION ORDER IS flatc's, not the obvious one: the included file's own
+/// Resolution order is flatc's, not the obvious one: the included file's own
 /// directory first, then the `-I` roots in the order given. Two schemas of one
 /// name resolve differently under the wrong order, and the task then reads a
 /// different schema than real ninja does, with no error.
@@ -441,7 +441,7 @@ pub(super) fn flatc_referenced_paths(
     // schemas that point at one content-addressed store file are two files
     // the command reads and two inputs the task needs. Canonicalizing would
     // collapse them and, when the store spelling came first, hide the
-    // in-tree one that `referenced_file_rel` would have kept. Its `..` IS
+    // in-tree one that `referenced_file_rel` would have kept. Its `..` Is
     // resolved, still lexically: an include cycle spelled through a climb
     // (`x/a.fbs` including `../x/a.fbs`) is one file, and keyed by spelling
     // it was walked again at every turn until the path outgrew PATH_MAX.
@@ -513,7 +513,7 @@ pub(super) fn flatc_include_names(text: &str) -> Vec<String> {
     out
 }
 
-/// A CAP'N PROTO SCHEMA COMPILER RUN READS ITS OWN `import` AND `embed`
+/// A CAP'N proto schema compiler run reads its own `import` and `embed`
 /// TARGETS. The edge declares the schema it compiles; capnp opens every
 /// schema that one imports, so a sandboxed run fails `Import failed:
 /// /lix/libutil/types.capnp` while real ninja, reading the shared tree,
@@ -554,10 +554,10 @@ pub(super) fn capnp_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Stri
 }
 
 /// The files a capnp run opens beyond its declared schemas, walked as a
-/// CLOSURE over `import`: an imported schema is parsed like the first. An
+/// closure over `import`: an imported schema is parsed like the first. An
 /// `embed` target is read and not parsed, so it is carried and not walked.
 ///
-/// RESOLUTION IS capnp's (capnproto.org/language.html, Imports): a path
+/// Resolution is capnp's (capnproto.org/language.html, Imports): a path
 /// starting with `/` is joined onto each `-I` root in order and never onto
 /// the importer's directory; any other path is relative to the importing
 /// file and never searched in the roots. A target found in neither, such

@@ -44,7 +44,7 @@ fn a_vapigen_edge_writes_its_library_vapi_not_its_declared_name() {
 }
 
 /// flatpak 1.18.4's `dbus` docbook edge from task `cv596rws`
-/// (2026-10-17): meson's `gnome.gdbus_codegen(docbook: 'dbus')`
+///: meson's `gnome.gdbus_codegen(docbook: 'dbus')`
 /// declares one docbook output per input xml, each named
 /// `<output-directory>/dbus-<input-stem>.xml`. The command's argv is
 /// verbatim from the failing task drv. Its inputs are not on disk here,

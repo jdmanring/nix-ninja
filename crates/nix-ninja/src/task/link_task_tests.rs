@@ -10,7 +10,7 @@ fn a_shared_link_is_a_link_task() {
     assert!(is_link_task(Some("cc a.o -o hello"), ["hello"].into_iter()));
 }
 
-/// krb5 COMPILES to a `.so` suffix, so the name half alone calls it a
+/// krb5 compiles to a `.so` suffix, so the name half alone calls it a
 /// link. The command half excludes it: this is the case the two-half
 /// form exists for.
 #[test]

@@ -3,7 +3,7 @@
 use super::*;
 use deps_infer::last_name::LastName;
 
-/// A SASSC RUN READS ITS OWN `@import` TARGETS. Same family as the flatc
+/// A sassc run reads its own `@import` TARGETS. Same family as the flatc
 /// `include` reader: the edge declares the top stylesheet and libsass opens
 /// the partials it imports. gtk 3.24.52's theme edge
 /// `sassc -a -M -t compact ../gtk/theme/HighContrast/gtk-contained.scss ...`
@@ -209,7 +209,7 @@ pub(super) fn sassc_split_commas(s: &str) -> Vec<&str> {
 /// root, in its order: the name as given, `_name`, `_name.<ext>`,
 /// `name.<ext>`, and only when none exists and the name carries no
 /// extension, `name/_index.<ext>` and `name/index.<ext>`. libsass keeps
-/// EVERY match in the root (it reports two as ambiguous), so all are
+/// every match in the root (it reports two as ambiguous), so all are
 /// returned and the extension order cannot change the answer. Joins are
 /// LEXICAL, as libsass's `join_paths` is, so `../Adwaita/drawing` from
 /// `../gtk/theme/HighContrast` reads `../gtk/theme/Adwaita/_drawing.scss`.
@@ -237,10 +237,10 @@ pub(super) fn sassc_resolve_in(
     found
 }
 
-/// The closure of files a sassc run opens through `@import`. RESOLUTION
-/// ORDER IS libsass's (`Context::find_includes`): the importing file's own
+/// The closure of files a sassc run opens through `@import`. Resolution
+/// order is libsass's (`Context::find_includes`): the importing file's own
 /// directory, then each load root in the order given, stopping at the first
-/// root with a match; the working directory is NOT a root (Sass 3.4 dropped
+/// root with a match; the working directory is not a root (Sass 3.4 dropped
 /// it). The roots are the command's own: sassc also appends `$SASS_PATH`,
 /// which no task receives (it is not forwarded), so a build that sets it
 /// fails `File to import not found` whatever this declares.

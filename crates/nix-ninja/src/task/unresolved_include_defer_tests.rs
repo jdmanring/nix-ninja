@@ -21,7 +21,7 @@ fn a_resolve_is_announced_once_when_it_overruns() {
     // when earlier generations overran and were announced.
     assert!(!resolve_stall_due(T * 10, 0, 0, 0));
     assert!(!resolve_stall_due(T * 10, 0, 5, 4));
-    // Already announced for THIS resolve: one line per resolve.
+    // Already announced for this resolve: one line per resolve.
     assert!(!resolve_stall_due(T * 10, 100, 7, 7));
     // Younger than the threshold.
     assert!(!resolve_stall_due(100 + T - 1, 100, 1, 0));
@@ -29,7 +29,7 @@ fn a_resolve_is_announced_once_when_it_overruns() {
     assert!(resolve_stall_due(100 + T, 100, 8, 7));
 }
 
-/// A PHASE CHANGE MUST REACH THE LINE, which is the half that failed
+/// A phase change must reach the line, which is the half that failed
 /// tonight: the watchdog printed once at 30 s naming the section it was
 /// in then, and the phase it was actually stuck in was never named. This
 /// drives the real `resolve_section` and reads it back through the same
@@ -59,7 +59,7 @@ fn a_section_set_during_a_resolve_is_what_the_line_reports() {
     );
 }
 
-/// A LINE ABOUT A RESOLVE MUST NAME THE EDGE. 137 identical
+/// A line about a resolve must name the edge. 137 identical
 /// `Unsupported compiler` lines in one round could not be attributed to
 /// any edge, argv or rule, so the next round names it. This pins the
 /// clause in both directions: a caller with a label gains one, a caller
@@ -92,7 +92,7 @@ fn a_stall_line_names_the_edge_and_its_section() {
     );
 }
 
-/// A GENERATION IS SPENT ONCE. `resolve_watch` takes a fresh generation per
+/// A generation is spent once. `resolve_watch` takes a fresh generation per
 /// resolve and `ResolveWatch::drop` clears only the start, so the pair
 /// (announced, next generation) can never collide. This test walks that
 /// pair across a sequence of resolves through the real atomics and the
@@ -131,9 +131,9 @@ fn a_resolve_that_overruns_after_another_is_announced_too() {
         "a generation is spent once: reusing it would silence every \
              resolve after the first that overruns"
     );
-    // The resolve after an announced one runs against one MORE generation
+    // The resolve after an announced one runs against one more generation
     // than announcement, which is exactly the state the reset-on-drop
-    // mutant cannot reach: it would hand this resolve the OLD announced
+    // mutant cannot reach: it would hand this resolve the old announced
     // generation, and the predicate's `gen != announced` arm would refuse
     // its one line.
     assert!(
@@ -222,7 +222,7 @@ fn a_clc_include_through_an_absolute_build_dir_root_defers() {
 }
 
 /// The miss walk keeps seeds first, then scanned includes in first-
-/// occurrence order, minus store paths. The ORDER is the contract:
+/// occurrence order, minus store paths. The order is the contract:
 /// deferral names the first confirmed miss, so a dedup that reorders
 /// changes which header a task waits on.
 #[test]
@@ -334,7 +334,7 @@ fn gtk_fixture(d: &super::Scratch) -> (PathBuf, String) {
     (tu, cmd)
 }
 
-/// POSITIVE, TREE ARM: an unresolved `QtWidgets/QWidget` spelling
+/// Positive, tree arm: an unresolved `QtWidgets/QWidget` spelling
 /// inside the indexed `include/QtWidgets` tree defers, naming the
 /// tree's representative fid.
 #[test]
@@ -385,7 +385,7 @@ fn the_walks_reading_of_a_file_is_the_one_searched() {
     assert!(other.is_empty(), "the unit was read again: {}", other.len());
 }
 
-/// NEGATIVE CONTROL, SAME SHAPE, DIFFERENT ANSWER: the same argv, but
+/// Negative control, same shape, different answer: the same argv, but
 /// the shadow header sits in an earlier include dir the task carries,
 /// so the spelling resolves on disk and nothing defers.
 #[test]
@@ -399,7 +399,7 @@ fn a_spelling_resolved_by_an_earlier_include_dir_is_not_a_miss() {
     std::fs::create_dir_all(sys.join("QtWidgets")).unwrap();
     std::fs::create_dir_all(build.join("include")).unwrap();
     std::fs::create_dir_all(&src).unwrap();
-    // A stand-in the earlier dir resolves: QWidget exists HERE.
+    // A stand-in the earlier dir resolves: QWidget exists here.
     std::fs::write(sys.join("QtWidgets/QWidget"), "#pragma once\n").unwrap();
     let tu = src.join("main.cpp");
     std::fs::write(&tu, "#include <QtWidgets/QWidget>\nint main(){return 0;}\n").unwrap();
@@ -416,7 +416,7 @@ fn a_spelling_resolved_by_an_earlier_include_dir_is_not_a_miss() {
     assert!(got.is_none(), "the shadowed header resolves, so no miss");
 }
 
-/// NEGATIVE CONTROL: a system header with no index hit defers nothing,
+/// Negative control: a system header with no index hit defers nothing,
 /// even unresolved.
 #[test]
 fn an_unresolved_system_header_with_no_index_hit_defers_nothing() {
@@ -443,7 +443,7 @@ fn an_unresolved_system_header_with_no_index_hit_defers_nothing() {
     assert!(got.is_none());
 }
 
-/// POSITIVE, EXACT-FILE ARM: libsecret's `secret-enum-types.h`,
+/// Positive, exact-file arm: libsecret's `secret-enum-types.h`,
 /// produced by the mkenums edge and reached through `-Ilibsecret`.
 /// The argv spells the flatpak shape too (`-Iapp` reaching
 /// `flatpak-permission-dbus-generated.h`): a declared output of an
@@ -511,7 +511,7 @@ fn a_generated_header_behind_a_wrapper_defers() {
     assert!(miss(tu).is_none(), "the wrapper answers a plain include");
 }
 
-/// VIRTUAL MAP: a spelling the task already carries through its
+/// Virtual map: a spelling the task already carries through its
 /// identity virtual map is resolved, not a miss. This is the polarity
 /// the byte-identity guarantee rests on: declared inputs never defer.
 #[test]
@@ -527,7 +527,7 @@ fn a_spelling_the_task_already_carries_is_not_a_miss() {
         "#include \"secret-enum-types.h\"\nint x(){return 0;}\n",
     )
     .unwrap();
-    // The header EXISTS here, and the virtual map declares it: the
+    // The header exists here, and the virtual map declares it: the
     // scan resolves it, so the index is never consulted.
     std::fs::write(
         build.join("libsecret/secret-enum-types.h"),
@@ -565,7 +565,7 @@ fn a_spelling_the_task_already_carries_is_not_a_miss() {
     assert!(got.is_none(), "a carried header resolves, so no miss");
 }
 
-/// THE NEW-IDS FILTER, the byte-identity half: a deferral whose fids
+/// The NEW-IDS filter, the byte-identity half: a deferral whose fids
 /// the task already carries answers nothing new, so the ordinary
 /// emission stands. Run on the production predicate, not a copy:
 /// `DeferMiss::new_ids` against a `Build` the loader parsed.
@@ -588,8 +588,8 @@ fn a_deferral_the_task_already_carries_adds_nothing() {
     assert!(defer.new_ids(&g.builds[consumer]).is_empty());
 }
 
-/// THE NEW-IDS FILTER, POSITIVE HALF: a deferral naming a fid the edge
-/// does NOT carry returns it, sorted and deduplicated. The mutant this
+/// The NEW-IDS filter, positive half: a deferral naming a fid the edge
+/// does not carry returns it, sorted and deduplicated. The mutant this
 /// catches returns empty unconditionally (or skips the have-filter),
 /// which would silently drop every deferral and re-emit the failing
 /// derivation.
@@ -617,7 +617,7 @@ fn a_deferral_the_task_does_not_carry_names_its_fids() {
     assert_eq!(defer.new_ids(&g.builds[consumer]), want);
 }
 
-/// THE CYCLE GUARD, on the production predicate: a producer that
+/// The cycle guard, on the production predicate: a producer that
 /// transitively reaches the consumer through its ordering inputs
 /// refuses the deferral. Two UNORDERED edges pass (None); a producer
 /// whose inputs reach the consumer fails (Some).
@@ -644,7 +644,7 @@ fn a_producer_that_reaches_the_consumer_is_a_cycle() {
     );
 }
 
-/// THE RESOLVER'S OWN ANSWER: `canonicalize_cached` is what the scan
+/// The resolver's own answer: `canonicalize_cached` is what the scan
 /// walks, so this pins that a file the fixture wrote resolves. A
 /// control for the two negatives above: if this failed, their `None`
 /// would be evidence about the fixture, not the subject.
@@ -697,7 +697,7 @@ fn a_system_header_missed_through_a_tree_include_dir_is_not_a_miss() {
     assert_eq!(real.expect("QtWidgets/QWidget defers").fids, vec![rep]);
 }
 
-/// qtbase's DBus PCH header includes the master header by ABSOLUTE
+/// qtbase's DBus PCH header includes the master header by absolute
 /// spelling, a file the task holds under its build-dir-relative key in
 /// the virtual map. It resolves, so nothing defers; the first resolver
 /// asked only the absolute form and deferred a compile that builds.
@@ -833,7 +833,7 @@ fn only_the_syncqt_edge_owns_its_include_directory() {
 
 /// qtbase's Bootstrap compiles, which build today: `<QtCore/
 /// qcompilerdetection.h>` through `-I<build>/include`, supplied by the
-/// include/QtCore tree the task CARRIES, which the static arm cannot look
+/// include/QtCore tree the task carries, which the static arm cannot look
 /// into. Carried, it resolves and nothing defers; the control is the
 /// same task without the tree, which defers on it.
 #[test]
@@ -871,11 +871,11 @@ fn a_spelling_inside_a_carried_tree_is_not_a_miss() {
     assert!(bare.is_some(), "without the tree it is the miss");
 }
 
-/// THE KEPT TREE'S CASE: a previous or parallel run placed
+/// The kept tree's case: a previous or parallel run placed
 /// `include/QtWidgets/QWidget` in the build dir, so it is on disk, while
 /// the task does not hold it and its sandbox will not have it. That copy
 /// must not hide the miss: the index is asked before the disk. The
-/// control is the same file HELD (a virtual-map key), which resolves.
+/// control is the same file held (a virtual-map key), which resolves.
 #[test]
 fn a_produced_header_on_disk_but_not_held_is_still_the_miss() {
     let _g = super::CHDIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -923,7 +923,7 @@ fn the_preprocessor_confirms_the_live_miss_and_not_the_dead_branch() {
     let prev = std::env::current_dir().unwrap();
     let d = super::Scratch::new(format!("nn-defer-cpp-{}", std::process::id()));
     std::fs::create_dir_all(d.join("inc")).unwrap();
-    // An unrelated header the disk lacks comes FIRST, as qtbase gtk3's
+    // An unrelated header the disk lacks comes first, as qtbase gtk3's
     // `qpa/qplatformthemeplugin.h` does: the run must not stop there.
     std::fs::write(
         d.join("tu.c"),
@@ -965,12 +965,12 @@ fn the_preprocessor_confirms_the_live_miss_and_not_the_dead_branch() {
     );
 }
 
-/// A RUN THAT CANNOT COMPLETE KEEPS ITS CANDIDATES. The run fails because
+/// A run that cannot complete keeps its candidates. The run fails because
 /// the produced header is absent, so discarding every candidate here made
 /// the deferral unsatisfiable for exactly the edges it exists to serve
 /// (qtwebengine's `net/disk_cache/buildflags.h`: detected miss, `-M -MG`
 /// exit 1, no depfile, no deferral, sandbox compile died on the header).
-/// The negative control sits in the SAME test: a run that SUCCEEDS and
+/// The negative control sits in the same test: a run that succeeds and
 /// lists no candidate must still drop them, so the assertion below is
 /// about the failure arm and not about the filter being gone.
 #[test]
@@ -994,7 +994,7 @@ fn a_failed_preprocessor_run_keeps_its_candidates() {
         vec!["QtWidgets/QWidget"],
         "a failed run has not answered which candidates are live"
     );
-    // THE CONTROL, where the fixture can execute: a real preprocessor
+    // The control, where the fixture can execute: a real preprocessor
     // that succeeds and never names the candidate still filters it out.
     if std::process::Command::new("gcc")
         .arg("--version")
@@ -1045,7 +1045,7 @@ fn only_module_trees_are_carried() {
     );
 }
 
-/// THE TASK'S VIEW, NOT THE DISK: qtbase's `mocs_compilation.cpp` and
+/// The task's view, not the disk: qtbase's `mocs_compilation.cpp` and
 /// libsecret's valac output are generated translation units the build
 /// dir does not hold, and the confirming run died on them. Here the
 /// build dir is empty on disk and the view (a sibling, as `task_view`
@@ -1084,9 +1084,9 @@ fn the_preprocessor_runs_in_the_task_view() {
     let with_view = super::preprocessor_confirmed(&cmd, &build, Some(&view), cand());
     let without = super::preprocessor_confirmed(&cmd, &build, None, cand());
     assert_eq!(with_view.len(), 1, "the view holds the unit and the config");
-    // THE VIEW IS WHAT DECIDES, not the failure arm: the bare disk has no
+    // The view is what decides, not the failure arm: the bare disk has no
     // translation unit, so the run cannot complete and the candidate
-    // survives on the index's proof. The control that the run STILL
+    // survives on the index's proof. The control that the run still
     // filters is `a_failed_preprocessor_run_keeps_its_candidates`, whose
     // fixture gives the preprocessor a unit it can actually read.
     assert_eq!(

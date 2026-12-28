@@ -1,4 +1,4 @@
-//! An output that is a SYMLINK is a name, not a product.
+//! An output that is a symlink is a name, not a product.
 //!
 //! A link edge declares `libfoo.so.1.2.3`, `libfoo.so.1` and `libfoo.so` as
 //! three outputs, and its command writes one library and two links to it.
@@ -22,7 +22,7 @@ fn dir(tag: &str) -> PathBuf {
     d
 }
 
-/// THE SHAPE BROTLI HAS. `cmake -E cmake_symlink_library` writes the library
+/// The shape brotli has. `cmake -E cmake_symlink_library` writes the library
 /// and links the two alias names at it in the same directory.
 #[test]
 fn a_sibling_alias_is_stored_as_its_link_text() {
@@ -41,7 +41,7 @@ fn a_sibling_alias_is_stored_as_its_link_text() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE CONFINEMENT, and it is the half that keeps this from reaching outside
+/// The confinement, and it is the half that keeps this from reaching outside
 /// the build tree. A target with a separator names something no placement
 /// recreates, so it is stored as content exactly as before.
 #[test]
@@ -56,7 +56,7 @@ fn a_target_that_could_climb_out_is_not_treated_as_an_alias() {
     std::os::unix::fs::symlink("sub/deep", d.join("down")).unwrap();
     assert_eq!(alias_link_target(&d.join("down")), None);
 
-    // An absolute target OUTSIDE the link's directory names something no
+    // An absolute target outside the link's directory names something no
     // placement recreates beside it.
     std::os::unix::fs::symlink(d.join("real"), d.join("sub").join("abs")).unwrap();
     assert_eq!(alias_link_target(&d.join("sub").join("abs")), None);
@@ -93,7 +93,7 @@ fn an_absolute_link_to_a_sibling_is_stored_as_its_name() {
         alias_link_target(&round),
         Some(PathBuf::from("libdril_dri.so"))
     );
-    // A sibling the task HAS is copied through, as before: a consumer that
+    // A sibling the task has is copied through, as before: a consumer that
     // carries the link alone keeps its bytes.
     std::fs::write(dril.join("input.dat"), "bytes").unwrap();
     let present = dril.join("out.dat");
@@ -109,7 +109,7 @@ fn an_absolute_link_to_a_sibling_is_stored_as_its_name() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE OTHER HALF, AND WITHOUT IT THE FIRST ONE SHIPS A DANGLING LINK. The
+/// The other half, and without it the first one ships a dangling link. The
 /// stored object is itself a symlink naming a sibling that exists in the
 /// BUILD directory, not beside the store object. A placement pointing at the
 /// store object gives a link to a link to nothing.
@@ -135,7 +135,7 @@ fn placement_carries_the_text_rather_than_the_store_path() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE ROUND TRIP, because the two halves are only correct together and each
+/// The round trip, because the two halves are only correct together and each
 /// passes its own test while the pair is broken. Store the alias, place both
 /// outputs into a fresh build directory, and require the alias to resolve to
 /// the library's content.
@@ -193,18 +193,18 @@ fn the_alias_resolves_after_a_store_and_place_round_trip() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE REGRESSION THE ALIAS FIX SHIPPED, and it is a class rather than a case.
+/// The regression the alias fix shipped, and it is a class rather than a case.
 ///
-/// Every declared output of an edge becomes its OWN store object, so an alias
-/// stored as its link text is DANGLING when read in the store: the sibling it
+/// Every declared output of an edge becomes its own store object, so an alias
+/// stored as its link text is dangling when read in the store: the sibling it
 /// names lives in a different store path. That is the correct state - the link
 /// resolves once both are placed in a build directory - but `create_symlinks`
-/// guarded its placement with `exists()`, which FOLLOWS the link and therefore
+/// guarded its placement with `exists()`, which follows the link and therefore
 /// answers no about exactly the object the fix stores.
 ///
 /// The producing package never sees it. brotli's own alias is consumed by
 /// nothing within brotli, so brotli builds and the round-trip test passes;
-/// the failure needs a CONSUMER that takes the alias as an input. In a live
+/// the failure needs a consumer that takes the alias as an input. In a live
 /// round this took out fmt, gtest, json-c, lz4, snappy and libbrotlicommon
 /// itself - the fix written for brotli made brotli's alias unusable
 /// downstream.
@@ -219,7 +219,7 @@ fn a_consumer_may_take_a_dangling_alias_as_an_input() {
     std::fs::create_dir_all(&store).unwrap();
 
     // The alias output exactly as it lands in the store: one entry, a
-    // relative link to a sibling that is NOT in this store path.
+    // relative link to a sibling that is not in this store path.
     std::os::unix::fs::symlink("libfoo.so.1.2.3", store.join("libfoo.so")).unwrap();
     let alias = store.join("libfoo.so");
 
@@ -247,10 +247,10 @@ fn a_consumer_may_take_a_dangling_alias_as_an_input() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE PLACEMENT ITSELF, CALLED, which every test above this line avoids.
+/// The placement itself, called, which every test above this line avoids.
 ///
 /// Three defects have now been fixed inside `create_symlinks` and not one of
-/// them was covered by a test that RUNS it: the guard that refused a dangling
+/// them was covered by a test that runs it: the guard that refused a dangling
 /// alias, and the duplicate check that called an alias a conflict with itself.
 /// Both passed every predicate test in this file while the function was
 /// broken. A predicate test states what a rule answers; only a test that
@@ -258,7 +258,7 @@ fn a_consumer_may_take_a_dangling_alias_as_an_input() {
 ///
 /// The shape is gtest's, from a live round: an edge declares the versioned
 /// library and its unversioned alias, the driver's co-output expansion hands a
-/// consumer BOTH, and the alias is then placed by two routes - once as its
+/// consumer both, and the alias is then placed by two routes - once as its
 /// recreated link text and once as its own store object.
 #[test]
 fn placing_one_alias_by_two_routes_is_a_duplicate_not_a_conflict() {
@@ -278,7 +278,7 @@ fn placing_one_alias_by_two_routes_is_a_duplicate_not_a_conflict() {
     std::fs::create_dir_all(lib.join("lib")).unwrap();
     std::fs::create_dir_all(alias.join("lib")).unwrap();
     std::fs::write(lib.join("lib/libgtest_main.so.1.17.0"), b"ELF-LIBRARY").unwrap();
-    // The alias output: a relative link to a sibling in ANOTHER store object.
+    // The alias output: a relative link to a sibling in another store object.
     std::os::unix::fs::symlink(
         "libgtest_main.so.1.17.0",
         alias.join("lib/libgtest_main.so"),
@@ -301,7 +301,7 @@ fn placing_one_alias_by_two_routes_is_a_duplicate_not_a_conflict() {
             "ninja-build-lib-libgtest_main.so",
             "lib/libgtest_main.so",
         ),
-        // The SAME alias again, which is what the co-output expansion
+        // The same alias again, which is what the co-output expansion
         // produces and what aborted the round.
         enc(
             h_alias,
@@ -322,12 +322,12 @@ fn placing_one_alias_by_two_routes_is_a_duplicate_not_a_conflict() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// `overwrite = true` IS A SECOND CALLER AND NOTHING EXERCISED IT.
+/// `overwrite = true` is a second caller and nothing exercised it.
 ///
 /// The driver's local placement passes `overwrite=true`; the task binary
 /// passes false into a fresh sandbox. Only the second was covered, and the
 /// defect lived in the first: the branch asked `dest_path.exists()`, which
-/// FOLLOWS the link, so a stale placement that dangles was skipped instead of
+/// follows the link, so a stale placement that dangles was skipped instead of
 /// replaced and then reported as a conflict with the input replacing it.
 ///
 /// The shape is an ordinary version bump: the alias text moves from
@@ -347,7 +347,7 @@ fn a_stale_dangling_placement_is_replaced_rather_than_refused() {
     std::fs::create_dir_all(&alias).unwrap();
     std::os::unix::fs::symlink("libfoo.so.1.2.4", alias.join("libfoo.so")).unwrap();
 
-    // What the previous run left: the OLD text, whose sibling is gone.
+    // What the previous run left: the old text, whose sibling is gone.
     std::os::unix::fs::symlink("libfoo.so.1.2.3", build.join("libfoo.so")).unwrap();
     assert!(
         !build.join("libfoo.so").exists(),
@@ -376,7 +376,7 @@ fn a_stale_dangling_placement_is_replaced_rather_than_refused() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE NEGATIVE CASE THE WIDENING NEEDS, absent until an audit asked for it.
+/// The negative case the widening needs, absent until an audit asked for it.
 ///
 /// Reading one alias arriving twice as a duplicate is only safe if two
 /// GENUINELY different objects still abort. Without this, a mutation widening
@@ -424,14 +424,14 @@ fn two_different_aliases_on_one_build_path_still_abort() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// A TREE CO-OUTPUT REACHING THE OUTER BUILD DIRECTORY IS ADDITIVE.
+/// A tree co-output reaching the outer build directory is ADDITIVE.
 ///
 /// Target resolution expands an edge's co-outputs, and one of the two
 /// populations recorded in that map is the synthetic id of a DIRECTORY
 /// output (a Qt `_autogen` tree, the syncqt include tree). A tree already
 /// reached the outer build directory under `NIX_NINJA_MATERIALIZE_ALL`,
 /// which hands every built file to the placement - `create_symlinks`'s
-/// EISDIR case was measured there. What is new is that a PLAIN TARGET
+/// EISDIR case was measured there. What is new is that a plain target
 /// reaches one, so the path no longer sits behind an environment variable
 /// and lands on a directory holding cmake's configure-time content.
 ///
@@ -482,11 +482,11 @@ fn a_tree_placed_over_a_populated_build_dir_adds_without_replacing() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE ALIAS ARRIVED AND ITS TARGET DID NOT. openfec's `all` names the
+/// The alias arrived and its target did not. openfec's `all` names the
 /// unversioned alias phony, so placement received `libopenfec.so` and
 /// `libopenfec.so.1` as link text and never the library they name, which no
 /// target requested; the installer copied through a dangling link
-/// (configuration B, 2026-09-04). The placement step asks each placed link
+/// (configuration B). The placement step asks each placed link
 /// for its target and pulls that output in, one link per round.
 #[test]
 fn a_placed_link_pulls_in_the_output_it_names() {
@@ -550,17 +550,17 @@ fn a_placed_link_pulls_in_the_output_it_names() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// A HEADER ALIAS, WHICH THE COPY RULE WOULD OTHERWISE DESTROY.
+/// A header alias, which the copy rule would otherwise DESTROY.
 ///
-/// Headers are placed as COPIES rather than links, because under
+/// Headers are placed as copies rather than links, because under
 /// `#pragma GCC system_header` a header reached by a directory search is
 /// recorded at its resolved path and its own quoted includes then resolve
 /// from the store directory holding that one file (glslang's SymbolTable.h
 /// reaching `../Include/Common.h`).
 ///
 /// That rule and this file's subject collide on one input. An alias output is
-/// a symlink carrying link TEXT for a sibling in another store object, so it
-/// is dangling in its own store path BY DESIGN, and `fs::copy` on it is
+/// a symlink carrying link text for a sibling in another store object, so it
+/// is dangling in its own store path by design, and `fs::copy` on it is
 /// ENOENT. Every extension the copy rule covered before headers was a script,
 /// and no build system makes an alias out of one; syncqt's forwarding headers
 /// are exactly that shape, so the exclusion became load bearing the moment
@@ -629,9 +629,9 @@ fn a_header_alias_is_placed_as_text_and_not_copied() {
     std::fs::remove_dir_all(&d).ok();
 }
 
-/// THE COLLISION MESSAGE STATES WHAT IT MEASURED, NOT WHAT IT ASSUMED.
+/// The collision message states what it measured, not what it assumed.
 ///
-/// It used to assert the two claimants were DIFFERENT without opening either.
+/// It used to assert the two claimants were different without opening either.
 /// In both witnessed instances (dav1d's `vcs_version.h`, dtc's
 /// `version_gen.h`) they held identical bytes, and a reader took the sentence
 /// for a measurement and drew a class distinction from it that does not
@@ -702,7 +702,7 @@ fn the_collision_message_reports_whether_the_claimants_agree() {
     );
 }
 
-/// THE COPY RULE AND THE DRIVER'S FILTER ARE ONE PREDICATE, and this pins the
+/// The copy rule and the driver's filter are one predicate, and this pins the
 /// spelling that showed they were not. With the rule listing four suffixes a
 /// declared `.inl` was placed as a link, and under a precompiled header its
 /// own quoted sibling then resolved from the store directory holding that one
@@ -757,7 +757,7 @@ fn every_header_spelling_is_placed_as_a_copy() {
     }
 }
 
-/// TWO ROUTES TO ONE HEADER, NOW THAT A HEADER IS A COPY. The duplicate
+/// Two routes to one header, now that a header is a copy. The duplicate
 /// check asks `dest_path.is_symlink()`, which was true of every placement
 /// when it was written and is false of a header since the copy rule landed.
 /// qtsvg measured the two-route shape on `.cmake` files: one file discovered
@@ -802,7 +802,7 @@ fn one_header_reached_by_two_routes_is_a_duplicate_not_a_failure() {
     assert!(build.join("include/two.h").is_file());
 }
 
-/// A COPIED HEADER MUST BE WRITABLE. `fs::copy` carries the source mode and
+/// A copied header must be writable. `fs::copy` carries the source mode and
 /// every store file is 0444, so a later task that overwrites the placement
 /// dies EACCES. `copy_tree` repairs this for directory inputs and the
 /// per-file copy did not.
@@ -846,7 +846,7 @@ fn a_copied_header_is_writable_at_its_destination() {
     std::fs::write(&placed, b"#define M 2\n").expect("a placed header must be writable");
 }
 
-/// A SHADER OR AN ICON IS PLACED AS A COPY, AND NOTHING ELSE JOINS WITH IT.
+/// A shader or an icon is placed as a copy, and nothing else joins with it.
 /// qsb resolves a shader's `#include` against the shader's resolved
 /// directory and breeze-icons' tools read a linked icon as an alias, so each
 /// suffix below failed or did nothing while placed as a link into the store.

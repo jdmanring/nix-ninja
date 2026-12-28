@@ -1,7 +1,7 @@
 use super::dotdot_dirs_env;
 use std::path::{Path, PathBuf};
 
-/// openblas's case: the prefix is a SIBLING of the build directory, so
+/// openblas's case: the prefix is a sibling of the build directory, so
 /// it climbs, and the climb is what the task recreates.
 #[test]
 fn a_sibling_directory_is_emitted_as_a_climb() {
@@ -15,7 +15,7 @@ fn a_sibling_directory_is_emitted_as_a_climb() {
     );
 }
 
-/// THE HOST PATH IS NOT THE SANDBOX PATH. A build directory outside
+/// The host path is not the sandbox path. A build directory outside
 /// /build still yields a climb rather than the host absolute spelling,
 /// which the task would refuse.
 #[test]
@@ -30,7 +30,7 @@ fn a_host_directory_outside_build_still_yields_a_relative_path() {
     );
 }
 
-/// MERGED, NOT REPLACED. The static pass and the dynamic pass both
+/// Merged, not replaced. The static pass and the dynamic pass both
 /// declare, and the second must not drop the first.
 #[test]
 fn an_existing_value_is_kept() {
@@ -58,7 +58,7 @@ fn a_repeat_is_not_added_twice() {
     );
 }
 
-/// A PATH WITH A SPACE CANNOT SURVIVE THE ENCODING, and emitting it
+/// A path with a space cannot survive the encoding, and emitting it
 /// would hand the task two tokens that each name something else.
 #[test]
 fn a_path_carrying_a_space_is_dropped() {

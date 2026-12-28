@@ -1,4 +1,4 @@
-//! AN EDGE'S SCOPE IS THE FILES THAT REACHED IT, NOT THE ONE IT SITS IN
+//! An edge's scope is the files that reached it, not the one it sits in
 //! (class 22).
 //!
 //! Each included file was parsed with a fresh set of variables, so a build
@@ -7,10 +7,10 @@
 //! times on `Failed to find -MMD: cannot find binary path` while CMake,
 //! whose build statements stay in the root file, was untouched.
 //!
-//! THE END-TO-END ARM IS `gates/argv0-tokenizer-repro.sh`, which
+//! The end-to-end arm is `gates/argv0-tokenizer-repro.sh`, which
 //! drives real builds through the driver and pins the failing shapes too.
 //! This file is the seconds-long half: it reads the expanded command out of
-//! the graph, so it says WHICH binding was lost rather than that a build
+//! the graph, so it says which binding was lost rather than that a build
 //! failed. It lives in `crates/nix-ninja` for the reason
 //! `tests/rpath_assembly.rs` does - the code is inside `nix-ninja-task`'s
 //! fileset and a test beside it would re-key every banked plain task.
@@ -76,7 +76,7 @@ fn a_subninja_edge_sees_the_root_binding() {
 }
 
 /// The same defect reached through `include`, with the build statement in
-/// the INCLUDED file. CMake puts its rules in an include and its build
+/// the included file. CMake puts its rules in an include and its build
 /// statements in the root, which is the arrangement that hides this.
 #[test]
 fn an_included_edge_sees_the_root_binding() {
@@ -99,7 +99,7 @@ fn an_included_edge_sees_the_root_binding() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// A CHILD REBINDING A NAME WINS INSIDE ITSELF, which is what makes the
+/// A child REBINDING a name wins inside itself, which is what makes the
 /// inherited scope a fallback rather than an override. Without this the
 /// forward fix could be written the wrong way round and both tests above
 /// would still pass.
@@ -123,11 +123,11 @@ fn a_child_binding_shadows_the_parents() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// A SUBNINJA'S OWN BINDING MUST NOT REACH THE PARENT. Ninja gives a
-/// subninja a COPY of the enclosing scope, so its definitions are private;
+/// A subninja's own binding must not reach the parent. Ninja gives a
+/// subninja a copy of the enclosing scope, so its definitions are private;
 /// handing the child a shared reference would pass every test above and get
 /// this one wrong. `include` shares the parent's scope outright and so
-/// SHOULD leak back, which is the deferred half recorded at `parse_with`
+/// should leak back, which is the deferred half recorded at `parse_with`
 /// and pinned as a known gap by the gate rather than here.
 #[test]
 fn a_subninja_binding_does_not_reach_the_parent() {

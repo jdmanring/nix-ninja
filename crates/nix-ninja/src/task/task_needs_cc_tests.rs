@@ -32,7 +32,7 @@ fn a_prefixed_compiler_named_by_absolute_path_implies_no_lookup() {
         "/x/bin/llvm-as -o f.o f.ll",
         ["f.o"].into_iter()
     ));
-    // A prefixed toolchain path as an OPERAND is data, not the program.
+    // A prefixed toolchain path as an operand is data, not the program.
     assert!(cc_lookup_is_implied(
         "/x/bin/gen-tool --out probes.o -s probes.d /nix/store/q-aarch64-unknown-linux-gnu-ld",
         ["probes.o"].into_iter()
@@ -53,7 +53,7 @@ fn a_generator_writing_an_object_gets_the_compiler() {
     ));
 }
 
-/// THE NEGATIVE CONTROL, and it is the whole reason the arm is gated:
+/// The negative control, and it is the whole reason the arm is gated:
 /// the same command writing a non-object output keeps the small closure.
 #[test]
 fn the_same_generator_writing_a_stamp_does_not() {
@@ -64,9 +64,9 @@ fn the_same_generator_writing_a_stamp_does_not() {
     ));
 }
 
-/// mesa-libclc: OpenCL `.cl` to LLVM bitcode, with clang named by ABSOLUTE
+/// mesa-libclc: OpenCL `.cl` to LLVM bitcode, with clang named by absolute
 /// store path out of `LIBCLC_CUSTOM_LLVM_TOOLS_BINARY_DIR`. The task needs
-/// the compiler CLOSURE (the name test is deliberately broad) but must NOT
+/// the compiler closure (the name test is deliberately broad) but must not
 /// be refused for a `cc` it never invokes.
 const LIBCLC: &str = "/nix/store/6mdfy351-bin/clang -c -o lib/subnormal_config.cl.bc \
          lib/spirv/subnormal_config.cl";
@@ -84,7 +84,7 @@ fn an_absolute_toolchain_path_does_not_demand_a_path_resolved_cc() {
 }
 
 /// The other half, so the arm above cannot be satisfied by weakening the
-/// name test: a BARE `clang` comes from PATH and must still be refused
+/// name test: a bare `clang` comes from PATH and must still be refused
 /// when the compiler is absent, which is the loud failure the driver
 /// wants rather than a task that fails later with `not found`.
 #[test]
@@ -100,10 +100,10 @@ fn a_bare_toolchain_name_is_not_only_absolute() {
     assert!(!names_only_absolute_toolchain("python3 gen.py"));
 }
 
-/// The two arms that predate the output-shape one, EACH ISOLATED FROM IT.
+/// The two arms that predate the output-shape one, each ISOLATED from it.
 /// A first version of this test used `gcc -c a.c -o a.o`, whose output is
 /// object shaped, so the output-shape arm answered first and a mutant
-/// deleting the command-line arm survived. A LINK is the shape that
+/// deleting the command-line arm survived. A link is the shape that
 /// separates them: it names the compiler and writes no object.
 #[test]
 fn a_named_compiler_and_a_gcc_dependency_each_suffice() {
@@ -120,20 +120,20 @@ fn a_named_compiler_and_a_gcc_dependency_each_suffice() {
     assert!(!task_needs_cc(None, "cmake -E touch x", ["x"].into_iter()));
 }
 
-/// THE COMBINATION THE REFUSAL GATE ACTUALLY COMPUTES, which is what no arm
+/// The COMBINATION the refusal gate actually computes, which is what no arm
 /// covered and why a wrong repair could have shipped. The tests above assert
 /// `task_needs_cc` and `names_only_absolute_toolchain` separately; the gate
 /// is neither, and its two halves disagree about the case that costs a
-/// package: a command naming NO toolchain.
+/// package: a command naming no toolchain.
 ///
 /// Three shapes, and the polarity that must hold for each:
 ///
 ///   llvm-min-tblgen  - absolute path, `.inc` output, no toolchain named.
-///     `needs_cc` is true because the EDGE is `deps = gcc`, and nothing asks
-///     PATH for a compiler, so it must NOT be refused. This is the rustc
+///     `needs_cc` is true because the edge is `deps = gcc`, and nothing asks
+///     PATH for a compiler, so it must not be refused. This is the rustc
 ///     1.98.1 shape: 41 edges, the package aborted, the KDE stack behind it.
 ///   dtrace           - no toolchain named, OBJECT output. A generator execs
-///     the compiler from inside its own process, so it DOES need `cc` on
+///     the compiler from inside its own process, so it does need `cc` on
 ///     PATH and must be refused when the compiler is absent.
 ///   bare `gcc`       - names a toolchain without a leading slash, so it
 ///     comes from PATH and must be refused.
@@ -157,14 +157,14 @@ fn the_refusal_gate_answers_by_why_the_compiler_is_needed() {
         "and neither does the header spelling"
     );
 
-    // THE ARM A WRONG REPAIR BREAKS, and it is the whole reason this
-    // predicate exists: the same "names no toolchain" reading that must NOT
-    // refuse the tblgen edge MUST refuse this one.
+    // The arm a wrong repair breaks, and it is the whole reason this
+    // predicate exists: the same "names no toolchain" reading that must not
+    // refuse the tblgen edge must refuse this one.
     assert!(
         cc_lookup_is_implied(DTRACE, ["gobject_probes.o"].into_iter()),
         "a generator writing an OBJECT execs the compiler and needs it on PATH"
     );
-    // The negative control on the same command: the object SHAPE is what
+    // The negative control on the same command: the object shape is what
     // decides, exactly as it does in `task_needs_cc`.
     assert!(
         !cc_lookup_is_implied(DTRACE, ["probes.stamp"].into_iter()),
@@ -198,27 +198,27 @@ fn the_refusal_gate_answers_by_why_the_compiler_is_needed() {
     );
 }
 
-/// THE THIRD SHAPE OF "EXECS THE COMPILER UNNAMED": a generator writing
-/// something that is NOT object shaped, which the `dtrace` arm cannot see.
+/// The third shape of "execs the compiler unnamed": a generator writing
+/// something that is not object shaped, which the `dtrace` arm cannot see.
 ///
 /// `g-ir-scanner` reaches `distutils`' `UnixCCompiler` through
 /// `giscanner/ccompiler.py` and shells bare `gcc` to preprocess, then
-/// writes a `.gir`. Measured 2026-10-16 on libayatana-appindicator
+/// writes a `.gir`. Measured on libayatana-appindicator
 /// 0.5.92, task `cnayivpcpxk9j6dgd7abvjndj7cvh5gf`: the scanner resolved
 /// its sources and ran, then died `FileNotFoundError: [Errno 2] 'gcc'`
 /// through `spawn.py` and `subprocess._execute_child`, with ten PATH
 /// entries and no `cc` among them.
 ///
-/// THE COMMAND IS VERBATIM from that task's own derivation, so the
+/// The command is verbatim from that task's own derivation, so the
 /// fixture cannot drift from what failed. Note the two properties that
-/// made every earlier arm silent: the program is named by ABSOLUTE store
+/// made every earlier arm silent: the program is named by absolute store
 /// path, and the output is a `.gir`.
-/// THE SCANNER BEHIND MESON'S EXE WRAPPER. gobject-introspection 1.86.0
+/// The scanner behind MESON'S exe wrapper. gobject-introspection 1.86.0
 /// builds its own girs with the in-tree scanner, and meson wraps the
 /// command to set its environment, so the program is `meson` and the
-/// scanner survives only in the pickle's name. Measured on B 2026-12-01:
+/// scanner survives only in the pickle's name. Measured on B:
 /// task `1mv901l3` (gir/GLib-2.0.gir) died `command 'gcc' failed: No such
-/// file or directory` with no compiler on its PATH. ARGV VERBATIM from
+/// file or directory` with no compiler on its PATH. ARGV verbatim from
 /// that task's derivation.
 #[test]
 fn a_meson_wrapped_scanner_needs_the_compiler() {
@@ -236,7 +236,7 @@ fn a_meson_wrapped_scanner_needs_the_compiler() {
     assert!(super::generator_execs_cc_unnamed(
         "meson --internal exe --capture x.gir -- /build/b/tools/g-ir-scanner --output x.gir"
     ));
-    // NEGATIVE CONTROLS: another wrapped program, a pickle name that is
+    // Negative controls: another wrapped program, a pickle name that is
     // not meson's shape, and meson itself unwrapped carry nothing.
     let other = wrapped.replace("g-ir-scanner", "glib-mkenums");
     assert!(!task_needs_cc(None, &other, ["x.h"].into_iter()));
@@ -267,8 +267,8 @@ fn a_scanner_writing_a_gir_execs_the_compiler_and_needs_it() {
         "a scanner writing a .gir shells bare gcc and needs it on PATH"
     );
 
-    // THE NEGATIVE CONTROL, and it is the arm that keeps this from being
-    // "any command mentioning the scanner": a scanner that is NOT the
+    // The negative control, and it is the arm that keeps this from being
+    // "any command mentioning the scanner": a scanner that is not the
     // program - here a shell wrapper that merely names it as an argument -
     // must not carry the compiler closure.
     assert!(
@@ -279,7 +279,7 @@ fn a_scanner_writing_a_gir_execs_the_compiler_and_needs_it() {
         "naming the scanner as an argument is not running it"
     );
 
-    // And the tblgen shape above must STILL not be refused, so this arm
+    // And the tblgen shape above must still not be refused, so this arm
     // cannot be satisfied by making the predicate broadly true.
     assert!(
         !cc_lookup_is_implied(

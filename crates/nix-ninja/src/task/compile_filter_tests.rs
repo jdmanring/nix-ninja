@@ -28,7 +28,7 @@ fn a_declared_generated_source_survives_the_compile_filter() {
     assert!(!drops(true, false, Path::new("src/x.h"), &none));
 }
 
-/// A KEPT case only the artifact-shape guard can answer for. Every file
+/// A kept case only the artifact-shape guard can answer for. Every file
 /// the arm above keeps is kept by another guard (declared, a direct
 /// visit, a unit naming it, a header suffix), so a shape predicate that
 /// also claimed data would still pass it. The names are the class's

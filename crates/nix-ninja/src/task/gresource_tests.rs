@@ -2,7 +2,7 @@ use super::{gresource_file_names, gresource_invocation, gresource_referenced_fil
 use std::path::{Path, PathBuf};
 
 /// glib's own manifest, and the tag shapes a hand-written scan gets
-/// wrong: a self-closing `<file/>`, an element whose name only STARTS
+/// wrong: a self-closing `<file/>`, an element whose name only starts
 /// with "file", and attributes before the content.
 #[test]
 fn every_file_element_yields_its_content_and_nothing_else_does() {
@@ -21,7 +21,7 @@ fn every_file_element_yields_its_content_and_nothing_else_does() {
     );
 }
 
-/// KEYED ON THE TOOL. A `.gresource.xml` token on any other command line
+/// Keyed on the tool. A `.gresource.xml` token on any other command line
 /// names a document nothing reads the interior of.
 #[test]
 fn only_the_tool_opens_the_manifest() {

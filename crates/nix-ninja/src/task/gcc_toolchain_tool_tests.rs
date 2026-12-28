@@ -12,7 +12,7 @@ fn an_archive_command_names_gcc_ar() {
     assert_eq!(got, vec!["gcc-ar"]);
 }
 
-/// THE GATE IS WHAT KEEPS THIS FREE. The emitted PATH is part of every
+/// The gate is what keeps this free. The emitted PATH is part of every
 /// derivation's key, so a command naming none of these must add no
 /// entry - an unconditional one re-keys every task there is.
 #[test]
@@ -21,7 +21,7 @@ fn an_ordinary_compile_names_none() {
     assert!(gcc_toolchain_tools_named("ar rcs libx.a a.o").is_empty());
 }
 
-/// A WHOLE TOKEN, never a substring. A path that ends in the tool's name
+/// A whole token, never a substring. A path that ends in the tool's name
 /// is already resolved and needs no PATH entry, and matching it would
 /// re-key the task that carries it for nothing.
 #[test]

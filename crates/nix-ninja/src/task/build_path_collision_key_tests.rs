@@ -5,10 +5,10 @@ fn bps(v: &[&str]) -> Vec<PathBuf> {
     v.iter().map(PathBuf::from).collect()
 }
 
-/// libpq's DEFECT, driven through the DETECTOR rather than the helper. The
+/// libpq's defect, driven through the DETECTOR rather than the helper. The
 /// two spellings are one file carrying two contents; the raw keying put
 /// them in different groups, so nothing fired and the task died at emit.
-/// The detector must return that one group AND the normalized key, because
+/// The detector must return that one group and the normalized key, because
 /// the caller re-reads through the key: a group returned without it lets
 /// the call site invent a different spelling.
 #[test]
@@ -30,7 +30,7 @@ fn two_spellings_of_one_file_are_detected_as_a_collision() {
     );
 }
 
-/// THE CONTROL: a detector that grouped by the FIRST component, or returned
+/// The control: a detector that grouped by the first component, or returned
 /// one group always, would pass the arm above and fail here by merging
 /// unrelated files and dropping one.
 #[test]
@@ -45,7 +45,7 @@ fn different_files_are_not_a_collision() {
     assert!(got.is_empty(), "unrelated files were merged: {got:?}");
 }
 
-/// ONE PATH, ONE CONTENT IS NOT A COLLISION. The ordinary duplicate upload
+/// One path, one content is not a collision. The ordinary duplicate upload
 /// must not trigger a re-read.
 #[test]
 fn one_path_one_content_is_not_a_collision() {
@@ -59,7 +59,7 @@ fn one_path_one_content_is_not_a_collision() {
     assert!(got.is_empty(), "an identical duplicate fired: {got:?}");
 }
 
-/// A LONE INPUT IS NOT A COLLISION, whatever it spells.
+/// A lone input is not a collision, whatever it spells.
 #[test]
 fn a_single_input_is_never_a_collision() {
     let got = collision_groups(&bps(&["src/port/../include/x.h"]), &["c".to_string()]);

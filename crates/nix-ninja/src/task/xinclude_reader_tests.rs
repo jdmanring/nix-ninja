@@ -21,7 +21,7 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     d
 }
 
-/// AN HREF IS RELATIVE TO THE DOCUMENT CARRYING IT, and the second level
+/// An href is relative to the document carrying it, and the second level
 /// is what says so: the part lives in a different directory from the
 /// seed and names its own sibling, so a reader resolving everything
 /// against the seed's directory finds the first and loses the second.
@@ -95,12 +95,12 @@ fn a_document_names_stylesheets_entities_and_its_dtd() {
     assert_eq!(xml_references(text, true)[5..], ["part.xml"]);
 }
 
-/// THE REFUSALS ARE TESTED AT THE PARSER, BECAUSE AT THE CLOSURE THEY
-/// ARE INERT. An earlier version of this arm ran the closure and
+/// The REFUSALS are tested at the parser, because at the closure they
+/// are inert. An earlier version of this arm ran the closure and
 /// asserted nothing came back, which passes with the whole refusal
 /// predicate deleted: `<dir>/#frag` and `<dir>/https:/...` do not
 /// exist, so the caller's `is_file` check hides the parser's behavior.
-/// The one refusal that is NOT redundant there is the absolute path,
+/// The one refusal that is not redundant there is the absolute path,
 /// which joins to a real file and would be uploaded, and nothing
 /// covered it.
 #[test]
@@ -150,7 +150,7 @@ fn the_element_name_must_end_and_single_quotes_count() {
 }
 
 /// Retained from the closure side, but asserting the thing the closure
-/// CAN see: that a refused href never reaches the walk at all.
+/// can see: that a refused href never reaches the walk at all.
 #[test]
 fn a_fragment_or_a_url_is_not_a_file() {
     let d = scratch("skip");

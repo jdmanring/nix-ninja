@@ -1,4 +1,4 @@
-//! A DIRECTORY ON THE INCLUDE PATH MUST NOT RESOLVE AS A HEADER.
+//! A directory on the include path must not resolve as a header.
 //!
 //! webrtc-audio-processing (1.3 and 2.1) failed every compile edge with
 //! `Failed to read file /build/source/webrtc/rtc_base/memory: Is a
@@ -24,7 +24,7 @@ fn a_directory_shadowing_a_header_name_is_skipped() {
     // The trap: `first/memory` is a DIRECTORY, as rtc_base/memory is.
     std::fs::create_dir_all(first.join("memory")).unwrap();
     std::fs::create_dir_all(&second).unwrap();
-    // The real header, on a LATER include dir - which is what the
+    // The real header, on a later include dir - which is what the
     // compiler finds and what the scan must declare.
     std::fs::write(second.join("memory"), "#include \"marker.h\"\n").unwrap();
     let src = d.join("platform_thread.cc");

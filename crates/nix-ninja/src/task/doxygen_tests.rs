@@ -89,7 +89,7 @@ fn the_doxyfile_is_the_positional_argument() {
     assert!(doxygen_invocation(&v(&["cp", "Doxyfile", "x"])).is_none());
 }
 
-/// Resolution is against the CWD the command runs in, never the
+/// Resolution is against the cwd the command runs in, never the
 /// Doxyfile's own directory: the Doxyfile sits in `build/doc`, the
 /// header is found from the source root.
 #[test]
@@ -98,7 +98,7 @@ fn names_resolve_against_the_commands_cwd() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("build/doc")).expect("mkdir");
     std::fs::write(root.join("build/doc/Doxyfile"), RAPIDJSON).expect("write");
-    // The Doxyfile argument as production derives it: from the DISCOVERY
+    // The Doxyfile argument as production derives it: from the discovery
     // argv `rewrite_cmdline` makes of rapidjson's edge, where the `cd`
     // above the build dir is dropped and the path is build-root relative.
     let build_dir = root.join("build");

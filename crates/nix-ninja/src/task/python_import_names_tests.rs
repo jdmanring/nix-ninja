@@ -83,7 +83,7 @@ fn finds_indented_import_in_try_block() {
 // rewrite must compensate every emitted ../ chain by the cd depth,
 // and the in-build-dir prefix (ups=0 uncompensated) must gain
 // exactly the compensation - that arithmetic is the fix.
-/// THE BUILD DIRECTORY ITSELF, which is not the same question as a
+/// The build directory itself, which is not the same question as a
 /// path under it. `-I<build_dir>` carries no trailing separator, so the
 /// pattern that rewrites children could not match it and it fell through
 /// to the parent rule as `-I../<basename>` - the same directory on the
@@ -109,7 +109,7 @@ fn a_path_under_the_build_directory_is_unchanged_by_the_new_rule() {
     );
 }
 
-/// A SIBLING WHOSE NAME EXTENDS THE BUILD DIRECTORY'S must not be
+/// A sibling whose name EXTENDS the build directory's must not be
 /// rewritten. A plain string replace would turn `VerifyFoo` into `.Foo`,
 /// inventing a path that was never on the command line.
 #[test]
@@ -133,7 +133,7 @@ fn the_bare_form_takes_the_cd_compensation_too() {
     );
 }
 
-/// The walk STOPS above a shallow ancestor, and nothing ran that stop.
+/// The walk stops above a shallow ancestor, and nothing ran that stop.
 /// Both arms above terminate before it changes any output, so deleting
 /// the `components().count() < 3` break leaves them green. A path under
 /// a shallow ancestor is what it protects: `/work` is not mirrored into
@@ -178,7 +178,7 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
             ),
             "cd src/core/api && tool @../../../src/core/api/a && touch ../../../src/core/api/ts"
         );
-    // THE syncqt INCLUDE ROOT, taken from the outputs the rule already
+    // The syncqt include root, taken from the outputs the rule already
     // declares. Two agreeing outputs name it; one does not, because a
     // single output would make its own parent the "common" root.
     use super::common_include_root;
@@ -191,7 +191,7 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
         ]),
         Some(PB::from("include/QtSvg"))
     );
-    // NEGATIVE CONTROLS. A rule with no include outputs declares no tree;
+    // Negative controls. A rule with no include outputs declares no tree;
     // two different module trees are not one root and guessing between
     // them would declare a directory the rule does not own.
     assert_eq!(
@@ -202,7 +202,7 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
         common_include_root(&[PB::from("include/QtSvg/a.h"), PB::from("include/QtGui/b.h"),]),
         None
     );
-    // ONE include output IS enough - syncqt's own edge declares exactly
+    // One include output is enough - syncqt's own edge declares exactly
     // one, and requiring two rejected the only rule that matters.
     assert_eq!(
         common_include_root(&[
@@ -211,7 +211,7 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
         ]),
         Some(PB::from("include/QtSvg"))
     );
-    // A REPEATED OUTPUT IS DROPPED, ORDER PRESERVED. The positional
+    // A repeated output is dropped, order preserved. The positional
     // encoding on the other side makes order load-bearing, so a
     // dedupe that reorders would be a different defect.
     use super::dedup_paths;
@@ -227,18 +227,18 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
             PathBuf::from("include/QtSvg/QtSvg"),
         ]
     );
-    // NEGATIVE CONTROL: a list with no repeat must come back untouched,
+    // Negative control: a list with no repeat must come back untouched,
     // or the helper is deleting outputs rather than duplicates.
     let distinct = vec![PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
     assert_eq!(dedup_paths(&distinct), distinct);
     // No cd prologue: plain rewrite.
     assert_eq!(rewrite_cmdline("tool /work/qt/build/x", bd), "tool x");
-    // A CD TARGET ABOVE THE BUILD DIR - qtsvg's version-script rule.
-    // The tail names a file GENERATED into the build dir, so from the
+    // A cd target above the build dir - qtsvg's version-script rule.
+    // The tail names a file generated into the build dir, so from the
     // source subdir it has to climb out and back down. Before this
     // case existed the command fell through to the plain rewrite and
     // the tail came out build-dir-relative under a different cwd.
-    // A CD TARGET ABOVE THE BUILD DIR: the prologue is DROPPED and the
+    // A cd target above the build dir: the prologue is dropped and the
     // tail is left exactly as the plain rewrite spells it, so the
     // command runs in the build dir where those paths resolve.
     assert_eq!(
@@ -248,14 +248,14 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
             ),
             "cmake -DIN_FILE=src/svg/Svg.version.in -P /nix/store/x/G.cmake"
         );
-    // NEGATIVE CONTROL: a store path must survive untouched, because the
+    // Negative control: a store path must survive untouched, because the
     // rewrite stops above three components and a task's tools are all
     // under /nix/store.
     assert_eq!(
         rewrite_cmdline("cd /work/qt/src/svg && /nix/store/t/bin/tool", bd),
         "/nix/store/t/bin/tool"
     );
-    // THE BUILD DIR'S OWN PARENT, shaderc's check-copyright: the cd
+    // The build dir's own parent, shaderc's check-copyright: the cd
     // target rewrites to a bare `..`, which is an ancestor too.
     assert_eq!(
         rewrite_cmdline(
@@ -264,7 +264,7 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
         ),
         "/nix/store/p/bin/python3 ../utils/add_copyright.py --check"
     );
-    // AND THE DESCENT CASE IS UNTOUCHED, which is what bounds this
+    // And the descent case is untouched, which is what bounds this
     // change: its prologue stays and its tail keeps the depth
     // compensation every downstream pass reads.
     assert!(rewrite_cmdline(
@@ -274,7 +274,7 @@ fn ancestor_rewrite_compensates_for_cd_depth() {
     .starts_with("cd src/core/api && "));
 }
 
-// The idl_parser shape: sys.path.insert into the importer's OWN
+// The idl_parser shape: sys.path.insert into the importer's own
 // subtree, path carried through a variable (json_schema_compiler ->
 // ppapi/generators/idl_parser.py, 64 task failures, round 72). The
 // probe must find a bare module two levels down, and a negative
@@ -290,12 +290,12 @@ fn finds_module_in_own_subtree() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// A DIRECTORY THAT CANNOT BE READ SKIPS ITSELF, NOT THE SEARCH. `?` on
+/// A directory that cannot be read skips itself, not the search. `?` on
 /// the read returned from the whole function, so one unreadable
 /// directory made the module unresolvable and nothing was uploaded for
 /// it.
 ///
-/// THE BLOCKED DIRECTORY HAS TO SIT WHERE THE SEARCH ACTUALLY READS IT.
+/// The blocked directory has to sit where the search actually reads it.
 /// Putting it beside the holder proves nothing: the holder is found at
 /// the first level and the blocked directory is never opened, so the
 /// test passes against the form it is meant to reject. It has to be on
@@ -307,12 +307,12 @@ fn an_unreadable_directory_does_not_abort_the_search() {
     let _ = std::fs::remove_dir_all(&d);
     let blocked = d.join("aaa-blocked");
     std::fs::create_dir_all(&blocked).unwrap();
-    // The holder is one level BELOW the blocked directory's level, so
+    // The holder is one level below the blocked directory's level, so
     // the search must read the blocked directory to descend past it.
     std::fs::create_dir_all(d.join("zzz/holder")).unwrap();
     std::fs::write(d.join("zzz/holder/wanted.py"), "x = 1\n").unwrap();
     std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    // THE FIXTURE MUST BLOCK, or the arm exercises nothing: root reads a
+    // The fixture must block, or the arm exercises nothing: root reads a
     // 0000 directory, the search never meets an error, and the test
     // passes with the error handling deleted. Fail loudly instead.
     assert!(

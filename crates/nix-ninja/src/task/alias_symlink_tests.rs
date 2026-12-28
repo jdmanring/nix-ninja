@@ -46,7 +46,7 @@ fn a_dangling_soname_alias_is_carried_and_an_escape_is_not() {
     );
     std::fs::remove_dir_all(&root).ok();
 
-    // An ABSOLUTE target inside the project tree is respelled relative
+    // An absolute target inside the project tree is respelled relative
     // to the link: rdma-core's published headers.
     let hdr_root = std::env::temp_dir().join(format!("nn-alias-abs-{}", std::process::id()));
     let hdr_build = hdr_root.join("build");
@@ -95,7 +95,7 @@ fn a_dangling_soname_alias_is_carried_and_an_escape_is_not() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-// THE x265 SHAPE. `preBuild` links two static archives in from sibling
+// The x265 shape. `preBuild` links two static archives in from sibling
 // build directories the walk never reaches:
 //
 //     ln -s ../build-10bits/libx265.a ./libx265-10.a
@@ -131,7 +131,7 @@ fn a_climbing_symlink_to_a_real_file_is_an_alias_and_readable() {
         "is_file follows the link, so the upload branch reaches the archive"
     );
 
-    // Negative control: a link whose target does NOT exist must still
+    // Negative control: a link whose target does not exist must still
     // fall out, or the branch uploads nothing and fails later.
     let dangling = build.join("libx265-12.a");
     let _ = std::fs::remove_file(&dangling);

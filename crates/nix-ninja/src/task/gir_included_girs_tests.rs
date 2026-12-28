@@ -2,7 +2,7 @@ use super::{gir_included_girs, gir_named_include_candidates};
 use std::path::{Path, PathBuf};
 
 /// gobject-introspection's Regress edge: an in-tree include by name, both
-/// flag spellings. The CONTROL: a command that is not a scanner names
+/// flag spellings. The control: a command that is not a scanner names
 /// nothing, nor does a scanner with no include path.
 #[test]
 fn a_named_include_is_sought_in_every_include_path() {

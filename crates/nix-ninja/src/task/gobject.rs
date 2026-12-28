@@ -164,7 +164,7 @@ pub fn gdbus_unwritten_outputs(
             format!("{od}/{prefix}-{stem}")
         })
         .collect();
-    // ONLY THE NAMES NO INTERFACE PRODUCES. An input whose single interface
+    // Only the names no interface produces. An input whose single interface
     // carries its stem is written by the tool; stamping it anyway appended
     // `&& touch` to every docbook edge that builds today and moved its key.
     let Some(written) = gdbus_docbook_written(&od, &prefix, ext, &inputs, build_dir) else {
@@ -180,7 +180,7 @@ pub fn gdbus_unwritten_outputs(
         .collect()
 }
 
-/// The docbook files a `gdbus-codegen --generate-docbook dbus` run DOES
+/// The docbook files a `gdbus-codegen --generate-docbook dbus` run does
 /// write, one per interface, as build-dir-relative paths. meson declares
 /// none of them except where an input's single interface carries the
 /// file's own stem, so the gtkdoc edge that xi:includes them (flatpak's
@@ -209,7 +209,7 @@ pub fn gdbus_docbook_interface_outputs(
 }
 
 /// Every `<od>/<prefix>-<interface>.<ext>` the inputs' interfaces name, or None
-/// when any input cannot be read. An unreadable input is a GENERATED xml not
+/// when any input cannot be read. An unreadable input is a generated xml not
 /// yet on disk, and guessing would fail the wrong way: read as naming no
 /// interface, its stem would be stamped and an edge that builds today would
 /// change its command. None leaves the edge's emission as it was.
@@ -262,7 +262,7 @@ pub(super) fn gdbus_docbook_written(
 /// The files a `gdbus-codegen --generate-c-code <base>` command writes,
 /// `<output-directory>/<base>.c` and `.h`, as build-dir-relative paths;
 /// empty for any other command. meson takes this form when it cannot
-/// detect glib's version ("assuming 2.54", gcr 4.4.0.1) and then emits TWO
+/// detect glib's version ("assuming 2.54", gcr 4.4.0.1) and then emits two
 /// edges running the same command, one declaring the `.c` and one the
 /// `.h`, the header edge depending on the source edge. Real ninja's shared
 /// tree lets the second run overwrite the first one's `.c`; the task tree
@@ -310,7 +310,7 @@ pub fn gdbus_c_code_writes(cmdline: &str, outputs: &[PathBuf]) -> Vec<PathBuf> {
 /// `--include-uninstalled=<path>` arguments (meson's spelling for a gir of
 /// the same project; an installed one is `--include=<Name-V>` and resolves
 /// through the store `--includedir`, already an input). As spelled, which
-/// meson makes RELATIVE to the build dir; the caller maps each onto the
+/// meson makes relative to the build dir; the caller maps each onto the
 /// graph, stripping the build dir from an absolute one.
 pub(super) fn gir_included_girs(cmdline: &str) -> Vec<PathBuf> {
     if !cmdline.contains("g-ir-scanner") {
@@ -334,7 +334,7 @@ pub(super) fn gir_included_girs(cmdline: &str) -> Vec<PathBuf> {
     out
 }
 
-/// The girs a `g-ir-scanner` command includes BY NAME that may be in-tree:
+/// The girs a `g-ir-scanner` command includes by name that may be in-tree:
 /// `<dir>/<Name-V>.gir` for every `--include=<Name-V>` against every
 /// `--add-include-path` dir, as spelled. gobject-introspection's own test
 /// girs name an in-tree gir this way (`--include=Utility-1.0
@@ -342,7 +342,7 @@ pub(super) fn gir_included_girs(cmdline: &str) -> Vec<PathBuf> {
 /// introspection macros; `g-ir-doc-tool` on `Regress-1.0.gir` then died
 /// `Couldn't find include 'Utility-1.0.gir'` (task `xmcns4d9`). Most
 /// candidates name nothing in the graph; the caller keeps only a gir the
-/// graph PRODUCES, so an installed include adds nothing, and a produced one
+/// graph produces, so an installed include adds nothing, and a produced one
 /// becomes an input of every task that reads a gir this edge writes.
 pub(super) fn gir_named_include_candidates(args: &[String]) -> Vec<PathBuf> {
     if !names_gir_scanner(args) {
@@ -375,15 +375,15 @@ pub(super) fn gir_named_include_candidates(args: &[String]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Resolve a protoc run's `.proto` IMPORT CLOSURE against its `-I` roots and
+/// Resolve a protoc run's `.proto` import closure against its `-I` roots and
 /// push each as a build-dir-relative spelling. protoc resolves `import
 /// "a/b.proto"` through `-I` and no ninja edge declares the siblings
 /// (upb 33.6.0 / 36.2.0, 134 protoc tasks failed across two desktop rounds
-/// at pin `348e2cf`, 2026-10-10): the argv proto arrives as an input, its
+/// at pin `348e2cf`): the argv proto arrives as an input, its
 /// imports do not, and the sandbox hides them. Recurses through imports
 /// (an imported file may import others), dedups, and carries only targets
-/// that EXIST so an unresolvable reference drops rather than failing a read.
-/// Emitted RELATIVE: the wiring's absolute filters drop a store or foreign
+/// that exist so an unresolvable reference drops rather than failing a read.
+/// Emitted relative: the wiring's absolute filters drop a store or foreign
 /// path in silence (see `swig_referenced_paths`).
 /// A `vapigen` run: its `--metadatadir` values and its `.gir` arguments.
 pub fn vapigen_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
@@ -439,21 +439,21 @@ pub fn vapigen_referenced_paths(
 /// The `--vapidir` roots and `--pkg` names of a valac run, or None when the
 /// command is not valac.
 ///
-/// A VALA RUN RESOLVES A `--pkg` TO A FILE NOBODY DECLARES, and it is the same
+/// A VALA run resolves a `--pkg` to a file nobody declares, and it is the same
 /// family as the protoc `-I`, the swig `%include` and the g-ir-scanner
 /// `--filelist` readers around this one. umockdev 0.19.3's valac edge lists
-/// three vapis BY PATH (`src/selinux.vapi`, `src/ioctl.vapi`,
+/// three vapis by path (`src/selinux.vapi`, `src/ioctl.vapi`,
 /// `src/linux_fixes.vapi`, all carried) and reaches a fourth only through
 /// `--vapidir=/build/umockdev-0.19.3/src --pkg libpcap`, so `libpcap.vapi` never
 /// appears on a command line an edge can see. It is IN the package's own source
 /// tarball, the sandbox did not stage it, and the run dies `Package 'libpcap'
 /// not found in specified Vala API directories or GObject-Introspection GIR
-/// directories`. Measured 2026-10-13: 610 of 842 `Cannot build` blocks across
+/// directories`. Measured: 610 of 842 `Cannot build` blocks across
 /// ten iterations of one desktop round are that single derivation, with the
 /// closure behind it (pipewire, gobject-introspection, gtk+3, qtbase and the
 /// rest) failing as a consequence.
 ///
-/// THE TRIGGER IS SEPARATE FROM THE READER so it is testable without a
+/// The trigger is separate from the reader so it is testable without a
 /// filesystem, as every reader here is.
 pub(super) fn valac_invocation(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     if !args.iter().any(|a| is_named(a.as_ref(), "valac")) {
@@ -489,34 +489,34 @@ pub(super) fn valac_invocation(args: &[String]) -> Option<(Vec<String>, Vec<Stri
 }
 
 /// The `<name>.vapi` files a valac run will look for, resolved the way valac
-/// resolves them, emitted as RELATIVE spellings the wiring keeps.
+/// resolves them, emitted as relative spellings the wiring keeps.
 ///
-/// FOUR THINGS DECIDE WHETHER A CANDIDATE IS CARRIED, and each is a way this
+/// Four things decide whether a candidate is carried, and each is a way this
 /// reader could be wrong without saying so:
 ///
-/// (1) THE PACKAGE MAY BE SPELLED WITH A VERSION. valac takes `.vapi` AND
+/// (1) The package may be spelled with a version. valac takes `.vapi` and
 ///     `.deps`, and a package `foo-1.0` is found as `foo-1.0.vapi`. Both
 ///     spellings are tried. The `--pkg` value itself is used verbatim first,
 ///     because that is what the command asked for.
-/// (2) EACH `--vapidir` IS A ROOT, AND A RELATIVE ONE RESOLVES AGAINST THE
-///     PROCESS CWD, which is the post-`cd` directory. This is the branch that
+/// (2) Each `--vapidir` is a root, and a relative one resolves against the
+///     process cwd, which is the post-`cd` directory. This is the branch that
 ///     actually runs: `rewrite_ancestor_paths_ups` has already spelled
 ///     `/build/<pkg>/...` as the `../` climb that reaches it, so by the time
-///     the reader sees it the value is RELATIVE. Reading it from the build
+///     the reader sees it the value is relative. Reading it from the build
 ///     root instead of the cwd would miss the file the command finds. An
 ///     absolute value is still probed, because a `--vapidir` naming a store
 ///     path arrives that way and never passes through the rewrite.
-/// (3) THE EMITTED SPELLING MUST BE RELATIVE. A candidate that is absolute is
+/// (3) The emitted spelling must be relative. A candidate that is absolute is
 ///     dropped in silence by the `starts_with(store_dir)` filter - the trap
 ///     `swig_referenced_paths` records - so an absolute `--vapidir` is emitted
 ///     relative to the build dir when it can be, and skipped when it cannot.
 ///     Skipping costs the old behavior; emitting an absolute would cost a
 ///     drop that reads as a fix that changed nothing.
-/// (4) ONLY A FILE THAT EXISTS IS CARRIED. An unresolvable package is dropped,
+/// (4) only a file that exists is carried. An unresolvable package is dropped,
 ///     so the worst case is an input nobody needed and never a path that fails
 ///     a read.
 ///
-/// The `.deps` companion is deliberately NOT carried: valac only reads one when
+/// The `.deps` companion is deliberately not carried: valac only reads one when
 /// the package is found, so a `.deps` without its `.vapi` is a file for a
 /// package that will fail anyway.
 pub(super) fn valac_referenced_paths(
@@ -559,7 +559,7 @@ pub(super) fn valac_referenced_paths(
                 // Spell it the way the command resolves it, relative to the
                 // `cd` target, which `referenced_file_rel` rebases every
                 // relative candidate under (the build dir when there is no
-                // `cd`): one above it keeps the `..` climb. A STORE hit
+                // `cd`): one above it keeps the `..` climb. A store hit
                 // comes out as a climb too, and `referenced_file_rel` drops
                 // it by where the climb lands.
                 let spelled = if Path::new(dir).is_absolute() {
@@ -585,8 +585,8 @@ pub fn names_gir_scanner(args: &[String]) -> bool {
     args.iter().any(|a| is_named(a.as_ref(), "g-ir-scanner"))
 }
 
-/// A `g-ir-scanner` RUN READS ITS SOURCES FROM A FILE IT NAMES ON THE COMMAND
-/// LINE, and nothing else declares them. The trigger returns the `--filelist`
+/// A `g-ir-scanner` run reads its sources from a file it names on the command
+/// line, and nothing else declares them. The trigger returns the `--filelist`
 /// VALUE (the file the scanner opens), not the sources: a separate function
 /// reads that file, the way `gresource_referenced_files` reads its manifest.
 pub(super) fn gir_filelist_invocation(args: &[String]) -> Option<Vec<String>> {
@@ -611,9 +611,9 @@ pub(super) fn gir_filelist_invocation(args: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The source paths INSIDE a `--filelist` file. One path per line, blank lines
+/// The source paths inside a `--filelist` file. One path per line, blank lines
 /// and `#` comments skipped. The scanner resolves each against the process
-/// CWD, and the filelist g-ir-scanner WRITES (via meson) holds paths that are
+/// cwd, and the filelist g-ir-scanner writes (via meson) holds paths that are
 /// absolute or build-relative, so both spellings are carried unchanged and the
 /// caller rebases.
 pub(super) fn gir_filelist_sources(text: &str) -> Vec<String> {
@@ -628,7 +628,7 @@ pub(super) fn gir_filelist_sources(text: &str) -> Vec<String> {
 /// read. colord's gir edge carries `--filelist=<build>/...Colord_1_0_gir_filelist`,
 /// the scanner opens it, and every entry it lists is a source file the task
 /// never received, so the run dies `Invalid filelist entry-no such file or
-/// directory`. Entries are emitted as the RELATIVE spelling the wiring keeps
+/// directory`. Entries are emitted as the relative spelling the wiring keeps
 /// (see `swig_referenced_paths` for why an absolute one is dropped), and only
 /// files that exist are carried.
 pub(super) fn gir_filelist_referenced_paths(
@@ -678,11 +678,11 @@ pub(super) fn gir_filelist_referenced_paths(
 /// sources are, and no edge declares it: gnome-desktop 44.5's `gnome-bg.h`
 /// includes `<libgnome-desktop/gnome-desktop-thumbnail.h>` through the
 /// command's `-I.../libgnome-desktop/..` and the gir task died on it.
-/// `cmdline` is the ORIGINAL command, whose `-I` values are absolute, so the
+/// `cmdline` is the original command, whose `-I` values are absolute, so the
 /// walk does not depend on the process cwd. Paths outside the project tree
 /// and in the store are left to the consumer's filters.
 ///
-/// `produced` maps the absolute path of each file another edge PRODUCES to
+/// `produced` maps the absolute path of each file another edge produces to
 /// itself, so a generated header resolves before it is written: gcr
 /// 4.4.0.1's `gck/gck.h` includes `gck/gck-enum-types.h`, which the
 /// glib-mkenums edge writes and nothing has placed on disk when the gir
@@ -742,7 +742,7 @@ pub fn gir_header_closure(
 /// app-indicator.h --add-include-path=... --output ...`), and the edge
 /// declares none of them. Only tokens that look like SOURCE files are
 /// carried: a bare name ending in a C-family suffix, which is what the
-/// scanner itself opens. `--output`'s value is NOT a source and is skipped
+/// scanner itself opens. `--output`'s value is not a source and is skipped
 /// explicitly, because the resolver carries only files that exist and a
 /// missing output would otherwise pass the filter in silence; `--include`
 /// names a GIR module, not a path, and every other flag starts with `-`.
@@ -778,7 +778,7 @@ pub(super) fn gir_positional_sources_invocation(args: &[String]) -> Option<Vec<S
 /// The operands of the filter commands a `g-ir-scanner` run executes. The
 /// scanner pipes every identifier (`--identifier-filter-cmd`) or symbol
 /// (`--symbol-filter-cmd`) through the command the flag's value spells, and
-/// that value is a whole command line in ONE argv token: graphene 1.10.8
+/// that value is a whole command line in one argv token: graphene 1.10.8
 /// passes `'--identifier-filter-cmd=<python3> /build/source/src/identfilter.py'`,
 /// no edge declares the script, and the gir task died `can't open file
 /// '/build/source/src/identfilter.py'`. Every word of every value is returned;
@@ -808,7 +808,7 @@ pub(super) fn gir_filter_cmd_operands(args: &[String]) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Resolve filter-command operands to the RELATIVE spellings the wiring
+/// Resolve filter-command operands to the relative spellings the wiring
 /// keeps, against the directory the command runs in. Only regular files in
 /// the project tree are carried: a store interpreter, or a word that is not a
 /// path, yields nothing.
@@ -834,7 +834,7 @@ pub(super) fn gir_filter_cmd_referenced_paths(
     out
 }
 
-/// A GLIB GENERATOR RUN (`glib-mkenums`, `glib-genmarshal`) NAMES ITS INPUTS
+/// A glib generator run (`glib-mkenums`, `glib-genmarshal`) names its inputs
 /// **BARE**, with no
 /// directory in the token at all. The generic relative-argument branch below
 /// requires a `/` before it will carry a relative name, so it never sees
@@ -846,7 +846,7 @@ pub(super) fn gir_filter_cmd_referenced_paths(
 /// directory from declared inputs, so a file nothing declares is not there and
 /// the tool dies `FileNotFoundError: 'idotypebuiltins.h.template'`.
 ///
-/// MEASURED 2026-10-14: it was the DOMINANT leaf failure of the live KDE round,
+/// Measured: it was the DOMINANT leaf failure of the live KDE round,
 /// 11 task drvs across ayatana-ido, llvm, onetbb and qtbase. The task's own
 /// derivation (`6p8jp3i7ikv9m4bdrzdv1pgpr041vlkc-ninja-build.drv`) declared
 /// fifteen inputs and not one was the template or a header, and `source/src/`
@@ -854,23 +854,23 @@ pub(super) fn gir_filter_cmd_referenced_paths(
 ///
 /// Same family as the swig `%include`, the g-ir-scanner `--filelist` and the
 /// valac `--vapidir` readers around it: files a command reads that no edge
-/// declares. The `--output` target is deliberately NOT collected - it is the
+/// declares. The `--output` target is deliberately not collected - it is the
 /// thing the edge writes, and the resolver carries only files that exist, so
 /// collecting it would drop it anyway.
 pub(super) fn glib_mkenums_invocation(args: &[String]) -> Option<Vec<String>> {
-    // THE PROGRAM IS NOT ALWAYS argv[0]. Every CMake custom command arrives
+    // The program is not always argv[0]. Every CMake custom command arrives
     // behind a `cd <dir> &&` prologue, so on the edge this reader exists for the
     // program token sits at index 3 (`cd`, `/build/source/src`, `&&`, the tool).
-    // Skipping a FIXED index therefore carries the prologue as headers - `cd`,
+    // Skipping a fixed index therefore carries the prologue as headers - `cd`,
     // the directory and `&&` - and the fixture that fed the reader a bare argv
-    // could not see it. The arguments are read from the token AFTER the program,
+    // could not see it. The arguments are read from the token after the program,
     // which is the one place both shapes agree.
-    // THE GLIB GENERATOR FAMILY, not one program. `glib-mkenums` names its
+    // The glib generator family, not one program. `glib-mkenums` names its
     // template with `--template` and its inputs positionally; `glib-genmarshal`
     // names the `.list` it reads positionally after `--header`. Both run behind
     // the same `cd <dir> &&` prologue and both open a file that lives in the
     // SOURCE tree while the build dir is its child, so one reader answers for
-    // the family. Measured 2026-10-14: `glib-genmarshal --prefix=X --header
+    // the family. Measured: `glib-genmarshal --prefix=X --header
     // indicator-object-marshal.list --quiet --output=Y` died `can't open
     // 'indicator-object-marshal.list'` on 10 task drvs, the round's largest
     // single cause at that point.
@@ -897,7 +897,7 @@ pub(super) fn glib_mkenums_invocation(args: &[String]) -> Option<Vec<String>> {
             // The positional arguments are the headers. Over-collecting is
             // safe here for the same reason it is safe for the readers above:
             // the resolver carries a name only when it resolves to a file that
-            // EXISTS, so a format string or the `--output` target that happened
+            // exists, so a format string or the `--output` target that happened
             // to land here is dropped rather than declared.
             out.push(a.clone());
         }
@@ -906,7 +906,7 @@ pub(super) fn glib_mkenums_invocation(args: &[String]) -> Option<Vec<String>> {
 }
 
 /// Resolve the names a `glib-mkenums` run was given against the directory it
-/// actually runs in. That directory is NOT always the build dir: the edge this
+/// actually runs in. That directory is not always the build dir: the edge this
 /// reader was written for is `cd /build/source/src && glib-mkenums ...` while
 /// the build dir is `/build/source/build`, so a name resolved against the
 /// build dir finds nothing and the read fails.
@@ -916,10 +916,10 @@ pub(super) fn glib_mkenums_invocation(args: &[String]) -> Option<Vec<String>> {
 /// is relative to the build dir, exactly as `include_dirs_as_given` returns
 /// `../clc/include` rather than an absolute path.
 ///
-/// THE SPELLING IS RELATIVE TO `cd_dir`, THE REWRITTEN `cd` TARGET, because
+/// The spelling is relative to `cd_dir`, the rewritten `cd` TARGET, because
 /// `referenced_file_rel` rebases every relative candidate under it. A `cd`
-/// ABOVE the build dir is dropped by the rewrite, `cd_dir` is empty and the
-/// spelling is the climb above; a `cd` INTO the build dir (CMake's default
+/// above the build dir is dropped by the rewrite, `cd_dir` is empty and the
+/// spelling is the climb above; a `cd` into the build dir (CMake's default
 /// working directory) survives, and a build-relative spelling would be rebased
 /// twice and dropped with the file present.
 ///
@@ -978,8 +978,8 @@ pub(super) fn gresource_invocation(args: &[String]) -> Option<(Vec<PathBuf>, Vec
 /// `glib-compile-resources` resolves it: against each `--sourcedir` in turn,
 /// and against the manifest's own directory, which is the tool's default.
 ///
-/// THE INPUTS ARE INSIDE THE DOCUMENT, WHICH IS WHY THE ARGUMENT SWEEP
-/// CANNOT REACH THEM. glib's gio tests declare
+/// The inputs are inside the document, which is why the argument sweep
+/// cannot reach them. glib's gio tests declare
 /// `<file>test1.txt</file>` and the edge stages the XML alone, so the tool
 /// exits `Failed to locate 'test1.txt' in any source directory`. Same family
 /// and same discipline as the readers around it: names are statically

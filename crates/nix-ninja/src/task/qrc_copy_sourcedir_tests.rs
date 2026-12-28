@@ -6,7 +6,7 @@ fn words(cmdline: &str) -> Vec<String> {
 
 /// breeze-icons 6.30.0's rcc pass 1, verbatim from task
 /// `1baa85s8g7i7d1i5bsvz9k3wbv2h4ccp-ninja-build.drv` (KDE round
-/// 2026-10-18): the qrc is the only file-typed non-flag argument.
+///): the qrc is the only file-typed non-flag argument.
 const BREEZE_RCC: &str = "cd /build/breeze-icons-6.30.0/build/icons && /nix/store/rzc3mabwyhph6f7fqdc9h1z7ydpnbdg9-qtbase-6.11.2/libexec/rcc --root /icons/breeze --name breeze-icons --pass 1 --output /build/breeze-icons-6.30.0/build/icons/qrc_breeze-iconstmp.cpp /build/breeze-icons-6.30.0/build/icons/breeze-icons.qrc";
 
 /// qttools 6.11.2's designer rcc, verbatim from task
@@ -262,9 +262,9 @@ fn climb_prefixes_skip_what_placement_creates() {
 }
 
 /// obs-studio 32.2.2's obs-browser link tail, verbatim from the kept
-/// round log (KDE round 2026-10-18): the `copy_directory` source is a
+/// round log (KDE round): the `copy_directory` source is a
 /// CEF tree no edge declares, and the `touch` sibling must not read as
-/// one. Files are NOT the subject: an absolute file rides the generic
+/// one. Files are not the subject: an absolute file rides the generic
 /// absolute-file route (the pin carries it), while an absolute DIR is
 /// refused there by construction - which is why only the directory
 /// comes back.

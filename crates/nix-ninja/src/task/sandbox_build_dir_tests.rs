@@ -1,7 +1,7 @@
 use super::{sandbox_build_dir, TASK_SANDBOX_BUILD_DIR};
 use std::path::{Path, PathBuf};
 
-/// THE CASE THAT BROKE FORTRAN. nixpkgs names the build directory after
+/// The case that broke FORTRAN. nixpkgs names the build directory after
 /// the unpacked source root, so anything but a `source` root gave a
 /// rewrite target that did not exist where the task ran.
 #[test]

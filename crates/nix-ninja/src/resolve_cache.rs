@@ -35,17 +35,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const FILE_NAME: &str = ".nix-ninja-resolve-cache.v1";
 /// Bumped with task.rs's DIR_UPLOAD_CAP so cap changes invalidate, and
-/// with any change to what an upload CONTAINS: v2 discards entries
+/// with any change to what an upload contains: v2 discards entries
 /// recorded before env-shebang patching, whose store paths hold the
 /// unpatched bytes and would otherwise replay forever.
 const HEADER_BASE: &str = "nix-ninja-resolve-cache v2 cap=1024";
 
-/// The full header also stamps the DRIVER BINARY's identity, because a
-/// memo entry encodes what the scanner DISCOVERED, and the scanner is
-/// compiled into the driver. Measured 2026-08-23 iterating on the include
+/// The full header also stamps the driver binary's identity, because a
+/// memo entry encodes what the scanner discovered, and the scanner is
+/// compiled into the driver. Measured iterating on the include
 /// scanner: a rebuilt driver with a fixed scanner replayed memos computed
 /// by the broken one, re-failing the same derivation until the file was
-/// deleted by hand. The identity is a digest of the executable's BYTES
+/// deleted by hand. The identity is a digest of the executable's bytes
 /// (`binary_stamp`). It was size and mtime, and every store path's mtime
 /// is 1, so two store drivers of equal size stamped alike: the resolve
 /// memo and the later-pass invocation record (`cli::invocation`) then
@@ -105,11 +105,11 @@ struct Cache {
     store_dir: StoreDir,
     build_dir: PathBuf,
     path: PathBuf,
-    /// Where the NAR stamp file lives, which is NOT always beside the memo:
+    /// Where the NAR stamp file lives, which is not always beside the memo:
     /// inside a sandbox it is under `NIX_BUILD_TOP`, clear of both the
     /// build-dir walk and nixpkgs' source-tree cleanliness checks.
     nar_path: PathBuf,
-    /// Whether the RESOLVE memo half is live. The stamp half can be on while
+    /// Whether the resolve memo half is live. The stamp half can be on while
     /// this is off; see `init`.
     resolve_memo: bool,
     /// Loaded from disk, not yet validated. Keyed by (kind, dir).
@@ -178,42 +178,42 @@ fn files_fingerprint(
 /// on for anyone deliberately testing it in a sandbox; =0 disables it
 /// anywhere.
 ///
-/// BOTH REASONS ARE ABOUT THE DERIVATION BOUNDARY, AND THE DROP-IN ROUTE
-/// HAS A SECOND BOUNDARY INSIDE IT. A compiler-route package is ONE
+/// Both reasons are about the derivation boundary, and the drop-in route
+/// has a second boundary inside it. A compiler-route package is one
 /// derivation whose build tree is shared by thousands of shim invocations,
 /// each a fresh process with an empty in-memory memo. So the stamps are
-/// replayable WITHIN that derivation even though they can never cross one,
+/// replayable within that derivation even though they can never cross one,
 /// and this gate closes both. Measured by the consumer on a resume walk
 /// over an already-built gcc: 2752 invocations, 613,348 NAR sends, one memo
 /// hit per 224 paths, 103.5 s driver-accounted against 1238 s wall.
 /// It is not a resume-only cost either - every autotools package pays it
-/// per source file on a FIRST build, where real compilation hides it.
-/// A within-derivation memo would need a home that is NOT the source tree,
+/// per source file on a first build, where real compilation hides it.
+/// A within-derivation memo would need a home that is not the source tree,
 /// which is what the skalibs failure above constrains; NIX_BUILD_TOP is
 /// itself a directory that exists, is writable, dies with the derivation,
 /// and no packaging check inspects it.
-/// WHICH HALVES ARE LIVE, AND WHERE THE STAMP FILE GOES. `None` means the
+/// Which halves are live, and where the stamp file goes. `None` means the
 /// whole cache is off; otherwise `(resolve_memo, nar_path)`.
 ///
-/// THE STAMP HALF SURVIVES THE MEMO'S GATE, AND ONLY INSIDE A SANDBOX. The two
-/// reasons persistence is off in a nix build are both about the DERIVATION
+/// The stamp half survives the memo's gate, and only inside a sandbox. The two
+/// reasons persistence is off in a nix build are both about the derivation
 /// boundary, and the drop-in route has a second boundary inside it: a
-/// compiler-route package is ONE derivation whose build tree thousands of shim
+/// compiler-route package is one derivation whose build tree thousands of shim
 /// invocations share, each a fresh process with an empty memo, so stamps are
-/// replayable WITHIN it. Measured on the consumer's llvm 2026-10-03: 2,747
-/// invocations every one carrying a SINGLE task, 453,998 NAR sends of 457,424,
+/// replayable within it. Measured on the consumer's llvm: 2,747
+/// invocations every one carrying a single task, 453,998 NAR sends of 457,424,
 /// a 0.75% hit rate against the ~97% this cache exists to give, and a mean
 /// 14.2 s of thread time per TU under `file adds`.
 ///
-/// NIX_BUILD_TOP RATHER THAN THE BUILD DIR, for two separate reasons. The
+/// NIX_BUILD_TOP rather than the build dir, for two separate reasons. The
 /// source tree is ruled out: `.nix-ninja-nar-stamps.v1` there fails nixpkgs'
-/// cleanPackaging check (skalibs, 2026-08-23). And a file in the build dir
-/// would be read by the build-dir WALK, which feeds the implicit-input
+/// cleanPackaging check (skalibs). And a file in the build dir
+/// would be read by the build-dir walk, which feeds the implicit-input
 /// blanket, so a growing stamp file could move what every task declares.
 /// `/build` is outside the walk, exists, is writable, and dies with the
 /// derivation.
 ///
-/// THE MEMO STAYS OFF THERE ON PURPOSE. It memoizes RESOLUTION, so a stale
+/// The memo stays off there on purpose. It memoizes resolution, so a stale
 /// entry changes a task's discovered inputs, which is what
 /// `resolve-cache-added-input.sh` exists to catch. Stamps only skip
 /// re-uploading bytes whose size and mtime still match, validated per hit
@@ -263,7 +263,7 @@ fn persistence_enabled(setting: Option<&str>, in_nix_build: bool) -> bool {
 }
 
 /// Parse a persisted cache body, or `None` when its first line is not
-/// EXACTLY this driver's header.
+/// exactly this driver's header.
 ///
 /// Extracted from `init` so the staleness gate has somewhere to be tested.
 /// `init` runs behind a process-global `OnceLock`, so a test could not
@@ -322,26 +322,26 @@ pub fn init(store_dir: StoreDir, build_dir: PathBuf) {
         let build_top = std::env::var_os("NIX_BUILD_TOP").map(PathBuf::from);
         let (resolve_memo, nar_path) =
             cache_homes(setting.as_deref(), build_top.as_deref(), &build_dir)?;
-        // THE STAMP CACHE SURVIVES THE MEMO'S GATE, AND ONLY INSIDE A SANDBOX.
+        // The stamp cache survives the memo's gate, and only inside a sandbox.
         // The two reasons persistence is off in a nix build are both about the
-        // DERIVATION boundary, and the drop-in route has a second boundary
-        // inside it: a compiler-route package is ONE derivation whose build
+        // derivation boundary, and the drop-in route has a second boundary
+        // inside it: a compiler-route package is one derivation whose build
         // tree thousands of shim invocations share, each a fresh process with
-        // an empty memo, so stamps are replayable WITHIN it. Measured on the
-        // consumer's llvm 2026-10-03: 2,747 invocations every one carrying a
-        // SINGLE task, 453,998 NAR sends of 457,424, a 0.75% hit rate against
+        // an empty memo, so stamps are replayable within it. Measured on the
+        // consumer's llvm: 2,747 invocations every one carrying a
+        // single task, 453,998 NAR sends of 457,424, a 0.75% hit rate against
         // the ~97% this cache exists to give, and a mean 14.2 s of thread time
         // per TU under `file adds`.
         //
-        // NIX_BUILD_TOP RATHER THAN THE BUILD DIR, for two separate reasons.
+        // NIX_BUILD_TOP rather than the build dir, for two separate reasons.
         // The source tree is ruled out: `.nix-ninja-nar-stamps.v1` there fails
-        // nixpkgs' cleanPackaging check (skalibs, 2026-08-23). And a file in
-        // the build dir would be read by the build-dir WALK, which feeds the
+        // nixpkgs' cleanPackaging check (skalibs). And a file in
+        // the build dir would be read by the build-dir walk, which feeds the
         // implicit-input blanket, so a growing stamp file could move what
         // every task declares. `/build` is outside the walk, exists, is
         // writable, and dies with the derivation.
         //
-        // THE MEMO STAYS OFF HERE ON PURPOSE. It memoizes RESOLUTION, so a
+        // The memo stays off here on purpose. It memoizes resolution, so a
         // stale entry changes a task's discovered inputs, which is what
         // `resolve-cache-added-input.sh` exists to catch. Stamps only skip
         // re-uploading bytes whose size and mtime still match, validated per
@@ -373,7 +373,7 @@ pub fn init(store_dir: StoreDir, build_dir: PathBuf) {
                     // strands every entry this run banks - measured round 71,
                     // which banked 11,000 tasks' memos that round 72 then threw
                     // away unread.
-                    // AND SAY SO IF THE REMOVE FAILS, because the incident in
+                    // And say so if the remove fails, because the incident in
                     // the comment above is exactly what a failed remove
                     // re-enables, silently. stderr, not stdout: `-t drv` writes
                     // its derivation JSON to stdout and this runs on that path.
@@ -393,7 +393,7 @@ pub fn init(store_dir: StoreDir, build_dir: PathBuf) {
                 }
             }
         }
-        // ALWAYS, including zero. Zero is the state an operator most needs
+        // Always, including zero. Zero is the state an operator most needs
         // to know - every scan runs cold - and printing nothing made it
         // indistinguishable from the cache being disabled or this code never
         // running.
@@ -519,7 +519,7 @@ pub fn flush() -> Result<()> {
     Ok(())
 }
 
-/// Append `lines` to a cache file in ONE write, the header first when the
+/// Append `lines` to a cache file in one write, the header first when the
 /// file is empty, so concurrent drivers appending to one file each land
 /// whole. A `writeln!` per line issues the text and its newline as two
 /// writes, and another writer's line can land between them, gluing two
@@ -668,7 +668,7 @@ mod tests {
         assert!(!persistence_enabled(Some("junk"), true));
     }
 
-    /// THE STAMP HALF MUST OUTLIVE THE MEMO'S GATE IN A SANDBOX, and its file
+    /// The stamp half must outlive the memo's gate in a sandbox, and its file
     /// must leave the build directory when it does. Measured cost of getting
     /// this wrong, on the consumer's llvm: a 0.75% stamp hit rate over 2,747
     /// single-task invocations, 453,998 NAR sends, mean 14.2 s per TU.
@@ -724,7 +724,7 @@ mod tests {
         assert!(!settled(&md, Some(changed - tick)));
     }
 
-    // One process-wide CACHE means one test may init it; this test owns
+    // One process-wide cache means one test may init it; this test owns
     // it. Covers: parse, validated hit, and the negative control - an
     // entry whose recorded fingerprint no longer matches must return
     // None (the failure direction is recompute, never a stale path).
@@ -734,11 +734,11 @@ mod tests {
         // init() would return None, failing every assertion below with
         // "matching entry must validate" - which is how this test found
         // the gate's blind spot on the first sandboxed build of the fix.
-        // UNDER THE SAME LOCK THE OTHER ENV SUITES USE. set_var mutates
+        // Under the same lock the other ENV SUITES use. set_var mutates
         // process-global state, and two other test modules in this binary
         // (build.rs's ENV_LOCK, task.rs's OUT_ENV_LOCK) read the environment
         // under their own locks - so an unsynchronised write here races them.
-        // Contained today only because nothing else reads THIS variable; it
+        // Contained today only because nothing else reads this variable; it
         // becomes a hard error on an edition bump, since set_var is unsafe
         // from 2024.
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -818,7 +818,7 @@ mod tests {
         format!("{h}\ndir\t/build/src\t1\t2\t3\t4\ta{SEP}b\n")
     }
 
-    /// The gate is WHOLE-LINE EQUALITY, and these run it rather than
+    /// The gate is whole-line equality, and these run it rather than
     /// asserting properties of `header()`. Loosening the predicate to a
     /// prefix match passes the arm above and fails both of these: an
     /// unstamped file is a prefix of this driver's header, and a foreign
@@ -936,12 +936,12 @@ mod tests {
         );
     }
 
-    /// A cache file stamped by a DIFFERENT driver build must not load.
+    /// A cache file stamped by a different driver build must not load.
     /// The un-stamped base header is exactly what such a file's first
     /// line looks like relative to this driver's header(): the load
     /// predicate is a whole-line equality, so a mismatched (or absent)
     /// driver stamp fails it and the file is recomputed. This arm asserts
-    /// the STAMP's own properties and does not reach the gate; the three
+    /// the stamp's own properties and does not reach the gate; the three
     /// arms above run it.
     #[test]
     fn stale_driver_stamp_fails_the_header_predicate() {

@@ -15,7 +15,7 @@ fn header_shape_covers_the_c_family_and_nothing_else() {
 }
 
 /// The arithmetic, and the refusal. A zero numerator is the disjointness
-/// signature the first version of this shipped, so the tick must NOT
+/// signature the first version of this shipped, so the tick must not
 /// render it as a ratio - "0 used / N declared" reads as N dead headers.
 #[test]
 fn a_zero_numerator_suppresses_the_ratio_instead_of_reporting_it() {
@@ -41,15 +41,15 @@ fn a_zero_numerator_suppresses_the_ratio_instead_of_reporting_it() {
     );
 }
 
-/// THE STRUCTURAL GATE, and the reason it reads source rather than
+/// The structural gate, and the reason it reads source rather than
 /// calling anything: the defect this replaces had a passing unit test.
 /// That test reimplemented the predicate over data it supplied itself,
 /// including an overlap between the used and declared sets that the real
 /// system guarantees cannot happen. No assertion over supplied data can
-/// catch a numerator drawn from the wrong population - only the SITE can.
+/// catch a numerator drawn from the wrong population - only the site can.
 ///
 /// So: the used counter must be fed from inside the taken branch of the
-/// `input_files.contains` filter, where membership in both sets IS the
+/// `input_files.contains` filter, where membership in both sets is the
 /// branch condition, and must never be fed from `discovered_deps`, which
 /// that filter defines as the complement of the declared set.
 #[test]
@@ -71,7 +71,7 @@ fn the_numerator_is_counted_inside_the_filters_taken_branch() {
     );
 
     // And the complement must never feed it. Checked on the call's own
-    // ARGUMENT rather than its neighborhood: the first version of this
+    // argument rather than its neighborhood: the first version of this
     // scanned six lines either side and failed on the correct code,
     // because the function returns `discovered_deps` three lines below.
     let feeds: Vec<usize> = lines
@@ -117,7 +117,7 @@ fn the_gate_rejects_a_count_placed_after_the_continue() {
     );
 }
 
-/// The scan BOTH arms above run. It was written twice - once over
+/// The scan both arms above run. It was written twice - once over
 /// `task.rs` and once over a synthetic array inside the control - so the
 /// control asserted about its own copy and stayed green however the real
 /// scan drifted. One function, two callers, which is what makes the

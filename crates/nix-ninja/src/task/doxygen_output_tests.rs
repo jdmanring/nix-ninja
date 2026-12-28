@@ -71,7 +71,7 @@ fn non_stamp_and_escaping_outputs_refuse() {
 /// editorconfig-core-c 0.12's doc edges, through `undeclared_outputs`:
 /// the html edge runs doxygen with section 3 and declares only
 /// `html/index.html`, so `man/man3` rides it; the man1 edge declares its
-/// page there and gains nothing; GENERATE_MAN = NO gains nothing.
+/// page there and gains nothing; GENERATE_MAN = no gains nothing.
 #[test]
 fn a_doxygen_man_tree_rides_the_edge_that_writes_it_undeclared() {
     let root = Scratch::new(format!("nn-doxy-man-{}", std::process::id()));

@@ -49,7 +49,7 @@ fn a_shared_link_is_not_a_compile() {
     )));
 }
 
-/// THE ONE THAT PROTECTS THE OTHER FIX. A shell's own `-c` introduces the
+/// The one that protects the other fix. A shell's own `-c` introduces the
 /// command rather than describing it, so counting it calls every
 /// shell-wrapped link a compile and sends links back down the
 /// dynamic-task path where a target handle cannot resolve.
@@ -61,7 +61,7 @@ fn a_shell_dash_c_is_not_the_compilers() {
     assert!(!command_is_compile(Some("bash -c ./link.sh")));
 }
 
-/// A compiler reached THROUGH a shell still counts, because the rejection
+/// A compiler reached through a shell still counts, because the rejection
 /// above is positional and not a rule about shells appearing at all.
 #[test]
 fn a_compile_after_a_shell_wrapper_still_counts() {

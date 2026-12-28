@@ -1,4 +1,4 @@
-//! THE INCLUDE SEARCH MEMO MUST GROW WITH PAIRS AS IDS, NOT AS OWNED PATHS.
+//! The include search memo must grow with pairs as IDS, not as owned paths.
 //!
 //! The scan probes every include dir for every spelling and caches each
 //! answer, misses included. Keyed by the joined path, a graph whose

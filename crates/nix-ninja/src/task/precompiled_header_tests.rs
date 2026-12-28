@@ -13,7 +13,7 @@ fn an_ordinary_compile_is_not() {
     assert!(!uses_precompiled_header("g++ -O2 -I. -c a.cpp -o a.o"));
 }
 
-/// MESON PUTS THIS ON EVERY COMPILE. Reading it as a PCH signal turned
+/// MESON puts this on every compile. Reading it as a PCH signal turned
 /// the read-back off for every meson package there is.
 #[test]
 fn the_meson_default_warning_flag_is_not_a_pch() {
@@ -22,7 +22,7 @@ fn the_meson_default_warning_flag_is_not_a_pch() {
     ));
 }
 
-/// A SUBSTRING IS NOT A FLAG. `-includedir=` and a path ending in the
+/// A substring is not a flag. `-includedir=` and a path ending in the
 /// letters must not be read as `-include`, which a `contains` would do.
 #[test]
 fn a_flag_that_merely_starts_with_the_same_letters_is_not() {

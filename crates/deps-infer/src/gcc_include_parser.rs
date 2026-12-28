@@ -52,18 +52,18 @@ fn dirs_placed<'a>(
     args: impl IntoIterator<Item = &'a String>,
     place: impl Fn(PathBuf) -> PathBuf,
 ) -> IncludeDirs {
-    // THE ORDER IS THE CONTRACT, not just the set. This list is the
-    // scanner's search order for resolving an include to ONE file, and
+    // The order is the contract, not just the set. This list is the
+    // scanner's search order for resolving an include to one file, and
     // two gcc rules bit when it diverged from the compiler's own order
-    // (gcc-16's build-libiberty, 2026-08-24): -idirafter directories are
-    // searched AFTER every -I directory, not at their argv position; and
+    // (gcc-16's build-libiberty): -idirafter directories are
+    // searched after every -I directory, not at their argv position; and
     // a -I directory that also appears as -isystem/-idirafter is IGNORED
     // at its -I position and searched at the system position instead
     // (gcc docs, "If a standard system include directory ... is also
     // specified with -I, the -I option is ignored"). nixpkgs' cc-wrapper
     // produces exactly that shape - the libc include dir as an early -I
     // and again as -idirafter - so without the demotion the scanner
-    // resolved glibc's OLD obstack.h where gcc itself resolves the
+    // resolved glibc's old obstack.h where gcc itself resolves the
     // project's, declared the wrong dependency, and the task compiled
     // against a header the real build never sees.
     //
@@ -89,11 +89,11 @@ fn dirs_placed<'a>(
         }
         // -iquote, -isystem, -idirafter: gcc's other include-dir flags,
         // attached or separate. -iquote is where skarnet builds put their
-        // GENERATED headers (s6-linux-init: `-iquote src/include-local`
+        // generated headers (s6-linux-init: `-iquote src/include-local`
         // holding initctl.h and defaults.h), and a flag this parser does
         // not read is a directory the scanner cannot resolve through - the
         // header exists, gcc finds it, and the task never receives it
-        // (eighth class, 2026-08-23).
+        // (eighth class).
         else if let Some((kind, rest)) = [0, 2, 3]
             .iter()
             .find_map(|&k| Some((k, arg.strip_prefix(KINDS[k])?)))
@@ -210,11 +210,11 @@ mod tests {
     #[test]
     fn idirafter_sorts_last_and_demotes_its_early_i_twin() {
         // nixpkgs cc-wrapper's real shape on gcc's own build: the libc
-        // include dir appears BOTH as an early -I and as -idirafter. gcc
+        // include dir appears both as an early -I and as -idirafter. gcc
         // ignores the -I occurrence and searches the dir last; a scanner
         // that honors the argv position resolves the libc's obstack.h
         // where gcc resolves the project's (gcc-16 build-libiberty,
-        // 2026-08-24). The parse must put the twin at the END only.
+        //). The parse must put the twin at the end only.
         assert_eq!(
             parse_include_dirs(
                 "gcc -c -I/libc/include -B/libc/lib -idirafter /libc/include -I. -I../include x.c"

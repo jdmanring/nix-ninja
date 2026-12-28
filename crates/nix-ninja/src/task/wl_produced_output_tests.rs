@@ -1,17 +1,17 @@
-//! A `-Wl` GROUP MEMBER THAT ANOTHER EDGE WRITES.
+//! A `-Wl` group member that another edge writes.
 //!
 //! compiler-rt names its sanitizer version script inside
 //! `-Wl,--version-script,<path>`, an `add_custom_command(OUTPUT)` writes
 //! it, and nothing declares it to the link.
 //!
-//! THESE ASSERTIONS DO NOT REACH THE FIX. The defect was an existence
-//! test sitting one guard ABOVE this resolution in `new_task`, so a
+//! These assertions do not reach the fix. The defect was an existence
+//! test sitting one guard above this resolution in `new_task`, so a
 //! script no edge had written yet was dropped before the resolution could
 //! run; hoisting that test back leaves every assertion here passing. The
 //! ordering is witnessed by `version-script-generated-repro.sh` arm 2
-//! (A, FAILS at `2bc9b1e`, BUILDS at `21767b0`) and by
+//! (a, fails at `2bc9b1e`, builds at `21767b0`) and by
 //! `version-script-generated-b.sh` under the exact mirror. What is
-//! covered here is the two guards INSIDE the predicate, both cheap to
+//! covered here is the two guards inside the predicate, both cheap to
 //! break and one of them invisible on configuration A, which relativizes
 //! the candidate before the reader ever sees it.
 use super::*;
@@ -33,7 +33,7 @@ fn out(name: &str) -> DerivedFile {
     )
 }
 
-/// The version script as a PRODUCED node and a checked-in script as a
+/// The version script as a produced node and a checked-in script as a
 /// SOURCE, each with an output the scheduler has already resolved.
 fn fixture() -> (GraphFiles, HashMap<FileId, DerivedFile>) {
     let mut files = GraphFiles::default();
@@ -80,14 +80,14 @@ fn a_candidate_outside_the_build_directory_has_no_graph_node() {
 
 #[test]
 fn a_produced_node_whose_edge_has_not_run_resolves_to_nothing() {
-    // ZERO CASE WITH ITS CONTROL: `derived_files` holds only edges the
+    // Zero case with its control: `derived_files` holds only edges the
     // scheduler ran, so a lookup can find the node and still have no
     // output. Falling through to the bytes is the only available answer;
     // carrying a hole is not.
     let (files, _) = fixture();
     let empty: HashMap<FileId, DerivedFile> = HashMap::default();
     assert!(wl_produced_output(Path::new(BUILD_DIR), &files, &empty, VERS).is_none());
-    // The control: the same graph WITH the output resolves.
+    // The control: the same graph with the output resolves.
     let (files, derived) = fixture();
     assert!(wl_produced_output(Path::new(BUILD_DIR), &files, &derived, VERS).is_some());
 }

@@ -23,7 +23,7 @@ pub fn retrieve_c_includes(
 /// What one walk of a translation unit's include graph found.
 ///
 /// `dotdot_dirs` is not a list of inputs and must not be treated as one: it
-/// names directories the compiler WALKS THROUGH to reach an input, which a
+/// names directories the compiler walks through to reach an input, which a
 /// sandbox materializing only declared files does not otherwise have.
 pub struct Scan {
     pub includes: Vec<&'static Path>,
@@ -33,8 +33,8 @@ pub struct Scan {
     /// lower bound rather than the set.
     pub incomplete: bool,
     /// Macros that `#include MACRO` lines are taken for dead by. No file of the
-    /// walk defines MACRO as anything an include could name, and the line stands
-    /// in a branch compiled only where MACRO is defined (NSPR's prtypes.h), or
+    /// walk defines macro as anything an include could name, and the line stands
+    /// in a branch compiled only where macro is defined (NSPR's prtypes.h), or
     /// where another macro is that no file defines at all: qemu's osdep.h has
     /// `#include CONFIG_TARGET` under `#ifdef COMPILING_PER_TARGET`. Each sent
     /// every compile that reached the header to the preprocessor.
@@ -89,7 +89,7 @@ pub fn is_wrapper_flag_variable(name: &str) -> bool {
     name.starts_with("NIX_CFLAGS_COMPILE")
 }
 
-/// The same walk, plus whether the scan KNOWS it is incomplete.
+/// The same walk, plus whether the scan knows it is incomplete.
 ///
 /// The bool is true when some translation unit carries an `#include` this
 /// parser cannot resolve - a function-like macro call, a concatenation - or
@@ -159,15 +159,15 @@ pub fn retrieve_c_includes_in(
     Ok(scan)
 }
 
-/// Object-like macros the COMMAND LINE defines to a string literal.
+/// Object-like macros the command line defines to a string literal.
 ///
-/// A GENERATED HEADER NAMED ONLY BY A `-D` VALUE IS UNREACHABLE BY ANY READ
-/// OF THE SOURCES, and the preprocessor fallback cannot save it. qemu 10.x
+/// A generated header named only by a `-D` value is unreachable by any read
+/// of the sources, and the preprocessor fallback cannot save it. qemu 10.x
 /// compiles every emulator TU with `-DCONFIG_TARGET="i386-softmmu-config-target.h"`
 /// and the source says `#include CONFIG_TARGET`; the file name exists as a
 /// macro value and appears as a literal in no file. The walk records the use
 /// and finds no define, so it reports itself incomplete, and the fallback
-/// preprocesses the TU on the OUTER tree, where the generating edge has not
+/// preprocesses the TU on the outer tree, where the generating edge has not
 /// run yet: gcc prints `<command-line>: fatal error: ...: No such file or
 /// directory`, the driver keeps the scan's answer by design, and the task
 /// dies on the same sentence in a sandbox that holds no such file.
@@ -176,7 +176,7 @@ pub fn retrieve_c_includes_in(
 /// to the same-file and cross-file forms this walk already resolves, and it
 /// is handed to the walk exactly as those are: as a define whose uses resolve
 /// through the includer's directory and the include dirs, against the virtual
-/// map, so a not-yet-written header is DECLARED rather than read. Both
+/// map, so a not-yet-written header is declared rather than read. Both
 /// spellings the shell hands gcc are accepted, `-DX="a.h"` after shell
 /// quoting and `-D X=...` split across two arguments; a define whose body is
 /// not one quoted literal is not path shaped and is left to the preprocessor.
@@ -203,7 +203,7 @@ fn cmdline_path_defines<'a>(args: impl IntoIterator<Item = &'a String>) -> Vec<(
         {
             continue;
         }
-        // THE SHELL SPLIT ALREADY ATE THE QUOTES. `-DX="a.h"` reaches gcc
+        // The shell split already ATE the quotes. `-DX="a.h"` reaches gcc
         // as the single argument `X=a.h`, and that is what shell_words hands
         // back too, so the body of a string-literal define is bare here. A
         // body that still opens and closes with a quote came through an
@@ -257,12 +257,12 @@ fn bfs_parse_includes_with_defines(
     let mut result: Vec<&'static Reached> = Vec::new();
     let mut batch: Vec<&'static Reached> = Vec::new();
     let mut next: Vec<&'static Reached> = Vec::new();
-    // CROSS-FILE COMPUTED INCLUDES. Defines accumulate over the whole walk
+    // Cross-file computed includes. Defines accumulate over the whole walk
     // and uses wait until their macro appears - preprocessing order is not
     // modeled, which can only OVER-declare (harmless: an extra input), never
     // under-declare relative to the old behavior of dropping the use.
     // Name -> every value seen this TU, because a use resolves against
-    // ALL of them (guarded defaults vs root overrides; over-declaration is
+    // all of them (guarded defaults vs root overrides; over-declaration is
     // the safe direction). Uses are kept for the whole walk so a value
     // arriving after the use still resolves; `resolved` dedups the pairs.
     let mut tu_defines: rustc_hash::FxHashMap<&str, Vec<&str>> = Default::default();
@@ -303,11 +303,11 @@ fn bfs_parse_includes_with_defines(
         // not be read is reported: a later file that is not there wins.
         let mut failed = None;
         for &file in &batch {
-            // The canonical path is where the CONTENT is read (a virtual or
-            // symlinked file resolves to its real bytes); the path AS QUEUED
+            // The canonical path is where the content is read (a virtual or
+            // symlinked file resolves to its real bytes); the path as queued
             // is where the compiler stands when it resolves the file's quoted
-            // includes, so resolution must run from the spelled parent. nspr,
-            // 2026-08-23: canonicalizing before the scan collapsed
+            // includes, so resolution must run from the spelled parent. nspr,:
+            // canonicalizing before the scan collapsed
             // dist/include/nspr/prtypes.h (a symlink) to its source location,
             // so its "obsolete/protypes.h" was declared only at the source
             // spelling and the sandbox compile died at the dist one.
@@ -420,12 +420,12 @@ fn bfs_parse_includes_with_defines(
                     continue;
                 }
                 let tail = Path::new(val);
-                // The spelled declaration must join the HEAD THAT RESOLVED,
+                // The spelled declaration must join the head that resolved,
                 // not the use's includer dir: libpng's mips_init.c names
                 // "contrib/mips-msa/linux.c", which resolves through -I.
                 // (the build root), and joining the includer dir instead
                 // fabricated mips/contrib/... - a path that exists nowhere
-                // and hard-failed the upload (2026-08-23).
+                // and hard-failed the upload.
                 let map = virtual_paths.and_then(|v| v.for_tail(tail));
                 let hit = try_resolve(dir, tail, map).map(|p| (dir, p)).or_else(|| {
                     resolve_first(include_dirs, &known, tail, map).map(|(i, p)| (i.as_path(), p))
@@ -449,7 +449,7 @@ fn bfs_parse_includes_with_defines(
         }
     }
 
-    // A use whose macro no file ever defined is the OTHER way the scan can
+    // A use whose macro no file ever defined is the other way the scan can
     // be wrong, and it had the same silent ending: the loop above simply
     // skips it. It is the same verdict - this walk cannot say what that
     // directive names - so it takes the same fallback, unless the directive
@@ -665,7 +665,7 @@ impl Drop for Seen {
 pub struct SourceWithIncludes {
     pub path: PathBuf,
     pub includes: Vec<PathBuf>,
-    /// Directories a `..` SPELLING has to walk through, which is not the
+    /// Directories a `..` Spelling has to walk through, which is not the
     /// same question as which files are inputs. See `dotdot_prefixes`.
     pub dotdot_dirs: Arc<[PathBuf]>,
     /// None for a generated file that is not written yet.
@@ -673,7 +673,7 @@ pub struct SourceWithIncludes {
 }
 
 // Upstream PR 56 (obsidiansystems, open since 2026-07-23, no maintainer
-// comment as of 2026-08-20). Adopted here rather than reinvented: a directive
+// comment as). Adopted here rather than reinvented: a directive
 // that pulls a file into the translation unit is a build INPUT, and one this
 // driver did not infer is a missing input - the same failure shape as the
 // eight input classes this fork already fixes, arriving through a directive
@@ -722,7 +722,7 @@ fn include_directive(line: &str) -> Option<(bool, bool, &str)> {
 /// directory and then -I dirs, same as a quoted C include. The C regex is anchored on `#`, so .asm sources scanned as
 /// zero includes and their x86inc.asm-style helpers were never uploaded:
 /// libvmaf's cpuid.asm died `unable to open include file` with the file
-/// sitting in the source tree (tenth class, 2026-08-23).
+/// sitting in the source tree (tenth class).
 fn nasm_include(line: &str) -> Option<&str> {
     const QUOTES: [char; 3] = ['"', '\'', '`'];
     let rest = line.trim_start().strip_prefix('%')?.trim_start();
@@ -742,13 +742,13 @@ pub struct Directive {
     pub name: PathBuf,
 }
 
-// The DIRECTIVES of a file depend on its CONTENT alone; resolving them to
+// The directives of a file depend on its content alone; resolving them to
 // paths depends on the include-dir set, which differs per translation unit.
 // Splitting the two is clang-scan-deps' "minimized source" idea: the scan is
 // cached content-keyed and shared across every TU, and only the cheap
 // resolution re-runs per TU.
 //
-// Why it is worth having here: the BFS `visited` set is PER CALL, so a header
+// Why it is worth having here: the BFS `visited` set is per call, so a header
 // included by N translation units was opened, read line by line and regex
 // matched N times. On this graph N reaches the thousands for the common Qt
 // and Chromium headers, and `discover` measured 3612 s of a 5199 s dyn phase.
@@ -774,7 +774,7 @@ pub struct Directive {
 /// same-file case resolves inside the scan (fftw); the cross-file case can
 /// only resolve at the translation-unit walk, which sees every file's
 /// defines (lzo: lzo1b_c.ch includes LZO_SEARCH_MATCH_INCLUDE_FILE, defined
-/// in a config header two files away, 2026-08-23).
+/// in a config header two files away).
 #[derive(Debug)]
 pub struct ScanResult {
     pub directives: Vec<Directive>,
@@ -801,7 +801,7 @@ pub struct ScanResult {
     pub other_defines: Arc<[u64]>,
     /// `name_hash` of every macro defined, sorted.
     pub all_defines: Arc<[u64]>,
-    /// `#include` tokens this parser can NEVER resolve: function-like macro
+    /// `#include` tokens this parser can never resolve: function-like macro
     /// calls and concatenations, which need real macro expansion. Recorded
     /// rather than dropped, because a scan that cannot say it is incomplete
     /// is indistinguishable from one that found everything, and the caller
@@ -1201,7 +1201,7 @@ static STORE_META: LazyLock<MetaCache> = LazyLock::new(|| MetaCache::new(own_out
 /// which fails loudly at the task that needs it, never silently here), and
 /// the nested driver asked the same
 /// realised headers again for every unit: statx was 34% of a QtWebEngineCore
-/// driver's samples, is_dir alone 20% (perf on the live round, 2026-12-05).
+/// driver's samples, is_dir alone 20% (perf on the live round).
 /// Only a successful read is kept: a store path that does not exist yet can
 /// become valid later in the run, and must be asked again. Anything outside
 /// the prefix is asked every time, since the build dir changes under the run,
@@ -1224,7 +1224,7 @@ pub fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> 
     if cache.writable.iter().any(|w| path.starts_with(w)) {
         return Some(m);
     }
-    // A SECOND GUARD: Nix stamps every valid store object with mtime 1 s, so
+    // A second guard: Nix stamps every valid store object with mtime 1 s, so
     // a store path carrying a real time is not a registered object, whatever
     // `writable` missed, and is asked again every time.
     if m.mtime == Some(STORE_MTIME_NS) {
@@ -1240,14 +1240,14 @@ pub fn meta_under(path: &Path, prefix: &str, cache: &MetaCache) -> Option<Meta> 
 /// The mtime Nix gives every valid store object: 1 s past the epoch.
 const STORE_MTIME_NS: u128 = 1_000_000_000;
 
-/// The outer derivation's output NAMES. A plain derivation exports them as
+/// The outer derivation's output names. A plain derivation exports them as
 /// the `outputs` variable; under `__structuredAttrs` no attribute is an
 /// environment variable and the names are the keys of `outputs` in the
 /// file `NIX_ATTRS_JSON_FILE` names. Reading only the variable left a
 /// structured-attrs build with `out` alone: `$lib` and `$dev` were never
 /// rewritten to placeholders, so every task of a multi-output package keyed
 /// on them, and the self-rpath naming `$lib` was neither dropped nor
-/// rewritten (brotli on the consumer's route, 2026-09-04). Each output's
+/// rewritten (brotli on the consumer's route). Each output's
 /// PATH is its own variable in both modes.
 ///
 /// The file is read once. It holds every attribute of the package, 22 KB in
@@ -1344,7 +1344,7 @@ impl Meta {
 /// and `#  include LZO_SEARCH_MATCH_INCLUDE_FILE` (two spaces), which the
 /// glued-literal `strip_prefix("#define ")` missed while the ordinary
 /// include regex matched fine - so only the computed-include half went
-/// blind, and the task died on the undeclared header (2026-08-23).
+/// blind, and the task died on the undeclared header.
 fn directive_rest<'a>(line: &'a str, kw: &str) -> Option<&'a str> {
     let s = line.trim_start().strip_prefix('#')?.trim_start();
     let rest = s.strip_prefix(kw)?;
@@ -1710,10 +1710,10 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
         return Ok(parse);
     }
 
-    // BYTES, NOT lines(): BufReader::lines errors on the first line that
+    // Bytes, not lines(): BufReader::lines errors on the first line that
     // is not valid UTF-8, and the old `Err(_) => break` ABANDONED the rest
     // of the file - a comment said "skip" while the code said stop. groff's
-    // lbp.cpp is ISO-8859 (an accented author name on LINE 2), so the scan
+    // lbp.cpp is ISO-8859 (an accented author name on line 2), so the scan
     // saw zero of its includes, the task shipped with only the TU, and the
     // compile died on <config.h> (2026-08-23, seventh class). Directives
     // are ASCII; a lossy per-line decode preserves every one of them and
@@ -1724,9 +1724,9 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
     // `#include "num_cvt.h"`, and undeclared it failed the compile.
     let data = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&text);
     let mut directives = Vec::new();
-    // EVERY ARM'S VALUE, NOT THE LAST ONE. A macro defined once per
+    // Every arm's value, not the last one. A macro defined once per
     // `#if DETECT_ARCH_*` arm keeps one candidate per arm, in file order.
-    // This map held a single String, so the LAST `#define` silently replaced
+    // This map held a single String, so the last `#define` silently replaced
     // the earlier ones and only that arm could ever be declared: mesa 25.x
     // defines `_GLAPI_ENTRY_ARCH_TLS_H` three times in `glapi_priv.h`, the
     // ppc64le arm is checked in and the x86 arm the compiler takes is
@@ -1766,12 +1766,12 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
             });
             continue;
         }
-        // A COMPUTED INCLUDE THROUGH A SAME-FILE MACRO:
+        // A computed include through a same-file macro:
         //   #define SIMD_HEADER "simd-support/simd-sse2.h"
         //   #include SIMD_HEADER
         // The regex above sees neither, the header is never declared, and
         // the task dies "No such file or directory" (fftw, every SIMD
-        // codelet, 2026-08-23). Only the one-file, string-literal form is
+        // codelet). Only the one-file, string-literal form is
         // resolved - the general case is the preprocessor, which is not
         // this parser's job; an unresolved computed include still fails
         // loudly in the task, never silently.
@@ -1814,11 +1814,11 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
                         name: PathBuf::from(path),
                     });
                 }
-                // AND still a use for the walk. A same-file define is often
-                // a GUARDED DEFAULT (#if !defined ... #define ... "x.ch")
+                // And still a use for the walk. A same-file define is often
+                // a guarded default (#if !defined ... #define ... "x.ch")
                 // that the TU's root file overrides two files up, so the
                 // same-file value alone under-declares exactly the header
-                // the preprocessor picks (lzo, third failure, 2026-08-23).
+                // the preprocessor picks (lzo, third failure).
                 // The walk over-declares both candidates; an extra input is
                 // harmless, a missing one kills the task.
                 if token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -1835,8 +1835,8 @@ fn scan_directives_keyed(path: &Path, key: Option<(u64, u128)>) -> Result<Parse>
                     live_uses.push((token.to_string(), branches.required().cloned().collect()));
                 }
             } else if !token.is_empty() {
-                // ANYTHING ELSE IS BEYOND THIS PARSER, AND SAYING SO IS THE
-                // POINT. A function-like call or a concatenation needs macro
+                // Anything else is beyond this parser, and saying so is the
+                // point. A function-like call or a concatenation needs macro
                 // expansion with the command line's -D set. Dropping it
                 // silently is what let cmake's kwsys reach a task with no
                 // cmsys/ headers declared; recording it lets the caller
@@ -1906,7 +1906,7 @@ pub fn is_declared_virtual<'a>(path: &Path, virtual_paths: Option<impl Into<Made
     let Some(vp) = virtual_paths.map(Into::into) else {
         return false;
     };
-    // KEY LOOKUP ONLY. The caller builds this map as build_path -> build_path
+    // Key lookup only. The caller builds this map as build_path -> build_path
     // and `canonicalize_cached` returns the VALUE for a key hit, so the path
     // the BFS queues is literally a key here. A `values().any()` fallback
     // looked defensive and was an O(V) scan over the same map whose pairwise
@@ -1917,7 +1917,7 @@ pub fn is_declared_virtual<'a>(path: &Path, virtual_paths: Option<impl Into<Made
 
 /// The original source a preprocessed Fortran file was made from.
 ///
-/// A COMPILER OPENS A FILE THE GRAPH NEVER DECLARED. CMake compiles Fortran in
+/// A compiler opens a file the graph never declared. CMake compiles Fortran in
 /// two edges: one preprocesses `x.f` into `x.f-pp.f`, and a second compiles the
 /// `-pp.f` with `-fpreprocessed`. Only the `-pp.f` is declared on that second
 /// edge, because under ordinary ninja the original is simply still on disk.
@@ -1925,7 +1925,7 @@ pub fn is_declared_virtual<'a>(path: &Path, virtual_paths: Option<impl Into<Made
 /// `Fatal Error: ...: No such file or directory` when it is absent, which is
 /// what a sandbox that materializes only declared inputs gives it.
 ///
-/// Measured on liblapack 2026-08-31, whose ILP64 variant GENERATES its sources
+/// Measured on liblapack, whose ILP64 variant generates its sources
 /// into the build directory, so the file is not merely undeclared here but
 /// absent until another task writes it.
 ///
@@ -1968,7 +1968,7 @@ fn fortran_pp_origins(path: &Path, spelled: &Reached) -> Vec<PathBuf> {
         }
         let candidate = PathBuf::from(name);
         // The marker names the `-pp.f` itself as well as its origin; the
-        // scanner is being asked what ELSE this file needs.
+        // scanner is being asked what else this file needs.
         if candidate == spelled || candidate == path {
             continue;
         }
@@ -2160,13 +2160,13 @@ fn resolve_includes<'k>(
         return Ok(Source::Kept(r));
     }
     let (path, spelled) = (&*read.path, &*file.path);
-    // A GENERATED HEADER IS RESOLVABLE BEFORE IT EXISTS, AND SCANNING IT
-    // IS WHAT KILLED THE FIRST REAL PACKAGE TO CARRY ONE. `virtual_paths`
+    // A generated header is resolvable before it exists, and scanning it
+    // is what killed the first real package to carry one. `virtual_paths`
     // deliberately resolves a declared-but-absent build-dir file so the
-    // include is DECLARED; canonicalize_cached returns it with no existence
+    // include is declared; canonicalize_cached returns it with no existence
     // check, the BFS queues it like any other header, and this read then
     // died `No such file or directory`, failing the whole task derivation.
-    // Measured 2026-08-30 driving `example-nix`: meson generates
+    // Measured driving `example-nix`: meson generates
     // `src/nix/nix.p/unpack-channel.nix.gen.hh` with a CUSTOM_COMMAND and
     // declares it ORDER-ONLY (`||`) on every compile edge in `src/nix`, so
     // `#include "unpack-channel.nix.gen.hh"` resolves through `-I` to a
@@ -2174,12 +2174,12 @@ fn resolve_includes<'k>(
     // `vcs_version.h`) and class 4 (liblapack's `VerifyFortran.h`) reaching
     // a package that actually builds.
     //
-    // A file the caller declared virtual contributes NO directives rather
+    // A file the caller declared virtual contributes no directives rather
     // than an error. That under-declares whatever the generated header
     // itself includes, and the static pass cannot do better - the bytes do
     // not exist yet to be read.
     //
-    // WHAT COVERS THAT UNDER-DECLARATION, PRECISELY, because an earlier
+    // What covers that under-declaration, precisely, because an earlier
     // version of this comment overclaimed it. `discover_c_includes` has
     // exactly two callers: `build_task_derivation` (this static pass) and
     // `discover_dynamic_dependencies` (inside the sandbox, where the
@@ -2189,8 +2189,8 @@ fn resolve_includes<'k>(
     //
     //   deps = gcc          the dynamic pass re-runs discovery and recovers
     //                       whatever this skipped. Covered.
-    //   depfile, no deps    NO dynamic derivation is emitted, so nothing
-    //                       re-runs. Not covered, and the failure is LOUD:
+    //   depfile, no deps    no dynamic derivation is emitted, so nothing
+    //                       re-runs. Not covered, and the failure is loud:
     //                       the task dies in the sandbox on the missing
     //                       include rather than shipping a wrong artifact.
     //
@@ -2198,7 +2198,7 @@ fn resolve_includes<'k>(
     // is the property that matters. Saying "covered by design" of both was
     // wrong.
     //
-    // GATED ON THE FILE BEING DECLARED VIRTUAL, never on the read failing.
+    // Gated on the file being declared virtual, never on the read failing.
     // A source that is simply missing is a real defect and must still fail
     // loudly; swallowing every NotFound here would turn every genuinely
     // absent header into a silently under-declared task, which is the
@@ -2225,15 +2225,15 @@ fn resolve_includes<'k>(
     }
     let scan = scan_directives_keyed(path, key)?;
     let errors = PROBE_ERRORS.load(std::sync::atomic::Ordering::Relaxed);
-    // Quoted includes resolve from where the file was REACHED (spelled),
+    // Quoted includes resolve from where the file was reached (spelled),
     // which differs from the canonical parent when the file was reached
     // through a symlink; see the caller.
     let parent_dir = spelled.parent().unwrap_or_else(|| path.parent().unwrap());
     let mut result: Vec<&'static Reached> = Vec::new();
 
-    // A HEADER REACHED THROUGH A SYMLINKED DIRECTORY IS DECLARED TWICE: at
+    // A header reached through a symlinked directory is declared twice: at
     // its canonical path, which is what the cache and dedup key on, and at
-    // the path AS SPELLED by the include dir plus the directive, which is
+    // the path as spelled by the include dir plus the directive, which is
     // what the compiler will open inside the task sandbox. The sandbox
     // reproduces files, not the symlinks between them: alsa-lib's make runs
     // `ln -s ../include include/alsa` and its headers say
@@ -2247,14 +2247,14 @@ fn resolve_includes<'k>(
     // and the spelled path is still the one the compiler opens: rdma-core
     // links every public header into build/include and its compiles died
     // `ccan/str.h: No such file` when only relative spellings were kept
-    // (configuration B, 2026-09-05; the same command with a relativized
+    // (configuration B; the same command with a relativized
     // `-I` on configuration A carried both spellings).
     let mut dotdot_dirs: Vec<PathBuf> = Vec::new();
     {
         let mut push_both = |head: &Path, tail: &Path, canonical: PathBuf| {
             let raw = head.join(tail);
-            // THE DIRECTORIES THE COMPILER WALKS THROUGH, which no input
-            // names. Recorded from the RAW join, before normalization
+            // The directories the compiler walks through, which no input
+            // names. Recorded from the raw join, before normalization
             // collapses the `..` that makes them necessary.
             for dir in dotdot_prefixes(&raw) {
                 if !dotdot_dirs.contains(&dir) {
@@ -2367,10 +2367,10 @@ fn made_of(
     Some(n)
 }
 
-/// Directories a `..` include SPELLING in one of these files has to walk
+/// Directories a `..` include spelling in one of these files has to walk
 /// through, so a caller materializing only declared inputs can create them.
 ///
-/// SEEDS ONLY, not the whole include graph. The shape this exists for is a
+/// Seeds only, not the whole include graph. The shape this exists for is a
 /// generated one-line source, and this is called on the path whose whole
 /// purpose is skipping a full walk. A nested header spelling a `..` include
 /// is not covered, and no package has shown one.
@@ -2444,7 +2444,7 @@ pub fn holds_dotdot(p: &Path) -> bool {
 /// The directories a `..` spelling has to ENTER, none if it has no `..`.
 ///
 /// A path like `/build/source/kernel/x86_64/../generic/impl.c` is resolved by
-/// the kernel component by component, so `kernel/x86_64` must EXIST as a
+/// the kernel component by component, so `kernel/x86_64` must exist as a
 /// directory even though nothing is read from it. Inside a task sandbox only
 /// declared inputs are materialized, so a sibling directory that contributes
 /// no input is absent and the open fails ENOENT - naming the whole dotdot
@@ -2581,18 +2581,18 @@ mod virtual_lookup_agreement_tests {
         }
     }
 
-    /// THE TWO LOOKUPS DISAGREE ON WHAT THEY ARE ASKED AND AGREE ON WHAT IS
-    /// RETURNED, and only the second is load-bearing.
+    /// The two lookups disagree on what they are asked and agree on what is
+    /// returned, and only the second is load-bearing.
     ///
     /// `canonicalize_cached` probes the map verbatim and then lexically
     /// normalized; `is_declared_virtual` probes verbatim only. A `.` spelling
     /// is not the case that separates them - Rust's `Path` equality compares
-    /// COMPONENTS and skips `CurDir`, so `gen/./version.h` and
+    /// components and skips `CurDir`, so `gen/./version.h` and
     /// `gen/version.h` are already the same key. Only `..` survives into the
     /// component list and therefore only `..` can miss.
     ///
     /// It is safe because everything downstream asks about the path the
-    /// resolver RETURNED rather than the one it was given. This pins that
+    /// resolver returned rather than the one it was given. This pins that
     /// property, so a caller that ever passes the probe instead fails here
     /// rather than in a package.
     #[test]
@@ -2606,12 +2606,12 @@ mod virtual_lookup_agreement_tests {
             .expect("the normalized probe must resolve")
             .expect("a declared virtual path resolves without existing");
 
-        // The resolver answers with the DECLARED spelling, which is the one
+        // The resolver answers with the declared spelling, which is the one
         // the upload filter recognizes.
         assert_eq!(resolved, declared);
         assert!(is_declared_virtual(&resolved, Some(&vp)));
 
-        // The PROBE is not a key, which is the asymmetry. Asking with it
+        // The probe is not a key, which is the asymmetry. Asking with it
         // would declare a header and then try to upload a file that never
         // existed - the shape of svt-av1's canonicalize failure.
         assert!(
@@ -2620,7 +2620,7 @@ mod virtual_lookup_agreement_tests {
         );
     }
 
-    /// WHICH SPELLINGS ARE EVEN DIFFERENT, measured rather than assumed,
+    /// Which spellings are even different, measured rather than assumed,
     /// because the answer is position-dependent and the wrong half of it
     /// makes the map look broken when it is not.
     ///
@@ -2670,7 +2670,7 @@ mod virtual_lookup_agreement_tests {
         assert!(!is_declared_virtual(Path::new("gen/other.h"), Some(&vp)));
     }
 
-    /// THE FILE-NAME SCREEN MUST NEVER SKIP A HIT. A key named `x.h` is found
+    /// The file-name SCREEN must never skip a hit. A key named `x.h` is found
     /// through the second include dir, verbatim and through a `..` spelling
     /// that only the normalized probe matches; a name no key ends in skips
     /// the map; a spelling with no file name always asks it.
@@ -2818,7 +2818,7 @@ fn are_plain(b: &[u8]) -> bool {
 }
 
 /// Remove `.` and collapse `a/..` components without touching the
-/// filesystem, so a symlink in the path is NOT followed - that is the point.
+/// filesystem, so a symlink in the path is not followed - that is the point.
 pub(crate) fn lexical_normalize(p: &Path) -> PathBuf {
     use std::os::unix::ffi::OsStrExt as _;
     // Nearly every path is spelled so already, but for a `./` of an `-I.` and
@@ -2883,7 +2883,7 @@ fn dotdot_after_a_name(lexical: &Path, raw: &Path) -> bool {
 }
 
 /// `head.join(tail)` resolved as `canonicalize_cached` resolves it, memoized
-/// by the PAIR rather than by the joined path.
+/// by the pair rather than by the joined path.
 ///
 /// The include search probes every include dir for every spelling, so the
 /// joined-path cache held one owned path per (dir, spelling) pair, misses
@@ -3149,7 +3149,7 @@ impl Dirs {
 #[cfg(test)]
 static BLOCK_ANSWERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The ids of the whole blocks of `BLOCK` dirs that END `heads`, in order:
+/// The ids of the whole blocks of `BLOCK` dirs that end `heads`, in order:
 /// nothing for a shorter list. `heads` are the dirs' own ids. Counted from the end because that is where
 /// lists agree: each compile's own `-I` dirs come first and differ, and the
 /// directories every compile of a package is given follow them, so their
@@ -3557,7 +3557,7 @@ fn virtual_answer(key: &Path, virtual_paths: Option<Made>) -> Option<Option<Path
     normalized_answer(key, virtual_paths)
 }
 
-/// A VIRTUAL HIT BYPASSES THE DIRECTORY GUARD OF `probe_there`, so it is asked
+/// A virtual hit bypasses the directory guard of `probe_there`, so it is asked
 /// of each. The guard at the filesystem lookup refuses a directory so the
 /// include search falls through as the compiler's does; a path answered
 /// from the virtual map never reaches it. A materialized store output
@@ -3573,7 +3573,7 @@ fn virtual_hit(actual_path: &Path) -> bool {
 
 /// `virtual_answer` for a key the map does not have as it is spelled.
 fn normalized_answer(key: &Path, virtual_paths: Made) -> Option<Option<PathBuf>> {
-    // THE KEY IS A SPELLING AND THE MAP HOLDS GRAPH PATHS, so probing it
+    // The key is a spelling and the map holds graph paths, so probing it
     // verbatim asks a question the map cannot answer. `#include
     // "../config.h"` from a compile edge in `coregrind` arrives here as
     // `<dir>/coregrind/../config.h` while the graph declares
@@ -3624,7 +3624,7 @@ fn probe_disk(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
 
 /// The real path of the file at `path`, if one is there.
 fn probe_there(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
-    // A DIRECTORY IS NOT A HEADER, AND `exists()` SAYS YES TO ONE. gcc
+    // A directory is not a header, and `exists()` says yes to one. gcc
     // skips a directory found on the include path and keeps searching;
     // this returned it as the resolved include, the BFS queued it, and
     // scan_directives' fs::read died EISDIR:
@@ -3651,7 +3651,7 @@ fn probe_there(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
 
 /// `probe_there` where the climbs of `path` lead by its text.
 ///
-/// A `..` CLIMB THROUGH A DIRECTORY THAT IS NOT ON THIS DISK. The kernel
+/// A `..` Climb through a directory that is not on this disk. The kernel
 /// resolves `..` physically, so every component before it must exist
 /// here; the compiler in the task sandbox walks real directories that the
 /// task materialized, where the climb lands at its LEXICAL target. qtbase
@@ -3682,7 +3682,7 @@ pub(crate) mod tests {
     /// so two scanning tests in parallel see each other's increments.
     static SCAN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// One scratch directory per test, UNIQUE PER RUN. Twelve fixtures here
+    /// One scratch directory per test, unique per run. Twelve fixtures here
     /// were named by pid alone and cleared with a blind `remove_dir_all`:
     /// 730 leftovers on disk against a `pid_max` of 32768, so names recur
     /// and the clear's failure cannot report. A pid, a monotonic clock and a
@@ -3710,7 +3710,7 @@ pub(crate) mod tests {
     }
 
     /// The scan counters are global; a test that asserts on them while
-    /// holding this lock and FAILS poisons it, and every later taker died
+    /// holding this lock and fails poisons it, and every later taker died
     /// on the poison rather than on itself: nine cascades from one root,
     /// reproduced at load 36. Recover the guard, so a red arm is the arm.
     pub(crate) fn scan_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -3741,7 +3741,7 @@ pub(crate) mod tests {
         assert!(error.contains("build/../gone.c"), "{error}");
     }
 
-    /// A MISS IS REMEMBERED PER DIR, NOT PER INCLUDE. The second search of
+    /// A miss is remembered per dir, not per include. The second search of
     /// one spelling reads the first dir's miss from the memo and must still
     /// go on to the dir that holds the header; a first search alone never
     /// reads the memo back.
@@ -3763,7 +3763,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A DIR'S ID IS ITS OWN, IN A BLOCK TOO. Forty dirs, the file in the
+    /// A dir's ID is its own, in a block too. Forty dirs, the file in the
     /// twelfth: its place in the block is 3, and the fourth dir of the list
     /// has already answered that it does not hold the name. Reading the id
     /// at the place in the block would take that answer for the twelfth.
@@ -3791,7 +3791,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// A BLOCK OF DIRS ANSWERS ONCE FOR A SPELLING, and only where the dirs
+    /// A block of dirs answers once for a spelling, and only where the dirs
     /// one by one would give the same answer. Forty dirs: eight searched one
     /// by one, then one block of thirty-two. The first search of a spelling
     /// walks the block and the second reads its answer, a hit or a miss; a
@@ -3920,7 +3920,7 @@ pub(crate) mod tests {
         assert!(answers() > n, "the walk asked a block");
     }
 
-    /// A VIRTUAL HIT THAT IS A DIRECTORY IS NO HEADER, and the search goes
+    /// A virtual hit that is a directory is no header, and the search goes
     /// on to the next dir as the compiler's does (`virtual_hit`).
     #[test]
     fn a_virtual_directory_falls_through_to_the_next_dir() {
@@ -3946,12 +3946,12 @@ pub(crate) mod tests {
 
     #[test]
     fn function_like_computed_include_reports_the_scan_incomplete() {
-        // cmake's kwsys, 2026-08-24: kwsysPrivate.h defines
+        // cmake's kwsys: kwsysPrivate.h defines
         //   #define KWSYS_HEADER1(x) <x>
         //   #define KWSYS_HEADER(x)  KWSYS_HEADER1(KWSYS_NAMESPACE/x)
         // and every source writes `#include KWSYS_HEADER(Directory.hxx)`,
         // with KWSYS_NAMESPACE=cmsys arriving as -D on the command line.
-        // No textual parser resolves that. What it must NOT do is stay
+        // No textual parser resolves that. What it must not do is stay
         // silent: the driver declared the task's inputs from a scan that
         // had quietly dropped the directive, and every kwsys TU died on a
         // missing cmsys/ header.
@@ -3979,7 +3979,7 @@ pub(crate) mod tests {
              or the driver declares inputs it has no reason to trust"
         );
 
-        // THE NEGATIVE CONTROL, and it is the half that keeps this cheap.
+        // The negative control, and it is the half that keeps this cheap.
         // The fallback runs a real preprocessor, so a detector that fired on
         // ordinary sources would pay that per object and hand back exactly
         // the time per-TU derivations exist to save. An everyday file with
@@ -4002,7 +4002,7 @@ pub(crate) mod tests {
     }
 
     /// qemu's shape: the header's name exists only as a `-D` value, and the
-    /// header itself is GENERATED, so it is declared virtual and absent.
+    /// header itself is generated, so it is declared virtual and absent.
     #[test]
     fn computed_include_through_a_cmdline_define_is_declared() {
         let _g = scan_lock();
@@ -4010,7 +4010,7 @@ pub(crate) mod tests {
         let d = _scratch.0.clone();
         std::fs::write(d.join("cpu.c"), "#include CONFIG_TARGET\n").unwrap();
         let gen = d.join("i386-softmmu-config-target.h");
-        // NOT WRITTEN: the generating edge has not run. Only the virtual
+        // Not written: the generating edge has not run. Only the virtual
         // map can answer for it, which is the half the preprocessor
         // fallback cannot take.
         let mut vp = HashMap::default();
@@ -4033,7 +4033,7 @@ pub(crate) mod tests {
             "with the define read off the command line the scan is complete"
         );
 
-        // THE SPLIT SPELLING, `-D NAME=...` as two arguments.
+        // The split spelling, `-D NAME=...` as two arguments.
         let cmd2 = format!(
             "gcc -I{} -D CONFIG_TARGET=\"i386-softmmu-config-target.h\" -c cpu.c",
             d.display()
@@ -4043,7 +4043,7 @@ pub(crate) mod tests {
         let got2 = retrieve_c_includes_checked(&cmd2, vec![d.join("cpu.c")], Some(&vp2)).unwrap();
         assert!(got2.includes.contains(&&*gen), "{:?}", got2.includes);
 
-        // NEGATIVE CONTROL: with no -D the use is undefined and the scan
+        // Negative control: with no -D the use is undefined and the scan
         // must still say so, or the fallback that covers every other
         // computed include stops firing.
         let cmd3 = format!("gcc -I{} -c cpu.c", d.display());
@@ -4057,7 +4057,7 @@ pub(crate) mod tests {
         );
 
         // A define with no body, a function-like define, and a body that is
-        // not one token are not path shaped. `FOO=1` IS read, and that is
+        // not one token are not path shaped. `FOO=1` is read, and that is
         // fine: a use of it resolves against a file named `1` that does not
         // exist and declares nothing, the same as any macro whose value is
         // not a header.
@@ -4138,7 +4138,7 @@ pub(crate) mod tests {
 
     #[test]
     fn computed_include_through_cross_file_define_is_declared() {
-        // lzo, 2026-08-23: lzo1b_c.ch writes `#include
+        // lzo: lzo1b_c.ch writes `#include
         // LZO_SEARCH_MATCH_INCLUDE_FILE` and the define lives in a config
         // header the same TU includes earlier. Same-file resolution cannot
         // see it; the walk-level table must.
@@ -4173,7 +4173,7 @@ pub(crate) mod tests {
 
     #[test]
     fn guarded_default_declares_both_candidate_headers() {
-        // lzo's third failure, 2026-08-23: lzo1_99.c defines
+        // lzo's third failure: lzo1_99.c defines
         // LZO_CODE_MATCH_INCLUDE_FILE "lzo1_cm.ch", then includes a .ch
         // that carries a guarded default for the same macro and the
         // `#include MACRO`. The same-file resolution alone declares only
@@ -4352,7 +4352,7 @@ pub(crate) mod tests {
         let _g = scan_lock();
         // groff's lbp.cpp: an ISO-8859 byte in a comment on line 2, every
         // include after it. The old lines()-based loop broke at the bad
-        // byte and declared ZERO includes; the task then died on the first
+        // byte and declared zero includes; the task then died on the first
         // missing header. The scan must survive the byte and keep every
         // directive that follows it.
         let _scratch = Scratch::new("nn-8859");
@@ -4374,7 +4374,7 @@ pub(crate) mod tests {
 
     #[test]
     fn directive_with_space_after_hash_still_scans() {
-        // lzo again, 2026-08-23: it spells the pair `#  define` and
+        // lzo again: it spells the pair `#  define` and
         // `#  include`. The first fix matched the glued literal only, so
         // lzo failed a second time on the identical symptom with the fix
         // for it already shipped. Same fixture, indented spelling.
@@ -4395,10 +4395,10 @@ pub(crate) mod tests {
 
     #[test]
     fn symlinked_include_dir_declares_nested_quoted_include_at_both_spellings() {
-        // nspr, 2026-08-23: dist/include/nspr/prtypes.h is a symlink to
+        // nspr: dist/include/nspr/prtypes.h is a symlink to
         // pr/include/prtypes.h, which includes "obsolete/protypes.h";
         // dist/include/nspr/obsolete/protypes.h is also a symlink. The
-        // compiler resolves the nested quoted include at the SPELLED
+        // compiler resolves the nested quoted include at the spelled
         // location, so the scan must declare it there too, not only at
         // the canonical source spelling.
         let _g = scan_lock();
@@ -4451,7 +4451,7 @@ pub(crate) mod tests {
 
     #[test]
     fn absolute_include_dir_over_a_link_declares_the_spelled_path() {
-        // rdma-core on the compiler drop-in, configuration B, 2026-09-05:
+        // rdma-core on the compiler drop-in, configuration B:
         // CMake links build/include/ccan/str.h to the source tree
         // ABSOLUTELY and the command carries `-I/build/source/build/include`
         // verbatim under the exact mirror. The spelled path is what the
@@ -4676,9 +4676,9 @@ pub(crate) mod tests {
         assert_eq!(miss, None);
     }
 
-    /// A MISS SATISFIED BY ENOENT PROVES NOTHING ABOUT THE MAP: the arm
+    /// A miss satisfied by ENOENT proves nothing about the map: the arm
     /// above's miss is `None` whether the map was consulted or not, because
-    /// nothing at that path exists on disk. Here the missed path EXISTS, so
+    /// nothing at that path exists on disk. Here the missed path exists, so
     /// the only correct answer is its canonical disk path - a map that
     /// over-matched (answering `c.h` from the `b.h` entry) and a map that
     /// swallowed every probe both fail this.
@@ -4754,7 +4754,7 @@ pub(crate) mod tests {
     // tasks into a build - so the rule gets pinned on arrival.
     //
     // The negative cases are the point. `embed` must match only as a
-    // PREPROCESSOR DIRECTIVE: widening `include` to `(?:include|embed)` puts a
+    // preprocessor directive: widening `include` to `(?:include|embed)` puts a
     // very common English word in a pattern that scans every line of every
     // source file, and a false positive here does not fail loudly - it invents
     // an input, which resolves to a missing store path much later.
@@ -4797,7 +4797,7 @@ pub(crate) mod tests {
         assert_eq!(captured("import <vector>;"), None);
         assert_eq!(captured(r##"#important "x.h""##), None);
 
-        // NOT directives: a word in prose, an identifier, a member call, and a
+        // Not directives: a word in prose, an identifier, a member call, and a
         // string mentioning the directive. Each would fabricate an input.
         assert_eq!(captured("// we embed \"logo.png\" here"), None);
         assert_eq!(captured("embed \"logo.png\""), None);
@@ -4886,7 +4886,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// UPSTREAM FAILURE CLASSES 3 AND 4, reproduced from the shape that
+    /// Upstream failure classes 3 and 4, reproduced from the shape that
     /// killed `example-nix` on 2026-08-30 rather than from the issue text.
     ///
     /// A header that a CUSTOM_COMMAND generates during the build is
@@ -4913,7 +4913,7 @@ pub(crate) mod tests {
         let mut virtual_paths = rustc_hash::FxHashMap::default();
         virtual_paths.insert(generated.clone(), generated.clone());
 
-        // The includer resolves it and DECLARES it: that half must keep
+        // The includer resolves it and declares it: that half must keep
         // working, or the generated header never reaches the sandbox.
         let virtual_paths = super::VirtualPaths::new(&virtual_paths);
         let includes = super::extract_includes(
@@ -4979,7 +4979,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// A DECLARED FILE THAT IS THERE IS READ, even one with no key to keep
+    /// A declared file that is there is read, even one with no key to keep
     /// its parse under: only one that is absent has nothing to read. A
     /// generated header dated before 1970 has no key, and answering "nothing
     /// to read" for a missing key would drop what it includes.
@@ -5157,9 +5157,9 @@ pub(crate) mod tests {
         assert_eq!(ask(&one, &unit, None), is("two/b.h", 1));
     }
 
-    /// THE NEGATIVE CONTROL, and it is the half that matters: the fix must
+    /// The negative control, and it is the half that matters: the fix must
     /// not turn every genuinely missing header into a silent empty scan.
-    /// A file NOT declared virtual still fails loudly.
+    /// A file not declared virtual still fails loudly.
     #[test]
     fn a_missing_header_that_was_never_declared_virtual_still_fails() {
         let _g = scan_lock();
@@ -5275,7 +5275,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// `#include MACRO` where nothing defines MACRO does not make a scan
+    /// `#include MACRO` where nothing defines macro does not make a scan
     /// incomplete if the compiler cannot reach it, and does in every case
     /// where it could: outside a branch of its own macro or of another that
     /// nothing defines, or with the macro defined in a form this parser does

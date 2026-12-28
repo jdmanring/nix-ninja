@@ -9,7 +9,7 @@
 //! by edge identity plus a fingerprint of the seeds, in an explicit directory
 //! the retry loop passes via `NIX_NINJA_DISCOVERY_CACHE_DIR`.
 //!
-//! Home is NEVER the build dir (the walk reads it into the implicit-input
+//! Home is never the build dir (the walk reads it into the implicit-input
 //! blanket, so a growing cache file would move what every task declares)
 //! and never the source tree (packaging checks fail on stray files). Unset,
 //! the cache is off entirely, including inside a sandbox.
@@ -43,7 +43,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const FILE_NAME: &str = ".nix-ninja-discovery-cache.v1";
-/// Bumped with any change to what an entry MEANS: key components, value
+/// Bumped with any change to what an entry means: key components, value
 /// encoding, or validation. A mismatch discards the whole file.
 const HEADER_BASE: &str = "nix-ninja-discovery-cache v1";
 /// Separates encoded DerivedFiles and path lists within one line; never
@@ -165,7 +165,7 @@ fn cache_key(
 }
 
 /// Parse a persisted cache body, or `None` when its first line is not
-/// EXACTLY this driver's header. Whole-line equality is the gate: a file
+/// exactly this driver's header. Whole-line equality is the gate: a file
 /// written by a different driver build carries a different `driver=` stamp,
 /// and anything short of equality replays answers computed by another
 /// scanner. A loosened gate (prefix match, missing stamp) is rejected by
@@ -271,7 +271,7 @@ impl DiscoveryCache {
                 }
             }
         }
-        // ALWAYS, including zero: zero is the state an operator most needs
+        // Always, including zero: zero is the state an operator most needs
         // to know, and printing nothing made it indistinguishable from the
         // cache being disabled or this code never running.
         let loaded = unvalidated.len();
@@ -387,7 +387,7 @@ impl DiscoveryCache {
             entry.dotdot_dirs.join(&SEP.to_string()),
         );
         // Insert, not just queue: a deferred edge is rediscovered later in
-        // the SAME run, and without this the record is invisible until the
+        // the same run, and without this the record is invisible until the
         // next attempt loads the flushed file.
         self.unvalidated.lock().unwrap().insert(key, entry);
         self.pending.lock().unwrap().push(line);
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn a_foreign_header_is_rejected_not_parsed() {
-        // THE EQUALITY IS THE GATE. A prefix match would accept a file
+        // The equality is the gate. A prefix match would accept a file
         // written by an older format, and a missing driver stamp would accept
         // any driver's entries; both replay answers another scanner computed.
         let good = format!("{HEADER_BASE} driver=abc123");

@@ -124,10 +124,10 @@ pub fn generate_tsconfig_declaration(args: &[String]) -> Vec<String> {
 /// What a devtools ts project's outputs carry to their consumers, spelled
 /// from the build dir: the tsconfigs it references, the declaration and
 /// bundle its generate-tsconfig project promises, and generated files it
-/// compiles. A project over a GENERATED file (`locales.js`) carries that
+/// compiles. A project over a generated file (`locales.js`) carries that
 /// file: a bundle reading the project's output imports it (rollup `Could not
 /// load core/i18n/locales.js`, task 8cyhqd83). A source file is read through
-/// its .d.ts and stays out. A COPIED tsconfig (copy-files.js, 23 edges)
+/// its .d.ts and stays out. A copied tsconfig (copy-files.js, 23 edges)
 /// lists generated files beside it: i18n's locales_js-tsconfig.json names
 /// `locales.js`, which generate_locales_js writes.
 pub fn tsconfig_project_carries(
@@ -164,7 +164,7 @@ pub fn generate_tsconfig_bundle(args: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The tsconfigs a devtools `generate-tsconfig.js` output REFERENCES, by
+/// The tsconfigs a devtools `generate-tsconfig.js` output references, by
 /// the script's own rule: `<tsconfig> <file> <dep>...`, each dep `:foo`,
 /// `../path:foo` or `../path` (target = last component), resolved to
 /// `<path>/<target>-tsconfig.json` beside the written tsconfig.
@@ -279,7 +279,7 @@ pub fn ts_library_dep_tsconfigs(args: &[String]) -> Vec<String> {
 }
 
 /// What tsc reads beside a `ts_library.py` edge's sources that no edge
-/// declares: each RELATIVE import, resolved the way tsc resolves it (a
+/// declares: each relative import, resolved the way tsc resolves it (a
 /// `.js` specifier to the `.ts`, then the `.d.ts`, then the `.js` itself),
 /// followed through every file reached. devtools' code_highlighter failed
 /// TS2792 on `../../../third_party/codemirror.next/codemirror.next.js`,
@@ -535,7 +535,7 @@ pub fn node_script_requires(
     )
 }
 
-/// Node's rule, on real parents: from the requiring directory FROM (build
+/// Node's rule, on real parents: from the requiring directory from (build
 /// relative) up to the filesystem root, the first `node_modules/<name>`
 /// directory wins.
 pub(super) fn resolve_node_pkg(build_dir: &Path, from: &Path, name: &str) -> Option<PathBuf> {
@@ -550,7 +550,7 @@ pub(super) fn resolve_node_pkg(build_dir: &Path, from: &Path, name: &str) -> Opt
     None
 }
 
-/// Adds to PKGS each package QUEUE's packages depend on (`package.json`
+/// Adds to PKGS each package queue's packages depend on (`package.json`
 /// `dependencies`, resolved from the depending package), transitively.
 pub(super) fn node_package_dependencies(
     build_dir: &Path,

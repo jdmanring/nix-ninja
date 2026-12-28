@@ -53,7 +53,7 @@ fn an_include_is_resolved_through_the_roots_and_an_absent_one_is_not() {
         got,
         vec![x86.join("x86inc.asm").to_string_lossy().into_owned()]
     );
-    // THE CONTROL: without the root the include is not reached.
+    // The control: without the root the include is not reached.
     let bare = nasm_referenced_paths(
         &build,
         Path::new(""),

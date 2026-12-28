@@ -37,7 +37,7 @@ fn an_unparseable_match_does_not_abort_extraction() {
     assert!(got.is_empty(), "{got:?}");
 }
 
-// A KNOWN OVER-MATCH, recorded as huggingface/nix-ninja records it. A
+// A known over-match, recorded as huggingface/nix-ninja records it. A
 // store name may contain `=`, so the left side of a prefix map is matched
 // with its `=`. That path does not exist and `extract_store_paths` skips
 // it; excluding `=` would refuse real names that carry one.

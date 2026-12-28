@@ -23,7 +23,7 @@ fn every_shape_the_pick_steps_over() {
     assert_eq!(command_program("env python3 x.py"), Some("python3"));
     assert_eq!(command_program("env"), None);
     // meson's absolute `env` (qemu 11.1.2's docs edge), and a program
-    // whose name only ENDS in env.
+    // whose name only ends in env.
     assert_eq!(
         command_program("/nix/store/x-coreutils-9.12/bin/env A=1 /b/pyvenv/bin/sphinx-build -q"),
         Some("/b/pyvenv/bin/sphinx-build")

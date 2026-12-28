@@ -31,7 +31,7 @@ fn declines_what_is_not_lto() {
     assert!(!lto_needs_make("gcc -fltrans-output-list=x a.o -o t", None));
 }
 
-/// THE FLAG IS USUALLY NOT IN THE COMMAND LINE. A gate reading only argv
+/// The flag is usually not in the command line. A gate reading only argv
 /// covered 13 links in a round that emitted 57 serial-LTRANS warnings,
 /// because nixpkgs' cc-wrapper injects `cc-cflags-before` at exec time.
 #[test]

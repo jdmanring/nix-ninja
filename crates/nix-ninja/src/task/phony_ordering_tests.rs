@@ -1,7 +1,7 @@
 use super::phony_ordering_only;
 use std::path::PathBuf;
 
-/// PER TEST and cleared on entry. Per-process alone is two mistakes at
+/// Per test and cleared on entry. Per-process alone is two mistakes at
 /// once: tests run on parallel threads, so they wipe each other's
 /// fixtures, and a pid is reused, so an old run's leftovers arrive as
 /// this run's state.
@@ -24,7 +24,7 @@ fn a_regular_file_is_an_input() {
     assert!(!phony_ordering_only(&d, "gen/version.h"));
 }
 
-/// THE RESOLUTION BASE. The same relative name answers differently
+/// The resolution base. The same relative name answers differently
 /// depending on the directory it is joined to, which is why the
 /// directory is an argument rather than the process working directory.
 #[test]

@@ -5,7 +5,7 @@ use deps_infer::last_name::LastName;
 
 /// Every undeclared directory an edge is known to write, from its declared
 /// outputs: syncqt's `include/<Module>`, and for CMake's autogen edge both
-/// `<T>_autogen` and `CMakeFiles/<T>_autogen.dir`. ONE function for the two
+/// `<T>_autogen` and `CMakeFiles/<T>_autogen.dir`. One function for the two
 /// places that need the list - new_task, which declares them as task
 /// outputs, and the build-result path in start(), which records what the
 /// task produced. They computed it separately until 2026-08-23, the second
@@ -17,11 +17,11 @@ pub(super) fn undeclared_trees(outputs: &[PathBuf]) -> Vec<PathBuf> {
     if let Some(d) = common_include_root(outputs) {
         v.push(d);
     }
-    // THE AUTOGEN EDGE WRITES A SECOND UNDECLARED DIRECTORY:
+    // The AUTOGEN edge writes a second undeclared directory:
     // `CMakeFiles/<T>_autogen.dir/` holds ParseCache.txt, which the later
     // AUTOMOC-extraction edge for the same target opens by absolute path
     // ("Could not open: .../CMakeFiles/Svg_autogen.dir/ParseCache.txt",
-    // qtsvg, 2026-08-23). Its AutogenInfo.json is a configure-time input
+    // qtsvg). Its AutogenInfo.json is a configure-time input
     // living in the same directory, which link_tree leaves in place.
     if let Some(d) = autogen_cache_dir(outputs) {
         if !v.contains(&d) {
@@ -32,16 +32,16 @@ pub(super) fn undeclared_trees(outputs: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Every output an edge is known to write and ninja does not declare: the
-/// directory trees, plus Qt's FINAL .prl FILE. QtPrlHelpers.cmake says in
+/// directory trees, plus Qt's final .prl FILE. QtPrlHelpers.cmake says in
 /// as many words that the final prl "should not be specified as a
 /// BYPRODUCT": the step2 edge's script writes it as a side effect, to the
 /// path the edge passes as `-DFINAL_PRL_FILE_PATH=<abs>` (Qt 6.12) or
 /// records in its own `-DIN_META_FILE` as `FINAL_PRL_FILE_PATH = <abs>`
 /// (earlier), and `qt_install(FILES)` then installs it
-/// ("file INSTALL cannot find .../lib/libQt6Svg.prl", 2026-08-23). The
+/// ("file INSTALL cannot find .../lib/libQt6Svg.prl"). The
 /// meta file is configure-time content in the build dir, so it is readable
 /// at planning. One function for both the planning and the result paths.
-/// AN EXTERNALPROJECT STEP IS A STAMP EDGE. Each step (mkdir, download,
+/// An EXTERNALPROJECT step is a stamp edge. Each step (mkdir, download,
 /// update, patch, configure, build, install) declares only
 /// `<name>-prefix/src/<name>-stamp/<name>-<step>` and depends on the previous
 /// step's stamp; the real products are the trees in SOURCE_DIR and
@@ -144,7 +144,7 @@ pub(super) fn external_project_extract_dirs_all(
         words if words.is_empty() => words_naming(cmdline, "extract-"),
         words => words,
     };
-    // THE SCRIPT PATH IS RELATIVE TO THE LEADING `cd`, NOT THE BUILD DIR.
+    // The script path is relative to the leading `cd`, not the build dir.
     // CMake emits `cd deps/src && cmake -P ../../<name>-prefix/.../extract-
     // <name>.cmake`; joined to the build dir that climbs two levels above
     // it, the read fails, and the reader returns nothing while its unit
@@ -162,7 +162,7 @@ pub(super) fn external_project_extract_dirs_all(
         _ => build_dir.to_path_buf(),
     };
     let mut out = Vec::new();
-    // A STEP THAT RUNS INSIDE SOURCE_DIR MUTATES IT. ExternalProject's patch
+    // A step that runs inside SOURCE_DIR MUTATES it. ExternalProject's patch
     // (and update) step is `cd <SOURCE_DIR> && <cmd> && cmake -E touch
     // <stamp-dir>/<name>-patch`; real ninja leaves the patched tree in place
     // for configure and build, a sandboxed task discards it. The stamp dir
@@ -292,14 +292,14 @@ pub(super) fn external_project_extract_dirs(cmdline: &str, build_dir: &Path) -> 
     external_project_extract_dirs_all(cmdline, build_dir).0
 }
 
-/// The BINARY_DIR a `cmake -B <dir>` CONFIGURE step writes, relative to the
+/// The BINARY_DIR a `cmake -B <dir>` configure step writes, relative to the
 /// build dir. The second half of the same ExternalProject class
 /// `external_project_extract_dirs` handles: that function declares SOURCE_DIR
 /// on the step that writes it, and nothing ever declared BINARY_DIR - the
 /// module comment above `external_project_step` names both trees and only the
 /// source half was built.
 ///
-/// WHAT IT COSTS WHEN MISSING, measured on curl-impersonate 2.1.1's nghttp2 at
+/// What it costs when missing, measured on curl-impersonate 2.1.1's nghttp2 at
 /// pin `e1101af`: the configure step declares only its stamp
 /// (`nghttp2-prefix/src/nghttp2-stamp/nghttp2-configure`) while running
 /// `cmake -B deps/build/nghttp2 -S deps/src/nghttp2`, so the whole CMake
@@ -308,12 +308,12 @@ pub(super) fn external_project_extract_dirs(cmdline: &str, build_dir: &Path) -> 
 /// NIX_NINJA_INPUTS holds zero `deps/build` entries - and `cmake --build
 /// deps/build/nghttp2` finds the directory absent. `NIX_NINJA_MAKE_DIRS`
 /// lists it, which is the tell that the driver filed it as a directory to
-/// CREATE EMPTY rather than one to carry.
+/// create empty rather than one to carry.
 ///
-/// ONLY THE `-B` SPELLING IS READ, and only from a command that also carries
+/// Only the `-B` spelling is read, and only from a command that also carries
 /// `-S`: that pair is what a configure invocation is, and it keeps a link's
 /// unrelated `-B` (a linker search path on some toolchains) or a `-D` value
-/// from being declared as a tree. `-DCMAKE_BINARY_DIR=` is deliberately NOT
+/// from being declared as a tree. `-DCMAKE_BINARY_DIR=` is deliberately not
 /// read - it does not create the directory the way `-B` does, and a
 /// configure-time variable is a different thing from the argument that tells
 /// cmake where to write.
@@ -322,7 +322,7 @@ pub(super) fn external_project_extract_dirs(cmdline: &str, build_dir: &Path) -> 
 /// --target install` into `<build>/install`, which `QtGnGen.cmake`'s
 /// `find_package(Gn ... EXACT)` searches and the package's own `install
 /// (PROGRAMS ${installDir}/bin/gn)` reads; as a task the tree stayed in the
-/// task's output (replica of KDE round 2026-10-19, `install/bin` absent
+/// task's output (replica of a KDE build, `install/bin` absent
 /// after `gn-install`). The step's command does not name the directory;
 /// CMake's configure-time `<prefix>/tmp/<name>-mkdirs.cmake` does, as the
 /// second entry of its multi-path `file(MAKE_DIRECTORY ...)`
@@ -334,7 +334,7 @@ pub(super) fn external_project_extract_dirs(cmdline: &str, build_dir: &Path) -> 
 /// `-DCMAKE_INSTALL_PREFIX=` in CMAKE_ARGS installs to the prefix instead:
 /// curl-impersonate 2.1.1's boringssl writes `deps/install` while its
 /// mkdirs script names `boringssl-prefix`, so curl's configure found no
-/// `OpenSSL::SSL` (B, 2026-12-12). That prefix is read from
+/// `OpenSSL::SSL` (B). That prefix is read from
 /// `<tmp>/<name>-cfgcmd.txt`, which ExternalProject writes for every
 /// project beside the mkdirs script (`_ep_add_configure_command`).
 pub(super) fn external_project_install_dir(declared: &[PathBuf], build_dir: &Path) -> Vec<PathBuf> {
@@ -404,7 +404,7 @@ pub(super) const EP_STANDARD_STEPS: &[&str] = &[
     "done",
 ];
 
-/// The SOURCE_DIR or BINARY_DIR a CUSTOM ExternalProject step writes by
+/// The SOURCE_DIR or BINARY_DIR a custom ExternalProject step writes by
 /// naming a path inside it. `ExternalProject_Add_Step(dep edit COMMAND cmake
 /// -E copy new.c <SOURCE_DIR>/hello.c)` without WORKING_DIRECTORY runs as
 /// `cd <build> && cmake -E copy ... <build>/deps/src/dep/hello.c && cmake -E
@@ -417,10 +417,10 @@ pub(super) const EP_STANDARD_STEPS: &[&str] = &[
 /// Both trees are read from `<prefix>/tmp/<name>-mkdirs.cmake`, which CMake
 /// writes for every download method: SOURCE_DIR in its own single-path
 /// `file(MAKE_DIRECTORY ...)`, BINARY_DIR first in the multi-path one
-/// (`mkdirs.cmake.in`). A path EQUAL to a tree is not a write into it
+/// (`mkdirs.cmake.in`). A path equal to a tree is not a write into it
 /// (`-S <SOURCE_DIR>`), and the standard steps have their own readers, so
 /// only a custom step naming a path strictly inside a tree moves. A step
-/// that only READS a file in a tree declares it too: it started from that
+/// that only reads a file in a tree declares it too: it started from that
 /// tree, so its output is the same tree at the cost of one copy, never a
 /// wrong one.
 pub(super) fn external_project_custom_step_trees(
@@ -483,7 +483,7 @@ pub(super) fn external_project_custom_step_trees(
         }
         let cwd = normalize_build_path_lexical(&cwd);
         for tree in trees {
-            // A step RUNNING in a tree writes it (the patch step's rule in
+            // A step running in a tree writes it (the patch step's rule in
             // `external_project_extract_dirs`); otherwise only a path token,
             // one carrying a `/`, can name a file inside it.
             let writes = cwd.starts_with(&tree)
@@ -515,7 +515,7 @@ pub(super) fn external_project_custom_step_trees(
 pub fn cfgcmd_install_prefix(text: &str) -> Option<&str> {
     let body = text.trim().strip_prefix("cmd='")?;
     let body = &body[..body.rfind('\'')?];
-    // cmake applies the LAST `-D` for a variable, so the last one decides.
+    // cmake applies the last `-D` for a variable, so the last one decides.
     body.rsplit(';')
         .find_map(|arg| {
             let rest = arg.strip_prefix("-DCMAKE_INSTALL_PREFIX")?;
@@ -527,11 +527,11 @@ pub fn cfgcmd_install_prefix(text: &str) -> Option<&str> {
 
 pub(super) fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     let toks = words_naming(cmdline, "cmake");
-    // THE COMMAND MUST NAME CMAKE, and this is the whole guard rather than a
-    // spelling detail. `-S` is ALSO gcc's compile-to-assembly flag and `-B` is
-    // ALSO a gcc/linker search prefix, so a real compile such as
+    // The command must name CMAKE, and this is the whole guard rather than a
+    // spelling detail. `-S` is also gcc's compile-to-assembly flag and `-B` is
+    // also a gcc/linker search prefix, so a real compile such as
     // `gcc -S -Bstatic a.c -o a.s` carries both and a reader matching on the
-    // flags ALONE declares `static` as an output tree. That shipped in
+    // flags alone declares `static` as an output tree. That shipped in
     // `34038d2` and was caught by a failing test, not by review: the test's
     // own negative control gave a `-B` with no `-S`, so it never exercised the
     // two flags together. A `-B` destination is a CMake argument; requiring
@@ -543,8 +543,8 @@ pub(super) fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Ve
     if !names_cmake {
         return Vec::new();
     }
-    // `-B` TAKES ITS VALUE BOTH JOINED AND SEPARATED, and CMake emits the
-    // SEPARATED form (`cmake -D... -GNinja -S <src> -B <bin>`). The protoc
+    // `-B` takes its value both joined and separated, and CMake emits the
+    // separated form (`cmake -D... -GNinja -S <src> -B <bin>`). The protoc
     // reader paid for missing the separated spelling once already; read both
     // here rather than repeating it.
     let has_source = toks
@@ -588,7 +588,7 @@ pub(super) fn external_project_binary_dir(cmdline: &str, build_dir: &Path) -> Ve
 /// `cmake --build <dir>`. curl-impersonate 2.1.1's curl build step runs
 /// `cmake --build deps/build/curl` and declares only its stamp, so the objects
 /// and `src/curl-impersonate` stayed in the task's sandbox and the package's
-/// installPhase found no binary (B, 2026-12-12); the install step that follows
+/// installPhase found no binary (B); the install step that follows
 /// started from the configure-time tree and rebuilt it. Declared, the tree
 /// passes from configure to build to install as it does on one filesystem. A
 /// relative operand resolves against a leading `cd`. Gated by the caller on an
@@ -645,7 +645,7 @@ pub(super) fn ep_build_step(c: &str) -> bool {
 /// `external_project_extract_dirs` takes the download tree from
 /// `extract-<name>.cmake`. Only the `method=source_dir` shape is read: a
 /// downloaded tree is written by its extract step and already rides it.
-/// Gated on the stamp shape AND a cmake configure command, so a passing
+/// Gated on the stamp shape and a cmake configure command, so a passing
 /// non-configure step gains no input.
 pub(super) fn ep_source_dir_trees<'a>(
     build_dir: &Path,

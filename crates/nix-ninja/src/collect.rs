@@ -31,7 +31,7 @@ pub(crate) enum Collect<'a> {
 
 /// Write the collecting derivation and return its store path.
 ///
-/// INSTALL RECREATES THE SOURCE TREE AT ITS ORIGINAL ABSOLUTE PATH, because
+/// Install recreates the source tree at its original absolute path, because
 /// a generated install script (`cmake_install.cmake`) names files that way.
 /// On the output-derivation route nothing is placed in the build directory,
 /// so the tree uploaded here is the state configuring left; `files` are

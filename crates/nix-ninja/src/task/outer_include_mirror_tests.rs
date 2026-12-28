@@ -1,6 +1,6 @@
 const OUT: &str = "/nix/store/g7j6jqwxfpqi1lra1kixyqplbisigk6m-nss-3.112.5";
 
-/// THE ZERO IS THE POINT. A command that names no directory inside the
+/// The zero is the point. A command that names no directory inside the
 /// outer output must produce no flags, because that is what keeps every
 /// task of every other package off this change's key.
 #[test]
@@ -14,7 +14,7 @@ fn a_command_naming_no_outer_directory_gets_no_flags() {
 }
 
 /// And the control for it: the same call with a directory inside the
-/// outer output DOES produce one, so the assertion above is not passing
+/// outer output does produce one, so the assertion above is not passing
 /// because the function never returns anything.
 #[test]
 fn an_include_inside_the_outer_output_is_mirrored() {

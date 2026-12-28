@@ -84,7 +84,7 @@ fn the_python_hash_seed_is_forwarded() {
 
 /// mesa's: absent, every generator importing a packaged module dies.
 ///
-/// EXACT MATCH AND NOT A PREFIX, which is what the negative case below
+/// Exact match and not a PREFIX, which is what the negative case below
 /// pins. A `starts_with` here would admit PYTHONPATH_EXTRA and anything
 /// else a stdenv hook invents, and the entries above are prefixes only
 /// because the wrapper variables are genuinely target-suffixed.
@@ -99,7 +99,7 @@ fn the_xdg_data_dirs_are_forwarded() {
     assert!(forwarded_to_tasks("XDG_DATA_DIRS"));
 }
 
-/// msgfmt's ITS search path, exact name: the hook also writes a
+/// msgfmt's its search path, exact name: the hook also writes a
 /// `GETTEXTDATADIRS_FOR_BUILD` role, which names the build platform's
 /// tools and is not what a host-platform msgfmt reads.
 #[test]
@@ -265,7 +265,7 @@ fn the_gi_fallback_libpath_is_forwarded() {
     ));
 }
 
-/// THE HALF THAT KEEPS THE KEY STILL. `out` and the outer derivation's
+/// The half that keeps the key still. `out` and the outer derivation's
 /// other variables move with every edit to it, and forwarding one re-keys
 /// every task in the package on a source change anywhere.
 #[test]

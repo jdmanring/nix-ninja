@@ -44,7 +44,7 @@ fn a_data_tree_reports_none() {
 
 #[test]
 fn a_loose_init_py_is_not_a_package_directory() {
-    // An __init__.py at the ROOT makes `dir` itself a package; it does
+    // An __init__.py at the root makes `dir` itself a package; it does
     // not make `dir` a sys.path root holding packages. Counting it would
     // let the fallback proceed on a directory whose files it never
     // uploads, which is the silent case wearing a different shape.

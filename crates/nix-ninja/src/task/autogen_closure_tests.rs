@@ -76,7 +76,7 @@ fn a_plan_with_no_refusing_build_dir_keeps_every_directory_on_its_old_route() {
     // emitted before, so nothing changes.
     let big = [("chromium", 9_028), ("gen", DATA_DIR_CAP)];
     assert!(autogen_closure_dirs(&dirs, &build, sizes(&big)).is_empty());
-    // Over the data cap but OUTSIDE the build dir never refused this way.
+    // Over the data cap but outside the build dir never refused this way.
     let outside = vec![PathBuf::from("/b/source/src/huge")];
     let big = [("huge", DATA_DIR_CAP + 1)];
     assert!(autogen_closure_dirs(&outside, &build, sizes(&big)).is_empty());

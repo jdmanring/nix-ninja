@@ -4,7 +4,7 @@ use n2::scanner;
 use std::path::{Path, PathBuf};
 
 pub fn retrieve_c_includes(cmdline: &str) -> Result<Vec<PathBuf>> {
-    // A FIXED /tmp NAME IS TWO BUGS AND ONE OF THEM IS SILENT. The driver
+    // A fixed /tmp name is two BUGS and one of them is silent. The driver
     // runs this from many threads at once, so a shared name means one TU
     // reads another's depfile and declares the wrong headers - wrong
     // inputs, not a crash. It is also a predictable path in a

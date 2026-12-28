@@ -11,9 +11,9 @@ fn scratch(tag: &str) -> PathBuf {
     p
 }
 
-/// MESA 25.x, THE REAL FILE. `glapi_priv.h` defines
+/// Mesa 25.x, the real file. `glapi_priv.h` defines
 /// `_GLAPI_ENTRY_ARCH_TLS_H` once per `#if DETECT_ARCH_*` arm, and the
-/// compiler takes the FIRST while the walk kept the LAST. The two arms
+/// compiler takes the first while the walk kept the last. The two arms
 /// that are on disk must both come back.
 #[test]
 fn every_arm_of_mesa_macro_is_returned() {
@@ -54,7 +54,7 @@ fn every_arm_of_mesa_macro_is_returned() {
     );
 }
 
-/// THE CONTROL. A macro defined ONCE is the ordinary case and the walk
+/// The control. A macro defined once is the ordinary case and the walk
 /// already resolved it; the reader must add nothing, or every TU in
 /// every package pays for a class it is not in.
 #[test]
@@ -69,7 +69,7 @@ fn a_single_arm_macro_adds_nothing() {
     );
 }
 
-/// An arm that does not resolve is NOT invented. The reader carries a
+/// An arm that does not resolve is not invented. The reader carries a
 /// file that exists and leaves a missing one to the walk, so a wrong
 /// spelling cannot become an input.
 #[test]
@@ -93,7 +93,7 @@ fn an_arm_that_does_not_exist_is_not_returned() {
     );
 }
 
-/// AN ARM THAT NAMES A DIRECTORY IS NOT A HEADER. which 2.25's sys.h
+/// An arm that names a directory is not a header. which 2.25's sys.h
 /// defines `SLASHES` and `DEFAULT_HOMEDIR` once per platform, and the
 /// non-Windows arm of each is `"/"`. That arm is absolute and `/` exists,
 /// so it came back as an include, and the upload added the root as a tree
@@ -125,7 +125,7 @@ fn an_arm_naming_a_directory_is_not_returned() {
     );
 }
 
-/// MESA-LIBCLC 22.1.8.3, THE REAL SHAPE. `__CLC_BODY` is defined once per
+/// MESA-LIBCLC 22.1.8.3, the real shape. `__CLC_BODY` is defined once per
 /// `clc_*.h` with an ANGLE-bracket body, and `gentype.inc` includes it by
 /// name. The reader matched the quoted spelling only, so every angle arm
 /// was dropped in silence, the header was declared nowhere, and the task
@@ -170,7 +170,7 @@ fn an_angle_bracket_macro_arm_is_returned() {
     );
 }
 
-/// THE NEGATIVE CONTROL for the arm above, so it cannot be satisfied by
+/// The negative control for the arm above, so it cannot be satisfied by
 /// accepting any bracketed token. An angle arm resolves exactly as a
 /// quoted one does: a file that exists is carried, one that does not is
 /// left to the walk, and an arm naming a DIRECTORY is not a header.
@@ -214,14 +214,14 @@ fn an_angle_arm_is_resolved_and_an_absent_one_is_not_invented() {
     );
 }
 
-/// A macro with ONE define site still names a file, and that is the shape
+/// A macro with one define site still names a file, and that is the shape
 /// production actually has.
 ///
-/// THE TWO TESTS ABOVE BOTH BUILD TWO ARMS, and the reader skips a macro
+/// The two tests above both build two arms, and the reader skips a macro
 /// with fewer than two (`paths.len() < 2`) on the reasoning that one arm is
-/// the ordinary case the walk already resolved. THAT REASONING IS FALSE
-/// FOR AN ANGLE-BRACKET ARM NO EDGE DECLARES: `clc_fabs.h:12` is
-/// `#define __CLC_BODY <clc/math/unary_decl.inc>` and it is the ONLY define
+/// the ordinary case the walk already resolved. That reasoning is false
+/// for an angle-bracket arm no edge declares: `clc_fabs.h:12` is
+/// `#define __CLC_BODY <clc/math/unary_decl.inc>` and it is the only define
 /// site, so the arm count is one, the reader skipped it, and mesa-libclc
 /// died exactly as the quoted-arm case did before `8622e7a`:
 ///
@@ -235,7 +235,7 @@ fn a_macro_with_one_define_site_still_names_its_arm() {
     let d = scratch("angle-single");
     fs::create_dir_all(d.join("clc/math")).unwrap();
     fs::write(d.join("clc/math/unary_decl.inc"), "\n").unwrap();
-    // ONE site, as production has, and the file it names exists.
+    // One site, as production has, and the file it names exists.
     fs::write(
         d.join("clc_fabs.h"),
         "#define __CLC_BODY <clc/math/unary_decl.inc>\n",
@@ -253,13 +253,13 @@ fn a_macro_with_one_define_site_still_names_its_arm() {
     );
 }
 
-/// THE PRE-FIX READING, and the name says so: this test asserts the
-/// DEFECT, so it goes RED when the fix lands and must be flipped in the
+/// The pre-fix reading, and the name says so: this test asserts the
+/// defect, so it goes RED when the fix lands and must be flipped in the
 /// same commit that flips the behavior. That is the corpus convention
 /// (`run-all.sh`: "each was written to REPRODUCE a defect, so its
 /// headline verdict is the PRE-FIX one").
 ///
-/// MEASURED 2026-10-14 on mesa-libclc 22.1.8.3's own failing task
+/// Measured on mesa-libclc 22.1.8.3's own failing task
 /// (`00s871wf4mwnsyf9m1q15ywiwpsl65px-ninja-build.drv`, parent
 /// `fzsash3cjn2vjb4addvnshlhjrhw2dcp-mesa-libclc-22.1.8.3.drv`), read from
 /// the derivation's `args`, not from a round summary:
@@ -267,24 +267,24 @@ fn a_macro_with_one_define_site_still_names_its_arm() {
 ///     cd /build/source/build && clang ... -I/build/source/clc/include
 ///       -I/build/source/clc/lib/generic/math ...
 ///
-/// The build dir is `/build/source/build` and BOTH `-I` directories sit
-/// ABOVE it. `include_dirs_named` DROPS every absolute entry it cannot
+/// The build dir is `/build/source/build` and both `-I` directories sit
+/// above it. `include_dirs_named` drops every absolute entry it cannot
 /// `strip_prefix(build_dir)` (its own `Err(_) => continue`), so the arm
-/// resolver is handed an EMPTY list, falls to `build_dir.join(<arm>)` =
+/// resolver is handed an empty list, falls to `build_dir.join(<arm>)` =
 /// `/build/source/build/clc/shared/unary_decl.inc`, finds no file, and
 /// silently drops the arm. The task's own input set corroborates it: the
 /// drv declares `../clc/include/clc/integer/clc_clz.h` and
 /// `../clc/include/clc/integer/gentype.inc` (literal includes, which the
-/// SCANNER resolves through its own flag reader) and NOT
+/// scanner resolves through its own flag reader) and not
 /// `clc/shared/unary_decl.inc` (a macro operand, resolved by this reader
-/// through the other one). TWO READERS OF ONE FLAG SET, diverging: this is
+/// through the other one). Two readers of one flag set, diverging: this is
 /// exactly what `include_dirs_as_given`'s doc comment warns about, and it
 /// already exists and is already used by the forced-include reader.
 ///
-/// THE FIX IS LANDED, and this test names the whole mechanism so a
+/// The fix is landed, and this test names the whole mechanism so a
 /// regression points at the step that broke. The reader is handed the
-/// command's OWN include directories, with an absolute entry kept as a
-/// CLIMB (`../clc/include`) rather than either dropped (the defect) or
+/// command's own include directories, with an absolute entry kept as a
+/// climb (`../clc/include`) rather than either dropped (the defect) or
 /// passed through absolute (which the wiring filters then drop in
 /// silence - the trap this file records at length).
 #[test]
@@ -300,7 +300,7 @@ fn an_arm_above_the_build_dir_resolves_through_the_include_chain() {
     let header = root.join("clc/include/clc/integer/clc_clz.h");
     fs::write(&header, "#define __CLC_BODY <clc/shared/unary_decl.inc>\n").unwrap();
 
-    // THE COMMAND AS PRODUCTION SPELLS IT: absolute `-I`s above the
+    // The command as production spells it: absolute `-I`s above the
     // build dir. Read from mesa-libclc's failing task
     // `00s871wf4mwnsyf9m1q15ywiwpsl65px-ninja-build.drv`.
     let cmdline = format!(
@@ -308,9 +308,9 @@ fn an_arm_above_the_build_dir_resolves_through_the_include_chain() {
         root.display()
     );
 
-    // THE PROCESS RUNS IN THE BUILD DIR, as `cli::run` makes it
+    // The process runs in the build dir, as `cli::run` makes it
     // (`set_current_dir(build_dir)`), and the reader resolves a
-    // RELATIVE include dir against that cwd. A test that does not chdir
+    // relative include dir against that cwd. A test that does not chdir
     // resolves every relative entry against the repo root and reads a
     // fix as broken - so chdir here is part of the fixture, not
     // convenience. The lock is taken because the cwd is PROCESS-GLOBAL
@@ -338,8 +338,8 @@ fn an_arm_above_the_build_dir_resolves_through_the_include_chain() {
     let got = macro_arm_headers(&build, &dirs, std::slice::from_ref(&header));
     std::env::set_current_dir(prev).unwrap();
 
-    // THE NEGATIVE CONTROL, FIRST, because it is the defect: the
-    // task-creation reader drops both entries, and a reader handed THAT
+    // The negative control, first, because it is the defect: the
+    // task-creation reader drops both entries, and a reader handed that
     // list finds nothing. Without this arm the test would pass on a
     // build_dir.join() that happened to work, which is what made the
     // class invisible for as long as it was.
@@ -360,7 +360,7 @@ fn an_arm_above_the_build_dir_resolves_through_the_include_chain() {
         names.contains(&"unary_decl.inc".to_string()),
         "the arm resolves above the build dir and must be carried; got {names:?}"
     );
-    // AND THE SPELLING SURVIVES THE WIRING FILTERS: relative, and inside
+    // And the spelling survives the wiring filters: relative, and inside
     // the project tree. An absolute result here would be dropped
     // downstream and read as a fix that changed nothing.
     for p in &got {
@@ -371,20 +371,20 @@ fn an_arm_above_the_build_dir_resolves_through_the_include_chain() {
     }
 }
 
-/// SHAPE B, THE DEFINE SITE IN THE TRANSLATION UNIT'S OWN BODY.
+/// Shape B, the define site in the translation unit's own body.
 ///
-/// THE FIXTURE IS PRODUCTION'S GEOMETRY, read from mesa-libclc's source:
+/// The fixture is production's geometry, read from mesa-libclc's source:
 /// `clc/lib/generic/math/clc_native_log.cl:14` carries
-/// `#define __CLC_BODY <clc/shared/unary_def.inc>` in its OWN TEXT, its
+/// `#define __CLC_BODY <clc/shared/unary_def.inc>` in its own text, its
 /// includes (`clc/internal/clc.h`, `clc/math/gentype.inc`) define
-/// nothing, and `clc/shared/unary_def.inc` is named by NO header anywhere
+/// nothing, and `clc/shared/unary_def.inc` is named by no header anywhere
 /// in the tree (99 define sites, all `.cl`, zero `.h`). 27 of that
 /// package's `clc/lib/generic` units do exactly this, so fixing shape A
 /// alone unmasks this one rather than closing the package.
 ///
-/// WHAT MAKES IT PASS: the unit is in the DECLARED INPUT SET, which is
+/// What makes it pass: the unit is in the declared input set, which is
 /// what `files` holds at the call site, and the caller now adds those to
-/// the set the reader scans for defines. Handing the reader ONLY the
+/// the set the reader scans for defines. Handing the reader only the
 /// includes reproduces the defect, and that is the negative control.
 #[test]
 fn a_define_in_the_translation_units_own_body_names_its_arm() {
@@ -395,7 +395,7 @@ fn a_define_in_the_translation_units_own_body_names_its_arm() {
     fs::create_dir_all(root.join("clc/math")).unwrap();
     fs::create_dir_all(&build).unwrap();
     fs::write(root.join("clc/include/clc/shared/unary_def.inc"), "\n").unwrap();
-    // The unit itself: the define lives HERE and nowhere else.
+    // The unit itself: the define lives here and nowhere else.
     let unit = root.join("clc/math/clc_native_log.cl");
     fs::write(
             &unit,
@@ -414,10 +414,10 @@ fn a_define_in_the_translation_units_own_body_names_its_arm() {
         relative_from(&root.join("clc/include"), &build).unwrap(),
         relative_from(&root.join("clc/math"), &build).unwrap(),
     ];
-    // NEGATIVE CONTROL: the includes alone, which is what `declaring` was
+    // Negative control: the includes alone, which is what `declaring` was
     // drawn from. The unit's define is invisible and the arm is dropped.
     let without_unit = macro_arm_headers(&build, &dirs, std::slice::from_ref(&inc));
-    // SUBJECT: includes PLUS the unit, which is what the caller passes.
+    // Subject: includes plus the unit, which is what the caller passes.
     let with_unit = macro_arm_headers(&build, &dirs, &[inc.clone(), unit.clone()]);
     std::env::set_current_dir(prev).unwrap();
 

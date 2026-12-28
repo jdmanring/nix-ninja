@@ -27,7 +27,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     let mut drv: Derivation = serde_json::from_str(&drv_json)?;
     println!("nix-ninja-dynamic-task: Processing derivation {}", drv.name);
 
-    // RETAINS NOTHING: this process exits through `run` without touching
+    // Retains nothing: this process exits through `run` without touching
     // `clone_drv`, which is the map's only reader, so every ATerm it kept
     // here would live until exit with nothing to serve. It is still
     // `in_drv`-derived, which on the consumer's route means one retained
@@ -52,7 +52,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     )?
     .0;
 
-    // A `..` spelling discovered HERE has to reach the final derivation:
+    // A `..` spelling discovered here has to reach the final derivation:
     // this subtool emits the derivation, it does not run the command, so
     // creating the directory in this sandbox would help nobody.
     crate::task::declare_dotdot_dirs(&mut drv, &build_dir, &discovered.dotdot_dirs);
@@ -141,8 +141,8 @@ fn prepare_build_environment(store_dir: &StoreDir) -> Result<(PathBuf, HashMap<P
 /// The files the include scan is SEEDED with, drawn from a task's built
 /// inputs.
 ///
-/// A DIRECTORY-SHAPED BUILT INPUT IS NOT A TRANSLATION UNIT, AND SEEDING ONE
-/// FAILS THE WHOLE TASK. An edge may declare a directory as its output -
+/// A directory-shaped built input is not a translation unit, and seeding one
+/// fails the whole task. An edge may declare a directory as its output -
 /// `ninja-build-include-kernel-abi`, whose interior `include/kernel-abi` is a
 /// directory - and every built input is seeded for the scan AND handed to it
 /// as the virtual map. That PAIRING is what defeats the directory guard:
@@ -163,7 +163,7 @@ fn prepare_build_environment(store_dir: &StoreDir) -> Result<(PathBuf, HashMap<P
 ///
 /// The STORE side decides, because the map's value is what the walk reads.
 ///
-/// ONLY THE SEED IS FILTERED, AND THE RESIDUAL IS NOT BENIGN. The virtual
+/// Only the seed is filtered, and the residual is not benign. The virtual
 /// entry stays, so an include that RESOLVES to that directory still
 /// resolves; the downstream check then refuses it, and that refusal is
 /// `.ok_or(anyhow!("Required file not found ..."))?` - a hard error that
@@ -173,8 +173,8 @@ fn prepare_build_environment(store_dir: &StoreDir) -> Result<(PathBuf, HashMap<P
 /// is the shape, and this tree has met it once already.
 /// The seed route is what the round's 189 failures are.
 ///
-/// THE ROOT FIX LANDED AT `7b60645` AND THIS PARAGRAPH SPENT LONGER SAYING
-/// OTHERWISE THAN THE FIX TOOK. `canonicalize_cached` carries `virtual_hit`,
+/// The root fix landed at `7b60645` and this paragraph spent longer saying
+/// otherwise than the fix took. `canonicalize_cached` carries `virtual_hit`,
 /// which refuses a directory at BOTH bypasses, the direct probe and the
 /// lexically normalized one below it, so every route is covered at the
 /// resolution point and any further probe added to that function inherits
@@ -195,9 +195,9 @@ pub fn scan_seeds(built_paths: &HashMap<PathBuf, PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// A seed must be OPENABLE AS A FILE, and `is_dir()` is not that predicate.
+/// A seed must be openable as a file, and `is_dir()` is not that predicate.
 ///
-/// An ALIAS OUTPUT IS STORED AS LINK TEXT (`alias_link_target`): the .so a
+/// An alias output is stored as link text (`alias_link_target`): the .so a
 /// versioned-library edge declares alongside its `libx.so.36.2.0` sibling is
 /// its own store object holding only a relative link, because each declared
 /// output is a separate realisation and the sibling lives in a DIFFERENT
@@ -211,7 +211,7 @@ pub fn scan_seeds(built_paths: &HashMap<PathBuf, PathBuf>) -> Vec<PathBuf> {
 ///   No such file or directory (os error 2)
 /// ```
 ///
-/// 4 task(s) failed under keep-going, KDE round at pin fe4e173, 2026-10-10.
+/// 4 task(s) failed under keep-going, KDE round at pin fe4e173.
 /// Same class as the directory seed above, one predicate over: the guard
 /// asks the shape and not whether the walk can open it.
 ///
@@ -224,8 +224,8 @@ fn seed_readable(store_path: &Path) -> bool {
     deps_infer::c_include_parser::is_dir_once(store_path) == Some(false)
 }
 
-/// A FILE INSIDE A REALISED DIRECTORY OUTPUT IS REACHABLE ONLY THROUGH ITS
-/// OWN KEY. The map holds one entry per declared output, so a directory
+/// A file inside a realised directory output is reachable only through its
+/// own key. The map holds one entry per declared output, so a directory
 /// output answers for its own path and nothing under it, and an include
 /// naming a file inside it falls through to the disk, where the directory
 /// has not been placed. qtbase 6.11.2: `mocs_compilation.cpp` includes
@@ -234,7 +234,7 @@ fn seed_readable(store_path: &Path) -> bool {
 /// source header it includes went undeclared.
 ///
 /// Adds one entry per regular file (or link) under each directory value,
-/// keyed by its build path. Seeds are taken BEFORE this runs, so the walk
+/// keyed by its build path. Seeds are taken before this runs, so the walk
 /// still reads only what an include reaches. An existing key is kept: an
 /// individually declared output is authoritative over the tree's copy,
 /// the order `create_symlinks_with` places them in.
@@ -376,8 +376,8 @@ pub fn update_derivation_with_discoveries(
             .insert(SingleDerivedPath::Opaque(store_path.clone()));
     }
 
-    // ONE BUILD PATH, ONE CLAIMANT, ON THE MERGE PATH TOO. Telling whole
-    // ENCODED entries apart is not enough: a second upload of one file under a
+    // One build path, one CLAIMANT, on the merge path too. Telling whole
+    // encoded entries apart is not enough: a second upload of one file under a
     // different store path would be added beside the first and the task die in
     // sandbox setup: "Two different files claim one build path." The pass
     // that exists for this in `build_task_derivation` groups by build path,
@@ -385,20 +385,20 @@ pub fn update_derivation_with_discoveries(
     // local mode (the compiler route) has no guard at all.
     //
     // Witnessed on virglrenderer 1.3.0: an LTO task's `config.h` is swapped
-    // for a RAW re-upload naming the real outer output, discovery then
+    // for a raw re-upload naming the real outer output, discovery then
     // re-uploads the same file through the placeholder rewrite, and the two
     // spellings of one content reach one task. Both entries carry the
     // identical build path `config.h`, which is what says the collision is
     // here and not in the grouping key.
     //
-    // THE EXISTING CLAIMANT WINS WHERE THERE IS ONE, and it is the only
+    // The existing CLAIMANT wins where there is one, and it is the only
     // available order: this function holds no rpc client, so it cannot
     // re-read the file the way the static pass does, and on an LTO task the
     // declared input was chosen deliberately over the rewritten one. A file
     // that really changed mid-scan therefore keeps the older bytes here
     // rather than failing, which is what the static pass would call stale.
     //
-    // WHERE BOTH CLAIMANTS ARE OFFERS there is no declared input to prefer
+    // Where both claimants are OFFERS there is no declared input to prefer
     // and the first the scan emitted wins, which is arbitrary but total.
     // Said explicitly because the sentence above does not cover it, and a
     // reader would otherwise take a guarantee this site cannot give.
@@ -407,10 +407,10 @@ pub fn update_derivation_with_discoveries(
     // inside the store takes that branch and returns, so the two vectors
     // are disjoint, and such an input carries no build path to collide on.
     //
-    // THE ONE LEGITIMATE COLLISION INSIDE `discovered_deps` IS SAFE AND WAS
-    // CHECKED RATHER THAN ASSUMED, because dropping it would take nss's
+    // The one legitimate collision inside `discovered_deps` is safe and was
+    // checked rather than assumed, because dropping it would take nss's
     // staged headers with it. A header found inside the outer output is
-    // re-staged with a COMPOSED build path under `.nn-outer`, and the same
+    // re-staged with a composed build path under `.nn-outer`, and the same
     // header can also be scanned at that mirrored path on disk. Both then
     // claim one build path under two store paths, since the upload name
     // comes from the path asked about, so before this guard such a task
@@ -530,18 +530,18 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
-    /// THE FIX, EXECUTED. `directory_seed_scan.rs` pins WHY this filter must
+    /// The fix, EXECUTED. `directory_seed_scan.rs` pins why this filter must
     /// exist, by reproducing the round's EISDIR through the scanner; this
     /// runs the filter itself. Reverting it fails here while those stay
     /// green either way, which is the contrast that says the coverage is
     /// real - three defects have been repaired in this tree's placement code
     /// and none was caught by a test that ran the code.
     ///
-    /// INLINE RATHER THAN UNDER `tests/`, because `subtool` is a private
+    /// Inline rather than under `tests/`, because `subtool` is a private
     /// module and widening it to admit a test would ship a wider API than
     /// the code needs. Same price either way: both are `crates/nix-ninja`.
     ///
-    /// WHAT THIS DOES NOT PIN, said plainly because a green run reads like
+    /// What this does not pin, said plainly because a green run reads like
     /// more than it is: that `discover_dynamic_dependencies` calls
     /// `scan_seeds` at all. Replacing that one call with
     /// `built_paths.keys()` leaves this green. Covering it needs a task
@@ -562,9 +562,9 @@ mod tests {
         std::fs::create_dir_all(file_out.parent().unwrap()).unwrap();
         std::fs::write(&file_out, b"#pragma once\n").unwrap();
 
-        // THE BUILD-SIDE PATHS ARE DELIBERATELY NOT CREATED ON DISK, and
+        // The build-side paths are deliberately not created on disk, and
         // that is the test's sharpest property rather than an oversight.
-        // It is what makes a filter written on the WRONG SIDE fail here:
+        // It is what makes a filter written on the wrong side fail here:
         // `!build_path.is_dir()` keeps both entries, because neither build
         // path exists. Creating them to make the fixture look realistic
         // silently destroys that discrimination.
@@ -574,7 +574,7 @@ mod tests {
 
         let seeds = scan_seeds(&built_paths);
 
-        // BOTH HALVES. Dropping everything would also drop the directory,
+        // Both halves. Dropping everything would also drop the directory,
         // and a scan seeded with nothing declares nothing - which is the
         // silent failure this class produces one phase later.
         assert_eq!(seeds.len(), 1, "exactly the file survives: {seeds:?}");
@@ -586,15 +586,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// THE SECOND MEMBER OF THE CLASS, EXECUTED. An alias output's store
-    /// object is a DANGLING LINK (link text naming a sibling in a different
+    /// The second member of the class, EXECUTED. An alias output's store
+    /// object is a dangling link (link text naming a sibling in a different
     /// object), so `is_dir()` passes it and the walk dies ENOENT reading
-    /// it - protobuf 36.2's four protoc link edges, 2026-10-10. Reverting
+    /// it - protobuf 36.2's four protoc link edges. Reverting
     /// `seed_readable` fails here while the directory test above stays
     /// green, which is what says this arm is real and not a restatement.
     ///
-    /// THE LINK IS CREATED DANGLING ON PURPOSE and points at a sibling
-    /// that exists NOWHERE in the fixture - not in another store object,
+    /// The link is created dangling on purpose and points at a sibling
+    /// that exists nowhere in the fixture - not in another store object,
     /// not in the temp dir. Making it resolvable here would pass both the
     /// old and new filters and the test would assert nothing, the fake
     /// pass this corpus has shipped before.
@@ -634,17 +634,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// ONE BUILD PATH REACHES THE MERGED TASK UNDER ONE STORE PATH.
+    /// One build path reaches the merged task under one store path.
     ///
     /// The fixture is the real pair, from a round that failed 110 tasks on
-    /// it: `config.h` declared as the RAW re-upload naming virglrenderer's
+    /// it: `config.h` declared as the raw re-upload naming virglrenderer's
     /// own outer output, and discovery offering the same build path as the
     /// upload carrying the outer-output placeholder. Both spell the build
     /// path `config.h`, so the collision is not a second spelling and the
     /// grouping key in `build_task_derivation`'s pass is not the defect;
     /// that pass never ran, because it does not cover this merge.
     ///
-    /// THE SECOND ASSERTION IS THE CONTROL. A function that added nothing
+    /// The second assertion is the control. A function that added nothing
     /// would satisfy the first, and that is the failure mode this merge
     /// already has in the other direction, so an unclaimed build path has
     /// to arrive in the same call.
@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(claimants, [format!("{raw}:config.h:")]);
     }
 
-    /// THE MERGE ORDERS BY BUILD PATH, NEVER BY PLACEHOLDER. The two Built
+    /// The merge orders by build path, never by placeholder. The two Built
     /// entries carry placeholders that sort opposite to their build paths,
     /// which is what a producer re-key does to them, and the discovered
     /// opaque upload sorts after both as a whole string. A whole-string
@@ -837,7 +837,7 @@ mod tests {
         }
     }
 
-    /// TWO OFFERS AND NO DECLARED INPUT, which the case above cannot reach
+    /// Two OFFERS and no declared input, which the case above cannot reach
     /// and the guard's comment claims nothing about beyond totality. The
     /// merge has no bytes to compare and no client to re-read with, so the
     /// first offer wins; what matters is that exactly one survives.
@@ -877,7 +877,7 @@ mod tests {
         );
     }
 
-    /// THE TRANSITIVE HALF OF THE KEYING KNOB, and it is the only property
+    /// The transitive half of the keying knob, and it is the only property
     /// that makes a dynamic task derivation free of the task binary's store
     /// path. `build_dynamic_task_derivation` emits the dynamic derivation
     /// with `driver_builder_path` and embeds a plain derivation already
@@ -885,7 +885,7 @@ mod tests {
     /// that plain derivation inside the sandbox, and the knob's coverage
     /// depends on it leaving the builder alone rather than re-deriving it.
     ///
-    /// WRITTEN AFTER A RETRACTION, which is why it exists at all: the
+    /// Written after a RETRACTION, which is why it exists at all: the
     /// dynamic class was recorded as UNCOVERED on the strength of a store
     /// search whose corpus predated the knob and could only return zero.
     /// The property is established by reading, and a read is exactly what
@@ -911,7 +911,7 @@ mod tests {
             vec![discovered.clone()],
         );
 
-        // THE CONTROL, and without it the builder assertion is satisfied by
+        // The control, and without it the builder assertion is satisfied by
         // a function that returned early and did nothing. The discovered
         // store path must have landed as an input.
         assert!(new_deps.is_empty(), "no derived files were offered");
@@ -937,7 +937,7 @@ mod tests {
         p.canonicalize().unwrap()
     }
 
-    /// A MOC FILE INSIDE A REALISED DIRECTORY OUTPUT CLIMBS BACK TO ITS SOURCE.
+    /// A MOC file inside a realised directory output climbs back to its source.
     ///
     /// qtbase 6.11.2, `XcbQpaPrivate_autogen/mocs_compilation.cpp`, the KDE round
     /// of 2026-10-17: AUTOMOC writes the moc files into hash-named directories of
@@ -1005,7 +1005,7 @@ mod tests {
     /// The qttools 6.11.2 shape, built in a scratch dir with its own "store".
     /// `dialog.cpp` and `dialog_p.h` are carried (static walk results, store
     /// copies), `dialog_p.h` includes `ui_dialog.h`, which exists only inside
-    /// the realised `gen/ag` tree and is reached through an ABSOLUTE `-I`,
+    /// the realised `gen/ag` tree and is reached through an absolute `-I`,
     /// and the tree header's own includes are what `ui` writes. The build
     /// path of the tree is not on disk, the state discovery runs in.
     struct TreeFixture {
@@ -1161,14 +1161,14 @@ mod tests {
         );
     }
 
-    /// CONTROL (i): a tree header including only a store header adds nothing.
+    /// Control (i): a tree header including only a store header adds nothing.
     #[test]
     fn a_tree_header_reaching_only_the_store_adds_nothing() {
         let f = TreeFixture::new("#include <QtCore/QVariant>\n", "#include \"ui_dialog.h\"\n");
         assert_eq!(f.run(true, &[]), Vec::<PathBuf>::new());
     }
 
-    /// CONTROL (ii): a tree header including another tree header adds
+    /// Control (ii): a tree header including another tree header adds
     /// neither; tree files are carried by the tree.
     #[test]
     fn a_tree_header_reaching_another_tree_header_adds_nothing() {
@@ -1195,7 +1195,7 @@ mod tests {
         assert_eq!(got, vec![f.src.join("a.h"), f.src.join("y_only.h")]);
     }
 
-    /// CONTROL (iv): the positive case's tree and headers under a command
+    /// Control (iv): the positive case's tree and headers under a command
     /// that is not a compile add nothing.
     #[test]
     fn a_tree_reached_header_is_not_declared_for_a_link() {
@@ -1205,7 +1205,7 @@ mod tests {
         assert_eq!(f.reached(&link, &inputs, &built), Vec::<PathBuf>::new());
     }
 
-    /// CONTROL (iii): without a carried tree the answer is empty, the
+    /// Control (iii): without a carried tree the answer is empty, the
     /// emission of before, though the tree header's content is unchanged.
     #[test]
     fn no_carried_tree_adds_nothing() {
@@ -1215,7 +1215,7 @@ mod tests {
 
     /// Two more halves of the rule: a header already carried is not added
     /// again (by its build-path spelling), and an undeclared project header
-    /// a CARRIED file includes directly is not this walk's to add; only
+    /// a carried file includes directly is not this walk's to add; only
     /// what is reached through a tree file is.
     #[test]
     fn only_uncarried_headers_reached_through_a_tree_are_declared() {
@@ -1232,7 +1232,7 @@ mod tests {
         );
         assert_eq!(g.run(true, &[]), Vec::<PathBuf>::new());
 
-        // A carried Built header that is NOT ON DISK still answers its
+        // A carried Built header that is not on disk still answers its
         // spelling: the compiler finds it in the sandbox, so the search ends
         // there and never reaches the same-named source header further down
         // the include path.

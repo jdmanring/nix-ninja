@@ -44,7 +44,7 @@ fn an_output_inside_the_outer_output_is_staged() {
     );
 }
 
-// THE ZERO CASE, and it is what keeps every other package's emission
+// The zero case, and it is what keeps every other package's emission
 // where it is: an ordinary relative output is the whole population of
 // every graph that does not write into its own output.
 #[test]
@@ -59,7 +59,7 @@ fn an_ordinary_output_is_not_staged() {
     );
 }
 
-// An absolute output OUTSIDE the outer output keeps the refusal
+// An absolute output outside the outer output keeps the refusal
 // normalize_build_path exists for. Staging /etc/passwd would relocate a
 // path that has no business being an output at all, which is the
 // behavior that guard was written to stop.
@@ -86,10 +86,10 @@ fn the_outer_output_itself_is_not_staged() {
     assert_eq!(outer_stage_output_path_in(Path::new(OUT), &outer()), None);
 }
 
-// A BUILD-TREE PATH THAT MERELY CONTAINS A STORE PATH IS NOT A MEMBER,
+// A build-tree path that merely contains a store path is not a member,
 // and clang 22.1.8 is the reason this is a test rather than an
 // assumption. Its resource-header edges declare
-// `nix/store/<hash>-clang-22.1.8-lib/lib/clang/22/include/<h>` RELATIVE
+// `nix/store/<hash>-clang-22.1.8-lib/lib/clang/22/include/<h>` relative
 // to the build directory, cmake having composed the install prefix onto
 // a build-tree path. The file is a build-tree file that happens to carry
 // a store path inside its name, so staging it would move a write that is
@@ -106,7 +106,7 @@ fn a_build_tree_path_carrying_a_store_path_is_not_staged() {
     );
 }
 
-// THE TWO SITES MUST AGREE, and this arm exists because they did not.
+// The two sites must agree, and this arm exists because they did not.
 // `new_task` decides where an output is written when the derivation is
 // built; `normalized_task_outputs` decides it again from the graph's own
 // names when the result comes back. Staging only the first left the
@@ -179,9 +179,9 @@ fn no_outer_output_means_no_staging() {
     );
 }
 
-// THE AGREEMENT, in the order build_task_derivation applies it: the
+// The agreement, in the order build_task_derivation applies it: the
 // declared output's own spelling reaches the stage directory, and every
-// OTHER occurrence of the outer output still takes the placeholder. A
+// other occurrence of the outer output still takes the placeholder. A
 // map with the placeholder first would send the output to a store path
 // that exists nowhere in the sandbox, which is the failure this class
 // produces.

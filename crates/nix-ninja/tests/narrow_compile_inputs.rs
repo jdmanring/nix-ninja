@@ -1,4 +1,4 @@
-//! COMPILE-INPUT NARROWING (`NIX_NINJA_NARROW_COMPILE_INPUTS`), through the
+//! Compile-input narrowing (`NIX_NINJA_NARROW_COMPILE_INPUTS`), through the
 //! walk the driver runs. A compile keeps every non-header input and only
 //! the headers a walk rooted at its translation unit reaches; a producer
 //! leaves `drv.inputs` only when no kept entry still names it; every doubt
@@ -108,7 +108,7 @@ const OUTER: &str = "0000000000000000000000000000000a-outer";
 
 /// `unit.cc` includes `a.h` (on disk) and `gen/g.h` (a Built input, read
 /// through the realised view). Carried but unread: `unread.h` on disk,
-/// `gen/unread_gen.h` from the SAME producer output as `gen/g.h`, and
+/// `gen/unread_gen.h` from the same producer output as `gen/g.h`, and
 /// `gen/q.h` from a producer nothing kept names. `data.pak` is unread and
 /// not a header. Every build path sits under `n/`: the scanner's memos are
 /// process-global and keyed by spelling, so two fixtures sharing a relative
@@ -330,7 +330,7 @@ fn a_compile_keeps_only_the_headers_its_unit_reaches() {
     );
 }
 
-/// THE CONTROLS: a forced header spelled glued (only the separated form is
+/// The controls: a forced header spelled glued (only the separated form is
 /// a walk root) and an incomplete walk (an include the scanner cannot
 /// expand) both keep the derivation byte for byte.
 #[test]
@@ -357,7 +357,7 @@ fn every_doubt_keeps_the_derivation_whole() {
     }
 }
 
-/// WHAT DISCOVERY ADDED STAYS, though the walk cannot reach it: its uploads
+/// What discovery added stays, though the walk cannot reach it: its uploads
 /// include headers staged where the walk does not look.
 #[test]
 fn a_header_discovery_added_is_never_dropped() {
@@ -374,7 +374,7 @@ fn a_header_discovery_added_is_never_dropped() {
     );
 }
 
-/// A GENERATED HEADER WHOSE FIRST LINE OPENS WITH A BYTE ORDER MARK. The
+/// A generated header whose first line opens with a byte order mark. The
 /// core walk does not read that line; the driver's second pass does, and it
 /// reads a generated file only through the view passed as `declared`.
 /// Without it `gen/q.h`, named only on that line, would be dropped.
@@ -397,9 +397,9 @@ fn an_include_on_a_marked_first_line_of_a_generated_header_is_kept() {
     );
 }
 
-/// ONE FILE, TWO SPELLINGS. A header outside the build dir is carried under
+/// One file, two spellings. A header outside the build dir is carried under
 /// a relative build path (`../../src/s.h`), while a walk through an
-/// ABSOLUTE `-I` (CMake's form for source include dirs) reports it
+/// absolute `-I` (CMake's form for source include dirs) reports it
 /// absolute. Both must name one file, or a header the compile reads is
 /// dropped.
 #[test]
@@ -425,7 +425,7 @@ fn a_header_outside_the_build_dir_matches_in_either_spelling() {
     assert_eq!(n, Ok(1));
 }
 
-/// THE DIRECTIVES THE WALK DOES NOT MODEL, and the plain forms it does.
+/// The directives the walk does not model, and the plain forms it does.
 #[test]
 fn unmodelled_directives_are_recognised() {
     for yes in [
@@ -512,7 +512,7 @@ fn unmodelled_directives_are_recognised() {
     }
 }
 
-/// `#include_next` THROUGH THE REAL CALL: a tree header that uses it keeps
+/// `#include_next` through the real call: a tree header that uses it keeps
 /// the derivation whole.
 #[test]
 fn a_compile_reaching_include_next_is_kept_whole() {
@@ -530,7 +530,7 @@ fn a_compile_reaching_include_next_is_kept_whole() {
     assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
 }
 
-/// A MACRO INCLUDE THE WALK HAS AN ANSWER FOR does not keep a compile whole.
+/// A macro include the walk has an answer for does not keep a compile whole.
 /// qemu's `osdep.h` has `#include CONFIG_TARGET` in a branch only a
 /// per-target compile takes, and every compile reaches it: 705 of 705 were
 /// kept whole. Resolved through the command line the file it names stays;
@@ -577,7 +577,7 @@ fn a_macro_include_the_walk_settled_still_narrows() {
         vec!["a.h", "data.pak", "gen/unread_gen.h", "unit.cc"]
     );
 
-    // THE CONTROLS, each kept whole: an arm that is not a quoted path and
+    // The controls, each kept whole: an arm that is not a quoted path and
     // the macro named by a flag the walk does not read.
     for (name, body, flags) in [
         (
@@ -604,7 +604,7 @@ fn a_macro_include_the_walk_settled_still_narrows() {
     }
 }
 
-/// AN ABSOLUTE `-I` ONTO THE BUILD DIR, as CMake writes it, with the
+/// An absolute `-I` onto the build dir, as CMake writes it, with the
 /// generated header known to the view by its relative build path: the walk
 /// must still read it, or it reports itself complete without it.
 #[test]
@@ -617,7 +617,7 @@ fn an_absolute_include_dir_reaches_a_generated_header() {
     assert_eq!(carried(&drv), vec!["a.h", "data.pak", "gen/g.h", "unit.cc"]);
 }
 
-/// THE SPELLINGS A REACHED FILE WRITES: every include form, continued lines
+/// The spellings a reached file writes: every include form, continued lines
 /// joined, leading `.` and `..` dropped.
 #[test]
 fn include_spellings_reads_every_include_form() {
@@ -640,7 +640,7 @@ fn include_spellings_reads_every_include_form() {
     assert_eq!(got, want);
 }
 
-/// A STORE HEADER'S `#include_next` INTO THE TREE. The unit names only
+/// A store header's `#include_next` into the tree. The unit names only
 /// `<w.h>`; the store's `w.h` names `<a.h>`, which the walk resolves to the
 /// store copy first and stops at, complete; the compiler then opens the
 /// tree's `a.h` through that copy's `#include_next` of a macro, which the
@@ -670,7 +670,7 @@ fn a_tree_header_a_store_header_names_is_kept() {
     assert!(SAME_NAME_KEPT.load(Ordering::Relaxed) > same);
 }
 
-/// A HEADER THAT EXISTS TWICE UNDER ONE NAME. The walk takes the copy
+/// A header that exists twice under one name. The walk takes the copy
 /// beside the includer; the compiler may take the other. Both stay, and so
 /// does what the other copy alone includes or asks about; a header neither
 /// reaches still goes.
@@ -707,7 +707,7 @@ fn both_copies_of_a_header_are_kept_with_what_each_includes() {
     );
 }
 
-/// A HEADER A REACHED FILE ONLY ASKS ABOUT STAYS. `unread.h` is included by
+/// A header a reached file only asks about stays. `unread.h` is included by
 /// nothing; with it dropped, `__has_include("unread.h")` would turn false and
 /// the compile would take the other branch with no error. The subject test
 /// is the control: the same inputs with no question, and `unread.h` goes.
@@ -742,7 +742,7 @@ fn outer_headers(root: &Path, first: &str) {
     write(&inc.join("t.h"), "int t;\n");
 }
 
-/// A HEADER THE WALK READS IN THE OUTER OUTPUT is carried under its staged
+/// A header the walk reads in the outer output is carried under its staged
 /// name, and stays with the sibling it includes. nss installs its headers
 /// into `$out` during the build and names them by `-I$out/...`: 580 of its
 /// 852 compiles were kept whole because no reached path equalled a staged
@@ -762,7 +762,7 @@ fn a_header_read_in_the_outer_output_is_kept_under_its_staged_name() {
     );
 }
 
-/// A DIRECTIVE THE WALK DOES NOT MODEL, IN THE OUTER OUTPUT, keeps the
+/// A directive the walk does not model, in the outer output, keeps the
 /// compile whole though the file is in the store: these headers are dropped
 /// one by one like tree headers, so what one reaches has to be known. The
 /// test above is the control, the same header without the directive.
@@ -778,7 +778,7 @@ fn an_unmodelled_directive_in_the_outer_output_keeps_the_compile_whole() {
     assert_eq!(before, after);
 }
 
-/// A STAGED HEADER OF A SPELLED NAME IS WALKED WHERE IT WAS UPLOADED FROM.
+/// A staged header of a spelled name is walked where it was uploaded from.
 /// The walk takes the tree's `s.h` beside the unit; the carried one is the
 /// outer output's, which exists under its staged name only in a sandbox.
 #[test]
@@ -799,7 +799,7 @@ fn a_staged_header_of_a_spelled_name_is_read_in_the_outer_output() {
     );
 }
 
-/// A MACRO THAT STANDS FOR `__has_include` ASKS WHERE IT IS USED, which is
+/// A macro that stands for `__has_include` asks where it is used, which is
 /// another file than the one defining it: googletest's port header defines
 /// `GTEST_INTERNAL_HAS_INCLUDE` so, and 164 nss compiles were kept whole on
 /// it. The header asked about stays. The control uses the macro on a name
@@ -835,7 +835,7 @@ fn a_macro_standing_for_has_include_is_read_where_it_is_used() {
     assert_eq!(before, after);
 }
 
-/// A MACRO THAT ASKS IN ANY OTHER WAY THAN AS THE WORD ALONE keeps a compile
+/// A macro that asks in any other way than as the word alone keeps a compile
 /// whole where a file of the tree uses it, wherever it is defined: in the
 /// tree, in a store header (which vetoes nothing by itself), through a
 /// second macro, or on the command line. `unread.h` is included by nothing,
@@ -948,7 +948,7 @@ fn a_macro_that_asks_in_its_own_way_keeps_its_users_whole() {
     );
 }
 
-/// WHAT A FILE ASKS WITH A MACRO IS KEPT BY WHAT THE MACRO IS. `user.h` is
+/// What a file asks with a macro is kept by what the macro is. `user.h` is
 /// one unchanged file in two compiles. In the first `HAS` is the word alone
 /// and its question is read; in the second `HAS` asks in its own form, and
 /// the answer kept from the first must not be the one used.
@@ -989,7 +989,7 @@ fn a_kept_answer_is_for_the_macro_as_the_compile_defines_it() {
     assert_eq!(before, after, "the first compile's answer was used");
 }
 
-/// WHAT A FILE HOLDS IS KEPT UNDER ITS SIZE AND TIME, so a file that changed
+/// What a file holds is kept under its size and time, so a file that changed
 /// is read again. One tree is narrowed twice at one path: with the fixture's
 /// plain header, then with one whose `__has_include` cannot be read.
 #[test]
@@ -1016,7 +1016,7 @@ fn a_header_that_changed_is_read_again() {
     );
 }
 
-/// THE STATS LINE NAMES WHY. A compile kept whole for a trigraph is counted
+/// The stats line names why. A compile kept whole for a trigraph is counted
 /// under that reason, beside the total.
 #[test]
 fn the_stats_clause_names_the_reason_a_compile_was_kept_whole() {
@@ -1043,7 +1043,7 @@ fn the_stats_clause_names_the_reason_a_compile_was_kept_whole() {
     assert_eq!(count(), before + 1, "{}", nix_ninja::narrow::stats_clause());
 }
 
-/// A PRECOMPILED HEADER, AS CMAKE WRITES IT: `-include <pch header>` on the
+/// A precompiled header, as CMAKE writes it: `-include <pch header>` on the
 /// compile. The unit names only `a.h`; the forced header names `gen/g.h`,
 /// which the compiler reads as text whenever the `.gch` is unusable, so it
 /// must stay while the headers neither reaches go.
@@ -1078,7 +1078,7 @@ fn a_forced_include_not_in_the_build_dir_keeps_the_task_whole() {
     assert!(KEPT_WHOLE.load(Ordering::Relaxed) > whole);
 }
 
-/// A BARE FORCED NAME THROUGH `-I`, tinysparql's shape: `pre.h` is not in
+/// A bare forced name through `-I`, tinysparql's shape: `pre.h` is not in
 /// the working directory but in a directory the command names. Resolved as
 /// GCC does, it roots the walk, and the generated header it names stays.
 #[test]

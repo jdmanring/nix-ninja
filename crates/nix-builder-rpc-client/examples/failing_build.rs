@@ -1,4 +1,4 @@
-//! Submit ONE derivation whose builder exits non-zero, through this crate,
+//! Submit one derivation whose builder exits non-zero, through this crate,
 //! and report what the daemon said. Exists to answer whether the worker
 //! segfault seen after a failed build needs this client, a CA output, or
 //! neither. Every arm is chosen by argv so one binary serves all of them:
@@ -11,7 +11,7 @@
 //! bash from the inputs, which is how a task derivation names its builder
 //! under the stable-builder knob: `/nn-task/bin/nix-ninja-task`, mounted by
 //! the daemon's `extra-sandbox-paths` and registered as no input at all.
-//! Run it INSIDE a recursive-nix derivation (as gates/ does) to reach the
+//! Run it inside a recursive-nix derivation (as gates/ does) to reach the
 //! same daemon flag the driver runs under; outside one it exercises the
 //! plain daemon socket.
 use harmonia_store_content_address::ContentAddressMethodAlgorithm;
@@ -48,7 +48,7 @@ fn main() {
         twin_fail(args);
         return;
     }
-    // `drv <path.drv> <output>...`: ask build_paths for ALREADY STORED
+    // `drv <path.drv> <output>...`: ask build_paths for already stored
     // derivations, byte for byte the ones the driver submitted, so the only
     // variable left is this client's request path. Several outputs of one
     // drv, or several drvs, may be named as `path^output` pairs.
@@ -69,7 +69,7 @@ fn main() {
             })
             .collect();
         eprintln!("asking for {} derived path(s)", want.len());
-        // NN_PRIME_CONNECTIONS=N opens N extra pool connections FIRST, by
+        // NN_PRIME_CONNECTIONS=N opens N extra pool connections first, by
         // issuing N cheap concurrent adds, so the build request lands on a
         // daemon that already holds several workers for this pid: the
         // shape the driver produces (the crashing run shows three accepts
@@ -184,12 +184,12 @@ fn main() {
     }
 }
 
-/// `twin-fail <bash-store-path>`: two `build_paths` calls on ONE client for
+/// `twin-fail <bash-store-path>`: two `build_paths` calls on one client for
 /// one derivation that fails after five seconds, started together. The
 /// client's in-flight claim makes the second wait and then fail from the
 /// failure memo (`failed earlier in this run, not built again`); without it
-/// both reach the daemon and the derivation is built twice. Exit 0 JOINED,
-/// 1 BUILT TWICE, 2 anything else (a success, or no failure memo text and no
+/// both reach the daemon and the derivation is built twice. Exit 0 joined,
+/// 1 built twice, 2 anything else (a success, or no failure memo text and no
 /// daemon failure either).
 fn twin_fail(mut args: impl Iterator<Item = String>) {
     let bash = args.next().expect("a bash store path");
@@ -443,7 +443,7 @@ fn fanin(mut args: impl Iterator<Item = String>) {
 }
 
 /// `fanin-conc <bash-store-path> <N> <K> <S> <C> <D>`: C concurrent fan-in
-/// requests from inside ONE recursive-nix build, so every request is served
+/// requests from inside one recursive-nix build, so every request is served
 /// by a thread of one daemon worker, the shape of a recursive round's
 /// top-level worker. Mints N base tasks and N leaves (each leaf names D base
 /// outputs as Built inputs, so a fan-in over valid leaves must resolve every
@@ -722,7 +722,7 @@ fn serial(mut args: impl Iterator<Item = String>) {
     println!("recycled {recycled}");
 }
 
-/// NN_PASSES=P: realise TASKS P times over, on ONE raw daemon connection.
+/// NN_PASSES=P: realise tasks P times over, on one raw daemon connection.
 /// The crate's client memoizes realises per process, so its second pass
 /// would send nothing; a raw harmonia client sends the same
 /// BuildPathsWithResults request every time. Realise lines are numbered

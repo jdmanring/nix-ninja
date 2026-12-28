@@ -1,7 +1,7 @@
 use harmonia_store_path::StoreDir;
 /// nss's compile carries `-I$out/private/nss`, its own output, because
 /// the build stages headers there and includes from them. The path
-/// exists on disk during the build and is NOT yet a valid store path,
+/// exists on disk during the build and is not yet a valid store path,
 /// so declaring it is an AddToStore the daemon refuses:
 /// `path '...-nss-3.112.5' is not valid`.
 #[test]
@@ -10,7 +10,7 @@ fn a_path_under_the_outer_output_is_not_an_input() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let store = StoreDir::new(std::path::Path::new("/nix/store")).expect("store dir");
-    // AN EXISTING PATH, so the existence check above the guard cannot
+    // An existing path, so the existence check above the guard cannot
     // be what rejects it. nss's own output exists on disk during the
     // build (the headers are staged into it) and is simply not valid
     // yet, which is the whole reason the daemon refuses it.
@@ -33,7 +33,7 @@ fn a_path_under_the_outer_output_is_not_an_input() {
         "the outer output leaked in as an input: {got:?}"
     );
 
-    // THE CONTROL, and it is what makes the assertion above mean
+    // The control, and it is what makes the assertion above mean
     // something: with the outer output unnamed, the same command line
     // yields the same path as an input. So the guard is what rejects
     // it, not the existence check it sits behind.

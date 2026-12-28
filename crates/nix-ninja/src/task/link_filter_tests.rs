@@ -54,7 +54,7 @@ fn a_versioned_or_prefixed_linker_is_recognised_and_only_in_program_position() {
     assert!(!pure("gcc - -o app", "app", &["a.o"]));
     // the glued `-x` form without a bare `-` (stdin named a path)
     assert!(!pure("gcc -xc /dev/stdin -o app", "app", &[]));
-    // a tool name as an ARGUMENT of another program is not the program
+    // a tool name as an argument of another program is not the program
     assert!(!pure("cp gcc app", "app", &[]));
     assert!(!pure("install -m 755 cc app", "app", &[]));
 }

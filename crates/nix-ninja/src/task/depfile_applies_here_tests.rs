@@ -9,7 +9,7 @@ fn fixture(tag: &str, dep_body: &str) -> super::Scratch {
     d
 }
 
-/// A DEPFILE FROM ANOTHER FILESYSTEM IS NOT AN ANSWER. The task that
+/// A depfile from another filesystem is not an answer. The task that
 /// wrote it had a generated header materialized in its sandbox; a later
 /// invocation reads it back against the outer build directory, which
 /// never received one. A path that is neither on disk nor declared is a
@@ -28,7 +28,7 @@ fn a_path_this_build_cannot_supply_refuses_the_read_back() {
     .is_none());
 }
 
-/// THE SAME PATH, DECLARED, IS FINE. A generated header that IS an input
+/// The same path, declared, is fine. A generated header that is an input
 /// of this task is supplied by its producing edge, and the upload filter
 /// skips it - refusing here would throw away the read-back for the case
 /// it handles correctly.
@@ -52,15 +52,15 @@ fn a_declared_generated_header_keeps_the_read_back() {
     );
 }
 
-/// THE TWO ABOVE ARE ONE CLAIM AND NOTHING SAID SO. They are the same
+/// The two above are one claim and nothing said so. They are the same
 /// depfile answered two ways, and the property is that the map argument
-/// changes the ANSWER rather than supplying a default: a caller that HAS
+/// changes the ANSWER rather than supplying a default: a caller that has
 /// a map and passes `None` silently takes the no-evidence branch and
 /// loses its read-back. Split across two tests with two fixtures, an
 /// edit can move one and leave the other green, and the asymmetry that
 /// makes the argument load-bearing is what disappears.
 ///
-/// Asserted here on ONE fixture, so the two outcomes cannot drift apart.
+/// Asserted here on one fixture, so the two outcomes cannot drift apart.
 /// The `assert_ne` is the half that matters - equal results would mean
 /// the argument is inert, which is exactly what a passing pair of
 /// separate tests would still allow.
@@ -94,7 +94,7 @@ fn the_map_argument_changes_the_answer_not_a_default() {
     );
 }
 
-/// A STORE PATH NEEDS NEITHER, because inputSrcs carries it into the
+/// A store path needs neither, because inputSrcs carries it into the
 /// sandbox whether or not it is on this disk.
 #[test]
 fn a_store_path_is_not_refused() {

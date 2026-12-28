@@ -1,6 +1,6 @@
-//! NINJA'S FLAGS THAT THIS DRIVER DOES NOT IMPLEMENT MUST STILL PARSE.
+//! NINJA'S flags that this driver does not IMPLEMENT must still parse.
 //!
-//! An unimplemented flag made clap exit 2 having built NOTHING, and a
+//! An unimplemented flag made clap exit 2 having built nothing, and a
 //! consumer that does not read the exit status takes that as an answer.
 //! meson-python's `_work_to_do` is the measured case: it runs `ninja -n`,
 //! captures stdout without checking the status, greps for
@@ -92,7 +92,7 @@ fn each_version_is_answered_by_its_own_option() {
 /// 1, meaning stop after the first failure; any other value asks to keep
 /// going, and 0 means never stop.
 ///
-/// WHAT THIS DOES NOT PIN: that anything READS the value. The bridge to
+/// What this does not pin: that anything reads the value. The bridge to
 /// `NIX_NINJA_KEEP_GOING` sits inside `run`, past a daemon connection, so
 /// deleting it leaves this test green - the shape this tree has shipped five
 /// times. The wire belongs to `gates/ninja-flag-surface.sh`, which
@@ -106,7 +106,7 @@ fn keep_going_carries_ninjas_semantics() {
     assert_eq!(zero.keep_going, 0, "-k 0 is never stop");
 }
 
-/// THE ONE THAT IS STILL MISSING, pinned so its absence is deliberate.
+/// The one that is still missing, pinned so its absence is deliberate.
 /// `-n` is a dry run: resolve, report what would run, build nothing. That is
 /// the resolve half without the build half, and what "would run" means for
 /// a driver whose outputs may substitute is a design question rather than a

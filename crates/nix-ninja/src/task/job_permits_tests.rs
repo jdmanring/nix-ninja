@@ -6,7 +6,7 @@ use super::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// A WEDGED CHILD IS KILLED AND A WORKING ONE IS NOT.
+/// A wedged child is killed and a working one is not.
 ///
 /// The negative control is the working half: without it, a watchdog that
 /// killed everything immediately would pass, and a local edge that
@@ -40,11 +40,11 @@ fn a_stalled_local_edge_is_killed_and_a_working_one_is_not() {
         out.cpu_at_open, out.cpu_at_kill
     );
 
-    // Working: burns CPU past the bail window and must NOT be killed.
+    // Working: burns CPU past the bail window and must not be killed.
     // Run it on its own thread and stop it from outside, since it never
     // exits on its own.
     //
-    // `ulimit -t` bounds the fixture from INSIDE the shell. Cleanup here
+    // `ulimit -t` bounds the fixture from inside the shell. Cleanup here
     // is a kill issued after an assertion, so any abort of this binary
     // (a caller's timeout, a panic, Ctrl-C) used to orphan an unbounded
     // loop to init: one burned a core for 95 minutes. SIGXCPU needs no
@@ -72,7 +72,7 @@ fn a_stalled_local_edge_is_killed_and_a_working_one_is_not() {
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         other => panic!("a child still burning CPU must not be killed; got {other:?}"),
     }
-    // The busy child IS the shell (no descendants), and `kill_subtree`
+    // The busy child is the shell (no descendants), and `kill_subtree`
     // kills descendants only, so the pid itself takes the signal.
     if let Ok(p) = i32::try_from(id) {
         unsafe { libc::kill(p, libc::SIGKILL) };
@@ -80,13 +80,13 @@ fn a_stalled_local_edge_is_killed_and_a_working_one_is_not() {
     let _ = handles.join();
 }
 
-/// A LIVE WEDGE IS NOT KILLED, and that is the watchdog's real blind spot.
+/// A live wedge is not killed, and that is the watchdog's real blind spot.
 ///
 /// The progress signal is CPU consumed, so a child that keeps burning CPU
 /// while completing nothing reads as healthy forever. No round has shown
 /// one: the qtwebengine stall this watchdog followed was a working child
 /// holding the budget while the outer scheduler parked, not a spinning
-/// one. This arm PINS the limitation rather than closing it, so the next
+/// one. This arm pins the limitation rather than closing it, so the next
 /// reader does not mistake "the watchdog is green" for "a wedge is now
 /// survivable".
 #[test]
@@ -256,7 +256,7 @@ fn an_oversized_task_still_runs_alone() {
     // Acquiring it at all proves the empty-pool escape hatch works.
 }
 
-/// THE WIRING, which nothing pinned until this arm existed. Every other
+/// The wiring, which nothing pinned until this arm existed. Every other
 /// concurrency arm here runs at readings under which neither control
 /// throttles, so all of them stay green when the whole budget
 /// computation is replaced by `self.cap` - deleting the reach of
@@ -315,7 +315,7 @@ fn admission_throttles_below_the_cap_when_memory_is_tight() {
     );
 }
 
-/// The same for the OTHER control, because the two are combined with a
+/// The same for the other control, because the two are combined with a
 /// `min` and an arm that only tightens memory leaves the load half
 /// reachable by nothing. Load at the limit throttles to 1, so the round
 /// goes serial rather than stalling - the distinction budget_for_load's
@@ -633,13 +633,13 @@ fn permit_wait_resets_drain_on_release() {
     res.expect_err("a wait with zero drain must bail once releases stop");
 }
 
-/// Finished builds must NOT hold the bail off, because the counter they
+/// Finished builds must not hold the bail off, because the counter they
 /// land in can never move while a waiter parks.
 ///
 /// `build.rs`'s scheduler runs `start`, `start_local_edge` and `wait` on
-/// ONE thread, and `note_build_completed` is called only from `wait`'s
+/// one thread, and `note_build_completed` is called only from `wait`'s
 /// success path. A waiter parked inside `acquire_weighted` is that same
-/// thread, so `COMPLETED_BUILDS` is frozen for the whole park on BOTH
+/// thread, so `COMPLETED_BUILDS` is frozen for the whole park on both
 /// paths - which is why the read `449c1ca` added was dead and has been
 /// removed. This arm bumps the counter hard for longer than the bail
 /// window; the waiter must still answer on the releases clock.
@@ -688,26 +688,26 @@ fn permit_wait_ignores_completions() {
     );
 }
 
-/// THE ARM THE ABORT NEEDED, and the control it lacked.
+/// The arm the abort NEEDED, and the control it lacked.
 ///
-/// A local edge's work runs in a CHILD PROCESS (`nn-ninja-shim.sh` execs
+/// A local edge's work runs in a child process (`nn-ninja-shim.sh` execs
 /// a separate driver), so no counter in this process moves while it runs:
 /// neither `COMPLETED_BUILDS` (the outer scheduler's) nor the rpc client's
 /// realise totals (the child's). The signal the waiter can read is the
 /// child's own cumulative CPU.
 ///
 /// Both directions, because either alone is passable by a clock that
-/// ignores the child: a child BURNING CPU must hold the bail off, and a
-/// child doing NOTHING must still bail. The second is what a
+/// ignores the child: a child burning CPU must hold the bail off, and a
+/// child doing nothing must still bail. The second is what a
 /// "reset on any held child" reading fails.
 #[test]
 fn a_local_edge_childs_cpu_decides_the_bail() {
     use std::time::Duration;
-    // Killed on DROP, because a failing assert unwinds past the explicit
+    // Killed on drop, because a failing assert unwinds past the explicit
     // kill: a surviving spinner burned a core for two minutes while this
     // arm was being mutation-tested.
     //
-    // KILLS THE WHOLE SUBTREE, which killing the child alone does not:
+    // Kills the whole subtree, which killing the child alone does not:
     // the fixture forks, so the spinner is a GRANDCHILD and survives a
     // kill of its parent (measured: one outlived the test by three
     // minutes at PPID 1, burning a core). No `setsid` either: the nix
@@ -733,13 +733,13 @@ fn a_local_edge_childs_cpu_decides_the_bail() {
             let _ = self.0.wait();
         }
     }
-    // A child that burns CPU ONE LEVEL BELOW the pid the driver stores.
+    // A child that burns CPU one level below the pid the driver stores.
     //
     // This is the shape every nested-ninja local edge has here: the
     // cmdline forks (production's is `cmake -E env ... ninja`), so the
     // stored pid idles at zero CPU while its child works. A fixture that
     // spawns the loop directly passes on a single-pid reader and proves
-    // nothing (qtwebengine, 2026-11-10: the stored pid read 0 every tick
+    // nothing (qtwebengine: the stored pid read 0 every tick
     // while its child moved 277,325 -> 278,638 ticks).
     //
     // The fork is a pure-shell SUBSHELL, not `cmake -E env`: the nix
@@ -794,7 +794,7 @@ fn a_local_edge_childs_cpu_decides_the_bail() {
     res.expect("the waiter must be admitted, not answered with a bail");
 
     // The control: the same shape with a child whose CPU never moves must
-    // still bail, or the clock is resetting on the child's EXISTENCE.
+    // still bail, or the clock is resetting on the child's existence.
     let (idle_edge, idle_pid) = permits
         .acquire_local_edge(2, "local edge idle (nested ninja)")
         .unwrap();
@@ -924,7 +924,7 @@ fn bail_names_the_edges_that_held() {
     );
 }
 
-/// A bail on a local edge must say what the holder's subtree CPU READ and
+/// A bail on a local edge must say what the holder's subtree CPU read and
 /// whether it MOVED, so the next round is one log read rather than
 /// process archaeology. A partial sum is marked, because an unmarked
 /// partial reads as an absolute it is not.

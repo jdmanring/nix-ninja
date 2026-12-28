@@ -1,4 +1,4 @@
-//! Benchmarks for derivation GENERATION - upstream nix-ninja #4.
+//! Benchmarks for derivation generation - upstream nix-ninja #4.
 //!
 //! #4 asks for benchmarks of "nix-ninja generating derivations to compile
 //! NixOS/Nix". This covers the part of that which runs without a daemon: the
@@ -6,7 +6,7 @@
 //! driver's own `RESOLVE_US` breakdown attributes its serial cost to, and
 //! they are the phases a change to this crate can actually move.
 //!
-//! What it deliberately does NOT cover, so no reader mistakes the scope: the
+//! What it deliberately does not cover, so no reader mistakes the scope: the
 //! daemon round trip per task. That is `add_drv_to_store`, it is the cost
 //! `DYN_PLAIN_ADDDRV_US` was added to measure, and it cannot be benchmarked
 //! here because it needs a store and a daemon. Benchmarking it belongs with
@@ -83,16 +83,16 @@ fn ninja_graph_load_10k() {
     divan::black_box(n2::load::read(p.to_str().unwrap()).unwrap());
 }
 
-// UPSTREAM #41: "Test n2 with mmap?"
+// Upstream #41: "Test n2 with mmap?"
 //
 // The question has a catch that decides the answer, and it is not about
 // speed. n2's scanner requires its buffer to end in a trailing NUL - that is
 // the whole reason `read_file_with_nul` exists rather than `fs::read`. An
 // mmap cannot append a byte to a file it maps.
 //
-// It gets one for free ONLY when the file's length is not a multiple of the
+// It gets one for free only when the file's length is not a multiple of the
 // page size: the kernel zero-fills the remainder of the final page, so the
-// byte just past EOF is a readable NUL. When the length IS an exact multiple
+// byte just past EOF is a readable NUL. When the length is an exact multiple
 // there is no such byte, and reading it is a SIGBUS rather than a wrong
 // answer - which is the dangerous kind of rare, because a corpus of build
 // files will hit it roughly once every 4096 files and not on the developer's
@@ -104,7 +104,7 @@ fn page_size() -> usize {
     unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize }
 }
 
-/// mmap a file and hand back a slice INCLUDING the zero byte past EOF.
+/// mmap a file and hand back a slice including the zero byte past EOF.
 /// Returns None when the length is a page multiple, which is the case that
 /// has no free NUL and must fall back to a read.
 unsafe fn mmap_with_nul(path: &Path) -> Result<(*mut libc::c_void, usize, usize), &'static str> {
@@ -171,7 +171,7 @@ fn mmap_10k_ninja_with_nul_past_eof() {
             Ok((ptr, len, map_len)) => {
                 let s = std::slice::from_raw_parts(ptr as *const u8, len + 1);
                 assert_eq!(s[len], 0, "byte past EOF must be the free NUL");
-                // TOUCH EVERY BYTE. The first version of this bench read
+                // Touch every byte. The first version of this bench read
                 // s[0] and s[len] and nothing else, so it faulted in two
                 // pages and timed open+mmap+munmap while the read bench it
                 // was compared against moved 400 KB. The comparison was

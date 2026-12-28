@@ -36,7 +36,7 @@ fn succeeding_prelude(drv: &Derivation) -> String {
 
 const PRELUDE: &[u8] = nix_ninja_task::prelude::TASK_PRELUDE_VAR.as_bytes();
 
-/// DRV with LOG, the transcript `-v` declares, as its only output.
+/// DRV with log, the transcript `-v` declares, as its only output.
 fn output_only(mut drv: Derivation, log: &Path) -> Result<Derivation> {
     let name: OutputName = normalize_output(&log.to_string_lossy()).parse()?;
     drv.outputs.retain(|k, _| *k == name);

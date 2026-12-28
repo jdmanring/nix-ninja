@@ -138,7 +138,7 @@ impl BuilderRpcClient {
     /// What the file does not say yet, None where that is nothing. A file
     /// that was named and never sent is not in the store, and is left out.
     ///
-    /// ADDED, not written anew: the drivers of a build share the file, and
+    /// Added, not written anew: the drivers of a build share the file, and
     /// each that uploaded its one source file wrote all that had been
     /// uploaded so far, over what the others had written since it read it.
     pub fn nar_stamps_to_save(&self, store_dir: &StoreDir) -> Option<NewStamps> {

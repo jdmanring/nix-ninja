@@ -94,7 +94,7 @@ impl Cli {
 }
 
 /// Resolve an attr that may arrive inline or via passAsFile. Absence of
-/// BOTH is an error, not an empty list: a task with no inputs at all is
+/// both is an error, not an empty list: a task with no inputs at all is
 /// a malformed derivation, and treating it as empty would let a plumbing
 /// regression read as a clean build.
 fn inline_or_pass_as_file(name: &str) -> Result<String> {
@@ -157,15 +157,15 @@ fn run() -> Result<()> {
         outputs.push(output);
     }
 
-    // SELF-DEFENDING DEPTH: the driver computes a mirrored build dir from
+    // SELF-DEFENDING depth: the driver computes a mirrored build dir from
     // the inputs it can see, but discovered and dynamically-added inputs
     // climb too, and every driver path that under-computed the depth sent
     // a `..`-heavy input escaping the writable tree (mkdir /src, EACCES).
-    // The task knows its FINAL input list, so it deepens its own build
+    // The task knows its final input list, so it deepens its own build
     // dir with synthetic components until every climb stays under its build
     // root (`build_root`: /build in a sandbox, NIX_BUILD_TOP without one).
     //
-    // THE MEASURE IS WHERE A CLIMB LANDS, NOT HOW FAR IT CLIMBS. When the
+    // The measure is where a climb lands, not how far it climbs. When the
     // driver hands over the real build dir (`/build/<src>/build`, the
     // drop-in case), inputs arrive as the model's absolute-path alias,
     // `../../../../../build/<src>/tests/x`: more `..` than the dir is deep,
@@ -173,10 +173,10 @@ fn run() -> Result<()> {
     // not resolved from. Under POSIX a `..` at `/` is a no-op, so that
     // alias resolves to `/build/<src>/tests/x` - exactly where the file
     // belongs - and deepening the dir to "absorb" the climb is what moved
-    // it away (qtsvg, 2026-08-23: cwd became `build/nnd0` and CMake's
+    // it away (qtsvg: cwd became `build/nnd0` and CMake's
     // autogen plan, rewritten against the cwd, lost its sources). Resolve
     // each input with the root clamped and deepen only for one that ends
-    // OUTSIDE the build root, which is the case the defence was written for.
+    // outside the build root, which is the case the defence was written for.
     let root = build_root(env::var_os("NIX_BUILD_TOP"));
     let cli_build_dir = task_build_dir(cli.build_dir.clone(), &root);
     let build_dir = {
@@ -234,12 +234,12 @@ fn run() -> Result<()> {
     std::env::set_current_dir(&build_dir)
         .map_err(|e| anyhow::anyhow!("set_current_dir({}): {e}", build_dir.display()))?;
 
-    // Python resolves a script SYMLINK when computing sys.path[0]
+    // Python resolves a script symlink when computing sys.path[0]
     // (getpath realpaths it), so a wrapper script materialized as a
     // symlink to a single-file store object cannot import its sibling
     // modules - python looks inside the store object's directory, which
     // holds one file. Prepend every .py input's build-dir-relative
-    // directory to PYTHONPATH; the symlink directories hold ALL the
+    // directory to PYTHONPATH; the symlink directories hold all the
     // sibling symlinks, so imports resolve there.
     let py_parents: Vec<std::path::PathBuf> = {
         let mut v = Vec::new();
@@ -259,51 +259,51 @@ fn run() -> Result<()> {
     // symlinked while preserving the original directory hierarchy of the
     // sources. This ensures relative includes and other path-dependent
     // references remain valid.
-    // A DIRECTORY THIS TASK BOTH RECEIVES AND DECLARES AS AN OUTPUT is a tree
+    // A directory this task both receives and declares as an output is a tree
     // the command edits in place - ExternalProject's patch step runs `patch`
     // inside SOURCE_DIR. Placed as links into the read-only store, patch
     // refuses every file ("is not a regular file -- refusing to patch",
-    // measured on B). Partition those inputs out and COPY them, writable,
+    // measured on B). Partition those inputs out and copy them, writable,
     // after the links, so the command edits real files and the edited tree
     // is what the output captures.
-    // A FILE THIS TASK BOTH RECEIVES AND DECLARES AS AN OUTPUT IS IN THE
-    // SAME POSITION AS THE DIRECTORY ABOVE, and the reason is the same: the
-    // command WRITES it. `create_symlinks` would place it as a link into the
+    // A file this task both receives and declares as an output is in the
+    // same position as the directory above, and the reason is the same: the
+    // command writes it. `create_symlinks` would place it as a link into the
     // read-only store, and the write then fails. Measured on mesa-libclc
     // 22.1.8.3, where CMake declares the transformed depfile
-    // `CMakeFiles/d/<hash>.d` as BOTH an input of the compile edge and one of
+    // `CMakeFiles/d/<hash>.d` as both an input of the compile edge and one of
     // its outputs: the command's second half,
     // `cmake -E cmake_transform_depfile ... <raw .d> <CMakeFiles/d/<hash>.d>`,
-    // tried to write through the store link and exited **2 with NO output at
+    // tried to write through the store link and exited **2 with no output at
     // all**, so the task reported `Failed with exit code 2` over an empty
     // transcript and the failure looked like a reader or a race. It is
     // neither: it is a 0444 file. Reproduced from the kept tree - the same
     // command returns 2 against the link and 0 against a writable file.
     //
-    // ONLY A DIRECTORY WAS DIVERTED BEFORE (`is_dir()`), because the case
+    // Only a directory was diverted before (`is_dir()`), because the case
     // that motivated the partition was ExternalProject's patch step, which
-    // edits a TREE. A single FILE with the same in-and-out collision fell
+    // edits a tree. A single FILE with the same in-and-out collision fell
     // through to `create_symlinks`.
     let declared: std::collections::HashSet<&std::path::Path> =
         outputs.iter().map(|o| o.build_path.as_path()).collect();
     let (edit_in_place, inputs): (Vec<DerivedFile>, Vec<DerivedFile>) =
         partition_edit_in_place(inputs, &declared);
-    // A FILE A `cmake -P` SCRIPT ASKS `file()` TO ARCHIVE. `file(ARCHIVE_CREATE
-    // FORMAT raw)` REFUSES ANYTHING THAT IS NOT A REGULAR FILE, and an input
+    // A file a `cmake -P` script asks `file()` to archive. `file(ARCHIVE_CREATE
+    // FORMAT raw)` refuses anything that is not a regular file, and an input
     // this task places is a symlink into the store: qtbase 6.11.2's rcc step
     // died `CMake Error: archive_write_header: Raw format only supports filetype
     // AE_IFREG` and took the Qt cluster behind it. Same family as the `$ORIGIN`
     // executable and the script and header arms - a consumer that needs a
-    // RESOLVED or REGULAR file rather than a link - but the signal is on the
-    // COMMAND LINE rather than in the file's name, so it is computed here.
+    // resolved or regular file rather than a link - but the signal is on the
+    // command line rather than in the file's name, so it is computed here.
     //
-    // NARROW BY CONSTRUCTION: the command must run `cmake -P <script>`, the
+    // Narrow by construction: the command must run `cmake -P <script>`, the
     // script must name the file in an `ARCHIVE_CREATE ... PATHS` call, and the
     // file must be one this task received. Measured on the failing task: of 466
     // inputs exactly two are named on the command line and one is archived.
     let mut archive_copy =
         archived_by_cmake_script(&cli.cmdline, &inputs, &build_dir, &cli.store_dir);
-    // A COMMAND THAT REOPENS A LINK BY ITS RESOLVED NAME (xkeyboard-config's
+    // A command that reopens a link by its resolved name (xkeyboard-config's
     // rules generator, `Option.resolve`, and 2.47's options script) reads a
     // store link as a file named for its store path. The driver names such a
     // task (`NIX_NINJA_COPY_INPUTS`) and every input is placed as a copy; an
@@ -328,13 +328,13 @@ fn run() -> Result<()> {
     for tree in &edit_in_place {
         let dst = build_dir.join(&tree.build_path);
         let src = tree.absolute_path(&cli.store_dir);
-        // A DIRECTORY IS COPIED WHOLE; A FILE IS COPIED AS ITSELF. The tree
-        // case needs `copy_tree` because the command edits files INSIDE it;
+        // A directory is copied whole; a file is copied as itself. The tree
+        // case needs `copy_tree` because the command edits files inside it;
         // a single file needs only a writable copy of its own bytes.
         if src.is_dir() {
             copy_tree(&src, &dst, |from, to| std::fs::copy(from, to))?;
         } else if let Some(parent) = dst.parent() {
-            // THE DESTINATION MAY ALREADY BE THE STORE LINK, because a
+            // The destination may already be the store link, because a
             // previous pass or an earlier placement put it there; `fs::copy`
             // then opens the LINK's target, which is read-only, and dies
             // EACCES (measured: "copy(...): Permission denied"). The link has
@@ -352,9 +352,9 @@ fn run() -> Result<()> {
             fs::copy(&src, &dst).map_err(|e| {
                 anyhow::anyhow!("copy({} -> {}): {e}", src.display(), dst.display())
             })?;
-            // THE STORE'S MODE IS 0444 AND `fs::copy` CARRIES IT, which would
+            // The store's mode is 0444 and `fs::copy` carries it, which would
             // leave the file as unwritable as the link it replaces and move
-            // the failure one step rather than removing it. OWNER-WRITE ONLY,
+            // the failure one step rather than removing it. Owner-write only,
             // the same `mode() | 0o200` this tree uses in
             // `local::write_restored`: `set_readonly(false)` would clear every
             // write bit and make the file world-writable, which clippy
@@ -368,12 +368,12 @@ fn run() -> Result<()> {
 
     // Configure-time alias symlinks the driver harvested from the build
     // dir (meson SONAME aliases: no ninja edge produces them, so input
-    // materialization cannot). Recreated AFTER create_symlinks so the
+    // materialization cannot). Recreated after create_symlinks so the
     // relative target resolves against whatever this task materialized;
     // a dangling one is harmless, exactly as it is in a real build dir
     // before the library links. Encoding is `link=target`,
     // space-separated; the driver refused any path carrying ' ' or '='.
-    // Directories the driver asks for, created AFTER create_symlinks so a
+    // Directories the driver asks for, created after create_symlinks so a
     // staged input's own parent is never raced. Two populations: a generator
     // may write a side product into a build-tree directory that exists empty
     // (rdma-core's pandoc-prebuilt cache) and nothing else here would create
@@ -381,7 +381,7 @@ fn run() -> Result<()> {
     // files it opens none of. Relative and confined, as the driver emits
     // them; anything else is refused.
     if let Some(raw) = optional_inline_or_pass_as_file("NIX_NINJA_MAKE_DIRS")? {
-        // A CLIMBING SPELLING IS ADMITTED WHILE IT STAYS IN THE TREE, because
+        // A climbing spelling is admitted while it stays in the tree, because
         // a source tree sits above the build directory and a directory there
         // is as absent from a sandbox as one below it. The categorical
         // refusal of `..` that stood here made every such spelling
@@ -421,7 +421,7 @@ fn run() -> Result<()> {
             }
         }
     }
-    // LINKS A PACKAGE'S OWN BUILD MADE INSIDE ITS OUTER OUTPUT. nixpkgs'
+    // Links a package's own build made inside its outer output. nixpkgs'
     // NetworkManager runs `ln -s $PWD/src/libnm-client-impl/libnm.so.0
     // $out/lib/libnm.so.0` in preBuild: its patched gobject-introspection
     // writes the library's installed, absolute path into the typelib, and
@@ -456,10 +456,10 @@ fn run() -> Result<()> {
     // `-I/build/source/build/cmake/../../lib` first walks into
     // build/cmake, and when no input materializes anything under it the
     // whole path is ENOENT even though the normalized target
-    // (../lib/lz4.h) was materialized. gcc then reports the HEADER
+    // (../lib/lz4.h) was materialized. gcc then reports the header
     // missing, which sends a reader to the scanner - the scanner was
     // right (lz4 0.4.42's cmake spells every include dir through
-    // build/cmake/../.., 2026-08-23). Pre-create the prefix before the
+    // build/cmake/../..). Pre-create the prefix before the
     // first `..` for every build-dir path token; an empty directory is
     // exactly what the real build dir has there, and creating one that
     // ends up unused costs nothing. Confined to the sandbox: only
@@ -467,12 +467,12 @@ fn run() -> Result<()> {
     for pp in dotdot_prefixes(&cli.cmdline, env::var("NIX_BUILD_TOP").ok().as_deref()) {
         let _ = fs::create_dir_all(&pp);
     }
-    // THE SAME NEED FROM A PLACE THE COMMAND LINE CANNOT SHOW. A `..` spelled
+    // The same need from a place the command line cannot show. A `..` spelled
     // inside a generated SOURCE reaches the compiler without ever appearing
     // as a token here, so the loop above has nothing to key on. openblas
     // writes 2,602 one-line kernels of the form
     //     #include "<src>/kernel/x86_64/../generic/imatcopy_ct.c"
-    // and every one of them died ENOENT on a file that WAS declared and WAS
+    // and every one of them died ENOENT on a file that was declared and was
     // materialized at the path the `..` resolves to. What was missing is the
     // directory before it, which no input creates.
     //
@@ -500,7 +500,7 @@ fn run() -> Result<()> {
         build_dir.display()
     );
 
-    // PYTHONPATH is assembled AFTER the tree is materialized, because the
+    // PYTHONPATH is assembled after the tree is materialized, because the
     // package-root climb reads __init__.py off the filesystem - run
     // before create_symlinks it sees an empty tree and every check
     // answers false (measured: mojom/parse/ stayed on the path and its
@@ -512,13 +512,13 @@ fn run() -> Result<()> {
     {
         let mut py_dirs: Vec<String> = Vec::new();
         for parent in &py_parents {
-            // A PACKAGE INTERNAL contributes nothing here. Adding it
+            // A package internal contributes nothing here. Adding it
             // directly shadowed stdlib ast (mojom/parse/ carries an
             // ast.py); climbing to its package root instead exposed the
             // root's child as an importable name and shadowed a
-            // NAMESPACE package elsewhere (flatbuffers' src/python, a
+            // namespace package elsewhere (flatbuffers' src/python, a
             // regular package, beat perfetto's python/ namespace
-            // package, measured). Scripts are COPIED into the tree, so
+            // package, measured). Scripts are copied into the tree, so
             // sys.path[0] and each script's own sys.path inserts cover
             // package imports; only plain script directories belong on
             // the path.
@@ -560,12 +560,12 @@ fn run() -> Result<()> {
                 })?;
             }
         }
-        // AN RSPFILE IS A CARRIER OF CONFIGURE-TIME ABSOLUTE PATHS, and
+        // An rspfile is a CARRIER of configure-time absolute paths, and
         // rewriting the command line does not reach inside it. Qt's syncqt
         // args file is the case that proves it: it names
         //     -sourceDir  /build/src/src/svg
         //     -headers    /build/src/src/svg/qsvghelper_p.h  ... x26
-        // as the paths CMake saw when it CONFIGURED, in a different
+        // as the paths CMake saw when it configured, in a different
         // derivation with a different root. Inside a task those resolve
         // nowhere, so syncqt runs, exits zero, and generates forwarding
         // headers for none of them - an include tree missing every private
@@ -573,13 +573,13 @@ fn run() -> Result<()> {
         // nothing in the syncqt task's own log to say why.
         //
         // The mapping comes from the file itself, the way the autogen plan's
-        // does. `-binaryDir` names the rspfile's OWN directory in
+        // does. `-binaryDir` names the rspfile's own directory in
         // configure-time absolute form, and the rspfile's path tells us that
         // directory's actual location now. Pairing them, and then their
         // parents up the chain, converts every prefix the file can carry.
         let before = content.len();
         let content = rewrite_rsp_roots(&content, &rsp);
-        // SYNCQT SILENTLY IGNORES RELATIVE PATHS, and that is the whole of
+        // Syncqt silently ignores relative paths, and that is the whole of
         // why no Qt module could build through this tool.
         //
         // Reproduced outside nix, same binary, same source tree, same
@@ -603,7 +603,7 @@ fn run() -> Result<()> {
         } else {
             content
         };
-        // FIRED OR NOT, once per rspfile. A rewrite that returns its input
+        // Fired or not, once per rspfile. A rewrite that returns its input
         // unchanged and a rewrite that never ran produce the same file, and
         // the failure they cause is identical and appears three tasks later.
         println!(
@@ -621,14 +621,14 @@ fn run() -> Result<()> {
             "nix-ninja-task: wrote rspfile {rsp_path} ({} bytes)",
             content.len()
         );
-        // THE ARGUMENT LIST syncqt RAN WITH, verbatim. Every syncqt
+        // The argument list syncqt ran with, verbatim. Every syncqt
         // failure so far has been "exit 0, wrong files", with the cause
         // in the rspfile and nothing in the log saying what it held.
         if cli.cmdline.contains("syncqt") {
             for l in content.lines() {
                 println!("nix-ninja-task: rsp| {l}");
             }
-            // syncqt SKIPS A HEADER THAT IS A SYMLINK, silently. It
+            // syncqt skips a header that is a symlink, silently. It
             // weakly_canonical()s every header (qtbase 6.11
             // src/tools/syncqt/main.cpp:1687), which resolves our store
             // symlink to /nix/store/..., then asks whether that string
@@ -637,11 +637,11 @@ fn run() -> Result<()> {
             // header is written, and it exits 0. Reproduced outside nix,
             // same binary, same rspfile, differing only in whether the
             // headers are files or links: 14 files against 6. So for this
-            // one consumer the inputs it names are materialized as COPIES.
+            // one consumer the inputs it names are materialized as copies.
             // Narrow on purpose: everything else reads through a link.
             let n = dereference_rsp_headers(&content)?;
             println!("nix-ninja-task: syncqt: {n} symlinked header(s) replaced by copies");
-            // NO INHERITED STAGING STATE. syncqt reads `<includeDir>/
+            // No inherited staging state. syncqt reads `<includeDir>/
             // .syncqt_staging` to decide the sync is already done, and a
             // materialized one (from a prior run's tree, via the build-dir
             // blanket) makes it skip and succeed generating nothing. The
@@ -671,15 +671,15 @@ fn run() -> Result<()> {
         }
     }
 
-    // CMake's AUTOGEN plan carries CONFIGURE-TIME ABSOLUTE PATHS, and no
+    // CMake's AUTOGEN plan carries configure-time absolute paths, and no
     // rewrite reaches them. See rewrite_autogen_info.
     rewrite_autogen_info(&cli.cmdline, &build_dir)?;
 
-    // WHAT THE COMMAND CAN SEE OF A SOURCE TREE ABOVE THE BUILD DIR. An
+    // What the command can see of a source tree above the build dir. An
     // input materialized at `../src/...` and a command told to look at
     // `../../../src/...` from a subdirectory resolve to the same place only
     // if the depth compensation is right, and when it is not the tool finds
-    // an EMPTY directory rather than a missing one: syncqt then generates
+    // an empty directory rather than a missing one: syncqt then generates
     // forwarding headers for nothing, exits zero, and says nothing.
     if cli.cmdline.contains("syncqt") {
         for probe in ["../src", "src"] {
@@ -741,20 +741,20 @@ fn run() -> Result<()> {
         std::process::exit(exit_code);
     }
 
-    // A CMAKE CUSTOM-TARGET STAMP IS A DECLARED OUTPUT NO COMMAND WRITES.
+    // A CMAKE custom-target stamp is a declared output no command writes.
     // cmake's ninja generator gives every add_custom_target an output named
     // CMakeFiles/<target>, and under real ninja the file simply never
     // exists - the edge re-runs every build, which is the always-run
     // semantics custom targets have. A task collects its declared outputs,
-    // so the absent stamp failed the task AFTER the command had succeeded
-    // (svt-av1's EbVersionHeaderGen, 2026-08-24, reproduced minimally).
+    // so the absent stamp failed the task after the command had succeeded
+    // (svt-av1's EbVersionHeaderGen, reproduced minimally).
     // Create the empty stamp for exactly this shape - exit 0, path under
     // CMakeFiles/, extensionless basename - and keep every other missing
     // output the loud error it must be: a compile whose .o is absent is a
     // broken build, and rule-of-polarity says only the stamp class may be
     // quietly satisfied.
     let is_custom_target_stamp = nix_ninja_task::is_custom_target_stamp;
-    // A CUSTOM TARGET'S BYPRODUCT IS ALSO ALLOWED TO BE ABSENT. cmake lists
+    // A custom target's byproduct is also allowed to be absent. cmake lists
     // `BYPRODUCTS` as further outputs of the stamp's edge, and a script may
     // decide at run time not to write one: doxygen's git_watcher.cmake
     // writes generated_src/git_state only on a run that finds the
@@ -764,7 +764,7 @@ fn run() -> Result<()> {
     // `add_custom_command` OUTPUT has no stamp and stays the loud error
     // (raptor2's turtle_parser.tab.c is a package defect and must fail).
     //
-    // UNLESS A LATER STEP READS IT. A byproduct some command takes as an
+    // Unless a later step reads it. A byproduct some command takes as an
     // explicit or implicit input is content, and an empty stand-in lets
     // that command succeed on nothing: a hipify edge declaring
     // `units/scale.hip`, a header and a stamp would hand the compile an
@@ -798,7 +798,7 @@ fn run() -> Result<()> {
             if let Some(parent) = bp.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            // SAY SO ON FAILURE TOO. On success this printed; on failure
+            // Say so on failure too. On success this printed; on failure
             // it printed nothing, and the task then died on a missing
             // declared output with no hint that the stamp was attempted.
             match fs::write(bp, b"") {
@@ -844,8 +844,8 @@ fn run() -> Result<()> {
         "nix-ninja-task: Finished! Copying {} build outputs to derivation output paths",
         outputs.len(),
     );
-    // WHAT A DIRECTORY OUTPUT ACTUALLY HOLDS, before it is copied out. A
-    // tree output is the only output whose CONTENTS are not knowable from the
+    // What a directory output actually holds, before it is copied out. A
+    // tree output is the only output whose contents are not knowable from the
     // graph, so it is the only one where "the task succeeded" and "the task
     // produced what its consumers need" come apart silently. syncqt exits
     // zero having written five forwarding headers or five hundred, and the
@@ -854,7 +854,7 @@ fn run() -> Result<()> {
     for output in maybe_trees {
         if output.build_path.is_dir() {
             let mut n = 0usize;
-            // AN UNREADABLE ENTRY MANUFACTURES A LOW COUNT, and a low count
+            // An unreadable entry MANUFACTURES a low count, and a low count
             // is this block's alarm - it exists to catch "syncqt exited 0
             // having written 5 headers instead of 500". Swallowing the error
             // silently produces the very symptom it watches for, so count
@@ -954,9 +954,9 @@ fn children_peak_rss_kib() -> Option<u64> {
     (rc == 0).then(|| unsafe { usage.assume_init() }.ru_maxrss.max(0) as u64)
 }
 
-/// The PRODUCER side of the SONAME-alias class. The build-dir aliases
+/// The producer side of the SONAME-alias class. The build-dir aliases
 /// above make a consumer's sandbox look like a real build dir, but a
-/// consumer whose RUNPATH was rewritten to the ABSOLUTE store path of
+/// consumer whose RUNPATH was rewritten to the absolute store path of
 /// this task's output (nix's cc-wrapper does that at link time) never
 /// looks in its build dir at all: the loader opens
 /// `<store-object>/orc/` and finds only the real versioned file,
@@ -966,7 +966,7 @@ fn children_peak_rss_kib() -> Option<u64> {
 /// object holds only `liborc-0.4.so.0.42.0` - exit 127 with every
 /// input present. So after copying a file output, recreate any alias
 /// whose (same-dir, single-component) target chain ends at that file,
-/// INSIDE the output object, where the relative link resolves against
+/// inside the output object, where the relative link resolves against
 /// the real file sitting beside it.
 fn producer_alias_symlinks(store_dir: &StoreDir, outputs: &[DerivedFile], raw: Option<&str>) {
     let Some(raw) = raw else {
@@ -1073,7 +1073,7 @@ mod producer_alias_tests {
 
     #[test]
     fn the_orc_chain_lands_and_a_foreign_dir_does_not() {
-        // ONE ENTRY PER LINE, which is the encoded-list contract. This
+        // One entry per line, which is the encoded-list contract. This
         // fixture was space separated and is what caught the separator
         // change, since a space-joined list now reads as a single entry.
         let raw = [
@@ -1106,45 +1106,45 @@ mod producer_alias_tests {
         assert!(alias_closure(Path::new("orc"), "orcc", &aliases).is_empty());
     }
 
-    /// Each refusal reached ALONE. The arm above refuses `../out.so` and
-    /// `/nix/store/x.so` through the ONE test they share, `contains('/')`,
+    /// Each refusal reached alone. The arm above refuses `../out.so` and
+    /// `/nix/store/x.so` through the one test they share, `contains('/')`,
     /// so the absolute-link and empty-target guards were exercised by
     /// nothing and could be deleted with that arm green.
     #[test]
     fn each_refusal_is_the_only_reason_its_input_is_dropped() {
         // control: the plain shape is admitted
         assert_eq!(same_dir_aliases("orc/l.so=l.so.1").len(), 1);
-        // an ABSOLUTE link with a clean target: only `is_absolute` refuses it
+        // an absolute link with a clean target: only `is_absolute` refuses it
         assert!(same_dir_aliases("/abs/l.so=l.so.1").is_empty());
-        // an EMPTY target: only `is_empty` refuses it
+        // an empty target: only `is_empty` refuses it
         assert!(same_dir_aliases("orc/l.so=").is_empty());
         // a target with a separator: only `contains('/')` refuses it
         assert!(same_dir_aliases("orc/l.so=sub/l.so.1").is_empty());
     }
 }
 
-/// Split the inputs into the ones the command EDITS IN PLACE and the rest.
+/// Split the inputs into the ones the command edits in place and the rest.
 ///
-/// A PATH THIS TASK BOTH RECEIVES AND DECLARES AS AN OUTPUT IS ONE THE COMMAND
-/// WRITES. `create_symlinks` would place it as a link into the read-only
-/// store, and the write then fails. TWO SHAPES, and they were found one at a
+/// A path this task both receives and declares as an output is one the command
+/// writes. `create_symlinks` would place it as a link into the read-only
+/// store, and the write then fails. Two shapes, and they were found one at a
 /// time:
 ///
 /// - a DIRECTORY: ExternalProject's patch step runs `patch` inside
 ///   `SOURCE_DIR`, which refuses a link into the store ("is not a regular
-///   file -- refusing to patch"). It is copied WHOLE so the command edits real
+///   file -- refusing to patch"). It is copied whole so the command edits real
 ///   files and the edited tree is what the output captures.
 /// - a FILE: mesa-libclc 22.1.8.3 declares the transformed depfile
 ///   `CMakeFiles/d/<hash>.d` as both an input of the compile edge and one of
 ///   its outputs, and the command's own second half,
 ///   `cmake -E cmake_transform_depfile ... <that path>`, writes it. Through the
-///   0444 link cmake exits **2 with NO output at all**, which the task
+///   0444 link cmake exits **2 with no output at all**, which the task
 ///   propagates, so the failure is a silent 4-line log that reads as a reader
 ///   defect or a race.
 ///
-/// THE TEST IS THE COLLISION, NOT THE KIND. The earlier version asked
+/// The test is the collision, not the kind. The earlier version asked
 /// `declared && is_dir()`, so the FILE case fell through to the symlink path.
-/// The caller still branches on kind when it COPIES - `copy_tree` for a
+/// The caller still branches on kind when it copies - `copy_tree` for a
 /// directory, a writable single-file copy otherwise - because that decision is
 /// about how to copy, not about whether to.
 fn partition_edit_in_place(
@@ -1172,8 +1172,8 @@ fn build_root(nix_build_top: Option<std::ffi::OsString>) -> PathBuf {
 }
 
 /// The build dir a task runs in. The driver names `/build/...`, the sandbox
-/// path, whenever it passes one; that path is moved under ROOT, so a build
-/// without a sandbox runs where it can write. With ROOT `/build` every path
+/// path, whenever it passes one; that path is moved under root, so a build
+/// without a sandbox runs where it can write. With root `/build` every path
 /// is returned as given. A path outside `/build` is the caller's and is kept.
 fn task_build_dir(given: Option<PathBuf>, root: &Path) -> PathBuf {
     match given {
@@ -1245,7 +1245,7 @@ fn rewrite_rsp_roots(content: &str, rsp: &Path) -> String {
         Err(_) => actual.to_path_buf(),
     };
     // Longest first, and through placeholders, because each pair's
-    // replacement CONTAINS the shorter pairs' text - the same nesting that
+    // replacement contains the shorter pairs' text - the same nesting that
     // made two sequential replaces corrupt each other in the autogen plan.
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut from = Some(Path::new(bd));
@@ -1330,7 +1330,7 @@ fn absolutize_rsp(content: &str, cmdline: &str) -> String {
     };
     let mut out = String::with_capacity(content.len() * 2);
     let mut n = 0usize;
-    // A `-...Dir` flag's VALUE is a directory syncqt may be about to CREATE,
+    // A `-...Dir` flag's VALUE is a directory syncqt may be about to create,
     // so existence cannot decide for it. `-privateIncludeDir` names the tree
     // that does not exist until syncqt makes it, and leaving that one
     // relative is enough on its own to lose every private forwarding header
@@ -1354,7 +1354,7 @@ fn absolutize_rsp(content: &str, cmdline: &str) -> String {
             n += 1;
             continue;
         }
-        // EXISTENCE DECIDES, as it does everywhere else in this tool. A
+        // Existence decides, as it does everywhere else in this tool. A
         // relative token that resolves to nothing is not a path we can
         // repair, and inventing an absolute spelling for it would replace a
         // silent miss with a confident wrong answer.
@@ -1367,7 +1367,7 @@ fn absolutize_rsp(content: &str, cmdline: &str) -> String {
             out.push_str(line);
         }
     }
-    // WHAT THE REWRITTEN LIST ACTUALLY POINTS AT. A count of rewritten
+    // What the rewritten list actually points at. A count of rewritten
     // tokens says the rewrite ran; it does not say the result resolves, and
     // syncqt answers both cases the same way - exit 0, no output, no headers.
     // Report the two values everything else depends on, and whether the
@@ -1419,10 +1419,10 @@ fn absolutize_rsp(content: &str, cmdline: &str) -> String {
 fn cd_prologue_dir(cmdline: &str) -> Option<&str> {
     let after = cmdline.strip_prefix("cd ")?;
     let (dir, _) = after.split_once(" && ")?;
-    // An absolute target is a sandbox escape UNLESS it is under /build,
+    // An absolute target is a sandbox escape unless it is under /build,
     // which is this task's own writable tree: under the exact mirror the
     // driver ships the original command line, whose cd target is the
-    // configure-time `/build/<src>/src/...` (qtsvg, 2026-08-23: "can't cd
+    // configure-time `/build/<src>/src/...` (qtsvg: "can't cd
     // to /build/.../src/plugins/iconengines/svgiconengine").
     if dir.is_empty() || (dir.starts_with('/') && !dir.starts_with("/build/")) {
         return None;
@@ -1430,9 +1430,9 @@ fn cd_prologue_dir(cmdline: &str) -> Option<&str> {
     Some(dir)
 }
 
-/// A `cd` TARGET IS NOT AN INPUT, SO NOTHING MATERIALIZES IT. The task
+/// A `cd` target is not an input, so nothing materializes it. The task
 /// creates directories for its declared outputs and materializes the files
-/// it declares as inputs; a directory that merely has to EXIST for the shell
+/// it declares as inputs; a directory that merely has to exist for the shell
 /// to enter it is in neither set. CMake's out-of-source layout produces
 /// exactly that: a custom command cds into a source subdirectory while every
 /// file it touches lives under the build tree, so the target holds no input
@@ -1443,7 +1443,7 @@ fn cd_prologue_dir(cmdline: &str) -> Option<&str> {
 /// rather than as a directory nobody was asked to make.
 ///
 /// Creating it is safe because the command's own paths are already rewritten
-/// to resolve from it: the cwd's CONTENT is not what the command reads, only
+/// to resolve from it: the cwd's content is not what the command reads, only
 /// its position. An absolute target is left alone - that is a path outside
 /// the task's tree and creating it would be the sandbox escape the path
 /// rewriting exists to prevent.
@@ -1473,12 +1473,12 @@ fn json_string_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     Some(&after[..end])
 }
 
-/// CMAKE'S AUTOGEN PLAN IS A THIRD CARRIER OF ABSOLUTE PATHS, and until this
+/// CMAKE'S AUTOGEN plan is a third CARRIER of absolute paths, and until this
 /// existed nothing rewrote it.
 ///
-/// nix-ninja rewrites absolute ancestor prefixes in the COMMAND LINE, and it
-/// rewrites and re-ships RSPFILE CONTENT. A Qt module's automoc step reads
-/// neither: cmake writes `AutogenInfo.json` at CONFIGURE time with the paths
+/// nix-ninja rewrites absolute ancestor prefixes in the command line, and it
+/// rewrites and re-ships rspfile content. A Qt module's automoc step reads
+/// neither: cmake writes `AutogenInfo.json` at configure time with the paths
 /// it saw then, and a task materializes the same tree at a different root, so
 /// every path in the file dangles. cmake reports it as
 ///
@@ -1498,7 +1498,7 @@ fn json_string_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 /// relative step from the new binary dir lands on the new source dir. Deepest
 /// prefix first, because a shallower one is a prefix of it.
 ///
-/// The rewritten file REPLACES the materialized symlink, so the command line
+/// The rewritten file replaces the materialized symlink, so the command line
 /// needs no change and nothing else has to learn a second spelling.
 fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<()> {
     if !cmdline.contains("cmake_autogen") {
@@ -1542,10 +1542,10 @@ fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<()> {
         // The source dir's relationship to the binary dir is preserved.
         let rel = pathdiff_lexical(&js, &jb);
         let actual_s = lexical_normalize(&format!("{actual_b}/{rel}"));
-        // ONE PASS, VIA A PLACEHOLDER, because two sequential replaces
+        // One pass, via a placeholder, because two sequential replaces
         // corrupt each other here. The source dir is a PREFIX of the binary
         // dir (`/build/src` and `/build/src/build`), and the replacement for
-        // the binary dir CONTAINS the source dir's text - measured:
+        // the binary dir contains the source dir's text - measured:
         //     /build/src/build/include/x.h
         //   -> /build/source/build/src/build/include/x.h   (binary dir done)
         //   -> /build/source/build/source/build/src/build/include/x.h
@@ -1567,10 +1567,10 @@ fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Replace the binary dir and the source dir in ONE pass through a
+/// Replace the binary dir and the source dir in one pass through a
 /// placeholder. The source dir is a prefix of the binary dir and the
 /// binary dir's replacement contains the source dir's text, so two
-/// sequential replaces corrupt each other. The test calls THIS function,
+/// sequential replaces corrupt each other. The test calls this function,
 /// so inverting the order here fails it; a test that reimplemented the
 /// three replaces locally stayed green against any order in production.
 fn rewrite_nested_roots(text: &str, jb: &str, js: &str, actual_b: &str, actual_s: &str) -> String {
@@ -1614,8 +1614,8 @@ fn lexical_normalize(p: &str) -> String {
 /// The inputs a `cmake -P` SCRIPT will hand to `file(ARCHIVE_CREATE ... PATHS ...)`,
 /// which refuses anything that is not a regular file.
 ///
-/// A SYMLINK INTO THE STORE IS NOT A REGULAR FILE to cmake's archiver, so the
-/// task must COPY these rather than link them. qtbase 6.11.2's rcc step is the
+/// A symlink into the store is not a regular file to cmake's archiver, so the
+/// task must copy these rather than link them. qtbase 6.11.2's rcc step is the
 /// witness: `file(ARCHIVE_CREATE FORMAT raw COMPRESSION GZip PATHS
 /// <mimetypes xml>)` died `archive_write_header: Raw format only supports
 /// filetype AE_IFREG`, and every Qt package and the KDE stack behind them
@@ -1623,7 +1623,7 @@ fn lexical_normalize(p: &str) -> String {
 /// against a symlink reproduces the error and against a regular file writes the
 /// archive.
 ///
-/// WHY THE TASK AND NOT THE DRIVER: the signal is composed at run time from
+/// Why the task and not the driver: the signal is composed at run time from
 /// values only the command line carries. `QtCompressMimeDatabase.cmake` does
 /// `set(qmimeprovider_db_data_file "${INPUT_FILE}")` then
 /// `file(ARCHIVE_CREATE OUTPUT "${qmimeprovider_db_data_file}" PATHS
@@ -1631,7 +1631,7 @@ fn lexical_normalize(p: &str) -> String {
 /// values. The task has the cmdline and the script bytes, so it resolves them
 /// itself; pushing a list from the driver would re-key every derivation.
 ///
-/// DELIBERATELY CONSERVATIVE: it returns the files it can PROVE are archived,
+/// Deliberately conservative: it returns the files it can PROVE are archived,
 /// and a script it cannot parse yields an empty set, which is the placement
 /// every task had before this arm existed.
 /// The script a `cmake -P <script>` invocation runs, as spelled on the line.
@@ -1657,7 +1657,7 @@ fn cmake_d_definitions(cmdline: &str) -> Vec<(String, String)> {
 }
 
 /// Whether the script calls `file(ARCHIVE_CREATE ...)` at all, which is what
-/// makes a `-D`-named input archivable. The call's own `PATHS` value is NOT
+/// makes a `-D`-named input archivable. The call's own `PATHS` value is not
 /// followed: it is composed from variables the script sets (qtbase's is
 /// `${mimetypes_resource_file_minified}`, set from `${INPUT_FILE}` through a
 /// macro), so a one-step expansion resolves nothing and drops the file in
@@ -1684,24 +1684,24 @@ fn cmake_call_bodies(text: &str, name: &str) -> Vec<String> {
     out
 }
 
-/// The input a command-path spelling names, matched by TAIL rather than by root.
+/// The input a command-path spelling names, matched by tail rather than by root.
 ///
-/// THE COMMAND SPELLS THE HOST PATH WHILE THE TASK RUNS UNDER ITS OWN ROOT, and
+/// The command spells the host path while the task runs under its own root, and
 /// that is why the first three versions of this arm carried nothing. Measured on
 /// qtbase 6.11.2: the task's `build_dir` is `/build/source/build`, the command's
 /// `-D` value spells `/build/qtbase-everywhere-src-6.11.2/src/corelib/...`, and
 /// the input's own `build_path` is `../src/corelib/...`. Resolving the input
 /// under the task's root gives `/build/source/src/corelib/...`; resolving the
-/// spelling under the same root gives `/build/qtbase-.../src/corelib/...`. THE
-/// TWO DIFFER ONLY IN THEIR ROOT, because the sandbox tree MIRRORS the source
+/// spelling under the same root gives `/build/qtbase-.../src/corelib/...`. The
+/// two differ only in their root, because the sandbox tree MIRRORS the source
 /// tree, so the trailing components are the identity.
 ///
-/// A DIAGNOSTIC FOUND THIS, not reading: the arm printed an empty set while its
+/// A diagnostic found this, not reading: the arm printed an empty set while its
 /// own script-path lookup resolved correctly, and the printed `build_dir` named
 /// the wrong root. Instrument a predicate that matches on paper but does not
 /// fire, rather than reasoning about it a fourth time.
 ///
-/// THE LONGEST MATCH WINS, and one trailing component is not enough: two trees
+/// The longest match wins, and one trailing component is not enough: two trees
 /// can both hold a `config.h`.
 fn find_input_by_command_spelling<'a>(
     inputs: &'a [DerivedFile],
@@ -1724,7 +1724,7 @@ fn find_input_by_command_spelling<'a>(
         {
             n += 1;
         }
-        // TWO OR MORE, the smallest run that names a file in a directory rather
+        // Two or more, the smallest run that names a file in a directory rather
         // than a bare basename.
         if n >= 2 && best.is_none_or(|(_, bn)| n > bn) {
             best = Some((input, n));
@@ -1745,16 +1745,16 @@ fn archived_by_cmake_script(
     let Some(script) = cmake_p_script(cmdline) else {
         return out;
     };
-    // READ THE SCRIPT FROM ITS STORE PATH, NOT ITS BUILD PATH. At this point
+    // Read the script from its store path, not its build path. At this point
     // nothing is placed on disk yet - `create_symlinks_with` runs immediately
     // after - so `build_dir.join(script)` is a path to a file that does not
-    // exist, the read fails, and the arm returns an empty set IN SILENCE. That
+    // exist, the read fails, and the arm returns an empty set in silence. That
     // is what the first two versions of this did, and the diagnostic that found
     // it printed `archive_copy={}` with the script path resolving correctly.
     // The script is one of the inputs, so its store path is what to open; its
     // build path is only how the COMMAND spells it.
-    // THE SAME TAIL MATCH THE CANDIDATES USE, because the script's spelling
-    // differs from its input the same way: the command names it under the HOST
+    // The same tail match the candidates use, because the script's spelling
+    // differs from its input the same way: the command names it under the host
     // root while the input's build path is relative to the task's.
     let Some(src) = find_input_by_command_spelling(inputs, build_dir, &script) else {
         return out;
@@ -1766,33 +1766,33 @@ fn archived_by_cmake_script(
     let text = String::from_utf8_lossy(&bytes);
     // A script that archives nothing needs no copy, whatever its `-D` values
     // name. This is what keeps the arm from copying a file a script merely
-    // READS.
+    // reads.
     if !cmake_archives_something(&text) {
         return out;
     }
-    // WHAT TO COPY, AND WHY THE `PATHS` VALUE CANNOT BE FOLLOWED TO IT.
+    // What to copy, and why the `PATHS` value cannot be followed to it.
     // The archive call names its input through a variable the script composes -
     // qtbase's is `PATHS ${mimetypes_resource_file_minified}`, set from
     // `${INPUT_FILE}` by a macro through `PARENT_SCOPE` - so expanding the
-    // `PATHS` text against the `-D` values in one step resolves NOTHING and the
+    // `PATHS` text against the `-D` values in one step resolves nothing and the
     // candidate is dropped in silence. That is exactly what the first version of
     // this reader did, and the real task still failed with it: measured on
     // qtbase 6.11.2, `tika-mimetypes.xml` stayed a symlink and CMake aborted.
     //
-    // SO THE RULE IS THE COMMAND LINE'S OWN VALUES, which is a WEAKER CLAIM AND
-    // A SAFER ONE: a `-D` value that resolves to a file this task RECEIVED is a
+    // So the rule is the command line's own values, which is a WEAKER claim and
+    // a SAFER one: a `-D` value that resolves to a file this task RECEIVED is a
     // file the command hands to cmake, and a script that calls
     // `ARCHIVE_CREATE` may archive any of them. Measured on the failing task:
-    // of four `-D` values exactly ONE resolves to a received input, and it is
+    // of four `-D` values exactly one resolves to a received input, and it is
     // the file that gets archived. The `ARCHIVE_CREATE` requirement is what
-    // keeps a `-P` script that merely READS a file from copying it.
+    // keeps a `-P` script that merely reads a file from copying it.
     let defs = cmake_d_definitions(cmdline);
     for (_, value) in &defs {
         if value.is_empty() {
             continue;
         }
-        // THE COMMAND SPELLS THE HOST PATH WHILE THE TASK RUNS UNDER ITS OWN
-        // ROOT, so the two are matched by TAIL: see
+        // The command spells the host path while the task runs under its own
+        // root, so the two are matched by tail: see
         // `find_input_by_command_spelling` for the measurement. Only a file
         // this task RECEIVED can be copied; a generated one is not here yet,
         // and its absence is not this arm's business.
@@ -1803,9 +1803,9 @@ fn archived_by_cmake_script(
     out
 }
 
-/// Run CMDLINE under `/bin/sh -c` in DIR, sourcing PRELUDE first when given.
+/// Run cmdline under `/bin/sh -c` in DIR, sourcing PRELUDE first when given.
 ///
-/// The `cd` prologue is read from the BARE command, before the prelude line
+/// The `cd` prologue is read from the bare command, before the prelude line
 /// is composed in front of it: `cd_prologue_dir` recognizes a prologue only
 /// at the start of the string, so reading the composed one found none and a
 /// step that enters a directory no input creates failed only when a prelude
@@ -1848,7 +1848,7 @@ fn shell_command(dir: &Path, cmdline: &str) -> Command {
 /// Run the command with its output copied to `log_path` as well as to this
 /// process's own streams.
 ///
-/// BOTH, not one. The derivation's log stays what it was, which is what a
+/// Both, not one. The derivation's log stays what it was, which is what a
 /// person reads when a build fails, and the file is what the driver reads.
 /// Sending the output only to the file would empty every task log under
 /// `-v`, trading one blind reader for another.
@@ -1916,7 +1916,7 @@ mod cd_prologue_tests {
             Some("../src/svg")
         );
         assert_eq!(cd_prologue_dir("cd src/core && tool a"), Some("src/core"));
-        // NEGATIVE CONTROLS, and the absolute one is the important half: a
+        // Negative controls, and the absolute one is the important half: a
         // path outside the task's tree is not ours to create, and doing so
         // would be the sandbox escape the path rewriting exists to prevent.
         assert_eq!(cd_prologue_dir("/nix/store/x/bin/cc -c a.cpp"), None);
@@ -2000,7 +2000,7 @@ mod autogen_rewrite_tests {
             json_string_value(text, "CMAKE_SOURCE_DIR"),
             Some("/build/src")
         );
-        // NEGATIVE CONTROL: an absent key must return None, because the
+        // Negative control: an absent key must return None, because the
         // caller leaves the file untouched on None and half-rewriting it
         // would be worse than not rewriting it at all.
         assert_eq!(json_string_value(text, "CMAKE_NOT_A_KEY"), None);
@@ -2014,9 +2014,9 @@ mod autogen_rewrite_tests {
 
     #[test]
     fn nested_prefixes_do_not_rewrite_each_other() {
-        // THE SOURCE DIR IS A PREFIX OF THE BINARY DIR in every out-of-source
+        // The source dir is a PREFIX of the binary dir in every out-of-source
         // CMake layout, so two sequential replaces corrupt each other: the
-        // binary dir's replacement CONTAINS the source dir's text. This is
+        // binary dir's replacement contains the source dir's text. This is
         // the exact pair measured on qtsvg.
         let jb = "/build/src/build";
         let js = "/build/src";
@@ -2030,7 +2030,7 @@ mod autogen_rewrite_tests {
             "\"/build/source/build/src/build/include/QtSvg/x.h\" \"/build/source/build/src/svg/y.cpp\""
         );
 
-        // NEGATIVE CONTROL: the naive two-replace order produces the mangled
+        // Negative control: the naive two-replace order produces the mangled
         // path this guards against. If this ever stops differing, the
         // placeholder is unnecessary and the bug it fixes was impossible.
         let naive = text.replace(jb, actual_b).replace(js, actual_s);
@@ -2056,14 +2056,14 @@ mod rsp_root_tests {
         assert!(out.contains("-sourceDir /work/t/src/src/svg"), "{out}");
         assert!(out.contains("/work/t/src/src/svg/a_p.h"), "{out}");
         assert!(out.contains("/work/t/src/build/include/QtSvg/x.h"), "{out}");
-        // A PRECISE NEGATIVE, not a substring hunt. "/build/src" appears
-        // inside the CORRECT answer - /work/t/src/build/src/svg - so
+        // A precise negative, not a substring hunt. "/build/src" appears
+        // inside the correct answer - /work/t/src/build/src/svg - so
         // asserting its absence fails on a passing rewrite. What must be
         // gone is the configure-time SOURCE root as a whole path.
         assert!(!out.contains("/build/src/src/svg"), "{out}");
         assert!(!out.contains("/build/src/build"), "{out}");
 
-        // NEGATIVE CONTROLS: no key, and a relative key. An rspfile carrying
+        // Negative controls: no key, and a relative key. An rspfile carrying
         // no configure-time root needs no rewrite, and inventing one would
         // corrupt a file that was already correct.
         assert_eq!(rewrite_rsp_roots("-flag value", rsp), "-flag value");
@@ -2141,7 +2141,7 @@ mod edit_in_place_tests {
     use std::collections::HashSet;
     use std::path::Path;
 
-    /// Built through the SAME constructor the task uses, so the fixture cannot
+    /// Built through the same constructor the task uses, so the fixture cannot
     /// drift from the real encoding.
     fn df(build_path: &str) -> DerivedFile {
         let store_dir: crate::StoreDir = "/nix/store".parse().unwrap();
@@ -2152,14 +2152,14 @@ mod edit_in_place_tests {
         .unwrap()
     }
 
-    /// A FILE THAT IS BOTH AN INPUT AND A DECLARED OUTPUT IS WRITTEN BY THE
-    /// COMMAND, so it must be diverted and copied writable. mesa-libclc's
+    /// A file that is both an input and a declared output is written by the
+    /// command, so it must be diverted and copied writable. mesa-libclc's
     /// `CMakeFiles/d/<hash>.d` is exactly this, and the old test
     /// (`declared && is_dir()`) let it fall through to the read-only symlink,
     /// where `cmake -E cmake_transform_depfile` exited 2 with no output.
     ///
-    /// THE NEGATIVE CONTROL IS THE SECOND ARM: a plain input that no output
-    /// declares must NOT be diverted, or every input would be copied and the
+    /// The negative control is the second arm: a plain input that no output
+    /// declares must not be diverted, or every input would be copied and the
     /// symlink materialization the whole design rests on would be gone.
     #[test]
     fn a_file_declared_as_an_output_is_diverted_and_a_plain_input_is_not() {
@@ -2319,7 +2319,7 @@ mod cmake_archive_tests {
         assert!(read.is_empty(), "{read:?}");
     }
 
-    /// THE REAL SCRIPT, verbatim from `QtCompressMimeDatabase.cmake` in qtbase
+    /// The real script, verbatim from `QtCompressMimeDatabase.cmake` in qtbase
     /// 6.11.2: the archive call names its input through a variable the script
     /// composes, which is why following `PATHS` resolves nothing.
     const QT_SCRIPT: &str = r#"
@@ -2356,7 +2356,7 @@ mod cmake_archive_tests {
         assert_eq!(cmake_p_script("gcc -c a.c"), None);
     }
 
-    /// THE CANDIDATES COME FROM `-D`, because the `PATHS` value cannot be
+    /// The candidates come from `-D`, because the `PATHS` value cannot be
     /// followed. On the real task four `-D` values are present and exactly one
     /// resolves to a received input, which is the file archived.
     #[test]

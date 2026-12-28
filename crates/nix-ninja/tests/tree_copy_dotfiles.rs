@@ -1,4 +1,4 @@
-//! A tree output keeps its dot FILES; only tools' state DIRECTORIES are
+//! A tree output keeps its dot FILES; only tools' state directories are
 //! dropped, `.syncqt_staging` excepted. wayland 1.25.0's mdbook `book` tree
 //! lost `.nojekyll`, which the plain build ships.
 

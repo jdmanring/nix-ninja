@@ -64,14 +64,14 @@ pub struct Cli {
 
     /// Keep going until N jobs fail (0 means never stop)
     ///
-    /// NOT accept-and-ignore: this is ninja's spelling of a capability the
+    /// Not accept-and-ignore: this is ninja's spelling of a capability the
     /// driver already has. `NIX_NINJA_KEEP_GOING=1` abandons a failed task's
     /// dependents while every independent subtree drains, which is exactly
     /// what `-k` asks for, and it was reachable only through the
     /// environment. ninja's default is 1 - stop after the first failure -
     /// so any other value means keep going.
     ///
-    /// DEFER(a caller that passes -k N for N greater than 1): the COUNT is
+    /// DEFER(a caller that passes -k N for N greater than 1): the count is
     /// not honored. ninja stops after N failures; `build.rs` reads one
     /// boolean, so every N other than 1 behaves as `-k 0`. The observed
     /// callers pass 0, and a driver that keeps going too long fails no build
@@ -81,7 +81,7 @@ pub struct Cli {
 
     /// Do not show progress status
     ///
-    /// ACCEPTED AND IGNORED, deliberately. Every line this driver prints on
+    /// Accepted and ignored, deliberately. Every line this driver prints on
     /// a build is already on stderr and the progress tick is one line per
     /// 500 tasks, so honoring it would save almost nothing; rejecting it
     /// exits 2 having built nothing, which is worse than being louder than
@@ -93,7 +93,7 @@ pub struct Cli {
 
     /// Enable debugging (use `-d list` to list modes)
     ///
-    /// ACCEPTED AND IGNORED: none of ninja's debug modes exist here, and
+    /// Accepted and ignored: none of ninja's debug modes exist here, and
     /// this tree's own diagnostics are behind env vars. Same direction as
     /// `--quiet`.
     #[arg(short = 'd', hide = true)]
@@ -101,7 +101,7 @@ pub struct Cli {
 
     /// Adjust warnings
     ///
-    /// ACCEPTED AND IGNORED, and this one is not cosmetic: `-w dupbuild=err`
+    /// Accepted and ignored, and this one is not cosmetic: `-w dupbuild=err`
     /// asks for duplicate build statements to be an ERROR, so ignoring it
     /// leaves this driver more permissive than the ninja the caller thinks
     /// it is running. That is the safe direction - a build that would have
@@ -377,7 +377,7 @@ fn invocation(cli: &Cli) -> String {
     .iter()
     .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}")))
     .collect();
-    // THE DRIVER BUILD IS PART OF HOW A PASS RAN. A tree whose records a
+    // The driver build is part of how a pass ran. A tree whose records a
     // different driver wrote (a kept failed round, swept with a fixed
     // driver) reused that driver's task derivations for every edge it had
     // emitted, so no fix to such an edge could take effect: the grit edge
@@ -413,7 +413,7 @@ fn invocation(cli: &Cli) -> String {
 fn print_transcripts(rpc_client: &BuilderRpcClient, store_dir: &StoreDir, build_dir: &Path) {
     let verbose_logs = task::take_collected_verbose_logs();
     if !verbose_logs.is_empty() {
-        // ESCALATING: a generator PARSES this output. An empty transcript is
+        // ESCALATING: a generator parses this output. An empty transcript is
         // not a slower next run, it is a wrongly configured project.
         match local::copy_derived_files(
             rpc_client,
@@ -426,7 +426,7 @@ fn print_transcripts(rpc_client: &BuilderRpcClient, store_dir: &StoreDir, build_
                 for log in &verbose_logs {
                     let path = build_dir.join(&log.build_path);
                     match std::fs::read(&path) {
-                        // STDOUT, which is where ninja puts a command's
+                        // Stdout, which is where ninja puts a command's
                         // output and where a generator looks for it. The
                         // data-channel rule this tree keeps is about the
                         // three subcommands whose stdout is parsed, and a
@@ -472,7 +472,7 @@ pub fn report_pass() -> Result<()> {
 /// on entry means the "real" ninja led back here, which would loop forever.
 pub const HANDED_OFF_VAR: &str = "NIX_NINJA_HANDED_TO_REAL_NINJA";
 
-/// The real ninja to hand this invocation to, when it is a TEST SUITE's own
+/// The real ninja to hand this invocation to, when it is a test suite's own
 /// build rather than the derivation's.
 ///
 /// A drop-in that shadows `ninja` on PATH for a whole derivation also
@@ -530,7 +530,7 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     if cli.print_version {
-        // A VERSION IS A PROMISE TO ACCEPT WHAT THE GENERATOR THEN EMITS,
+        // A version is a promise to accept what the generator then emits,
         // not a claim about what happens to be implemented. CMake reads this
         // number and decides which constructs to write; below a gate it
         // declines to generate them and we are never asked.
@@ -543,17 +543,17 @@ pub fn run() -> Result<()> {
         //   -t recompact             accepted
         //   multiple outputs         normalized_task_outputs
         //
-        // The last was the one nothing had exercised. Driven 2026-08-31 as a
+        // The last was the one nothing had exercised. Driven as a
         // two-output edge feeding two compiles: both objects built, from
         // distinct store paths, each defining its own symbol - so the edge
         // produced two files rather than one twice.
         //
-        // 1.10 RATHER THAN 1.10.2, deliberately: metadata on regeneration is
+        // 1.10 rather than 1.10.2, deliberately: metadata on regeneration is
         // gated at 1.10.2 and is not implemented. 1.11 wants C++ dyndep and
         // a code page, so this is the highest honest number.
         //
-        // BELOW THIS, NO FORTRAN PROJECT USING THE NINJA GENERATOR
-        // CONFIGURES AT ALL. CMake refuses outright, naming 1.10, which is
+        // Below this, no FORTRAN project using the NINJA generator
+        // configures at all. CMake refuses outright, naming 1.10, which is
         // what liblapack died on before it reached anything of ours.
         //
         // And it is why `-x` above had to be accepted first: meson sends
@@ -569,9 +569,9 @@ pub fn run() -> Result<()> {
     }
     let build_dir = std::env::current_dir().context("current_dir")?;
 
-    // `-k` REACHES THE EXISTING MECHANISM RATHER THAN A NEW ONE. The builder
+    // `-k` reaches the existing mechanism rather than a new one. The builder
     // reads NIX_NINJA_KEEP_GOING, whose comment already says it is ninja's
-    // -k; setting it here is the smallest honest bridge and keeps ONE place
+    // -k; setting it here is the smallest honest bridge and keeps one place
     // deciding what keep-going means. ninja's default is 1 - stop after the
     // first failure - so only another value asks to continue.
     // Single-threaded at this point, before any builder starts.
@@ -589,7 +589,7 @@ pub fn run() -> Result<()> {
         return subtool(&build_dir, &cli.store_dir, &tool, cli.targets.clone());
     }
 
-    // $out is the NAMED target's: with none named, `build` would take the
+    // $out is the named target's: with none named, `build` would take the
     // `default` statements, resolve every edge they reach, and then refuse
     // the count, or submit a lone default the caller never asked for.
     if !cli.is_output_derivation && (cli.collect || cli.install.is_some()) {
@@ -611,10 +611,10 @@ pub fn run() -> Result<()> {
         ));
     }
 
-    // BEFORE ANYTHING READS THE BUILD DIR, and held until this pass has
+    // Before anything reads the build dir, and held until this pass has
     // placed its outputs: a later pass resolves against the directory as
     // the first pass found it (configure_state).
-    // NEVER ON THE COMPILER ROUTE: there thousands of drivers share one tree
+    // Never on the compiler route: there thousands of drivers share one tree
     // concurrently (NIX_NINJA_NO_BUILD_DIR_SCAN, no walk, so no record), and
     // one moving files aside would pull them from under the others.
     let scanned =
@@ -661,9 +661,9 @@ pub fn run() -> Result<()> {
         )
         .context("reading the build directory as the first pass found it")?
     };
-    // RETAIN ONLY WHERE A READER CAN RUN. The map's sole reader is
+    // Retain only where a reader can run. The map's sole reader is
     // `clone_drv`, and it is reached from two places: `submit_outer_output`,
-    // which needs ONE drv and only exists on the output-derivation path, and
+    // which needs one drv and only exists on the output-derivation path, and
     // `-t drv`, which is a different process. A local-mode drive (the
     // consumer's route) therefore retains one ATerm per task with nothing
     // that will ever read one, and the map is monotonic for the life of the
@@ -752,8 +752,8 @@ pub fn run() -> Result<()> {
             &derived_files,
             &all_outputs,
         );
-        // A PLACEHOLDER THE RESTORE COULD NOT REACH FAILS THE RUN; IT IS
-        // NEVER ANSWERED BY BUILDING AGAIN. Re-running every task keyed to
+        // A placeholder the restore could not reach fails the run; it is
+        // never answered by building again. Re-running every task keyed to
         // the real outer paths rebuilt the run a second time (the whole
         // graph on the ninja route), so it is no longer done.
         let unplaced = placed.map_err(|e| {
@@ -813,25 +813,25 @@ pub fn run() -> Result<()> {
             }
         }
 
-        // UPSTREAM #17, STEPS TWO AND THREE. Step one made the depfile a
+        // Upstream #17, steps two and three. Step one made the depfile a
         // declared content-addressed output of each task; this puts those
         // outputs back into the build directory, which is the only thing
         // standing between the existing read-back and a second run that
         // skips inference entirely.
         //
-        // WHY IT WAS NEVER REACHED: `derived_files` above is the requested
+        // Why it was never reached: `derived_files` above is the requested
         // TARGETS, so local mode materialized the final artifacts and
         // nothing else. Every per-object depfile stayed in the store as an
         // output nobody asked for, `depfile_read_back` found no file on
         // disk, and every run re-scanned from scratch. The read half has
         // been correct and unreachable.
         //
-        // Best-effort BY DESIGN, and the polarity is the point: a depfile
+        // Best-effort by design, and the polarity is the point: a depfile
         // that fails to materialize costs a scan on the next run, which is
         // the behavior that has always been in force. Failing the build
         // here would turn a cache miss into a build failure, and the
         // read-back guards freshness on its own anyway.
-        // THE COMMAND OUTPUT ninja's `-v` promises. It reaches here as a
+        // The command output ninja's `-v` promises. It reaches here as a
         // derivation OUTPUT because nothing else crosses the sandbox: the
         // driver sees no stream of a task's command and `builder-rpc-v0`'s
         // success reply carries no command output. An OUTPUT is the channel
@@ -841,7 +841,7 @@ pub fn run() -> Result<()> {
         //
         // Printed at the end rather than per task, because an output is not
         // realised at the moment its build result arrives. CMake's compiler
-        // ABI detection parses the WHOLE captured output of the build command
+        // ABI detection parses the whole captured output of the build command
         // for the link line, so where in that text the transcript sits does
         // not matter to it.
         print_transcripts(&rpc_client, &cli.store_dir, &build_dir);
@@ -849,7 +849,7 @@ pub fn run() -> Result<()> {
         let depfiles = task::take_collected_depfiles();
         if !depfiles.is_empty() {
             let n = depfiles.len();
-            // SINGLE: a depfile that does not arrive costs a scan on the next
+            // Single: a depfile that does not arrive costs a scan on the next
             // run, which is the behavior that has always been in force.
             match local::copy_derived_files(
                 &rpc_client,
@@ -895,15 +895,15 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-/// What placement leaves for later runs, IN THIS ORDER.
+/// What placement leaves for later runs, in this order.
 ///
-/// NINJA'S STATE FIRST, after the depfiles it is built from, and only for the
+/// NINJA'S state first, after the depfiles it is built from, and only for the
 /// default manifest (`start` is None otherwise): real ninja in this directory
 /// reads build.ninja, so entries from another file (the compiler drop-in's
 /// one-edge file) describe a graph nothing consults. Best effort: a failure
 /// leaves real ninja reading the tree as dirty, which is what it read before.
 ///
-/// THE PLACEMENT JOURNAL LAST (configure_state), because `ninja_state::write`
+/// The placement journal last (configure_state), because `ninja_state::write`
 /// re-stamps every recorded output's mtime and a later pass sets aside only
 /// a file whose stamp matches the journal: journaled first, every recorded
 /// output reads as changed since placement and stays visible to that pass.
@@ -1039,11 +1039,11 @@ fn subtool(
         }
         "drv" => {
             let cli = Cli::given();
-            // `drv` prints ONE derivation: the one producing the NAMED target.
+            // `drv` prints one derivation: the one producing the named target.
             // A target expands to its co-outputs, and an ExternalProject stamp
             // carries the source tree the earlier step wrote, which belongs to
-            // a DIFFERENT derivation; counting the expansion refused a single
-            // named target. Several NAMED targets still refuse. Asked BEFORE
+            // a different derivation; counting the expansion refused a single
+            // named target. Several named targets still refuse. Asked before
             // `build`: with no target named, `build` takes the `default`
             // statements and resolves every edge they reach, only for this
             // guard to refuse afterwards.
@@ -1059,10 +1059,10 @@ fn subtool(
             ))?);
             let (derived_files, _all_outputs, _depths, _failed) =
                 build(&cli, None, build_dir, &rpc_client)?;
-            // THE NAMED TARGET'S OWN FILE, OR A SINGLE DERIVATION, OR REFUSE.
+            // The named target's own file, or a single derivation, or refuse.
             // A phony target resolves to files with other names, so a miss on
             // the name is not an error when everything it resolved to comes
-            // from one derivation; it IS when it spans several, and taking
+            // from one derivation; it is when it spans several, and taking
             // the first would print a derivation the caller did not ask for.
             let named = Path::new(&cli.targets[0]);
             let derived_file = match derived_files.iter().find(|d| d.build_path == named) {
@@ -1109,15 +1109,15 @@ fn subtool(
             Ok(())
         }
         "dynamic-task" => dynamic_task::run(store_dir, targets),
-        // `compdb` WRITES DATA. It shared the no-op arm below until
-        // 2026-08-30, which handed every caller an empty
+        // `compdb` writes data. It shared the no-op arm below until,
+        // which handed every caller an empty
         // compile_commands.json and an exit status of zero.
         "compdb" => {
             let cli = Cli::given();
             let loader = crate::build::load_file(manifest(&cli)?)?;
             compdb::run(&loader.graph, build_dir, &targets, cli.expand_rspfile)
         }
-        // These four ARE no-ops here, and for one reason rather than four:
+        // These four are no-ops here, and for one reason rather than four:
         // this driver keeps no persistent build state. ninja and n2 both
         // carry an on-disk database of mtimes and stale outputs, so for them
         // `restat` marks entries current and `clean`/`cleandead` delete
@@ -1127,7 +1127,7 @@ fn subtool(
         // tool, yuck" (`vendor-n2/src/run.rs`) - and it is added here because
         // its absence is what stopped CMake configuring a Fortran project.
         //
-        // `restat` must also ACCEPT PATHS THAT DO NOT EXIST and ignore them.
+        // `restat` must also accept paths that do not exist and ignore them.
         // CMake passes them, evmar/n2 #142, and n2's own regression test
         // passes `path_that_does_not_exist` on purpose. Returning Ok here
         // satisfies that by construction; a version of this that resolved its
@@ -1152,7 +1152,7 @@ mod tests {
         Cli::parse_from(v)
     }
 
-    /// `-j` sizes ADMISSION, and admission is meant to go wide.
+    /// `-j` sizes admission, and admission is meant to go wide.
     #[test]
     fn resolved_jobs_follows_dash_j() {
         assert_eq!(resolved_jobs(&cli_with(&["-j", "6"])), 6);
@@ -1181,9 +1181,9 @@ mod tests {
     /// `-j 0` means "auto", never "unbounded". An unbounded runner is what
     /// spawned hundreds of concurrent tasks off one TU's codegen fan-out.
     ///
-    /// ASSERTED WITHOUT NAMING THE NUMBER, because what "auto" resolves to now
+    /// Asserted without naming the number, because what "auto" resolves to now
     /// depends on `NIX_BUILD_CORES`. This test read the machine's core count as
-    /// a literal and passed everywhere until it ran INSIDE a derivation, where
+    /// a literal and passed everywhere until it ran inside a derivation, where
     /// nix sets that variable and the expected 24 arrived as 4. It failed the
     /// driver's own build and took a round with it. The machine fallback is
     /// pinned in `jobs_prefers_dash_j_then_env_then_machine`, which passes the
@@ -1203,7 +1203,7 @@ mod tests {
     ///
     /// The env value is passed rather than set, so these cases say nothing
     /// about whatever `NIX_BUILD_CORES` happens to hold in the shell that runs
-    /// the suite - a test reading an ambient tunable asserts about the code AND
+    /// the suite - a test reading an ambient tunable asserts about the code and
     /// the environment, and fails against correct behavior.
     #[test]
     fn jobs_prefers_dash_j_then_env_then_machine() {
@@ -1255,7 +1255,7 @@ mod ignored_flag_tests {
     use clap::Parser;
 
     /// -l parses and is readable. The defect it guards is not a parse
-    /// failure but a SILENT one: the field had a single occurrence in the
+    /// failure but a silent one: the field had a single occurrence in the
     /// whole tree, its own declaration, so every caller passing it got the
     /// ninja behavior it names and none of it.
     #[test]

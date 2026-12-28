@@ -375,14 +375,14 @@ fn arbitrary_license_name_double_slash_and_copying_fallback() {
     assert!(got.contains(&root.join("third_party/c/COPYING")), "{got:?}");
 }
 
-/// AbsolutePath strips EVERY leading slash before joining under the root:
+/// AbsolutePath strips every leading slash before joining under the root:
 /// a License File of `/third_party/foo/LICENSE` (single slash) is
 /// root-relative, not host-absolute. Handling only `//` leaves a host path
 /// the wiring drops, and the page comes out short with exit 0.
 #[test]
 fn special_case_without_its_license_falls_back_to_copying() {
     // pdfium's table entry names no License File, so the default LICENSE
-    // is asked for; absent, the script falls back to COPYING, and a
+    // is asked for; absent, the script falls back to copying, and a
     // skeleton without it prints an empty license body with exit 0.
     let d = scratch("special-copying");
     let root = d.join("src");
@@ -441,7 +441,7 @@ fn single_slash_license_file_is_root_relative() {
     );
 }
 
-/// A 21-dash run is NOT a divider: the script anchors both sides at
+/// A 21-dash run is not a divider: the script anchors both sides at
 /// exactly twenty. Folding it would merge two dependencies into one,
 /// reading the wrong License File for the first.
 #[test]
@@ -716,7 +716,7 @@ fn license_file_climbing_out_of_its_dir_resolves_under_the_parent() {
 
 /// The measured trap: the five entries lost when only the 704 opened
 /// files are staged. Their dirs are kept by `_ContainsFiles`, but their
-/// License File names a file OUTSIDE the dir.
+/// License File names a file outside the dir.
 #[test]
 fn special_case_witness_keeps_an_empty_dir_in_the_declaration() {
     let d = scratch("witness");

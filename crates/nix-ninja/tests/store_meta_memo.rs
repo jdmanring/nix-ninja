@@ -1,4 +1,4 @@
-//! THE SCANNER READS A STORE PATH'S METADATA ONCE PER PROCESS.
+//! The scanner reads a store path's metadata once per process.
 //!
 //! `deps_infer::c_include_parser::meta_under` keeps a successful read of a
 //! registered store object (under the prefix, mtime 1 s), asks again for

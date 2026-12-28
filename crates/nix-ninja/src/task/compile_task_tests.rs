@@ -1,8 +1,8 @@
 use super::is_compile_task;
 
-// THE CASE THAT REGRESSED. CMake emits link depfiles, so its
-// CMakeFiles/rules.ninja carries `deps = gcc` on the LINKER rules as
-// well as the compiler ones - read off a generated file 2026-08-26,
+// The case that REGRESSED. CMake emits link depfiles, so its
+// CMakeFiles/rules.ninja carries `deps = gcc` on the linker rules as
+// well as the compiler ones - read off a generated file,
 // rule C_SHARED_LIBRARY_LINKER__capstone_shared_Release. Classifying
 // that as a compile withheld the implicit-input blanket from every
 // link, and zlib-ng died on a configure-generated version script its

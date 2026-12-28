@@ -1,6 +1,6 @@
-//! The pkg-config 0.29.2 placeholder object, 2026-10-09: `gcc -g3 -O2
+//! The pkg-config 0.29.2 placeholder object: `gcc -g3 -O2
 //! -gz=zlib -c` on a source whose only mention of the store path is a
-//! macro, so the placeholder lives ONLY inside the zlib-compressed
+//! macro, so the placeholder lives only inside the zlib-compressed
 //! `.debug_macro` section. Embedded as zlib+base64 rather than a sibling
 //! `.o` because the driver's flake `src` globs `.rs` alone, so an `.o`
 //! beside this file is invisible to the nix build.

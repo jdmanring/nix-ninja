@@ -21,7 +21,7 @@ fn the_module_wrapper_names_the_module_header() {
 }
 
 /// Both readers split the command as the shell does: a quoted program
-/// token plans the include walk AND declares the headers, never one
+/// token plans the include walk and declares the headers, never one
 /// without the other.
 #[test]
 fn a_quoted_program_is_shiboken_to_both_readers() {
@@ -56,7 +56,7 @@ fn distinct_wrapper_sources_predict_distinct_headers() {
     assert_eq!((got.len(), unique.len()), (5, 5), "{got:?}");
 }
 
-/// THE WIRING: the header must be a derivation OUTPUT
+/// The wiring: the header must be a derivation OUTPUT
 /// (`undeclared_outputs`) as well as ride to consumers; listed in only
 /// the second, it stayed in the sandbox and the compile still failed.
 #[test]
@@ -71,7 +71,7 @@ fn the_module_header_is_an_output_of_the_edge() {
     );
 }
 
-/// THE STAMP: the list `build_task_derivation` touches. kcoreaddons'
+/// The stamp: the list `build_task_derivation` touches. kcoreaddons'
 /// edge, spelled as the real one (`cd` then bare `shiboken6`), carried
 /// each wrapper source twice and touched each header twice; each is
 /// named once, in first-seen order.

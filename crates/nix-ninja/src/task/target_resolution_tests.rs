@@ -40,37 +40,37 @@ fn absolute_cmdline_args_rebase_into_the_build_tree() {
     ));
 }
 
-/// C-ARES' GEOMETRY, AND THE REASON THE CALLER NEEDED ITS OWN PREDICATE.
+/// C-ARES' geometry, and the reason the caller NEEDED its own predicate.
 ///
 /// The scanner reads the BODIES of string macros, so a header declaring a
 /// host file declares it as an include. `ares_private.h` carries
 /// `PATH_HOSTS "/etc/hosts"` and `PATH_RESOLV_CONF "/etc/resolv.conf"`,
-/// and both arrived as ABSOLUTE includes. Declared, they were spelled
+/// and both arrived as absolute includes. Declared, they were spelled
 /// from the build dir as `../../../etc/hosts` - a climb past the root -
 /// so the task's deepening guard read that as a cwd error, moved the
 /// working directory to `build/nnd0`, and every one of the package's
 /// thirty-five real inputs then resolved a name too deep. The whole
 /// source tree and all three `-I` directories vanished together.
 ///
-/// THIS EXERCISES THE FUNCTION THE CALLER CALLS, not the rule beneath it.
+/// This exercises the function the caller calls, not the rule beneath it.
 /// An earlier shape of this test asserted `same_project_tree` and the
 /// climb arithmetic, both of which are true whether or not the caller
 /// asks - a control whose arms cannot differ, which is the defect this
 /// whole class keeps producing. Mutating the caller's guard away must
-/// fail HERE.
+/// fail here.
 #[test]
 fn a_host_path_include_is_not_carried_and_cannot_outrun_the_build_dir() {
     let build_dir = Path::new("/build/c-ares-1.34.8/build");
     let carry = |s: &str| super::host_path_not_this_trees_to_carry(build_dir, Path::new(s));
 
-    // NOT CARRIED: the two the package actually produces, plus a third
+    // Not carried: the two the package actually produces, plus a third
     // shape, all absolute and outside the tree.
     for host in ["/etc/hosts", "/etc/resolv.conf", "/dev/null"] {
         assert!(carry(host), "{host} must not be this tree's to carry");
     }
 
-    // CARRIED: the package's own sources and headers, absolute or not.
-    // An absolute path INSIDE the tree stays, and a relative one is the
+    // Carried: the package's own sources and headers, absolute or not.
+    // An absolute path inside the tree stays, and a relative one is the
     // caller's business rather than this predicate's - it returned
     // `false` here, so the caller keeps it.
     for own in [
@@ -85,7 +85,7 @@ fn a_host_path_include_is_not_carried_and_cannot_outrun_the_build_dir() {
         );
     }
 
-    // AND THE CLIMB THE OMISSION PRODUCED, which is why carrying a host
+    // And the climb the omission produced, which is why carrying a host
     // path costs the tree: spelling `/etc/hosts` from a two-deep build
     // dir needs three `..`, one more than the dir is deep, so the input
     // is exactly the one the task's deepening guard fires on.
@@ -140,12 +140,12 @@ fn depfile_only_declared_when_the_command_writes_it() {
     // Ordinary CMake/meson compile lines.
     assert!(w(Some("gcc -MD -MT a.o -MF a.o.d -o a.o -c a.c"), None));
     assert!(w(Some("gcc -MMD -o a.o -c a.c"), None));
-    // `-MF` WITHOUT A GENERATION FLAG WRITES NOTHING, and this line
+    // `-MF` without a generation flag writes nothing, and this line
     // used to assert the opposite. gcc does not merely skip the depfile,
     // it refuses the compile outright:
     //     cc1: error: to generate dependencies you must specify
     //                 either '-M' or '-MM'
-    // (measured 2026-08-30). nasm is the case that reached a build: it
+    // (measured). nasm is the case that reached a build: it
     // accepts `-MQ`/`-MF` with no generation flag, exits 0, and writes
     // nothing - so declaring the depfile an output failed the task on an
     // output the command never produces. libvmaf, whose meson nasm rule
@@ -327,7 +327,7 @@ fn a_target_pulls_the_other_outputs_of_its_own_edge() {
     );
 }
 
-// The requested file stays FIRST. build.rs's dyndep path reads
+// The requested file stays first. build.rs's dyndep path reads
 // `derived[0]` as the file it asked for, so an expansion that reordered
 // the vec would hand it a sibling's bytes to parse.
 #[test]
@@ -345,7 +345,7 @@ fn the_requested_output_comes_first() {
     assert_eq!(got.len(), 2);
 }
 
-// An unknown target must resolve EMPTY rather than to something
+// An unknown target must resolve empty rather than to something
 // plausible: build() turns the empty vec into the "missing derived file"
 // error that names the target, and a silent empty success there would
 // report a build that never happened.
