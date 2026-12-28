@@ -173,13 +173,16 @@ struct Pass {
     /// The edges this pass reused (key, derivation), compared at exit.
     reused_edges: Vec<(String, String)>,
     /// Every output earlier passes recorded, plus every path their placement
-    /// wrote: files placement manages. An edit to one is transient by design
-    /// (placement writes it over) and stays on the reuse-and-count path,
-    /// policed at exit; only an edit outside this set re-derives.
+    /// wrote: files placement manages. An edit to one that is not kept
+    /// (`keep_replaced`) is written over by placement and stays on the
+    /// reuse-and-count path, policed at exit.
     managed: rustc_hash::FxHashSet<String>,
     /// Every directory prefix of every path in `managed`, so the hot
     /// membership test is two hash lookups rather than a scan.
     managed_ancestors: rustc_hash::FxHashSet<String>,
+    /// Recorded outputs that the package replaced and this pass keeps
+    /// (`keep_replaced`): a reader is held to what is there now.
+    kept: rustc_hash::FxHashSet<String>,
     /// What each recorded step left (`Left`), keyed as `earlier` is.
     left: rustc_hash::FxHashMap<String, String>,
     /// What `reuse` found at each of `files`, for the edges after it.
@@ -388,9 +391,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
         None => (earlier, files, edge_inputs),
     };
     // Every output earlier passes recorded, plus every path their placement
-    // wrote: files placement manages. An edit to one is transient by design
-    // (this pass writes it over) and stays on the reuse-and-count path,
-    // policed at exit; only an edit outside this set re-derives.
+    // wrote: files placement manages (`Pass::managed`).
     let mut managed: rustc_hash::FxHashSet<String> = earlier
         .as_ref()
         .map(|m| {
@@ -427,6 +428,7 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
         reused_edges: Vec::new(),
         managed,
         managed_ancestors,
+        kept: Default::default(),
         left,
         seen: Default::default(),
     });
@@ -606,11 +608,24 @@ pub fn reuse(outputs: &[PathBuf], present: impl Fn(&str) -> bool) -> Option<Stri
         }
         return None;
     }
-    // A replaced edge's output rebuilt this pass: a derivation recorded
-    // against the pre-pass bytes is stale even though the entry-time read
-    // matched (the producer rebuilds after this check runs).
-    let consumed_replaced = !pass.replaced_outputs.is_empty()
-        && pass.edge_inputs.get(&key).into_iter().flatten().any(|&i| {
+    if consumes_replaced(pass, &key) {
+        pass.replaced.insert(key.clone());
+        for o in key.split('\0') {
+            pass.replaced_outputs.insert(o.to_string());
+        }
+        return None;
+    }
+    pass.reused += 1;
+    pass.reused_edges.push((key, drv.clone()));
+    Some(drv)
+}
+
+/// A replaced edge's output rebuilt this pass: a derivation recorded against
+/// the pre-pass bytes is stale even though the entry-time read matched (the
+/// producer rebuilds after this check runs).
+fn consumes_replaced(pass: &Pass, key: &str) -> bool {
+    !pass.replaced_outputs.is_empty()
+        && pass.edge_inputs.get(key).into_iter().flatten().any(|&i| {
             pass.files.get(i).is_some_and(|(p, _)| {
                 let q = match pass.seen.get(&i) {
                     Some(seen) => seen.at.clone(),
@@ -622,17 +637,84 @@ pub fn reuse(outputs: &[PathBuf], present: impl Fn(&str) -> bool) -> Option<Stri
                         .iter()
                         .any(|o| q.starts_with(&format!("{o}/")) || o.starts_with(&format!("{q}/")))
             })
-        });
-    if consumed_replaced {
-        pass.replaced.insert(key.clone());
-        for o in key.split('\0') {
-            pass.replaced_outputs.insert(o.to_string());
-        }
-        return None;
+        })
+}
+
+/// Whether anything an earlier pass placed was changed since.
+pub fn any_replaced() -> bool {
+    let changed = CHANGED_SINCE_PLACEMENT.lock().unwrap();
+    changed.as_ref().is_some_and(|c| !c.is_empty())
+}
+
+/// Whether this pass keeps the outputs of the edge with `outputs` as they are
+/// on disk: the package replaced one since an earlier pass placed it, and no
+/// input of the edge is newer or reads differently. ninja does not run such a
+/// step, and every reader takes the file that is there (libcamera builds a
+/// random signing key and puts its own over it before it builds the rest).
+///
+/// Not where the step left something beside its outputs, or an output is a
+/// directory or gone: what is there does not stand for the step then. It is
+/// named, since the recorded output is used in place of the replaced one.
+pub fn keep_replaced(outputs: &[PathBuf], inputs: impl Iterator<Item = PathBuf>) -> bool {
+    let mut pass = PASS.lock().unwrap();
+    let Some(pass) = pass.as_mut() else {
+        return false;
+    };
+    let Some(key) = task_key(outputs) else {
+        return false;
+    };
+    let changed = CHANGED_SINCE_PLACEMENT.lock().unwrap();
+    let Some(changed) = changed.as_ref().filter(|c| !c.is_empty()) else {
+        return false;
+    };
+    if !pass.earlier.as_ref().is_some_and(|e| e.contains_key(&key)) {
+        return false;
     }
-    pass.reused += 1;
-    pass.reused_edges.push((key, drv.clone()));
-    Some(drv)
+    let at: Vec<String> = key
+        .split('\0')
+        .map(|o| input_written_at(&pass.build_dir, o))
+        .collect();
+    let Some(replaced) = at.iter().find(|o| changed.contains_key(*o)) else {
+        return false;
+    };
+    let on_disk: Option<Vec<std::time::SystemTime>> = at
+        .iter()
+        .map(|o| {
+            let meta = std::fs::metadata(pass.build_dir.join(o)).ok()?;
+            meta.is_file().then(|| meta.modified().ok())?
+        })
+        .collect();
+    let beside = pass.left.get(&key).is_some_and(|l| {
+        l.split('\t')
+            .skip(1)
+            .any(|f| f.starts_with('u') || f.starts_with('r'))
+    });
+    let Some(oldest) = on_disk
+        .filter(|_| !beside)
+        .and_then(|t| t.into_iter().min())
+    else {
+        eprintln!(
+            "nix-ninja: {replaced} was replaced since an earlier run placed it, and is not \
+             what later steps read: its step leaves more than the files it declares, or \
+             one of them is gone or a directory"
+        );
+        return false;
+    };
+    // An input that is not there is one this pass has not placed, and older.
+    let newer = inputs
+        .filter_map(|i| {
+            std::fs::metadata(pass.build_dir.join(i))
+                .ok()?
+                .modified()
+                .ok()
+        })
+        .any(|t| t > oldest);
+    if newer || inputs_changed(pass, &key) || consumes_replaced(pass, &key) {
+        return false;
+    }
+    eprintln!("nix-ninja: {replaced} was replaced since an earlier run placed it, and is kept");
+    pass.kept.extend(at);
+    true
 }
 
 /// What a step leaves beside its declared outputs, as an earlier pass worked it
@@ -709,9 +791,9 @@ fn load_left(
 /// Whether an earlier pass's edge read a file whose bytes differ now: the
 /// recorded derivation was built from the old content, so reusing it
 /// rebuilds nothing and the edge is derived again. Only a file outside what
-/// placement manages refuses: an edit to a recorded output is transient by
-/// design (this pass writes it over) and stays on the reuse-and-count path,
-/// policed at exit. Fresh reads, never the `NOW` memo: the memo answers the
+/// placement manages refuses, and one of its files that stays as the package
+/// left it (`keep_replaced`): this pass writes any other over, and an edit to
+/// it stays on the reuse-and-count path, policed at exit. Fresh reads, never the `NOW` memo: the memo answers the
 /// exit comparison from settled state, and a mid-pass read cached there
 /// would poison it (an input set aside now but placed by exit would read
 /// stale at exit and trip the round).
@@ -728,6 +810,16 @@ fn inputs_changed(pass: &mut Pass, key: &str) -> bool {
         let Some((p, then)) = pass.files.get(i) else {
             continue;
         };
+        // Placement does not write a kept file over, so its bytes count.
+        if !pass.kept.is_empty() {
+            let at = input_written_at(&pass.build_dir, p);
+            if pass.kept.contains(&at) {
+                if tree_hash(&pass.build_dir.join(&at)).as_ref() != Some(then) {
+                    return true;
+                }
+                continue;
+            }
+        }
         if then == UNKNOWN {
             continue;
         }
@@ -898,6 +990,26 @@ static CHANGED_SINCE_PLACEMENT: std::sync::Mutex<
 
 fn note_changed_since_placement(build_dir: &Path, rel: &str) {
     note_left(rel, left_hash(&build_dir.join(rel)));
+}
+
+/// Every output, as the journal spells it, of the recorded steps an output of
+/// which changed since placement.
+fn beside_changed(build_dir: &Path) -> rustc_hash::FxHashSet<String> {
+    let pass = PASS.lock().unwrap();
+    let changed = CHANGED_SINCE_PLACEMENT.lock().unwrap();
+    let (Some(changed), Some(earlier)) = (
+        changed.as_ref().filter(|c| !c.is_empty()),
+        pass.as_ref().and_then(|p| p.earlier.as_ref()),
+    ) else {
+        return Default::default();
+    };
+    earlier
+        .keys()
+        .filter(|k| k.contains('\0'))
+        .map(|k| k.split('\0').map(|o| input_written_at(build_dir, o)))
+        .filter(|outs| outs.clone().any(|o| changed.contains_key(&o)))
+        .flatten()
+        .collect()
 }
 
 /// What a hook left at a path: its hash, or for what is there and cannot
@@ -2427,6 +2539,13 @@ impl Rewind {
                 .collect();
             write_lines(&journal_path, build_dir, &lines, false)
                 .map_err(|e| fail("mark an edit that kept the stamp in", state, e))?;
+        }
+        // The other outputs of a step whose output was replaced stay with it:
+        // `keep_replaced` answers for the step, which has them all on disk.
+        let beside = beside_changed(build_dir);
+        if !beside.is_empty() {
+            to_move.retain(|rel| !beside.contains(*rel));
+            replaced.retain(|(rel, _)| !beside.contains(*rel));
         }
         for rel in to_move {
             let (src, dest) = (build_dir.join(rel), rewind.aside.join(rel));
@@ -4042,6 +4161,59 @@ mod tests {
             "{line}"
         );
         end_passes(&d, &bd);
+    }
+
+    /// A FILE THE PACKAGE PUT IN PLACE OF A BUILT ONE STANDS, as with ninja:
+    /// the step that made it is not taken again, and every reader is derived
+    /// on the new bytes, once. An input that is newer takes the step again; a
+    /// step that leaves more than its outputs is not answered for by them.
+    #[test]
+    fn a_replaced_output_is_kept_and_read() {
+        let _g = super::PASS_TEST_LOCK.lock().unwrap();
+        let r = ConfigureState::default();
+        let edges: [Edge; 2] = [
+            ("key", "/nix/store/aaa-k.drv", &["in"]),
+            ("use", "/nix/store/bbb-u.drv", &["key"]),
+        ];
+        let place = [("key", "made"), ("use", "made")];
+        let start = |bd: &Path| {
+            *super::NOW.lock().unwrap() = None;
+            *super::CHANGED_SINCE_PLACEMENT.lock().unwrap() = None;
+            super::begin_pass(bd, true, "v").unwrap();
+            begin_result(&super::state_dir(bd), bd).expect("no failure")
+        };
+        let key = [PathBuf::from("key")];
+        let keep = || super::keep_replaced(&key, [PathBuf::from("in")].into_iter());
+        let reader = || super::reuse(&[PathBuf::from("use")], |_| true);
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(9);
+        let age = |p: PathBuf| {
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(long_ago).unwrap();
+        };
+        for case in ["replaced", "untouched", "newer input", "leaves more"] {
+            let (d, bd) = pass_dir(&format!("kept-{}", case.replace(' ', "-")));
+            write(&bd.join("in"), "seed");
+            age(bd.join("in"));
+            drive_pass(&bd, &r, &edges, &place);
+            if case == "leaves more" {
+                let line = "key\t/nix/store/aaa-k.drv\tubeside".to_string();
+                super::write_lines(&super::state_dir(&bd).join("left.v1"), &bd, &[line], false)
+                    .unwrap();
+            }
+            if case != "untouched" {
+                std::fs::remove_file(bd.join("key")).unwrap();
+                write(&bd.join("key"), "by hand");
+            }
+            if case == "newer input" {
+                age(bd.join("key"));
+                write(&bd.join("in"), "seed");
+            }
+            let rewind = start(&bd);
+            assert_eq!(keep(), case == "replaced", "{case}");
+            assert_eq!(reader().is_none(), case == "replaced", "{case}: the reader");
+            drop(rewind);
+            end_passes(&d, &bd);
+        }
     }
 
     /// ONE LOOK PER INPUT, and a change in the middle of a pass is still seen:

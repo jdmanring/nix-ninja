@@ -2210,6 +2210,9 @@ pub struct Runner {
     /// No-op edges no producer is known to write for (`noop_edge_adoptions`),
     /// scheduled as phonies.
     noop_phonies: HashSet<BuildId>,
+    /// Outputs that stay as the package left them (`keep_replaced`): no step
+    /// makes them, and every reader takes the file on disk.
+    kept_outputs: HashSet<FileId>,
     /// Python extension modules the graph produces, by directory, with
     /// each one's module name; built on the first task carrying a `.py`
     /// (`produced_ext_modules_by_dir`).
@@ -2464,6 +2467,7 @@ impl Runner {
             installed_outputs: HashMap::default(),
             adopted_seeds: HashSet::default(),
             noop_phonies: HashSet::default(),
+            kept_outputs: HashSet::default(),
             ext_modules_by_dir: None,
             soname_links: HashMap::default(),
             gir_includes: HashMap::default(),
@@ -3198,6 +3202,24 @@ impl Runner {
                 .unwrap_or_else(|| format!("{bid:?}"));
             tx.send(BuildResult::phony(bid, label))
                 .context("completing phony build")?;
+            return Ok(());
+        }
+
+        // ninja makes a step with a `deps` binding again: its record of the
+        // headers is older than the file that was put there.
+        if !self.config.is_output_derivation
+            && build.deps.is_none()
+            && crate::configure_state::any_replaced()
+            && self.placed_outputs(files, build).is_some_and(|(outs, _)| {
+                let ins = build.dirtying_ins().iter();
+                let ins = ins.map(|fid| PathBuf::from(&files.by_id[*fid].name));
+                crate::configure_state::keep_replaced(&outs, ins)
+            })
+        {
+            self.kept_outputs.extend(build.outs());
+            let label = files.by_id[build.outs()[0]].name.clone();
+            tx.send(BuildResult::phony(bid, label))
+                .context("completing a build whose output is kept")?;
             return Ok(());
         }
 
@@ -4317,6 +4339,11 @@ impl Runner {
     /// tell that no-op apart from a target that failed to resolve.
     pub fn is_phony(&self, fid: FileId) -> bool {
         self.phony_aliases.contains_key(&fid)
+    }
+
+    /// Whether a target is a file that stays as the package left it.
+    pub fn is_kept(&self, fid: FileId) -> bool {
+        self.kept_outputs.contains(&fid)
     }
 
     /// The producing edge's output for a path named inside a `-Wl` group.

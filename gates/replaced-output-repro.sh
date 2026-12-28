@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# A built file that the package replaces between two runs is what later steps
+# read, as it is with ninja.
+#
+# nixpkgs' libcamera 0.8.0 builds its signing key, a random one, puts a fixed
+# key over it, and builds the rest. The second run took the step of the key from
+# the record, and every reader got the random key. Each case here runs twice or
+# three times under real ninja and under the driver, with the same edits in
+# between, and every file of the build directory has to read the same:
+#   key     the first run builds only the key
+#   all     the first run builds everything, so each reader has a record
+#   target  the second run asks for the replaced file itself
+#   newer   an input of the key is touched after the replacement
+#   edited  an input of the key is changed after the replacement
+#   old     the replacement carries an old time, as `cp -p` from a store does
+#   pair    one of a step's two files is replaced
+#   both    so it is, and the step has to run again: neither file may stay
+#   object  the object of a compile with `deps = gcc` is replaced; ninja's record
+#           of its headers is older than that file, so ninja makes it again
+#   depfile the object of a compile with a depfile alone is replaced
+#   header  so it is, and a header that only the depfile named is changed
+#   middle  a file made of another built file is replaced
+#   fed     so it is, and the file it is made of has to be built again
+#   left    configure left a file at the place of the key
+#   none    nothing is replaced; the second run has to reuse every step
+#
+# NIX_NINJA_RESOLVE_CACHE=0 stands in for the inside of a build, where a run
+# has a record of the one before it.
+#
+#   gates/replaced-output-repro.sh <driver-bin>
+#
+# CONTROL: the 0.3.186 driver fails the cases key, all, target, pair, depfile, middle
+# and left.
+set -euo pipefail
+F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
+REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
+NN=${1:?usage: replaced-output-repro.sh <driver-bin>}
+[ -x "$NN" ] || { echo "not executable: $NN" >&2; exit 2; }
+
+b() { nice -n 10 nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@"; }
+px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
+TASK=${NN_GATE_TASK:-$(b "$REPO#nix-ninja-task")}
+CC=$(px gcc); BU=$(px binutils); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf); GR=$(px gnugrep); NI=$(px ninja)
+NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
+
+TOP=$(mktemp -d -t nn-replaced-XXXXXX); trap 'chmod -R u+w "$TOP" 2>/dev/null; rm -rf "$TOP"' EXIT
+SEED=$(date +%s%N)
+
+run() { # run TOOL [TARGET]
+  local tool=$1; shift
+  if [ "$tool" = ninja ]; then "$NI/bin/ninja" "$@"; else
+    env -i HOME="$HOME" PATH="$NIXP/bin:$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$PE/bin:$GR/bin:$TASK/bin:$(dirname "$NN")" \
+      NIX_NINJA_TASK="$TASK/bin/nix-ninja-task" NIX_CONFIG="extra-experimental-features = $F" \
+      NIX_NINJA_RESOLVE_CACHE=0 NIX_NINJA_MATERIALIZE_ALL=1 "$NN" "$@"; fi >> "$LOG" 2>&1
+}
+by_hand() { sleep 1.1; rm -f "$1"; echo "by hand" > "$1"; sleep 1.1; }
+drive() { # drive CASE TOOL
+  # Beside the build directory: a step is given what lies in it.
+  LOG=$TOP/$1/$2.log
+  mkdir -p "$TOP/$1/$2"; cd "$TOP/$1/$2"
+  echo "$SEED" > in.txt
+  echo "#define SEED \"made of $SEED\"" > use.h
+  printf '#include "use.h"\nconst char seed[] = SEED;\n' > use.c
+  cat > build.ninja <<'N'
+rule gen
+  command = echo "made of $$(cat in.txt)" > $out
+rule two
+  command = echo "a of $$(cat in.txt)" > a.txt && echo "b of $$(cat in.txt)" > b.txt
+rule cat
+  command = cat $in > $out
+rule cc
+  command = gcc -MD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
+rule cc_plain
+  command = gcc -MD -MF $out.d -c $in -o $out
+  depfile = $out.d
+rule said
+  command = grep -aoE "(made of|by hand)[ a-z0-9]*" $in > $out
+build key.txt: gen in.txt
+build use.o: cc use.c
+build said.txt: said use.o
+build plain.o: cc_plain use.c
+build heard.txt: said plain.o
+build a.txt b.txt: two in.txt
+build use.txt: cat key.txt
+build top.txt: cat use.txt
+build both.txt: cat a.txt b.txt
+build keys: phony key.txt
+build named.txt: cat in.txt | keys
+build all: phony top.txt both.txt named.txt said.txt heard.txt
+default all
+N
+  case $1 in
+    key)    run "$2" key.txt && by_hand key.txt && run "$2" && run "$2" ;;
+    all)    run "$2" && by_hand key.txt && run "$2" && run "$2" ;;
+    target) run "$2" && by_hand key.txt && run "$2" key.txt && run "$2" ;;
+    newer)  run "$2" && by_hand key.txt && touch in.txt && run "$2" ;;
+    edited) run "$2" && by_hand key.txt && echo "edited $SEED" > in.txt && run "$2" ;;
+    old)    run "$2" && by_hand key.txt && touch -d @1 key.txt && run "$2" ;;
+    pair)   run "$2" && by_hand a.txt && run "$2" && run "$2" ;;
+    both)   run "$2" && by_hand a.txt && echo "edited $SEED" > in.txt && run "$2" && run "$2" ;;
+    object) run "$2" && by_hand use.o && run "$2" && run "$2" ;;
+    depfile) run "$2" && by_hand plain.o && run "$2" && run "$2" ;;
+    header) run "$2" && by_hand plain.o && echo "#define SEED \"made of new $SEED\"" > use.h && run "$2" ;;
+    middle) run "$2" && by_hand use.txt && run "$2" && run "$2" ;;
+    fed)    run "$2" && by_hand use.txt && echo "edited $SEED" > in.txt && run "$2" && run "$2" ;;
+    left)   echo "by configure" > key.txt && run "$2" && by_hand key.txt && run "$2" && run "$2" ;;
+    none)   run "$2" && run "$2" ;;
+  esac || { echo "  $1: $2 failed"; grep -v "progress\|stats" "$LOG" | tail -12; return 1; }
+  head -v -n 9 -- *.txt > "$TOP/$1.$2"
+}
+
+bad=0
+for c in key all target newer edited old pair both object depfile header middle fed left none; do
+  drive "$c" ninja || { echo "NO ANSWER: ninja itself did not build the case $c"; exit 2; }
+  drive "$c" driver || { bad=1; continue; }
+  if diff "$TOP/$c.ninja" "$TOP/$c.driver" > "$TOP/diff"; then echo "  $c: as with ninja"; else
+    echo "  $c: ninja (<) and the driver (>) leave different files"; sed 's/^/    /' "$TOP/diff"; bad=1; fi
+done
+grep -q "by hand" "$TOP/all.ninja" && ! grep -q "by hand" "$TOP/newer.ninja" \
+  || { echo "NO ANSWER: ninja does not tell the cases apart, so they ask nothing"; exit 2; }
+again=$(grep -o "later-pass reused [0-9]* task(s), derived [0-9]* fresh, [0-9]* fallback, [0-9]* stale" "$TOP/none/driver.log" | tail -1)
+[ "$again" = "later-pass reused 10 task(s), derived 0 fresh, 0 fallback, 0 stale" ] \
+  || { echo "  none: the second run did not reuse every step: ${again:-no report}"; bad=1; }
+kept=$(grep -c "key.txt was replaced since an earlier run placed it, and is kept" "$TOP/all/driver.log" || true)
+[ "$kept" -ge 1 ] || { echo "  all: nothing says that the replaced file is kept"; bad=1; }
+# `O` marks a place where configure's own file was: without it the case `left`
+# is the case `all` once more.
+grep -q '^O .* key.txt$' "$TOP"/left/driver/.nix-ninja-state/*/placed.v1 \
+  || { echo "NO ANSWER: the driver has no record that configure left the key"; exit 2; }
+last=$(grep "later-pass reused" "$TOP/all/driver.log" | tail -1)
+case $last in *"derived 0 fresh, 0 fallback, 0 stale: "*"; re-derived 0: "*) ;;
+  *) echo "  all: the run after the next one derived a reader again: ${last:-no report}"; bad=1 ;; esac
+[ "$bad" = 0 ] && { echo "PASS: a built file that was replaced is what later steps read"; exit 0; }
+echo "FAIL: a built file that was replaced is not what later steps read"; exit 1

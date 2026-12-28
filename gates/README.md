@@ -132,6 +132,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `reader-tool-conformance.sh` | What a tool really reads, against what the driver carries for it | Nix |
 | `reader-wiring-drv-repro.sh` | Does a reader's output survive the wiring and reach the emitted derivation? | Nix |
 | `relative-include-base-repro.sh` | A quoted `../`-SPELLED include, where the base of the spelling decides | Nix |
+| `replaced-output-repro.sh` | A built file that the package replaces between two runs is what later steps read, as it is with ninja | Nix |
 | `resolve-cache-added-input.sh` | An input added to an edge between two driver runs, with the resolve cache present, must change the task derivation | Nix |
 | `retry-reuse-repro.sh` | A retry reuses the killed attempt's record | Nix |
 | `second-pass-placement-repro.sh` | A second driver pass over a build directory that already holds placed products | Nix |

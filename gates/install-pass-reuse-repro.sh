@@ -269,17 +269,17 @@ later() {
 # reused edge read (the rewind notes both: the stamp moved).
 head -n -1 foo.c > "$D/foo.c" && cat "$D/foo.c" > foo.c
 later unchanged ', 0 fallback, 0 stale: ' all
-# A GENERATED FILE A HOOK EDITS BETWEEN PHASES is counted, with foo.c put
-# back so a compile that read the header is all that can count. Pass 1
-# placed only its targets, so foo.o's record took gen/x.h from the first
-# pass that placed it.
+# A GENERATED FILE A HOOK EDITS BETWEEN PHASES is what every reader gets, as
+# with ninja: the edges that read it are derived again and none is stale, with
+# foo.c put back so that nothing else can count. replaced-output-repro.sh holds
+# the contents to ninja's.
 cp gen/x.h "$D/x.h"
 printf '/* hook */\n' >> gen/x.h
 run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || { echo "  ninja: the generated-edit pass failed"; fails=$((fails + 1)); }
 read_pass
-case $(stale_count "$l") in
-  [1-9]*) ;;
-  *) echo "  ninja: an edited generated file counted no stale edge: $l"; fails=$((fails + 1)) ;;
+case $l in
+  *", 0 fallback, 0 stale: "*"; re-derived "[1-9]*": "*) ;;
+  *) echo "  ninja: an edited generated file did not reach the edges that read it: $l"; fails=$((fails + 1)) ;;
 esac
 # The hook puts the pass-1 bytes back (this pass places no gen/x.h, so the
 # edit stood until now).

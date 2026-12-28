@@ -428,6 +428,9 @@ pub fn build(
                 eprintln!("nix-ninja: target {name} is an empty phony; nothing to build");
                 continue;
             }
+            if runner.is_kept(fid) {
+                continue;
+            }
             // The failed task's own output, or one that needed it.
             if failed > 0 {
                 continue;
