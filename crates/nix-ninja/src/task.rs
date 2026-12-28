@@ -5561,6 +5561,17 @@ impl Runner {
                             Err(e) if transform_operand_refused(&transform_operands, arg_i, &e) => {
                                 Vec::new()
                             }
+                            Err(e) if e.downcast_ref::<DataDirRefused>().is_some() => {
+                                let ins = build.ordering_ins().iter();
+                                let declared = ins.map(|fid| files.by_id[*fid].name.as_str());
+                                let at = &self.config.build_dir;
+                                let left = undeclared_below(at, &dir, declared, DATA_DIR_CAP)?;
+                                let Some((rest, links)) = left else {
+                                    return Err(e);
+                                };
+                                source_aliases.extend(links);
+                                new_opaque_files(&self.rpc_client, at, rest)?
+                            }
                             r => r?,
                         };
                         for input in carried {
@@ -22737,6 +22748,55 @@ fn python_import_names_uncached(pkg: &Path) -> Result<Vec<String>> {
         }
     }
     Ok(names.into_iter().collect())
+}
+
+/// What the names in `declared` leave out of the directory `dir`: its files,
+/// and as a path from the build directory and a text each link to another
+/// directory in it. None where that is more files than `cap`.
+///
+/// The cap bounds what the driver adds to a step, and what an edge declares it
+/// has anyway. The edge of breeze-icons 6.33.0 that names `icons` declares each
+/// of the 14,000 icons there. `16@2x` beside `16` is a link to it, by which a
+/// walk finds the same icons again, and which the edge's script asks to be one.
+#[allow(clippy::type_complexity)]
+fn undeclared_below<'a>(
+    build_dir: &Path,
+    dir: &Path,
+    declared: impl Iterator<Item = &'a str>,
+    cap: usize,
+) -> Result<Option<(Vec<PathBuf>, Vec<(String, String)>)>> {
+    let place = |p: &Path| normalize_build_path_lexical(&build_dir.join(p));
+    let declared: HashSet<PathBuf> = declared.map(|name| place(Path::new(name))).collect();
+    let top = place(dir);
+    let link_inside = |link: &Path| {
+        let text = nix_ninja_task::derived_file::text_inside(&top, link)?;
+        let name = relative_from(link, build_dir)?;
+        Some((name.to_str()?.to_owned(), text.to_str()?.to_owned()))
+    };
+    let (mut files, mut links) = (Vec::new(), Vec::new());
+    let mut stack = vec![top.clone()];
+    while let Some(d) = stack.pop() {
+        let entries =
+            fs::read_dir(&d).map_err(|e| anyhow!("read_dir({}) for dir arg: {e}", d.display()))?;
+        for entry in entries {
+            let p = entry?.path();
+            if p.is_dir() {
+                match link_inside(&p) {
+                    Some(link) => links.push(link),
+                    None => stack.push(p),
+                }
+            } else if p.is_file()
+                && !declared.contains(&p)
+                && crate::configure_state::left_by_configure(build_dir, &p)
+            {
+                if files.len() >= cap {
+                    return Ok(None);
+                }
+                files.push(p);
+            }
+        }
+    }
+    Ok(Some((files, links)))
 }
 
 /// Recursive regular-file upload of one directory, or None past the cap.

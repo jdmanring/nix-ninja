@@ -765,6 +765,41 @@ fn dir_exceeds_files_counts_nested_files_against_the_cap() {
     assert!(!super::syncqt_passes_over("-sourceDir", &d, 2));
 }
 
+/// What an edge declares does not count against the cap, however it is
+/// spelled; what it leaves out is returned to be carried, and a link to a
+/// directory beside it as a link. One that leads elsewhere is walked.
+#[test]
+fn a_declared_file_does_not_count_against_the_directory_cap() {
+    use std::os::unix::fs::symlink;
+    let d = super::Scratch::new(format!("nn-undeclared-{}", std::process::id()));
+    let build = d.join("build");
+    for dir in ["build", "icons/16", "icons/a", "other"] {
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+    }
+    for f in ["icons/16/x.svg", "icons/index.theme", "other/z.svg"] {
+        std::fs::write(d.join(f), b"").unwrap();
+    }
+    symlink("16", d.join("icons/16@2x")).unwrap();
+    let dir = build.join("../icons");
+    let below = |names: &[&str], cap| {
+        super::undeclared_below(&build, &dir, names.iter().copied(), cap).unwrap()
+    };
+    let link = || vec![("../icons/16@2x".to_owned(), "16".to_owned())];
+    let theme = d.join("icons/index.theme");
+    let whole = d.join("icons/16/x.svg");
+    for spelled in ["../icons/16/x.svg", whole.to_str().unwrap()] {
+        assert_eq!(below(&[spelled], 1), Some((vec![theme.clone()], link())));
+        assert_eq!(below(&[spelled], 0), None);
+    }
+    assert_eq!(below(&["../other/x.svg"], 1), None);
+
+    symlink("../../other", d.join("icons/a/out")).unwrap();
+    let (mut files, links) = below(&["../icons/16/x.svg"], 2).unwrap();
+    files.sort();
+    assert_eq!(files, [d.join("icons/a/out/z.svg"), theme]);
+    assert_eq!(links, link());
+}
+
 /// A walk-found file renamed away before its upload (binutils `ar`'s
 /// temp file under a parallel make). The upload fails the way the NAR
 /// encoder fails on a file gone after canonicalize: `io::Error::other`,
