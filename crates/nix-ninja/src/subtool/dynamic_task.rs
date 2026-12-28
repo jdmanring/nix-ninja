@@ -314,6 +314,8 @@ pub fn discover_dynamic_dependencies(
     let has_tree = made.hold_a_tree() || lines.iter().any(|f| f.is_store_tree(store_dir));
     let t_trees = crate::task::PhaseTimer::new(&crate::task::DYN_THROUGH_TREES_US);
     let through_trees = if has_tree {
+        // The source is read in the store, and is new to it in a first build.
+        rpc_client.send_held_back(crate::task::uploads(lines.iter()))?;
         through_tree_headers(cmdline, build_dir, lines, built_paths)
     } else {
         Vec::new()

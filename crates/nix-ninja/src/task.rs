@@ -647,8 +647,10 @@ fn carried_module_trees(inputs: &[DerivedFile]) -> Vec<PathBuf> {
 
 /// The store paths of the inputs that are files the driver named itself, for
 /// `send_held_back` before one of them is read in the store.
-fn uploads(inputs: &[DerivedFile]) -> impl Iterator<Item = &StorePath> {
-    inputs.iter().filter_map(|i| match &i.derived_path {
+pub(crate) fn uploads<'a>(
+    inputs: impl IntoIterator<Item = &'a DerivedFile>,
+) -> impl Iterator<Item = &'a StorePath> {
+    inputs.into_iter().filter_map(|i| match &i.derived_path {
         SingleDerivedPath::Opaque(path) => Some(path),
         SingleDerivedPath::Built { .. } => None,
     })
