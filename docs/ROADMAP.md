@@ -1,7 +1,7 @@
 # Roadmap
 
-What is open in nix-ninja, in which order it is done, and what has to be true
-before a version may claim it. There are no dates here: a milestone is met when
+This page lists the open work in the order in which it is done, and what each
+version needs before it is released. There are no dates: a milestone is met when
 the check named for it passes.
 
 The words with one fixed meaning (task, driver, configuration A, B and C, the

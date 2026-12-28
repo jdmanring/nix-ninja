@@ -330,11 +330,7 @@ pub fn build(
     // custom target's byproduct.
     scheduler.note_command_reads();
 
-    // Multiple targets, adopted from upstream PR 43 onto this fork's phony
-    // model rather than taking that PR's mechanism with it. The two are
-    // complementary and this is the half worth having: `ninja a b c` is
-    // ordinary usage, and the TODO this replaces had been open since the
-    // first commit.
+    // `ninja a b c` is ordinary usage. The idea is from upstream's PR 43.
     let mut target_fids: Vec<(String, FileId)> = Vec::with_capacity(targets.len());
     for name in &targets {
         let fid = scheduler

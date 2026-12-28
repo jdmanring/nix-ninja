@@ -68,7 +68,8 @@ anything while they write the graph, so they fail there with
 
 A package that wants neither can set `NINJA` or `CMAKE_MAKE_PROGRAM` to
 `nix-ninja` in its own derivation with `requiredSystemFeatures =
-[ "recursive-nix" ]`. `mkRecursivePackage` is that and little more.
+[ "recursive-nix" ]`. `mkRecursivePackage` does this for a
+CMake project, adds the tools a step needs, and builds one target.
 
 ## A package
 

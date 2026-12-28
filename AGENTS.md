@@ -148,8 +148,8 @@ the failing `.drv` path and its `nix log`, and let them send it.
 - run `nix-collect-garbage` during a build or before it is finished: it deletes
   the finished steps;
 - report `nix-ninja --version` as the version: it answers `1.10.0` on purpose,
-  the ninja version that CMake and meson ask for. The real one is the first row
-  of [the changelog](CHANGELOG.md);
+  the ninja version that CMake and meson ask for. Use
+  `nix-ninja --nix-ninja-version`;
 - say what is supported from memory: [the status page](docs/STATUS.md) says it.
 
 ## Part 2: changing the code
