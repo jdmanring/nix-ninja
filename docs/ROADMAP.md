@@ -17,14 +17,14 @@ complete. From `0.3` on, the numbering is this project's own, and is written
 here rather than proposed: it records how the work since has been organized, not
 a plan awaiting ratification.
 
-The tree is at **0.3.183** (`Cargo.toml`, and the newest row of
+The tree is at **0.3.184** (`Cargo.toml`, and the newest row of
 [the changelog](../CHANGELOG.md); `changelog-versions.sh` holds the manifest and
 the row equal, and `status-contract.sh` the status page and the manifest). The first two
 numbers name the milestone the work is currently toward, and they advance when
 the milestone before is met and a gate says so, never because time passed. So
 `0.3` means `0.1` and `0.2` are met and `0.3` has not been declared met;
 what is still open in it is listed below. The third number
-counts verified deliverables inside the milestone, so 183 says how much of `0.3`
+counts verified deliverables inside the milestone, so 184 says how much of `0.3`
 is done and never that it is complete. A reader should not take any part of the
 number as a claim that the milestone it names is finished. The full rule, with
 what a tag means and what is and is not a stable interface, is
@@ -98,7 +98,7 @@ And the supporting sections:
 ## Where this file comes from
 
 This project continues `pdtpartners/nix-ninja`: the tree is
-more than 1900 commits past the upstream commit it forked from, and the
+more than 2000 commits past the upstream commit it forked from, and the
 milestone numbering above two is new. [Inherited issues](todo.md) records the state
 of the issues that came with the project; this file is what comes after them.
 

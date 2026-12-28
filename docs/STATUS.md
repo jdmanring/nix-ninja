@@ -9,7 +9,7 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.183**, the one `Cargo.toml` carries and the
+The development version is **0.3.184**, the one `Cargo.toml` carries and the
 newest changelog row. `nix-ninja --nix-ninja-version` prints it and `--version`
 answers `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
