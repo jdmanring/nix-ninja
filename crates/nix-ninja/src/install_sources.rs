@@ -17,16 +17,18 @@ use std::path::{Path, PathBuf};
 
 /// The build-tree paths the scripts copy, relative to the build dir.
 #[derive(Default)]
-struct Sources {
+pub struct Sources {
     /// `install(FILES)` and `install(PROGRAMS)`, the OPTIONAL ones left out:
     /// CMake skips those when they are absent.
     files: HashSet<PathBuf>,
     dirs: HashSet<PathBuf>,
+    /// Each path something is copied to, as the script spells it, with what is.
+    copies: Vec<(PathBuf, PathBuf)>,
 }
 
 /// Follows the `include(".../cmake_install.cmake")` of every subdirectory.
 /// Empty for a build CMake did not configure.
-fn sources(build_dir: &Path) -> Sources {
+pub fn sources(build_dir: &Path) -> Sources {
     let mut out = Sources::default();
     let mut seen = HashSet::default();
     let mut todo = vec![build_dir.join("cmake_install.cmake")];
@@ -64,12 +66,23 @@ fn sources(build_dir: &Path) -> Sources {
                 "DIRECTORY" => &mut out.dirs,
                 _ => continue,
             };
-            into.extend(
-                call[files + 1..]
-                    .iter()
-                    .filter(|p| p.starts_with('/'))
-                    .filter_map(|p| in_build_dir(Path::new(p), build_dir)),
-            );
+            let dest = at("DESTINATION").and_then(|i| call.get(i + 1));
+            let rename = at("RENAME").and_then(|i| call.get(i + 1));
+            for p in call[files + 1..].iter().filter(|p| p.starts_with('/')) {
+                let Some(from) = in_build_dir(Path::new(p), build_dir) else {
+                    continue;
+                };
+                // `dir/` is what the directory holds, `dir` the directory.
+                let name = match rename {
+                    Some(name) => Path::new(name),
+                    None if p.ends_with('/') => Path::new(""),
+                    None => Path::new(from.last_name().unwrap_or_default()),
+                };
+                if let Some(dest) = dest {
+                    out.copies.push((Path::new(dest).join(name), from.clone()));
+                }
+                into.insert(from);
+            }
         }
     }
     out
@@ -141,12 +154,57 @@ pub fn undeclared_writers<'a, K: Copy + Eq + Hash>(
     out
 }
 
+/// Gives the files that the install copies to one path times two seconds apart,
+/// and returns how many it set. CMake leaves an installed file as it is where
+/// the next one for its place is less than a second older or newer, and all
+/// that is placed is of one moment: breeze-icons 6.33.0 installs its light icons
+/// to where the dark ones go and those over them, and 1,892 stayed light.
+/// Back in time, since a file of the future is out of date to every reader.
+pub fn set_apart(sources: &Sources, build_dir: &Path) -> std::io::Result<usize> {
+    let mut by_dest: HashMap<&Path, Vec<&Path>> = HashMap::default();
+    for (dest, from) in &sources.copies {
+        let all = by_dest.entry(dest).or_default();
+        if !all.contains(&from.as_path()) {
+            all.push(from);
+        }
+    }
+    let mut set = 0;
+    for all in by_dest.values().filter(|all| all.len() > 1) {
+        for (i, from) in all.iter().enumerate().skip(1) {
+            for e in walkdir::WalkDir::new(build_dir.join(from)) {
+                let e = e?;
+                let below = e.path().strip_prefix(build_dir.join(from));
+                let below = below.unwrap_or(Path::new(""));
+                let there = |first: &&Path| {
+                    let path = build_dir.join(first);
+                    // Joining nothing would end a file's path in a slash.
+                    let path = match below.as_os_str().is_empty() {
+                        true => path,
+                        false => path.join(below),
+                    };
+                    path.metadata().ok()?.modified().ok()
+                };
+                if !e.file_type().is_file() {
+                    continue;
+                }
+                let earliest = all[..i].iter().filter_map(there).min();
+                if let Some(time) = earliest {
+                    let time = time - std::time::Duration::from_secs(2);
+                    std::fs::File::open(e.path())?.set_modified(time)?;
+                    set += 1;
+                }
+            }
+        }
+    }
+    Ok(set)
+}
+
 /// The directories the install copies that hold no file. `install(DIRECTORY)`
 /// succeeds on one, so files lost from it are lost in silence.
-pub fn empty_directories(build_dir: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = sources(build_dir)
+pub fn empty_directories(sources: &Sources, build_dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = sources
         .dirs
-        .into_iter()
+        .iter()
         .filter(|d| {
             let abs = build_dir.join(d);
             abs.is_dir()
@@ -154,6 +212,7 @@ pub fn empty_directories(build_dir: &Path) -> Vec<PathBuf> {
                     .into_iter()
                     .any(|e| e.map_or(true, |e| !e.file_type().is_dir()))
         })
+        .cloned()
         .collect();
     out.sort();
     out
@@ -225,11 +284,45 @@ mod tests {
     }
 
     #[test]
+    fn what_is_installed_over_another_file_has_another_time() {
+        let bd = std::env::temp_dir().join(format!("nn-install-over-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&bd);
+        for dir in ["light/a", "dark/a", "third/a", "own"] {
+            fs::create_dir_all(bd.join(dir)).unwrap();
+            fs::write(bd.join(dir).join("i.svg"), dir).unwrap();
+        }
+        fs::write(bd.join("dark/only"), "").unwrap();
+        for f in ["x.conf", "y.conf"] {
+            fs::write(bd.join(f), "").unwrap();
+        }
+        let b = bd.display();
+        let script = format!(
+            "file(INSTALL DESTINATION \"/i/\" TYPE DIRECTORY FILES \"{b}/light/\")\n\
+             file(INSTALL DESTINATION \"/i\" TYPE DIRECTORY FILES \"{b}/dark/\")\n\
+             file(INSTALL DESTINATION \"/i\" TYPE DIRECTORY FILES \"{b}/third/\" \"{b}/own\")\n\
+             file(INSTALL DESTINATION \"/e\" TYPE FILE FILES \"{b}/x.conf\")\n\
+             file(INSTALL DESTINATION \"/e\" TYPE FILE RENAME \"x.conf\" FILES \"{b}/y.conf\")\n"
+        );
+        fs::write(bd.join("cmake_install.cmake"), script).unwrap();
+        let time = |p: &str| fs::metadata(bd.join(p)).unwrap().modified().unwrap();
+        let untouched = ["light/a/i.svg", "own/i.svg", "dark/only", "x.conf"];
+        let before = untouched.map(time);
+        assert_eq!(set_apart(&sources(&bd), &bd).unwrap(), 3);
+        assert_eq!(untouched.map(time), before);
+        let two = std::time::Duration::from_secs(2);
+        assert_eq!(time("dark/a/i.svg"), time("light/a/i.svg") - two);
+        assert_eq!(time("third/a/i.svg"), time("dark/a/i.svg") - two);
+        assert_eq!(time("y.conf"), time("x.conf") - two);
+        fs::remove_dir_all(&bd).unwrap();
+    }
+
+    #[test]
     fn an_installed_directory_without_a_file_is_reported() {
         let bd = tree("empty");
-        assert_eq!(empty_directories(&bd), [PathBuf::from("sub/locale")]);
+        let empty = || empty_directories(&sources(&bd), &bd);
+        assert_eq!(empty(), [PathBuf::from("sub/locale")]);
         fs::write(bd.join("sub/locale/fr/a.mo"), "").unwrap();
-        assert!(empty_directories(&bd).is_empty());
+        assert!(empty().is_empty());
         // Not a CMake build.
         fs::remove_file(bd.join("cmake_install.cmake")).unwrap();
         assert!(sources(&bd).files.is_empty());

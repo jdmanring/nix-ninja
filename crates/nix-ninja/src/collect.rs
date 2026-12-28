@@ -114,6 +114,10 @@ pub(crate) fn collect_derivation(
                 );
                 *path = with.into_bytes().into();
             }
+            // Without it CMake leaves an installed file as it is where the next
+            // one for its place has the same time, and in the store all have.
+            drv.env
+                .insert(b"CMAKE_INSTALL_ALWAYS"[..].into(), b"1"[..].into());
             command.to_string()
         }
     };

@@ -806,7 +806,10 @@ pub fn run() -> Result<()> {
 
         // An install follows a run that places everything.
         if std::env::var_os("NIX_NINJA_MATERIALIZE_ALL").is_some() {
-            let empty = crate::install_sources::empty_directories(&build_dir);
+            let sources = crate::install_sources::sources(&build_dir);
+            crate::install_sources::set_apart(&sources, &build_dir)
+                .context("giving files installed to one path times apart")?;
+            let empty = crate::install_sources::empty_directories(&sources, &build_dir);
             if !empty.is_empty() {
                 let shown: Vec<_> = empty
                     .iter()
