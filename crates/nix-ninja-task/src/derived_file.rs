@@ -423,9 +423,12 @@ fn never_loaded(path: &Path) -> bool {
 /// For each derived file, creates a symlink at `prefix/${derived_file.build_path}`
 /// pointing to the actual file at `derived_file.rel_path`.
 /// Link every file under `src` into `dst`, creating real directories on the
-/// way. Existing entries are left alone rather than replaced: a declared
+/// way. One whose name has a single input copied is copied here too: what it
+/// names beside itself can come from another step. With `copy` all are. A link
+/// stays one, since its reader may ask whether it is.
+/// Existing entries are left alone rather than replaced: a declared
 /// output already materialized at that path is the same file this would link.
-fn link_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+fn link_tree(src: &Path, dst: &Path, copy: bool, bytes: &mut Vec<u8>) -> Result<()> {
     fs::create_dir_all(dst).map_err(|e| {
         anyhow!(
             "create_dir_all({}) for a directory input: {e}",
@@ -440,27 +443,35 @@ fn link_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
         let to = dst.join(entry.file_name());
         // The directory entry says what a plain entry is; only a link has
         // to be followed, and a dangling one is passed over.
-        let is_dir = match entry.file_type() {
-            Ok(t) if !t.is_symlink() => t.is_dir(),
+        let (is_dir, is_link) = match entry.file_type() {
+            Ok(t) if !t.is_symlink() => (t.is_dir(), false),
             _ => match fs::metadata(&from) {
-                Ok(m) => m.is_dir(),
+                Ok(m) => (m.is_dir(), true),
                 Err(_) => continue,
             },
         };
         if is_dir {
-            link_tree(&from, &to)?;
+            link_tree(&from, &to, copy, bytes)?;
             continue;
         }
-        // The link call itself says whether the name is taken.
-        match std::os::unix::fs::symlink(&from, &to) {
+        let copied = !is_link && (copy || copied_by_name(Path::new(&entry.file_name())));
+        let placed = match copied {
+            true => entry
+                .metadata()
+                .and_then(|md| copy_input(&from, None, &md, &to, bytes)),
+            false => std::os::unix::fs::symlink(&from, &to),
+        };
+        // The call that places it says whether the name is taken.
+        match placed {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => {
+                let how = if copied { "copy" } else { "symlink" };
                 return Err(anyhow!(
-                    "symlink({} -> {}): {e}",
+                    "{how}({} -> {}): {e}",
                     from.display(),
                     to.display()
-                ))
+                ));
             }
         }
     }
@@ -702,7 +713,8 @@ pub fn create_symlinks_with<'a>(
     for (source_path, input) in trees {
         let dest_path = prefix.join(&input.build_path);
         make_parent(&mut made, &dest_path, input)?;
-        link_tree(&source_path, &dest_path)?;
+        let copy = copy_required.contains(&input.build_path);
+        link_tree(&source_path, &dest_path, copy, &mut bytes)?;
     }
 
     Ok(made)
@@ -1437,14 +1449,22 @@ mod link_tree_tests {
         fs::create_dir_all(src.join("include/qt")).unwrap();
         fs::write(src.join("include/qt/QObject"), b"header").unwrap();
         fs::write(src.join("top.h"), b"top").unwrap();
+        // breeze-icons takes an icon that is a link for another's name.
+        fs::write(src.join("icon.svg"), b"icon").unwrap();
+        std::os::unix::fs::symlink("icon.svg", src.join("alias.svg")).unwrap();
 
         let dst = tmp.path().join("build");
-        link_tree(&src, &dst).unwrap();
+        link_tree(&src, &dst, false, &mut Vec::new()).unwrap();
 
-        // Files arrive as symlinks pointing INTO the source tree.
-        assert!(dst.join("top.h").is_symlink());
-        assert_eq!(fs::read_link(dst.join("top.h")).unwrap(), src.join("top.h"));
-        assert_eq!(fs::read(dst.join("include/qt/QObject")).unwrap(), b"header");
+        // Files arrive as symlinks pointing INTO the source tree, and a header
+        // as a copy: gcc looks beside the real path of one it relocates.
+        let object = Path::new("include/qt/QObject");
+        assert_eq!(fs::read_link(dst.join(object)).unwrap(), src.join(object));
+        assert!(!dst.join("top.h").is_symlink());
+        assert_eq!(fs::read(dst.join("top.h")).unwrap(), b"top");
+        assert!(!dst.join("icon.svg").is_symlink());
+        assert!(dst.join("alias.svg").is_symlink());
+        assert_eq!(fs::read(dst.join("alias.svg")).unwrap(), b"icon");
 
         // Directories are REAL directories, not symlinks. This is the whole
         // reason the tree is walked rather than linked whole: a symlinked
@@ -1453,6 +1473,13 @@ mod link_tree_tests {
         assert!(dst.join("include").is_dir());
         assert!(!dst.join("include").is_symlink());
         assert!(!dst.join("include/qt").is_symlink());
+
+        // All of them where the step has to have copies.
+        let dst = tmp.path().join("copies");
+        link_tree(&src, &dst, true, &mut Vec::new()).unwrap();
+        assert!(!dst.join(object).is_symlink());
+        assert_eq!(fs::read(dst.join(object)).unwrap(), b"header");
+        assert!(dst.join("alias.svg").is_symlink());
     }
 
     #[test]
@@ -1466,7 +1493,7 @@ mod link_tree_tests {
         fs::create_dir_all(&dst).unwrap();
         fs::write(dst.join("shared.h"), b"declared output").unwrap();
 
-        link_tree(&src, &dst).unwrap();
+        link_tree(&src, &dst, false, &mut Vec::new()).unwrap();
 
         // create_symlinks sorts directory inputs LAST so the individually
         // declared file is already in place; the tree must then fill only
@@ -1494,7 +1521,7 @@ mod link_tree_tests {
             "the fixture must be DANGLING"
         );
 
-        link_tree(&src, &dst).unwrap();
+        link_tree(&src, &dst, false, &mut Vec::new()).unwrap();
 
         assert_eq!(
             fs::read_link(dst.join("libfoo.so")).unwrap(),
@@ -1511,7 +1538,7 @@ mod link_tree_tests {
         fs::write(src.join("a/b/c.txt"), b"deep").unwrap();
 
         let dst = tmp.path().join("does/not/exist/yet");
-        link_tree(&src, &dst).unwrap();
+        link_tree(&src, &dst, false, &mut Vec::new()).unwrap();
         assert_eq!(fs::read(dst.join("a/b/c.txt")).unwrap(), b"deep");
     }
 }
