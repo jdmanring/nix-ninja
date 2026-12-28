@@ -9,8 +9,8 @@ the next build, or from a shared cache.
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
 It is for people who use [Nix][nix], a package manager that builds each package
-in a sandbox, as one piece. nix-ninja reads the build plan that CMake or meson
-writes for the [Ninja][ninja-build] build tool, and makes each step a Nix build.
+as one piece. nix-ninja reads the build plan that CMake or meson writes for
+[Ninja][ninja-build], and makes each step a Nix build.
 
 - **A stopped build goes on where it was.** Each finished step is kept.
 - **A small edit is a small build.** One changed source file compiles one file
@@ -110,7 +110,7 @@ read [Packaging with nix-ninja](docs/packaging.md).
 | You see | Why | Do this |
 |---|---|---|
 | `experimental Nix feature '...' is disabled` | The daemon has not read the features. It has its own configuration, so features on your command line do not reach it | Repeat steps 1 and 2 |
-| `does not provide attribute` and the name of the example | Without the experimental features the list of examples is empty. Nix also remembers the empty list | Repeat steps 1 and 2. Then add `--no-eval-cache` to the command in step 4 and in step 5 |
+| `does not provide attribute` and the name of the example | Without the experimental features the list of examples is empty. Nix also keeps the empty list in its evaluation cache | Repeat steps 1 and 2. Then add `--no-eval-cache` to the command in step 4 and in step 5 |
 | `platform mismatch` | The name in the command is that of another kind of processor, or the computer is a Mac | Use the name of your processor, on Linux |
 | `Operation 46 not allowed` | The project uses Fortran modules or C++20 modules, which two of the three package builders cannot build | Use [`mkRecursivePackage`](docs/packaging.md#which-builder) |
 

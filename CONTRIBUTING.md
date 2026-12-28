@@ -26,7 +26,8 @@ this for one tool is called a reader.
    the command and the file that is missing.
 2. Look whether the tool has a reader. They are in `crates/nix-ninja/src/task/`,
    one file for each family of tools, and the older ones in `task.rs`. Each is
-   called from `new_task` in `task.rs`.
+   called from `new_task` in `task.rs`. With the name of your tool in place of
+   `flatc`, `grep -rnE 'fn [a-z0-9_]*flatc' crates/nix-ninja/src` finds it.
 3. Read the tool's own documentation, or run it under `strace`, for the order in
    which it searches directories. Do not guess it from one package.
 4. Write the reader as two functions, as `protoc_invocation` and
@@ -44,14 +45,11 @@ direction: see `undeclared_outputs` in `task.rs`.
 
 ### How to read the evidence in rows and logs
 
-A CHANGELOG row or status line names the package that carried the measured
-case (often a large Chromium-family build); the fix it records is the
-mechanism, never the package. A store hash in prose proves byte-identity
-between two derivations, not a fact about the package beside it. A "leaf
-log" is `nix log <drv>` on the failing derivation. Paths under `local/`
-name the private development half (round logs, price records); they are
-never required to verify a public claim, which always cites a commit and a
-gate or test in this repository.
+A changelog row names the package in which a fault was seen. The fix is for the
+fault, and helps every package that has it. A store hash in the text shows that
+two derivations are equal, and says nothing else about the package. A path that
+begins with `local/` is in the private repository. You do not need it to check a
+row: each names a commit, and a gate or a test that is here.
 
 The words these documents use in a sense of their own (configuration A, B and C,
 the consumer, re-key, knob, reader) are defined in

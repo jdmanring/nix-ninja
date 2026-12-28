@@ -168,7 +168,7 @@ a pull request: a fix comes with a test that fails without it.
 | how a build step becomes a Nix build | `crates/nix-ninja` |
 | what runs inside a step | `crates/nix-ninja-task` |
 | how included headers are found | `crates/deps-infer` |
-| which other files a tool such as `protoc` or `moc` reads | `crates/nix-ninja/src/task/`, one file for each family of tools |
+| which other files a tool such as `protoc` or `moc` reads | `crates/nix-ninja/src/task/`, one file for each family of tools; `grep -rnE 'fn [a-z0-9_]*protoc' crates/nix-ninja/src` finds one tool, here `protoc` |
 | what is placed in the build directory at the end | `crates/nix-ninja/src/local.rs` |
 | how it talks to the Nix daemon | `crates/nix-builder-rpc-client` |
 | the package builders | `modules/flake/pkgs` |

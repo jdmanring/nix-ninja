@@ -22,14 +22,14 @@ The documents, the changelog and the gates use these words in one sense each.
 | configuration A | Local mode outside any derivation, as from a shell. |
 | configuration B | Local mode inside a derivation that has `recursive-nix`. `mkRecursivePackage` builds this way, and so does the consumer. |
 | configuration C | DRV mode, inside a derivation that has `builder-rpc-v0`. A derivation is B or C, never both, and a result on one says nothing about the other. |
-| the consumer | The one Linux distribution built with nix-ninja today, by this project's maintainer. It takes this repository by revision, its pin. |
+| the consumer | The one Linux distribution built with nix-ninja today, by this project's maintainer. It takes one revision of this repository at a time. That revision is its pin. |
 | drop-in | A script of the consumer's that stands in for `cc` or `ninja` on `PATH` and calls the driver. |
 | re-key | To change a derivation's hash, so that Nix builds it again although its result may be the same. |
-| banked output | A task's result already in a store. A re-key makes it useless. |
+| banked output | A task's result that is already in a store. After a re-key Nix asks for another derivation and does not find it. |
 | price | What a change re-keys, measured by the `emission-price` gates. FREE: nothing already built is built again. MOVED: the tasks named are. GLOBAL RE-KEY: every task is, because the task binary changed. |
 | the knob, the generation | The three variables that take both binaries out of a task's key and put a declared number there instead ([below](#keying-a-task-on-a-generation-rather-than-on-the-builder)). |
 | reader | Code in the driver that finds the files one tool reads or writes and no edge declares. |
-| class | One way a build can fail through the driver and not through ninja, named by what the driver had to learn. |
+| class | One kind of fault that the driver has and ninja does not, such as a file that a tool reads and no edge names. |
 | gate | A script that prints PASS, FAIL or NO ANSWER, which means that it could not find out. Only PASS counts. Most fail on the revision before a fix. An arm is one case of a gate. |
 | leaf log | `nix log` of the derivation that failed, as opposed to the logs of those that only depended on it. |
 
@@ -54,7 +54,7 @@ What is kept from one driver to another:
 
 | what | where |
 |---|---|
-| the derivation of each step, so that an install phase can use it again | `configure_state.rs` |
+| the derivation of each step, so that an install phase can use it again | `emitted.v1`, under `.nix-ninja-state` in the build directory, or in `$NIX_BUILD_TOP` inside a Nix build; `configure_state.rs` |
 | the files ninja itself would leave: `.ninja_log`, `.ninja_deps` | `ninja_state.rs` |
 | headers found, for the retry of a killed build | `discovery_cache.rs` |
 | what was read and uploaded, outside a build | `resolve_cache.rs` |
@@ -247,9 +247,9 @@ In local mode the driver builds each task through the daemon as it goes. It has
 a build directory that can outlive the run. It copies each depfile there and
 reads it back in place of the scan while it is current (`depfile_read_back`), and
 a later pass reuses the derivation recorded for each step whose inputs have not
-changed (`configure_state`). Such a step is not prepared again: what preparing it
-left for the steps after it is in the record too (`left.v1`). A step that failed,
-or that has no record, is prepared as in a first pass.
+changed (`configure_state`). The driver does not work out the inputs of such a step
+again: what the later steps need to know of it is in the record too (`left.v1`). A step that failed,
+or that has no record, is worked out as in a first pass.
 
 ### Dependency inference on generated source files
 
@@ -276,10 +276,10 @@ those revisions build, produces the same object byte for byte, sha256
 `fd0a4751af5ddbf9a9d2a3824b77b6d2fbe0dc6c71b0acf242c9764ae87ac11b`, so moving
 either binary recomputes outputs the store already holds.
 
-Content addressing does not recover it. The emitted derivations are floating
-content-addressed, so early cutoff fires and stops propagation above an
-unchanged output, but the cost here is at the leaves: to learn that a
-compile's object is unchanged, the compile has to run.
+Content addressing does not help. When a rebuilt step gives the same result, Nix
+does not build the steps that use it (early cutoff). But to learn that a
+compile's object is the same, the compile has to run, and the compiles are the
+cost.
 
 Nix already solves this for the shell. `/bin/sh` inside a sandbox is a stable
 path mapped from a store path by `sandbox-paths`, which is why upgrading
