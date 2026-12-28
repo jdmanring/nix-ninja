@@ -165,6 +165,12 @@ case("shell", "sh $in o.txt", {
     "s/run.sh": 'cat "`dirname $0`/r.txt"\n', "s/r.txt": "r\n",
     "s/e.txt": "e\n", "s/f.txt": "f\n", "s/sub/g.txt": "g\n", "s/more.sh": ":\n",
     "s/lib.sh": '. "$d/more.sh"\n', "s/no.sh": "", "s/data.txt": "d\n"}, ["o.txt", "side.txt"])
+case("shell-cwd", "cd ../s && sh $in ../b/o.txt", {
+    "s/g.sh": '# cp -r no $1\nT=$(mktemp -d)\ncat one.txt sub/two.txt pages/*.txt > "$1"\ncp -R gtk/* "$T"\n'
+              'cp -r assets/ plain "$T" && cp one.txt "$T"\nsh tools/run.sh >> "$1"\nrm -rf "$T"\n',
+    "s/tools/run.sh": "# \xe9\ncat three.txt\n", "s/one.txt": "1\n", "s/sub/two.txt": "2\n", "s/three.txt": "3\n",
+    "s/pages/p.txt": "p\n", "s/gtk/widgets/w": "w\n", "s/assets/a.svg": "a\n", "s/assets/in/b.svg": "b\n",
+    "s/plain/c": "c\n", "s/no/x": "", "s/sub/no.txt": ""}, ["o.txt"])
 
 case("qml", "$TOOLS/libexec/qmlcachegen -I none -I q -I alt -i q/org/app/qmldir --resource r.qrc --resource-path /m.qml -o m.cpp $in", {
     "s/m.qml": 'import QtQml; import org.lib as L\n// import org.no\nQtObject { property L.Thing t; function f(): int { return t.size } }\n',

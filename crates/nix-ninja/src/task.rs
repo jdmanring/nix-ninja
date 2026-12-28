@@ -6002,7 +6002,24 @@ impl Runner {
                 &self.config.build_dir.join(&cd_dir),
             ));
             // A shell script finds its data and its libraries beside itself.
-            referenced.extend(shell_script_relative_paths(cmdline, &self.config.build_dir));
+            // Asked of the command as it is written: the rewritten one has
+            // lost a `cd` to a directory above the build dir.
+            let written = build.cmdline.as_deref().unwrap_or(cmdline);
+            for p in shell_script_paths(written, &self.config.build_dir) {
+                let rel = relative_from(&p, &self.config.build_dir).unwrap_or_default();
+                let rel = rel.to_string_lossy();
+                match source_dir_arg(&self.config.build_dir, Path::new(""), &rel, &[]) {
+                    Some(dir) => {
+                        for input in
+                            upload_referenced_dir(&self.rpc_client, &self.config.build_dir, &dir)?
+                        {
+                            self.add_derived_file(files, input.clone());
+                            input_set.put(input);
+                        }
+                    }
+                    None => referenced.push(p.to_string_lossy().into_owned()),
+                }
+            }
             // A build-tree script whose interpreter is in the tree too.
             referenced.extend(in_tree_shebang_interpreter(
                 cmdline,
@@ -26325,25 +26342,36 @@ fn command_script(
     Some((PathBuf::from(script.trim_matches('"')), cd))
 }
 
-/// The files a shell script an edge runs names relative to itself, spelled
-/// from the command's directory as the script is: `$(dirname "$0")/x`,
-/// `${0%/*}/x`, and `$d/x` where `d` was assigned such a place. A script it
+/// The files a shell script an edge runs names relative to itself, as
+/// absolute paths: `$(dirname "$0")/x`, `${0%/*}/x`, and `$d/x` where `d` was assigned such a place. A script it
 /// sources is read in the same shell, and one it runs in a shell of its own.
 ///
-/// Only an existing file is named, so a branch the run does not take costs an
-/// input nobody needed.
+/// So is a source file it names from the command's directory, and a source
+/// directory it copies or globs in. breeze-gtk 6.8.4's `build_theme.sh` ends
+/// with `cp -r assets/ "${INSTALL_TARGET}"`, no edge declares a file of
+/// `assets`, and its task died `cp: cannot stat 'assets/'` (B, task
+/// `8nh11gb7`).
+///
+/// Only what exists is named, so a branch the run does not take costs an
+/// input nobody needed. The directory the command or a script stands in is
+/// never one of them, nor one above it: that is where a copy goes as often as
+/// where it comes from.
 /// DEFER(a task that fails on a file its script globs beside itself): a glob
-/// or a directory under the script's own is not expanded.
-pub fn shell_script_relative_paths(cmdline: &str, build_dir: &Path) -> Vec<String> {
+/// in one of those directories is not expanded.
+/// DEFER(a task that fails on a file its script reads after a `cd`): a name
+/// is looked up from where the script starts.
+pub fn shell_script_paths(cmdline: &str, build_dir: &Path) -> Vec<PathBuf> {
     /// Stands before a path known to be spelled from the script.
     const KNOWN: char = '\u{1}';
     /// Stands for the output of a command that is not evaluated.
     const OPAQUE: &str = "\u{2}";
 
     struct Walk {
+        /// Where the command runs.
         root: PathBuf,
+        build_dir: PathBuf,
         seen: Vec<(String, String)>,
-        out: Vec<String>,
+        out: Vec<PathBuf>,
     }
 
     /// What `body`, a command substitution, prints where it names a place.
@@ -26455,27 +26483,48 @@ pub fn shell_script_relative_paths(cmdline: &str, build_dir: &Path) -> Vec<Strin
                     _ => vars.remove(name),
                 };
             }
-            let mut before = "";
-            for word in line
-                .split(|c: char| c.is_whitespace() || "';|&()<>=:,".contains(c))
-                .filter(|w| !w.is_empty())
-            {
-                let runs = std::mem::replace(&mut before, word);
-                let Some((_, p)) = word.split_once(KNOWN) else {
-                    continue;
-                };
-                let p = lexical_join(Path::new(""), Path::new(p));
-                if !w.root.join(&p).is_file() {
-                    continue;
-                }
-                let p = p.to_string_lossy().into_owned();
-                if !w.out.contains(&p) {
-                    w.out.push(p.clone());
-                }
-                if matches!(runs, "." | "source") {
-                    walk(w, zero, &p, vars);
-                } else if p.ends_with(".sh") {
-                    walk(w, &p, &p, &mut HashMap::default());
+            for command in line.split([';', '|', '&']) {
+                let words: Vec<&str> = command
+                    .split(|c: char| c.is_whitespace() || "'()<>=:,".contains(c))
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                // A copy goes to its last word.
+                let copies = words.iter().any(|w| *w == "cp" || w.ends_with("/cp"));
+                for (i, word) in words.iter().enumerate() {
+                    let known = word.split_once(KNOWN).map(|(_, p)| p);
+                    if known.is_none() && (word.starts_with(['/', '-']) || word.contains(OPAQUE)) {
+                        continue;
+                    }
+                    let p = known.unwrap_or(word);
+                    let glob = p.find(['*', '?', '[']);
+                    let p = match glob {
+                        Some(i) => p[..i].rsplit_once('/').map_or("", |(dir, _)| dir),
+                        None => p,
+                    };
+                    let p = lexical_join(Path::new(""), Path::new(p));
+                    let at = normalize_build_path_lexical(&w.root.join(&p));
+                    let made_here = at.starts_with(&w.build_dir);
+                    let named = if at.is_dir() {
+                        let script = normalize_build_path_lexical(&w.root.join(here));
+                        let stands_in = [&w.root, &w.build_dir, &script];
+                        (glob.is_some() || (copies && i + 1 < words.len()))
+                            && !made_here
+                            && !stands_in.iter().any(|d| d.starts_with(&at))
+                    } else {
+                        glob.is_none() && at.is_file() && (known.is_some() || !made_here)
+                    };
+                    if !named {
+                        continue;
+                    }
+                    if !w.out.contains(&at) {
+                        w.out.push(at);
+                    }
+                    let p = p.to_string_lossy();
+                    if i > 0 && matches!(words[i - 1], "." | "source") {
+                        walk(w, zero, &p, vars);
+                    } else if p.ends_with(".sh") {
+                        walk(w, &p, &p, &mut HashMap::default());
+                    }
                 }
             }
         }
@@ -26486,11 +26535,13 @@ pub fn shell_script_relative_paths(cmdline: &str, build_dir: &Path) -> Vec<Strin
     };
     let script = script.to_string_lossy().into_owned();
     let mut w = Walk {
-        root: build_dir.join(cd.unwrap_or_default()),
+        root: normalize_build_path_lexical(&build_dir.join(cd.unwrap_or_default())),
+        build_dir: normalize_build_path_lexical(build_dir),
         seen: Vec::new(),
         out: Vec::new(),
     };
     walk(&mut w, &script, &script, &mut HashMap::default());
+    let script = normalize_build_path_lexical(&w.root.join(script));
     w.out.retain(|p| *p != script);
     w.out
 }

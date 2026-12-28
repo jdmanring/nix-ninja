@@ -269,7 +269,7 @@ fn no_command_reader_panics_on_a_damaged_command() {
         run_with_pythonpath_roots,
         script_bare_programs,
         shell_script_dot_paths(b),
-        shell_script_relative_paths(b),
+        shell_script_paths(b),
         shiboken_written_headers(&outs),
         stamped_outputs(b, &outs),
         tool_flag_bare_programs,
@@ -338,10 +338,10 @@ fn no_damaged_shell_script_panics_the_reader() {
         cat `dirname $0`/a ${0%/*}/b ${BASH_SOURCE[0]} ${d}/c \\\n> $1\n";
     fs::write(s.join("é.sh"), "").unwrap();
     let read: Vec<Reader> = vec![(
-        "shell_script_relative_paths",
+        "shell_script_paths",
         Box::new(|t| {
             fs::write(&script, t).unwrap();
-            black_box(shell_script_relative_paths("sh ./g.sh", &s));
+            black_box(shell_script_paths("sh ./g.sh", &s));
         }),
     )];
     let found = panics(&read, &damaged(sample));

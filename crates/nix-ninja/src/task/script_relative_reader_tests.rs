@@ -4,7 +4,7 @@
 use super::{
     assembler_file_names, assembler_referenced_paths, cmake_file_reads, compile_search_roots,
     in_build_dir, own_output_spellings, py_computed_paths, py_path_expressions,
-    python_computed_carries, read_text, shell_script_relative_paths, Scratch,
+    python_computed_carries, read_text, shell_script_paths, Scratch,
 };
 use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
@@ -81,7 +81,7 @@ fn a_shell_script_names_files_beside_itself() {
         ],
     );
     let names = |cmd: &str, build: &Path| {
-        let mut got = shell_script_relative_paths(cmd, build);
+        let mut got = shell_script_paths(cmd, build);
         got.sort();
         got
     };
@@ -100,17 +100,70 @@ fn a_shell_script_names_files_beside_itself() {
         "sub/j.txt",
         "sub/more.sh",
     ];
-    let under = |d: &str| want.map(|f| format!("{d}{f}")).to_vec();
+    let want = want.map(|f| s.join("s").join(f)).to_vec();
     let b = s.join("b");
-    assert_eq!(names("sh ../s/g.sh out", &b), under("../s/"));
-    // Spelled from the directory the command runs in, as the script is.
-    assert_eq!(names("cd ../s && ./g.sh out", &b), under(""));
+    assert_eq!(names("sh ../s/g.sh out", &b), want);
+    assert_eq!(names("cd ../s && ./g.sh out", &b), want);
     let abs = s.join("s/g.sh").display().to_string();
-    assert_eq!(
-        names(&format!("bash {abs}"), &b),
-        under(abs.strip_suffix("g.sh").unwrap())
-    );
+    assert_eq!(names(&format!("bash {abs}"), &b), want);
     assert!(names("cat ../s/g.sh", &b).is_empty());
+}
+
+#[test]
+fn a_shell_script_names_sources_from_the_directory_it_runs_in() {
+    let s = tree(
+        "shell-cwd",
+        &[
+            (
+                "b/g.sh",
+                "#!/bin/sh\n\
+                 # cp -r no out\n\
+                 for d in no gtk; do echo no/x.txt.in; done\n\
+                 cat one.txt sub/two.txt ../b/made.txt > \"$1\"\n\
+                 cp -R gtk/* \"$1/gtk\"\n\
+                 cp -r assets/ ./plain \"$1\"\n\
+                 cp one.txt . && /bin/cp one.txt ../s\n\
+                 cat pages/*.txt *.txt ../b/gen/*.txt /etc/*\n\
+                 cat $x/no.txt $(pwd)/no.txt ${0%/*}/../s/three.txt\n\
+                 cp -r ${0%/*}/../s/known absent \"$1\"\n\
+                 sh tools/run.sh\n",
+            ),
+            ("b/made.txt", ""),
+            ("b/gen/x.txt", ""),
+            ("s/tools/run.sh", "cat four.txt no.sh\ncp -r tools $1\n"),
+            ("s/one.txt", ""),
+            ("s/sub/two.txt", ""),
+            ("s/three.txt", ""),
+            ("s/four.txt", ""),
+            ("s/no.txt", ""),
+            ("s/no/x.txt", ""),
+            ("s/gtk/widgets/w", ""),
+            ("s/assets/a.svg", ""),
+            ("s/plain/p", ""),
+            ("s/pages/p.txt", ""),
+            ("s/known/k", ""),
+        ],
+    );
+    let b = s.join("b");
+    let mut got = shell_script_paths("cd ../s && ../b/g.sh out", &b);
+    got.sort();
+    let want = [
+        "assets",
+        "four.txt",
+        "gtk",
+        "known",
+        "one.txt",
+        "pages",
+        "plain",
+        "sub/two.txt",
+        "three.txt",
+        "tools/run.sh",
+    ];
+    assert_eq!(got, want.map(|f| s.join("s").join(f)));
+    // Run in the build directory it names nothing but what it spells out.
+    let mut got = shell_script_paths("sh ./g.sh out", &b);
+    got.sort();
+    assert_eq!(got, ["known", "three.txt"].map(|f| s.join("s").join(f)));
 }
 
 #[test]
