@@ -11277,7 +11277,7 @@ fn handle_derivation_result(
                     crate::dir_links::keep_named_links(&mut drv, cmd, &spelled);
                 }
             }
-            if task.is_gcc_task {
+            if compiles_to_an_object(task) {
                 crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
             }
             mirror_for(&mut drv, &lines, &config.build_dir)?;
@@ -11314,7 +11314,7 @@ fn handle_derivation_result(
         // measurement. This pair is what makes it a measurement, and it is
         // reported separately from DYN_ADDDRV_* on purpose - same call, two
         // populations, and pooling them would hide which one costs.
-        if task.is_gcc_task {
+        if compiles_to_an_object(task) {
             crate::dir_links::keep_dir_links(&mut drv, &mut lines, &config.build_dir);
         }
         mirror_for(&mut drv, &lines, &config.build_dir)?;
@@ -11334,6 +11334,17 @@ fn handle_derivation_result(
         place_outer_stage_outputs(rpc_client, config, task, &drv_path)?;
         Ok(SingleDerivedPath::Opaque(drv_path))
     }
+}
+
+/// Whether a step compiles, by its edge or, where that has no `deps = gcc`, by
+/// what it runs and writes: a plain `gcc -c` of a rule written by hand reads
+/// its headers as any other does. So does an assembler or a Fortran compiler
+/// with `-c`, and the links it is given are those of the tree it was written
+/// for.
+fn compiles_to_an_object(task: &Task) -> bool {
+    let names = || task.outputs.iter().filter_map(|out| out.to_str());
+    task.is_gcc_task
+        || object_shaped_outputs(names()) && command_is_compile(task.cmdline.as_deref())
 }
 
 /// `mirror_build_dir` for the files of a step at the places they stay at, and
