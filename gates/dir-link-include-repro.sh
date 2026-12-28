@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # A compile reads its tree through links to directories and through climbs.
 #
-# A step holds files, each at the place it is declared for. Eight ways in which
-# that was another tree than the one real gcc reads, each compiled here and
-# each but the last two stopping the compile where the tree is not the same:
+# A step holds files, each at the place it is declared for. Eleven ways in
+# which that was another tree than the one real gcc reads, each compiled here.
+# Where the tree is not the same the compile stops, but for `header`, `bare`
+# and `plain`.
 #
 #   next    `-I../inc -I../a/linc -I../gen`, `a/linc` a link to `inc`. gcc leaves
 #           the link out as `inc` again, and `#include_next` goes on to `gen`.
@@ -24,16 +25,29 @@
 #   header  a header found through `-isystem` is a link itself: gcc goes on beside
 #           the file it names, since that path is the shorter one. The step had
 #           a copy, and read the other `beside.h` without a word.
+#   bare    `header`, by an edge that has no `deps = gcc`.
 #   plain   a header found through `-isystem` has a name without a suffix, as
 #           `QString` has. The step had it as a link into the store, whose path
 #           is the shorter one, and read the other `part.h` in the same way.
+#   whole   a step writes a directory of headers and declares one, as syncqt
+#           does, so the compile is given the directory. A header in it climbs
+#           out of it, to one that nothing else names. The driver looks for it
+#           from the source on, which it reads in the store and had not sent
+#           there yet: `../../../z.h: No such file`, and no more once it had.
+#   placed  `whole` where the directory's name is longer than its path in the
+#           store. Each file of it was a link there, and the climb went on from
+#           the store. The header is a level down: from the directory itself,
+#           where gcc looks next, the climb leads elsewhere.
 #
 #   gates/dir-link-include-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.179 driver fails seven (exit 1, `failed: next climb twice
-# inside through header plain`), 0.3.180 five (`failed: inside back through
-# header plain`), 0.3.181 three (`failed: through header plain`), 0.3.182 and
-# 0.3.183 one (`failed: plain`). gcc itself compiles each in the tree first, or
+# CONTROL: the 0.3.179 driver fails ten (exit 1, `failed: next climb twice
+# inside through header bare plain whole placed`), 0.3.180 eight (`failed:
+# inside back through header bare plain whole placed`), 0.3.181 six (`failed:
+# through header bare plain whole placed`), 0.3.182 and 0.3.183 four (`failed:
+# bare plain whole placed`), 0.3.184 three (`failed: bare whole placed`). With
+# the step program of 0.3.184 in NN_GATE_TASK (its store path) a driver that
+# passes all fails `placed`. gcc itself compiles each in the tree first, or
 # this is NO ANSWER.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
@@ -43,7 +57,7 @@ NN=${1:?usage: dir-link-include-repro.sh <driver-bin>}
 
 b() { nice -n 10 nix build --extra-experimental-features "$F" --no-link --print-out-paths "$@"; }
 px() { [ -s "${NN_PX:-}/$1" ] && { echo "$(<"$NN_PX/$1")"; return; }; b --impure --expr "let f = builtins.getFlake \"git+file://$REPO?shallow=1\"; p = f.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem}; in p.$1" | tail -1; }
-TASK=$(b "$REPO#nix-ninja-task")
+TASK=${NN_GATE_TASK:-$(b "$REPO#nix-ninja-task")}
 CC=$(px gcc); BU=$(px binutils); CU=$(px coreutils); BASH=$(px bash); PE=$(px patchelf)
 SED=$(px gnused); GREP=$(px gnugrep)
 NIXP=$(b --impure --expr "(builtins.getFlake \"git+file://$REPO?shallow=1\").inputs.nix.packages.\${builtins.currentSystem}.default" | tail -1)
@@ -74,35 +88,55 @@ echo '#include "beside.h"' > real/r.h
 echo '#define SIDE right' > real/beside.h
 echo '#define SIDE wrong' > "$long/beside.h"
 ln -s ../real/r.h "$long/l.h"
-printf '#include <l.h>\nint SIDE;\n' > src/header.c
+printf '#include <l.h>\nint SIDE;\n' | tee src/header.c > src/bare.c
 mkdir other
 echo '#include "part.h"' > "$long/Core"
 printf '#undef SIDE\n#define SIDE right\n' > "$long/part.h"
 printf '#undef SIDE\n#define SIDE wrong\n' > other/part.h
+# syncqt's module directory, `include/<name>`, and the stamp it declares.
+whole=include/QtX
+echo '#include "../../../z.h"' > gen/whole.h
+echo '#include "../../../../z.h"' > gen/placed.h
+# Nothing of an earlier run is to be known, in the store or to the driver.
+for u in whole placed; do
+  printf '#include <%s.h>\nint *p = &top_z, %s;\n' "$u" "n_$(date +%s%N)" > src/$u.c
+done
+sed -i 's/placed.h/sub\/placed.h/' src/placed.c
 # The step is given the other one only where the unit reads it too.
 printf '#include <part.h>\n#include <Core>\nint SIDE;\n' > src/plain.c
 
 failed=
 cd src
-for u in next climb twice inside back through header plain; do
+for u in next climb twice inside back through header bare plain whole placed; do
   dirs='-I../inc -I../a/linc -I../gen -Inest'
   # From a directory beside `src` its climb leads to the same file.
   [ "$u" != through ] || dirs=-Inest
-  [ "$u" != header ] || dirs="-isystem ../$long"
+  [ "$u" != header ] && [ "$u" != bare ] || dirs="-isystem ../$long"
   [ "$u" != plain ] || dirs="-isystem ../other -isystem ../$long"
+  [ "$u" != whole ] || dirs="-isystem $whole"
+  [ "$u" != placed ] || dirs="-isystem ../$long/../src/$whole"
   cmd="$CC/bin/gcc $dirs -c $u.c -o $u.o"
-  made=
+  made='' after=''
+  if [ "$u" = whole ] || [ "$u" = placed ]; then
+    to=$whole; [ "$u" = whole ] || to=$whole/sub
+    write="mkdir -p $to x && cp ../gen/$u.h $to/$u.h && touch $whole/Whole x/X_syncqt_timestamp"
+    eval "$write"
+    after=' || x/X_syncqt_timestamp'
+    made="rule sync\\n  command = $write\\nbuild $whole/Whole x/X_syncqt_timestamp: sync ../gen/$u.h\\n"
+  fi
   if [ -e "$u.txt" ]; then
     cp "$u.txt" "$u.c"
     made="rule copy\\n  command = cp \$in \$out\\nbuild $u.c: copy $u.txt\\n"
   fi
   ( PATH="$BU/bin:$CU/bin:$PATH" $cmd ) || { echo "NO ANSWER: gcc itself does not compile $u.c"; exit 2; }
   case $u in
-    header | plain) grep -q right "$u.o" || { echo "NO ANSWER: gcc itself reads the other header in $u.c"; exit 2; } ;;
+    header | bare | plain) grep -q right "$u.o" || { echo "NO ANSWER: gcc itself reads the other header in $u.c"; exit 2; } ;;
   esac
   rm "$u.o"
-  [ -z "$made" ] || rm "$u.c"
-  printf 'rule cc\n  command = %s\n  deps = gcc\nbuild %s.o: cc %s.c\n' "$cmd" "$u" "$u" > "$TOP/.nn-cc/$u.ninja"
+  [ ! -e "$u.txt" ] || rm "$u.c"
+  rm -rf include x
+  printf 'rule cc\n  command = %s\n  deps = gcc\nbuild %s.o: cc %s.c%s\n' "$cmd" "$u" "$u" "$after" > "$TOP/.nn-cc/$u.ninja"
+  [ "$u" != bare ] || sed -i '/deps = gcc/d' "$TOP/.nn-cc/$u.ninja"
   printf "$made" >> "$TOP/.nn-cc/$u.ninja"
   if out=$(env -i HOME="$HOME" \
     PATH="$(dirname "$NN"):$CC/bin:$BU/bin:$CU/bin:$BASH/bin:$NIXP/bin:$TASK/bin:$PE/bin:$SED/bin:$GREP/bin" \
