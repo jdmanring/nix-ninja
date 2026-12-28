@@ -11383,7 +11383,7 @@ fn whole_derivation<'l>(
             }
         }
     }
-    let (drv, order) = name_built_inputs(drv, lines, built, sources, paths);
+    let (drv, order) = name_built_inputs(drv, lines, &task.wrapper_vars, built, sources, paths);
     Ok((drv, recorded_inputs(order, &config.store_dir)))
 }
 
@@ -11465,10 +11465,13 @@ fn copy_with_outer_paths(src: &Path, dst: &Path, restore: &[(String, String)]) -
 /// `whole_derivation` over known paths: Nix's `tryResolve`, which replaces the
 /// inputs and, in the arguments and the environment, the placeholder that
 /// stands for each. `built` and `sources` are all the inputs, and `paths` what
-/// each of `built` was built to.
+/// each of `built` was built to. A variable in `given` was there before any
+/// step was, so no placeholder of one is in it; compiler flags are 40 KB of a
+/// step of qemu's.
 fn name_built_inputs<'l>(
     mut drv: Derivation,
     lines: &'l InputLines,
+    given: &HashMap<String, String>,
     built: &[(&SingleDerivedPath, Option<&str>)],
     sources: &[(&SingleDerivedPath, Option<&str>)],
     paths: Vec<StorePath>,
@@ -11500,7 +11503,9 @@ fn name_built_inputs<'l>(
         names.insert(placeholder.as_bytes(), &shown[start..end]);
         start = end;
     }
-    for text in drv.args.iter_mut().chain(drv.env.values_mut()) {
+    let own = |key: &Bytes| str::from_utf8(key).is_ok_and(|key| given.contains_key(key));
+    let env = drv.env.iter_mut().filter(|(key, _)| !own(key));
+    for text in drv.args.iter_mut().chain(env.map(|(_, text)| text)) {
         if let Some(new) = with_built_paths(text, &names) {
             *text = new.into();
         }

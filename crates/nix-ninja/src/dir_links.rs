@@ -138,13 +138,27 @@ pub fn keep_named_links(drv: &mut Derivation, cmdline: &str, spelled: &[impl AsR
     let spelled = spelled.iter().map(|p| p.as_ref().as_os_str().as_bytes());
     let named = spelled.flat_map(parts);
     wanted.extend(named.filter(|part| firsts[usize::from(part[0])] & bit(part) != 0));
-    let holds = |name| memchr::memmem::find(cmdline.as_bytes(), name).is_some();
+    // The two bytes most names begin with are nowhere in the command.
+    let mut pairs = [0u64; 1024];
+    let at = |two: &[u8]| usize::from(two[0]) << 8 | usize::from(two[1]);
+    for two in cmdline.as_bytes().windows(2) {
+        pairs[at(two) / 64] |= 1 << (at(two) % 64);
+    }
+    let holds = |name: &[u8]| {
+        let begins = |two| pairs[at(two) / 64] & 1 << (at(two) % 64) != 0;
+        name.get(..2).is_none_or(begins) && memchr::memmem::find(cmdline.as_bytes(), name).is_some()
+    };
     let mut left = links;
     let mut kept: Vec<&str> = Vec::new();
+    let mut held = left
+        .iter()
+        .map(|(_, name, _)| holds(name))
+        .collect::<Vec<_>>()
+        .into_iter();
     loop {
         let before = kept.len();
         left.retain(|(pair, name, to)| {
-            let stays = wanted.contains(name) || holds(name);
+            let stays = held.next() == Some(true) || wanted.contains(name);
             if stays {
                 kept.push(pair);
                 wanted.extend(parts(to.as_bytes()));

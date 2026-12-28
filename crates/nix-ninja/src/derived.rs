@@ -234,27 +234,28 @@ impl DerivedFile {
         *(self.0.place).get_or_init(|| place_of(&self.derived_path))
     }
 
-    /// The order of two files of one place. Most are outputs of one step,
-    /// which share its path, and there their names decide.
+    /// The order of two files of one place.
     fn cmp_in_place(&self, other: &Self) -> Ordering {
-        use SingleDerivedPath::Built;
-        if let (
+        cmp_in_place(&self.derived_path, &other.derived_path).then_with(|| (**self).cmp(&**other))
+    }
+}
+
+/// The order of two paths of one place. Most are outputs of one step, which
+/// share its path, and there their names decide.
+fn cmp_in_place(a: &SingleDerivedPath, b: &SingleDerivedPath) -> Ordering {
+    use SingleDerivedPath::Built;
+    match (a, b) {
+        (
             Built {
                 drv_path: a,
                 output,
             },
             Built {
                 drv_path: b,
-                output: other_output,
+                output: other,
             },
-        ) = (&self.derived_path, &other.derived_path)
-        {
-            let by_name = Arc::ptr_eq(a, b).then(|| output.cmp(other_output));
-            if let Some(order @ (Ordering::Less | Ordering::Greater)) = by_name {
-                return order;
-            }
-        }
-        (**self).cmp(&**other)
+        ) if a == b => output.cmp(other),
+        _ => a.cmp(b),
     }
 }
 
@@ -635,7 +636,7 @@ impl<'a> InputLines<'a> {
         let others = others.iter().map(|path| (place_of(path), path, None));
         let mut all: Vec<_> = others.chain(lines).collect();
         all.sort_unstable_by(|(at, a, _), (other_at, b, _)| {
-            at.cmp(other_at).then_with(|| a.cmp(b))
+            at.cmp(other_at).then_with(|| cmp_in_place(a, b))
         });
         all.dedup_by(|(at, a, shown), (kept_at, kept, kept_shown)| {
             let same = at == kept_at && a == kept;

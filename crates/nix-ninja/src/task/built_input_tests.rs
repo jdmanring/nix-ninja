@@ -75,7 +75,8 @@ fn a_built_input_is_named_by_its_path_everywhere() {
 
         let all = lines.inputs_with(&others);
         let paths = vec![built_a.clone(), built_b.clone()];
-        let (got, got_order) = name_built_inputs(drv, &lines, &all[..2], &all[2..], paths);
+        let given = HashMap::default();
+        let (got, got_order) = name_built_inputs(drv, &lines, &given, &all[..2], &all[2..], paths);
         assert_eq!(got_order, order);
         assert_eq!(got.inputs.srcs, inputs.collect());
         assert!(got.inputs.drvs.is_empty());
@@ -156,4 +157,22 @@ fn a_step_runs_below_the_names_its_files_climb_over() {
     assert_eq!(told("/build/p/src", &[0, 1]), "--build-dir /build/p/src");
     let mut drv = Derivation::new("step".parse().unwrap(), "x".into(), "/b".into());
     assert!(mirror_build_dir(&mut drv, Path::new("/src"), 3).is_err());
+}
+
+/// Wherever it stands in a text, and whatever is about it.
+#[test]
+fn a_placeholder_is_found_at_every_place() {
+    let hash: String = ('a'..='z').chain('a'..='z').collect();
+    let holder = format!("/{hash}");
+    let names = HashMap::from_iter([(holder.as_bytes(), &b"/nix/store/x-made"[..])]);
+    let path = "/nix/store/22222222222222222222222222222222-a.o";
+    for before in (0..120).map(|n| "-".repeat(n)).chain([path.into()]) {
+        for after in ["", " ", "/include", path] {
+            let text = |held: &str| format!("{before}{held}{after}");
+            let made = with_built_paths(text(&holder).as_bytes(), &names);
+            assert_eq!(made, Some(text("/nix/store/x-made").into_bytes()));
+            let short = text(&holder[..52]);
+            assert_eq!(with_built_paths(short.as_bytes(), &names), None);
+        }
+    }
 }
