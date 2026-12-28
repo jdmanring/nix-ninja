@@ -7,7 +7,8 @@
 # the first one's files for the project's. The plan alone names the compiler and
 # moc too. The project keeps a header of its own in the directory, which moc has
 # to read: a class is declared only where the header sets a macro, and moc says
-# nothing of a header it does not find.
+# nothing of a header it does not find. So it is with one in a directory of the
+# sources with more files than a step is given.
 #
 # The same project is built with the directory moved and in its usual place, by
 # ninja and by the driver: everything placed, then again, then after an edit.
@@ -43,14 +44,15 @@ find_package(Qt6 REQUIRED COMPONENTS Core)
 file(WRITE ${CMAKE_BINARY_DIR}/${WHERE}/config.h "#define HAS_THING\n")
 add_executable(app main.cpp thing.h thing.cpp)
 set_target_properties(app PROPERTIES AUTOGEN_BUILD_DIR ${CMAKE_BINARY_DIR}/${WHERE})
-target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/${WHERE})
+target_include_directories(app PRIVATE ${CMAKE_BINARY_DIR}/${WHERE} wide)
 target_link_libraries(app Qt6::Core)
 C
 cat > "$TOP/src/thing.h" <<'C'
 #pragma once
 #include <QObject>
 #include "config.h"
-#ifdef HAS_THING
+#include "used.h"
+#if defined HAS_THING && defined USED
 class Thing : public QObject {
   Q_OBJECT
 public:
@@ -62,6 +64,10 @@ cat > "$TOP/src/thing.cpp" <<'C'
 #include "thing.h"
 int Thing::methods() const { return metaObject()->methodCount(); }
 C
+# More files than a step is given as a whole, whatever they are.
+mkdir "$TOP/src/wide"
+echo '#define USED' > "$TOP/src/wide/used.h"
+(cd "$TOP/src/wide" && touch other{1..8200}.h)
 # Nothing of an earlier run is to be known.
 cat > "$TOP/src/main.cpp" <<C
 // $(date +%s%N)

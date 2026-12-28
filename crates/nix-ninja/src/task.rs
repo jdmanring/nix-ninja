@@ -6674,9 +6674,21 @@ impl Runner {
                         }
                     }
                     for p in plan_dirs.iter().filter(|p| !closure.contains(p)) {
-                        for input in
-                            upload_referenced_dir(&self.rpc_client, &self.config.build_dir, p)?
-                        {
+                        let whole =
+                            upload_referenced_dir(&self.rpc_client, &self.config.build_dir, p);
+                        let inputs = match whole {
+                            // What the headers reach is taken above.
+                            Err(e) if e.is::<DataDirRefused>() => {
+                                eprintln!(
+                                    "nix-ninja: {info}: {} holds more than {DATA_DIR_CAP} files; \
+                                     moc is given those that its headers include",
+                                    p.display()
+                                );
+                                continue;
+                            }
+                            inputs => inputs?,
+                        };
+                        for input in inputs {
                             self.add_derived_file(files, input.clone());
                             input_set.put(input);
                         }
