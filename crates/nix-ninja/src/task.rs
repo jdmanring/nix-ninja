@@ -24395,7 +24395,11 @@ pub(crate) fn files_in_tree(dir: &Path) -> Arc<TreeFiles> {
     fn walk(dir: &Path, under: &Path, out: &mut TreeFiles) {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let (path, rel) = (e.path(), under.join(e.file_name()));
-            if path.is_dir() {
+            // A link whose target the tree does not hold is no file to read.
+            let Ok(kind) = fs::metadata(&path) else {
+                continue;
+            };
+            if kind.is_dir() {
                 walk(&path, &rel, out);
             } else {
                 out.names.insert(e.file_name());

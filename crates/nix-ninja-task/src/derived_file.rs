@@ -425,10 +425,15 @@ fn never_loaded(path: &Path) -> bool {
 /// Link every file under `src` into `dst`, creating real directories on the
 /// way. One whose name has a single input copied is copied here too: what it
 /// names beside itself can come from another step. With `copy` all are. A link
-/// stays one, since its reader may ask whether it is.
+/// stays one, since its reader may ask whether it is: with its own text where
+/// that leads to another place in the tree (`text_inside`).
 /// Existing entries are left alone rather than replaced: a declared
 /// output already materialized at that path is the same file this would link.
 fn link_tree(src: &Path, dst: &Path, copy: bool, bytes: &mut Vec<u8>) -> Result<()> {
+    link_tree_of(src, src, dst, copy, bytes)
+}
+
+fn link_tree_of(top: &Path, src: &Path, dst: &Path, copy: bool, bytes: &mut Vec<u8>) -> Result<()> {
     fs::create_dir_all(dst).map_err(|e| {
         anyhow!(
             "create_dir_all({}) for a directory input: {e}",
@@ -445,13 +450,17 @@ fn link_tree(src: &Path, dst: &Path, copy: bool, bytes: &mut Vec<u8>) -> Result<
         // to be followed, and a dangling one is passed over.
         let (is_dir, is_link) = match entry.file_type() {
             Ok(t) if !t.is_symlink() => (t.is_dir(), false),
-            _ => match fs::metadata(&from) {
-                Ok(m) => (m.is_dir(), true),
-                Err(_) => continue,
-            },
+            _ => (from.is_dir(), true),
         };
-        if is_dir {
-            link_tree(&from, &to, copy, bytes)?;
+        let text = is_link.then(|| text_inside(top, &from)).flatten();
+        if is_link && text.is_none() && !from.exists() {
+            continue;
+        }
+        // A directory another step has put there is filled up. A link that is
+        // there already is this one, placed before.
+        let filled = || fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir());
+        if is_dir && (text.is_none() || filled()) {
+            link_tree_of(top, &from, &to, copy, bytes)?;
             continue;
         }
         let copied = !is_link && (copy || copied_by_name(Path::new(&entry.file_name())));
@@ -459,7 +468,7 @@ fn link_tree(src: &Path, dst: &Path, copy: bool, bytes: &mut Vec<u8>) -> Result<
             true => entry
                 .metadata()
                 .and_then(|md| copy_input(&from, None, &md, &to, bytes)),
-            false => std::os::unix::fs::symlink(&from, &to),
+            false => symlink(text.as_ref().unwrap_or(&from), &to),
         };
         // The call that places it says whether the name is taken.
         match placed {
@@ -1150,12 +1159,42 @@ fn normalize_lexically(p: &Path) -> PathBuf {
     out
 }
 
-/// Copy a directory recursively, following nothing. Symlinks inside a build
-/// tree point at materialized inputs, so copying the LINK would carry a path
+/// The text of `link`, which is somewhere below `top`, where it leads to
+/// another place below `top` and does so wherever the tree is put: relative,
+/// and by its text where the kernel goes. What it names can be missing: the
+/// install may put it beside the link. Not where a name on the way begins
+/// with a dot: `copy_tree` leaves such directories out.
+pub fn text_inside(top: &Path, link: &Path) -> Option<PathBuf> {
+    let text = fs::read_link(link).ok().filter(|t| t.is_relative())?;
+    let target = normalize_lexically(&link.parent()?.join(&text));
+    let below = target.strip_prefix(normalize_lexically(top)).ok()?;
+    let left_out = |c: std::path::Component| is_state_dir_name(&c.as_os_str().to_string_lossy());
+    let lands = fs::canonicalize(&target).ok() == fs::canonicalize(link).ok();
+    (lands && !below.components().any(left_out)).then_some(text)
+}
+
+/// Whether a directory of this name is a tool's own state.
+fn is_state_dir_name(name: &str) -> bool {
+    name.starts_with('.') && name != ".syncqt_staging"
+}
+
+/// Copy a directory recursively. A link to another place in it stays a link
+/// (`text_inside`): the command wrote it, and what reads the tree or installs
+/// it may ask for one. Any other symlink inside a build
+/// tree points at a materialized input, so copying the LINK would carry a path
 /// that does not exist on the far side; copying what it resolves to is what
 /// the consumer needs. `copy` is `fs::copy` for a tree in the store, whose
 /// blocks can be shared, and `copy_written` for one a command has just left.
 pub fn copy_tree<C>(
+    src: &Path,
+    dst: &Path,
+    copy: fn(&Path, &Path) -> std::io::Result<C>,
+) -> Result<()> {
+    copy_tree_of(src, src, dst, copy)
+}
+
+fn copy_tree_of<C>(
+    top: &Path,
     src: &Path,
     dst: &Path,
     copy: fn(&Path, &Path) -> std::io::Result<C>,
@@ -1190,6 +1229,19 @@ pub fn copy_tree<C>(
         // wayland 1.25.0's `book` tree was dropped while the plain build
         // ships it.
         let name = entry.file_name().to_string_lossy().into_owned();
+        if is_state_dir_name(&name) && from.is_dir() {
+            continue;
+        }
+        let is_link = entry.file_type()?.is_symlink();
+        let text = is_link.then(|| text_inside(top, &from)).flatten();
+        // A tree that is copied to be edited can have its files there already.
+        let taken = text.is_some() && fs::symlink_metadata(&to).is_ok();
+        if let Some(text) = text.filter(|_| !taken || fs::remove_file(&to).is_ok()) {
+            symlink(&text, &to).map_err(|e| {
+                anyhow::anyhow!("symlink({} -> {}): {e}", to.display(), text.display())
+            })?;
+            continue;
+        }
         let md = match fs::metadata(&from) {
             Ok(m) => m,
             // A DANGLING LINK IS NOT AN ERROR HERE. A build tree carries
@@ -1197,11 +1249,8 @@ pub fn copy_tree<C>(
             // failing on one would turn a complete output into no output.
             Err(_) => continue,
         };
-        if md.is_dir() && name.starts_with('.') && name != ".syncqt_staging" {
-            continue;
-        }
         if md.is_dir() {
-            copy_tree(&from, &to, copy)?;
+            copy_tree_of(top, &from, &to, copy)?;
         } else {
             copy(&from, &to).map_err(|e| {
                 anyhow::anyhow!("copy({} -> {}): {e}", from.display(), to.display())
@@ -1463,7 +1512,10 @@ mod link_tree_tests {
         assert!(!dst.join("top.h").is_symlink());
         assert_eq!(fs::read(dst.join("top.h")).unwrap(), b"top");
         assert!(!dst.join("icon.svg").is_symlink());
-        assert!(dst.join("alias.svg").is_symlink());
+        assert_eq!(
+            fs::read_link(dst.join("alias.svg")).unwrap(),
+            Path::new("icon.svg")
+        );
         assert_eq!(fs::read(dst.join("alias.svg")).unwrap(), b"icon");
 
         // Directories are REAL directories, not symlinks. This is the whole
@@ -1500,6 +1552,68 @@ mod link_tree_tests {
         // what is missing rather than overwrite it.
         assert_eq!(fs::read(dst.join("shared.h")).unwrap(), b"declared output");
         assert!(!dst.join("shared.h").is_symlink());
+    }
+
+    /// A link of a tree keeps its text where that leads to a place in the tree,
+    /// when the tree is saved and when it is placed. One that leads out of it,
+    /// or into a directory that is left out, is what it leads to.
+    #[test]
+    fn a_link_inside_a_tree_stays_the_link_it_is() {
+        use std::os::unix::fs::symlink;
+        let t = Tmp::new("inside");
+        let src = t.path().join("built/icons");
+        fs::create_dir_all(src.join("24")).unwrap();
+        fs::create_dir_all(src.join(".state")).unwrap();
+        fs::write(src.join("24/a.svg"), b"a").unwrap();
+        fs::write(src.join(".state/s"), b"s").unwrap();
+        fs::write(t.path().join("built/out"), b"out").unwrap();
+        let links = [
+            ("24@2x", "24"),
+            ("24/b.svg", "a.svg"),
+            ("c.svg", "24@2x/a.svg"),
+            ("24/later.svg", "../16/later.svg"),
+            ("24/self", "."),
+            ("24/again", "../24"),
+            ("leaves", "../out"),
+            ("hidden", ".state/s"),
+        ];
+        for (name, text) in links {
+            symlink(text, src.join(name)).unwrap();
+        }
+        symlink(src.join("24/a.svg"), src.join("whole")).unwrap();
+        symlink("../gone", src.join("nowhere")).unwrap();
+
+        let saved = t.path().join("store/icons");
+        fs::create_dir_all(t.path().join("store")).unwrap();
+        super::copy_tree(&src, &saved, |from, to| fs::copy(from, to)).unwrap();
+        // And again over what is there, as a tree that is edited is copied.
+        super::copy_tree(&src, &saved, |from, to| fs::copy(from, to)).unwrap();
+        let placed = t.path().join("build/icons");
+        // Placed twice, as by two steps that are given it: through `self` and
+        // `again` a second walk would not end.
+        for _ in 0..2 {
+            link_tree(&saved, &placed, false, &mut Vec::new()).unwrap();
+        }
+        for tree in [&saved, &placed] {
+            for (name, text) in &links[..6] {
+                assert_eq!(fs::read_link(tree.join(name)).unwrap(), Path::new(text));
+            }
+            for name in ["leaves", "hidden", "whole"] {
+                assert_ne!(
+                    fs::read_link(tree.join(name)).ok(),
+                    fs::read_link(src.join(name)).ok()
+                );
+                assert!(tree.join(name).is_file());
+            }
+            assert!(!tree.join("nowhere").is_symlink());
+            assert_eq!(fs::read(tree.join("24@2x/b.svg")).unwrap(), b"a");
+        }
+
+        // A directory another step has put at the place of a link is filled.
+        let shared = t.path().join("shared");
+        fs::create_dir_all(shared.join("24@2x")).unwrap();
+        link_tree(&saved, &shared, false, &mut Vec::new()).unwrap();
+        assert_eq!(fs::read(shared.join("24@2x/a.svg")).unwrap(), b"a");
     }
 
     /// The skip guard has two halves, `exists()` and `is_symlink()`, and

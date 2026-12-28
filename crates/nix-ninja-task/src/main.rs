@@ -867,8 +867,9 @@ fn run() -> Result<()> {
                     Ok(rd) => {
                         for e in rd.flatten() {
                             let q = e.path();
-                            match fs::metadata(&q) {
-                                Ok(m) if m.is_dir() => stack.push(q),
+                            // A link is an entry, also one to a directory.
+                            match e.file_type() {
+                                Ok(t) if t.is_dir() => stack.push(q),
                                 Ok(_) => {
                                     n += 1;
                                     if sample.len() < 6 {

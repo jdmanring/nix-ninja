@@ -591,7 +591,9 @@ fn refresh_tree_mtimes(src: &Path, dest: &Path) -> std::io::Result<()> {
         let entry = entry?;
         let from = entry.path();
         let to = dest.join(entry.file_name());
-        if from.is_dir() {
+        if entry.file_type()?.is_symlink() && to.is_symlink() {
+            // A name, as it is in the tree: what it leads to is seen to there.
+        } else if from.is_dir() {
             refresh_tree_mtimes(&from, &to)?;
         } else if to.is_symlink() && placement_is_ours(&to, &from) {
             place_file(&from, &to, None)?;
