@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, RwLock, RwLockReadGuard};
 
 /// What was learned of files that stand, dropped when the period ends.
@@ -123,6 +124,46 @@ pub fn is_link(path: &Path) -> Option<bool> {
         });
     }
     Some(link)
+}
+
+/// Whether `dir` is known to hold no link, as nearly every directory of a
+/// source tree does. It is listed once it was asked about a few times, so that
+/// a run of one compile does not list a directory of thousands for one header.
+pub fn holds_no_link(dir: &Path) -> bool {
+    /// How often it was asked about, or what was found.
+    const ASKED: u32 = 8;
+    const HOLDS: u32 = u32::MAX - 1;
+    const NONE: u32 = u32::MAX;
+    static KNOWN: LazyLock<WhileStanding<FxHashMap<OsString, AtomicU32>>> =
+        LazyLock::new(Default::default);
+    let Some(period) = standing() else {
+        return false;
+    };
+    if let Some(kept) = KNOWN.read(Some(period)) {
+        if let Some(known) = kept.1.get(dir.as_os_str()) {
+            match known.load(Ordering::Relaxed) {
+                NONE => return true,
+                HOLDS => return false,
+                0..ASKED => {
+                    known.fetch_add(1, Ordering::Relaxed);
+                    return false;
+                }
+                _ => {}
+            }
+            let is_link = |e: std::io::Result<std::fs::DirEntry>| -> std::io::Result<bool> {
+                Ok(e?.file_type()?.is_symlink())
+            };
+            let none = std::fs::read_dir(dir)
+                .is_ok_and(|mut files| !files.any(|e| is_link(e).unwrap_or(true)));
+            known.store(if none { NONE } else { HOLDS }, Ordering::Relaxed);
+            return none;
+        }
+    }
+    let first = standing_for(dir).map_or(HOLDS, |_| 1);
+    KNOWN.keep(period, |known| {
+        known.insert(dir.into(), AtomicU32::new(first));
+    });
+    false
 }
 
 /// `real_path` of a directory that is there, asked once while a run lasts, as

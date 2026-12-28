@@ -17,7 +17,7 @@ use crate::derived::{DerivedFile, InputLines};
 use crate::relative_from::relative_from;
 use crate::task::same_project_tree;
 use deps_infer::last_name::under;
-use deps_infer::real_path::{is_link, is_spelled_real, real_dir_kept, real_path};
+use deps_infer::real_path::{holds_no_link, is_link, is_spelled_real, real_dir_kept, real_path};
 use harmonia_store_derivation::derivation::Derivation;
 use harmonia_store_derivation::derived_path::SingleDerivedPath;
 use nix_ninja_task::derived_file::{header_like, split_encoded_list, ENCODED_LIST_SEP};
@@ -121,22 +121,37 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
         found: BTreeMap::new(),
     };
     // By the directory's bytes: a compile has hundreds of files in a few.
-    let mut places: FxHashMap<&[u8], Option<PathBuf>> = FxHashMap::default();
+    // Its place, if that is another, and whether a file there can be a link.
+    let mut places: FxHashMap<&[u8], (Option<PathBuf>, bool)> = FxHashMap::default();
     let mut moved: Vec<(DerivedFile, PathBuf)> = Vec::new();
+    let mut headers = Vec::new();
     for file in lines.iter() {
         let path = file.build_path.as_os_str().as_bytes();
-        let Some(slash) = memchr::memrchr(b'/', path) else {
-            continue;
+        let (dir, name) = match memchr::memrchr(b'/', path) {
+            Some(slash) => (&path[..slash], &path[slash + 1..]),
+            None => (&b""[..], path),
         };
-        let (dir, name) = (&path[..slash], OsStr::from_bytes(&path[slash + 1..]));
         // `../src/x.h` is `x.h` to a compile that runs in `src`, and is given
         // once whichever of them it was reached by.
         let dir_place = || {
-            let place = links.place(Path::new(OsStr::from_bytes(dir)))?.0;
-            (place.as_os_str().as_bytes() != dir).then_some(place)
+            let as_given = Path::new(OsStr::from_bytes(dir));
+            let place = links.place(as_given).map(|(place, _)| place);
+            let place = place.filter(|place| place.as_os_str().as_bytes() != dir);
+            let at = links.build_dir.join(place.as_deref().unwrap_or(as_given));
+            (place, !holds_no_link(&at))
         };
-        if let Some(place) = places.entry(dir).or_insert_with(dir_place) {
-            moved.push((file.clone(), place.join(name)));
+        let (place, can_be_link) = places.entry(dir).or_insert_with(dir_place);
+        let place = place.as_ref().map(|p| p.join(OsStr::from_bytes(name)));
+        // What a step makes is no link of the tree.
+        if *can_be_link && matches!(file.derived_path, SingleDerivedPath::Opaque(_)) {
+            let at = place.as_ref().unwrap_or(&file.build_path);
+            if let Some(linked) = links.linked_header(at) {
+                let (derived, rel) = (file.derived_path.clone(), file.rel_path.clone());
+                headers.push((DerivedFile::new(derived, at.clone(), rel), linked));
+            }
+        }
+        if let Some(place) = place {
+            moved.push((file.clone(), place));
         }
     }
     let text = |drv: &Derivation, key: &[u8]| {
@@ -163,13 +178,6 @@ pub fn keep_dir_links(drv: &mut Derivation, lines: &mut InputLines, build_dir: &
             file.rel_path.clone(),
         ));
     }
-    let headers = lines.iter().filter_map(|file| {
-        // What a step makes is no link of the tree.
-        let opaque = matches!(file.derived_path, SingleDerivedPath::Opaque(_));
-        let linked = opaque.then(|| links.linked_header(&file.build_path))??;
-        Some((file.clone(), linked))
-    });
-    let headers: Vec<_> = headers.collect();
     if links.found.is_empty() && headers.is_empty() {
         return;
     }

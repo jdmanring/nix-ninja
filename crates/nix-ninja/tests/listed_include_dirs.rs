@@ -4,7 +4,7 @@
 
 use deps_infer::c_include_parser::outside_stands;
 use deps_infer::listed_dirs::{holds_file, lacks};
-use deps_infer::real_path::{is_link, real_dir_kept};
+use deps_infer::real_path::{holds_no_link, is_link, real_dir_kept};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -31,7 +31,10 @@ fn a_listed_directory_lacks_only_what_is_not_in_it() {
     let lacks = |dir: &str, tail: &str| lacks(&d.join(dir), Path::new(tail));
     let links = |p: &str| is_link(&d.join(p));
 
-    assert!(!asked("inc"), "nothing stands yet");
+    // Whether it is ever said to hold no link.
+    let clear = |dir: &str| (0..20).any(|_| holds_no_link(&d.join(dir)));
+
+    assert!(!asked("inc") && !clear("src"), "nothing stands yet");
     for _ in 0..2 {
         outside_stands(Some(&d.join("build")), &[]);
         assert!(!lacks("inc", "first.h"), "not listed for one name");
@@ -52,6 +55,14 @@ fn a_listed_directory_lacks_only_what_is_not_in_it() {
         let holds = |name: &str| holds_file(&d.join("inc"), name);
         assert!(holds("a.h") && holds("link.h") && holds("sys/b.h"));
         assert!(!holds("sys") && !holds("b.h") && !holds("broken.h"));
+
+        assert!(!holds_no_link(&d.join("src")), "not listed for one file");
+        assert!(clear("src") && clear("inc/sys"));
+        // `inc` holds two, the build may put one in its own at any time, and
+        // of one that is not there nothing is known.
+        for dir in ["inc", "other", "build/inc", "made", "none"] {
+            assert!(!clear(dir), "{dir}");
+        }
 
         // A link in a directory that stands stays one; what the build
         // directory holds is asked every time.
