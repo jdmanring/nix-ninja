@@ -388,7 +388,8 @@ the task binary reads them back inside the sandbox: `NIX_NINJA_ALIASES`,
 `NIX_NINJA_OUTPUTS`, `NIX_NINJA_REQUIRED_OUTPUTS`, `NIX_NINJA_RSPFILE_CONTENT`,
 `NIX_NINJA_RSPFILE_PATH` and `NIX_NINJA_VERBOSE_LOG`. A value too long for the
 environment travels in a file, which Nix names in a variable ending in `Path`
-(`NIX_NINJA_INPUTSPath`). A driver sets
+(`NIX_NINJA_INPUTSPath`). A dynamic task is told with `NIX_NINJA_SCAN_ROOT`
+where its source was unpacked, if not beside the build directory. A driver sets
 `NIX_NINJA_LOCAL_EDGE_JOBS` for a driver it starts, and
 `NIX_NINJA_HANDED_TO_REAL_NINJA` for a real ninja, to notice a loop.
 

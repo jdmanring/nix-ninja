@@ -10716,6 +10716,23 @@ pub fn scan_source_tree(scan_src: Option<String>, src: Option<String>) -> Result
     Ok(tree)
 }
 
+/// Where the scanned tree was unpacked: the nearest directory above the build
+/// directory that has all `tree` has at its top. `None` for the one next to
+/// the build directory, which a dynamic task takes by itself.
+fn scan_root(build_dir: &Path, tree: &Path) -> Result<Option<PathBuf>> {
+    let names: Vec<_> = fs::read_dir(tree)?
+        .map(|e| Ok(e?.file_name()))
+        .collect::<Result<_>>()?;
+    let holds = |dir: &&Path| {
+        let there = |n| dir.join(n).symlink_metadata().is_ok();
+        names.iter().all(there)
+    };
+    let root = build_dir.ancestors().skip(1).find(holds);
+    Ok(root
+        .filter(|r| Some(*r) != build_dir.parent())
+        .map(Path::to_path_buf))
+}
+
 // For dynamic tasks, we generate an intermediary derivation that will then
 // generate the final derivation with any discovered dependencies from its
 // dependencies.
@@ -10730,6 +10747,7 @@ fn build_dynamic_task_derivation(
     store_dir: &StoreDir,
     input_drv: Derivation,
     built_inputs: Vec<DerivedFile>,
+    task: &Task,
 ) -> Result<Derivation> {
     let mut drv = Derivation::new(
         format!("{}.drv", input_drv.name).parse()?,
@@ -10801,6 +10819,11 @@ fn build_dynamic_task_derivation(
     let src = scan_source_tree(env::var("NIX_NINJA_SCAN_SRC").ok(), env::var("src").ok())?;
     drv.env
         .insert(b"src"[..].into(), src.clone().into_bytes().into());
+    if let Some(root) = scan_root(&task.build_dir, Path::new(&src))? {
+        let root = root.into_os_string().into_encoded_bytes();
+        drv.env
+            .insert(b"NIX_NINJA_SCAN_ROOT"[..].into(), root.into());
+    }
     let src_store_path: StorePath = store_dir.parse(&src)?;
     drv.inputs
         .insert(SingleDerivedPath::Opaque(src_store_path.clone()));
@@ -11291,6 +11314,7 @@ fn handle_derivation_result(
                 &config.store_dir,
                 drv,
                 built_inputs,
+                task,
             )?;
             // The third add_drv_to_store, and the last untimed one. There are
             // exactly three in this function - this one emitting the dynamic

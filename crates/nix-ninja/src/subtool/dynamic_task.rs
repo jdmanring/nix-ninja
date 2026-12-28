@@ -35,7 +35,7 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     let rpc_client = Arc::new(BuilderRpcClient::connect_from_env_retaining(None, false)?);
 
     // Stage 1: Prepare build environment
-    let (build_dir, built_paths) = prepare_build_environment(store_dir)?;
+    let (build_dir, built_paths) = prepare_build_environment(store_dir, &drv)?;
     let mut lines = InputLines::of(&drv, store_dir)?;
 
     // Stage 2: Discover dynamic dependencies
@@ -91,12 +91,20 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
 
 /// Stage 1: Prepare build environment by setting up directories, copying source,
 /// and building derived files
-fn prepare_build_environment(store_dir: &StoreDir) -> Result<(PathBuf, HashMap<PathBuf, PathBuf>)> {
+fn prepare_build_environment(
+    store_dir: &StoreDir,
+    step: &Derivation,
+) -> Result<(PathBuf, HashMap<PathBuf, PathBuf>)> {
     // Set up build directory using NIX_BUILD_TOP
     let build_top =
         env::var("NIX_BUILD_TOP").map_err(|_| anyhow!("Expected $NIX_BUILD_TOP to be set"))?;
-    let source_dir = PathBuf::from(build_top).join("source");
-    let build_dir = source_dir.join("build");
+    // Where the step will run: a command names its include directories by
+    // their full paths, and an archive unpacks under a name of its own.
+    let (build_dir, source_dir) = scan_dirs(
+        Path::new(&build_top),
+        &step.args,
+        env::var_os("NIX_NINJA_SCAN_ROOT").map(PathBuf::from),
+    );
     fs::create_dir_all(&build_dir)?;
     env::set_current_dir(&build_dir)?;
 
@@ -136,6 +144,25 @@ fn prepare_build_environment(store_dir: &StoreDir) -> Result<(PathBuf, HashMap<P
         .collect();
 
     Ok((build_dir, built_paths))
+}
+
+/// The build directory of a dynamic task and the place of its source tree, from
+/// the `--build-dir` among the arguments of its `step` and the `root` the
+/// driver named, if any.
+fn scan_dirs(
+    build_top: &Path,
+    step: &[impl AsRef<[u8]>],
+    root: Option<PathBuf>,
+) -> (PathBuf, PathBuf) {
+    let below = |dir: &Path| Some(build_top.join(dir.strip_prefix("/build").ok()?));
+    let at = step.iter().position(|a| a.as_ref() == b"--build-dir");
+    let told = at.and_then(|at| std::str::from_utf8(step.get(at + 1)?.as_ref()).ok());
+    let build_dir = told
+        .and_then(|dir| below(Path::new(dir)))
+        .unwrap_or_else(|| build_top.join("source/build"));
+    let beside = build_dir.parent().unwrap_or(build_top).to_path_buf();
+    let source_dir = root.and_then(|root| below(&root)).unwrap_or(beside);
+    (build_dir, source_dir)
 }
 
 /// The files the include scan is SEEDED with, drawn from a task's built
@@ -485,6 +512,32 @@ fn copy_dir_all(src: PathBuf, dst: &Path) -> Result<()> {
         Ok(())
     })?;
     Ok(())
+}
+
+#[test]
+fn headers_are_looked_for_where_the_step_will_run() {
+    let dirs = |step: &[&str], root: Option<&str>| {
+        let (build, source) = scan_dirs(Path::new("/top"), step, root.map(PathBuf::from));
+        let text = |p: PathBuf| p.into_os_string().into_string().unwrap();
+        (text(build), text(source))
+    };
+    let pair = |b: &str, s: &str| (b.to_string(), s.to_string());
+    let step = ["cc -c a.c", "--build-dir", "/build/zlib-1.3/build"];
+    assert_eq!(
+        dirs(&step, None),
+        pair("/top/zlib-1.3/build", "/top/zlib-1.3")
+    );
+    let deeper = ["cc -c a.c", "--build-dir", "/build/zlib-1.3/out/rel"];
+    let root = Some("/build/zlib-1.3");
+    assert_eq!(
+        dirs(&deeper, root),
+        pair("/top/zlib-1.3/out/rel", "/top/zlib-1.3")
+    );
+    // A step that is told nothing runs where the step program puts it.
+    assert_eq!(
+        dirs(&["cc -c a.c"], None),
+        pair("/top/source/build", "/top/source")
+    );
 }
 
 #[cfg(test)]
