@@ -20,7 +20,7 @@ and that work is on `0.3`, not that `0.3` is nearly done.
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
-| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: six known faults, and the last build of every package |
+| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: seven known faults, and the last build of every package |
 | `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
 | `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, with the test scripts published | open: item 1 |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
@@ -52,7 +52,7 @@ The maintainer then tags it.
 ### Known faults
 
 Each of these builds with ninja and not, or not in the same way, with the
-driver. The first two can leave a file out of a package.
+driver. The first three can leave something out of a package without an error.
 
 - **Several steps fill one installed directory.** The install copies a directory
   that more than one command writes into. Only the files that those commands
@@ -62,6 +62,10 @@ driver. The first two can leave a file out of a package.
   `AUTOGEN_BUILD_DIR`, it does not keep the files that AUTOGEN does not declare,
   and a second run takes the first run's files for sources. No package is known
   to do this.
+- **Qt's AUTOGEN and a generated header, with `mkMesonPackage` or
+  `mkCMakePackage`.** AUTOGEN gets a header that another step writes, but not
+  what that header includes in turn. Qt's `moc` says nothing about a header it
+  misses and writes other code. `mkRecursivePackage` does not have this fault.
 - **A script that reads files nobody declares.** The driver finds the files a
   shell script names or copies with `cp`. It does not find a directory that is
   copied with another tool, or a file that a Python script opens relative to the
@@ -91,8 +95,9 @@ driver. The first two can leave a file out of a package.
 - **The driver's memory grows with the number of steps.** The largest graph so
   far has 23,428 steps (qtwebengine), and one reading there was 8.2 GiB. Item 6
   has what is known.
-- **Nothing has been built on two machines.** Nix should provide it, but nobody
-  has tried (item 9).
+- **No build has been spread over two machines, or shared between two.** Nix
+  should provide both. Sharing was measured between two stores on one machine
+  (item 9).
 - **`example-nix` is built once a week and not for a pull request.** It is too
   large.
 
@@ -131,7 +136,8 @@ to 16 are finished; [the roadmap record](history/roadmap-record.md) has them.
 ### 1. Publish the test scripts
 
 `gates/` has most of the scripts that check this project. 20 more are private,
-with the table of faults they belong to. Some of them are about the consumer or
+the one that runs them all in turn among them, and so is the table of faults they
+belong to. Some of them are about the consumer or
 one machine and stay private. The others need a small project of their own in
 place of the private tree they read.
 
@@ -182,7 +188,9 @@ need Nix can join them.
 becomes a derivation, most of the readers, the job budget and the placement of
 results. Some readers already have files of their own in `task/`. The rest
 follows, one group at a time, and each move has to leave every derivation as it
-was. This comes after `v0.4.0`.
+was. It all stays in the same crate, since moving code into
+`crates/nix-ninja-task` makes everyone build everything again. This comes after
+`v0.4.0`.
 
 ## 0.3 Real packages
 
@@ -334,7 +342,9 @@ The maintainer takes them.
 
 ## Changing this page
 
-A change to what a milestone needs is a commit of its own, with the reason. A
+Where the table at the top and the section of a milestone differ, the section
+counts. A change to what a milestone needs is a commit of its own, with the
+reason. A
 finished item keeps its number, and its text moves to
 [the roadmap record](history/roadmap-record.md). An open fault stays in the list
 until its gate passes.

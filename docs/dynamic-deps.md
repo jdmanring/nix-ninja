@@ -1,9 +1,8 @@
 # Dynamic dependency inference
 
 > [!IMPORTANT]
-> Please pre-read [dynamic derivations] and [design notes] as I'll assume you
-> already understand Nix dynamic derivations and the existing nix-ninja
-> architecture.
+> Read [dynamic derivations] and [design notes] first. This page takes both for
+> granted.
 
 ## The problem
 

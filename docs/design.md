@@ -30,7 +30,7 @@ The documents, the changelog and the gates use these words in one sense each.
 | the knob, the generation | The three variables that take both binaries out of a task's key and put a declared number there instead ([below](#keying-a-task-on-a-generation-rather-than-on-the-builder)). |
 | reader | Code in the driver that finds the files one tool reads or writes and no edge declares. |
 | class | One way a build can fail through the driver and not through ninja, named by what the driver had to learn. |
-| gate | A script that prints PASS, FAIL or NO ANSWER. Most fail on the revision before a fix. An arm is one case of a gate. |
+| gate | A script that prints PASS, FAIL or NO ANSWER, which means that it could not find out. Only PASS counts. Most fail on the revision before a fix. An arm is one case of a gate. |
 | leaf log | `nix log` of the derivation that failed, as opposed to the logs of those that only depended on it. |
 
 ## The path of a build
@@ -47,8 +47,8 @@ line numbers change. Files without a folder are in `crates/nix-ninja/src/`.
 | 5 | A compile gets the headers its source includes. | `discover_c_includes` in `task.rs`; `crates/deps-infer` |
 | 6 | Files a command writes and does not declare become outputs. | `undeclared_outputs` in `task.rs`; `install_sources.rs` |
 | 7 | The task is written as a derivation and added to the store. | `build_task_derivation` and `handle_derivation_result` in `task.rs`; `crates/nix-builder-rpc-client` |
-| 8 | Nix builds it. Inside, the inputs are put in place, the command runs, and the outputs are copied out. | `crates/nix-ninja-task`: `main.rs`, `derived_file.rs`, `patchelf.rs` |
-| 9 | At the end the results are placed in the build directory. | `symlink_derived_files` in `local.rs` |
+| 8 | Nix builds it: in local mode at once, in DRV mode after the driver has ended. Inside, the inputs are put in place, the command runs, and the outputs are copied out. | `crates/nix-ninja-task`: `main.rs`, `derived_file.rs`, `patchelf.rs` |
+| 9 | In local mode, the results are placed in the build directory at the end. | `symlink_derived_files` in `local.rs` |
 
 What is kept from one driver to another:
 

@@ -38,12 +38,12 @@ whose compiles take seconds.
 
 - `build-poll-interval = 1`. Nix locks a step's output, lets go and locks it
   again, and when a builder started in between still holds the first lock it
-  sleeps this long. The default is 5 s, and the sleeps took 5 s of a 28 s build
-  of mbedtls (724 steps, 8 jobs). The NixOS module sets it.
+  sleeps this long. The default is 5 s, which shows in a
+  package of many short steps. The NixOS module sets it.
 - `substituters`: Nix asks every cache listed about every step it has not
-  built, and waits for the answer. cache.nixos.org never has one: with it
-  listed, six connections ran 42 empty steps a second, and 110 without. A cache
-  you fill yourself is worth asking. For a large build whose toolchain is
+  built, and waits for the answer. cache.nixos.org never has one, and
+  asking it can take longer than a short step itself. A cache you fill yourself
+  is worth asking. For a large build whose toolchain is
   already in the store, name only that one.
 - `cores` is how many steps a package runs at once, and `max-jobs` how many
   packages build at once. Their product is the number of compilers.

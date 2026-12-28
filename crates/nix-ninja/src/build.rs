@@ -52,18 +52,14 @@ pub struct BuildConfig {
 /// both are for cross and remote-builder setups that legitimately want a
 /// platform that is not the host's.
 ///
-/// Where that override is and is not reachable, because the first draft of
-/// this comment claimed more than it had: it works for a bare `nix-ninja`
-/// invocation, which is local mode. It does not reach the driver running
-/// inside a derivation - the sandbox does not carry the invoker's
-/// environment, and neither `mkMesonPackage` nor `mkCMakePackage` plumbs it
-/// through. Reproducing #14's emission path under the packaged helpers needs
-/// those helpers to pass it, which they do not yet.
+/// The variable reaches a driver started by hand. It does not reach one inside
+/// a derivation: a sandbox does not have the caller's environment, and
+/// `mkMesonPackage` and `mkCMakePackage` do not pass it on.
 ///
 /// Linux and darwin are mapped: `macos` becomes `darwin` for x86_64 and
 /// aarch64. Nothing else is, and an unmapped platform answers a value that
-/// names the override. Linux is exercised by this tree's corpus; darwin and
-/// aarch64 are untested here.
+/// names the override. CI tests Linux on x86_64 and aarch64, and nothing tests
+/// darwin.
 fn host_nix_system() -> String {
     resolve_system(
         None,

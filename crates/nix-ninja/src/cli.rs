@@ -46,67 +46,36 @@ pub struct Cli {
     #[arg(short = 'j', default_value = "0", hide = true)]
     pub jobs: usize,
 
-    /// Accepted for ninja compatibility and IGNORED, with a warning.
-    ///
-    /// Ninja's -l throttles on load average. Nothing here reads it, and that
-    /// was silent until 2026-08-20: the field had exactly one occurrence in
-    /// the tree, its own declaration. Wiring it would be worse than leaving
-    /// it inert, because load average is not a usable signal on this
-    /// workload - measured the same day, the machine sat at load 20.6 with
-    /// PSI cpu full at 0.00, so the load was entirely uninterruptible I/O
-    /// from memory thrash and a load-keyed governor would have been reading
-    /// swap pressure through the wrong instrument. Erroring is also wrong:
-    /// generators pass -l unprompted and a hard failure would break them.
-    /// So it warns, which is the one behavior that is neither a lie nor a
-    /// regression.
+    /// Accepted for ninja compatibility and ignored, with a warning
+    // Generators pass it unasked, so an error would break them. Load average
+    // says little here: with the machine short of memory it was 20.6 while no
+    // process waited for a processor.
     #[arg(short = 'l', default_value = "0.0", hide = true)]
     pub load_average: f64,
 
     /// Keep going until N jobs fail (0 means never stop)
-    ///
-    /// Not accept-and-ignore: this is ninja's spelling of a capability the
-    /// driver already has. `NIX_NINJA_KEEP_GOING=1` abandons a failed task's
-    /// dependents while every independent subtree drains, which is exactly
-    /// what `-k` asks for, and it was reachable only through the
-    /// environment. ninja's default is 1 - stop after the first failure -
-    /// so any other value means keep going.
-    ///
-    /// DEFER(a caller that passes -k N for N greater than 1): the count is
-    /// not honored. ninja stops after N failures; `build.rs` reads one
-    /// boolean, so every N other than 1 behaves as `-k 0`. The observed
-    /// callers pass 0, and a driver that keeps going too long fails no build
-    /// that would otherwise pass - it only reports more of them.
+    // The same as `NIX_NINJA_KEEP_GOING=1`: steps that depend on a failed one
+    // are given up and all others go on. Ninja's default, 1, stops at the first.
+    //
+    // DEFER(a caller that passes -k N for N greater than 1): the count is
+    // not honored. ninja stops after N failures; `build.rs` reads one
+    // boolean, so every N other than 1 behaves as `-k 0`. The observed
+    // callers pass 0, and going on for too long fails no build.
     #[arg(short = 'k', default_value = "1", hide = true)]
     pub keep_going: usize,
 
-    /// Do not show progress status
-    ///
-    /// Accepted and ignored, deliberately. Every line this driver prints on
-    /// a build is already on stderr and the progress tick is one line per
-    /// 500 tasks, so honoring it would save almost nothing; rejecting it
-    /// exits 2 having built nothing, which is worse than being louder than
-    /// asked. The direction matters: a consumer that passes `--quiet` and
-    /// receives output is inconvenienced, one that receives rc=2 and an
-    /// empty build is misinformed.
+    /// Accepted and ignored: do not show progress status
+    // All of it is on stderr already, and an error would stop the caller.
     #[arg(long = "quiet", hide = true)]
     pub quiet: bool,
 
-    /// Enable debugging (use `-d list` to list modes)
-    ///
-    /// Accepted and ignored: none of ninja's debug modes exist here, and
-    /// this tree's own diagnostics are behind env vars. Same direction as
-    /// `--quiet`.
+    /// Accepted and ignored: ninja's debugging modes
     #[arg(short = 'd', hide = true)]
     pub debug_mode: Option<String>,
 
-    /// Adjust warnings
-    ///
-    /// Accepted and ignored, and this one is not cosmetic: `-w dupbuild=err`
-    /// asks for duplicate build statements to be an ERROR, so ignoring it
-    /// leaves this driver more permissive than the ninja the caller thinks
-    /// it is running. That is the safe direction - a build that would have
-    /// been refused proceeds - but it is a real difference and it is here in
-    /// writing rather than in nobody's head.
+    /// Accepted and ignored: adjust warnings
+    // `-w dupbuild=err` asks for an error on duplicate build statements, so this
+    // driver lets through what ninja would refuse.
     #[arg(short = 'w', hide = true)]
     pub warn_flag: Option<String>,
 

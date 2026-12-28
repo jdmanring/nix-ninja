@@ -85,7 +85,7 @@ publish the scripts. The faults that are open are public, in
 
 | | tested | not tested, or refused |
 |---|---|---|
-| Nix | the revision `flake.lock` pins: the VM tests run its daemon and the package builders its client. The release 2.36.0, by hand on 2026-12-22: zlib through `mkRecursivePackage` and `mkCMakePackage`, `example-hello`'s source through `mkMesonPackage` | 2.35.6 fails: its daemon lacks the `add-to-store-scanning` feature the driver needs. No release before it was tried |
+| Nix | the development version of 2.37 that `flake.lock` pins: the VM tests run its daemon and the package builders its client. The release 2.36.0, by hand on 2026-12-22: zlib through `mkRecursivePackage` and `mkCMakePackage`, `example-hello`'s source through `mkMesonPackage` | 2.35.6 fails: its daemon lacks the `add-to-store-scanning` feature the driver needs. No release before it was tried |
 | platform | `x86_64-linux`: every check, the gates and the package builds. `aarch64-linux`: the tests and the VM tests | macOS: the flake has no attribute for it |
 | `mkMesonPackage`, `mkCMakePackage` | meson and CMake projects of C and C++ | a build that generates a file ninja must read before it can order the work (`dyndep`: Fortran modules, C++20 modules) fails with `Operation 46 not allowed` |
 | `mkRecursivePackage`, or the driver in your own derivation with `recursive-nix` | the same, Fortran modules included | |

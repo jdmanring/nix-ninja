@@ -2,7 +2,7 @@
 
 nix-ninja builds C and C++ projects so that no finished work is lost: every
 compiled file is stored on its own, and is used again after an interruption, on
-the next build, or on another machine.
+the next build, or from a shared cache.
 
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jdmanring/nix-ninja)](https://github.com/jdmanring/nix-ninja/releases)
@@ -15,7 +15,7 @@ writes for the [Ninja][ninja-build] build tool, and makes each step a Nix build.
 - **A stopped build goes on where it was.** Each finished step is kept.
 - **A small edit is a small build.** One changed source file compiles one file
   and links again.
-- **Machines share finished files** through a Nix binary cache.
+- **Finished files can be shared** through a Nix binary cache.
 
 **State:** under development. It builds real packages on Linux, with
 experimental features of Nix. It does not run on macOS.

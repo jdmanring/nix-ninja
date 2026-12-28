@@ -62,8 +62,7 @@ pub fn placement_waves(
 /// Realise a placement set in waves, shallowest first, so every request goes
 /// in over inputs an earlier wave already made valid: through a build's
 /// socket a request over an unbuilt closure holds about twice the daemon
-/// memory of the same request over a valid one (fan-in fixture),
-/// and stage 3's largest request stopped the round that way. The realised
+/// memory of the same request over a valid one. The realised
 /// paths land in the client's memo, so the placement batch after this sends
 /// nothing for them. A failed wave ends the waves and leaves the failure to
 /// that batch, which reports it as before (a failed derivation is not built
