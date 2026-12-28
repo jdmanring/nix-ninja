@@ -65,6 +65,15 @@ made to it.
 
 ## Developing locally
 
+These three have to pass before a pull request, and CI runs them. `nix develop`
+gives the Rust version the project pins; another one may format differently.
+
+```sh
+nix develop --command cargo test --workspace
+nix develop --command cargo clippy --all-targets -- --deny warnings
+nix develop --command cargo fmt --all
+```
+
 ### The gates
 
 `gates/` holds the published gate scripts. Most reproduce one driver defect

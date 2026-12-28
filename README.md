@@ -165,6 +165,7 @@ schedules, which DRV mode refuses and an ordinary recursive-nix build allows.
 | what is open, what comes next, and what `v0.4.0` waits for | [Roadmap](docs/ROADMAP.md#milestones-at-a-glance) |
 | what each version changed | [Changelog](CHANGELOG.md) |
 | what a version number promises | [Release policy](docs/RELEASE_POLICY.md) |
+| how an AI assistant should use or change this project | [AGENTS.md](AGENTS.md) |
 | which gate to run for a change, and how to add one | [The gates](gates/README.md) |
 | what a source tree you do not trust can do, and how to report a vulnerability | [Security policy](SECURITY.md) |
 
