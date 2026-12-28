@@ -37,6 +37,13 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
     // Stage 1: Prepare build environment
     let (build_dir, built_paths) = prepare_build_environment(store_dir, &drv)?;
     let mut lines = InputLines::of(&drv, store_dir)?;
+    // Whose include flags to follow, where not those of the step's own command.
+    let own = env::var("NIX_NINJA_SCAN_COMMAND").ok().and_then(|scan| {
+        Some(std::mem::replace(
+            drv.args.first_mut()?,
+            scan.into_bytes().into(),
+        ))
+    });
 
     // Stage 2: Discover dynamic dependencies
     let discovered = discover_dynamic_dependencies(
@@ -51,6 +58,9 @@ pub fn run(store_dir: &StoreDir, targets: Vec<String>) -> Result<()> {
         &|| None,
     )?
     .0;
+    if let Some(own) = own {
+        drv.args[0] = own;
+    }
 
     // A `..` spelling discovered here has to reach the final derivation:
     // this subtool emits the derivation, it does not run the command, so

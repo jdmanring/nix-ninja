@@ -31,7 +31,7 @@ published at [github.com/jdmanring/nix-ninja](https://github.com/jdmanring/nix-n
 
 ## Public verification surface
 
-`gates/` carries 118 scripts. Most are per-class arms: each reproduces one
+`gates/` carries 119 scripts. Most are per-class arms: each reproduces one
 driver defect and fails on the revision before its fix, which is why they are
 the evidence a closed class carries rather than prose about it. They build
 what they need, so they take minutes and a working nix, and they are meant to
@@ -75,7 +75,7 @@ delivered change.
 ## What remains private
 
 A table of every fault found so far, fixed or open, with its evidence, and 20
-test scripts are in a private repository. The table has 336 rows. So a reader
+test scripts are in a private repository. The table has 339 rows. So a reader
 can run the published gates and see that a fault is fixed, but cannot check the
 whole list. [Item 1 of the roadmap](ROADMAP.md#1-publish-the-test-scripts) is to
 publish the scripts. The faults that are open are public, in

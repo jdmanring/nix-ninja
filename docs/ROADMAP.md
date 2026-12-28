@@ -20,7 +20,7 @@ and that work is on `0.3`, not that `0.3` is nearly done.
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
-| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: five known faults, and the last build of every package |
+| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: four known faults, and the last build of every package |
 | `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
 | `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, with the test scripts published | open: item 1 |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
@@ -52,12 +52,8 @@ The maintainer then tags it.
 ### Known faults
 
 Each of these builds with ninja and not, or not in the same way, with the
-driver. The first can leave something out of a package without an error.
+driver. Two of them give no error, and say so.
 
-- **Qt's AUTOGEN and a generated header, with `mkMesonPackage` or
-  `mkCMakePackage`.** AUTOGEN gets a header that another step writes, but not
-  what that header includes in turn. Qt's `moc` says nothing about a header it
-  misses and writes other code. `mkRecursivePackage` does not have this fault.
 - **A script that reads files nobody declares.** The driver finds the files a
   shell script names or copies with `cp`. It does not find a directory that is
   copied with another tool, or a file that a Python script opens relative to the
@@ -65,10 +61,10 @@ driver. The first can leave something out of a package without an error.
 - **A built file that the package replaces.** A package may write over a built
   file, for example to strip or sign it, and the next run has to keep that. It
   does inside a Nix build. Outside one, and for a file in a directory that one
-  step writes as a whole, the driver still builds it again.
+  step writes as a whole, the driver still builds it again and gives no error.
 - **Outside a Nix build, a header found by another name.** Of 30,720 compiles in
-  random source trees, 7 failed and 4 took another header than gcc does. All of
-  the 15,360 at the place where a package is built were right.
+  random source trees, 7 failed, and 4 took another header than gcc does and gave
+  no error. All of the 15,360 at the place where a package is built were right.
 - **Outside a Nix build, a header that climbs out and comes back.** A header in a
   directory that a step gets as a whole, and that includes a file through the
   build directory's own name (`../../../src/own.h`), stops the compile with an

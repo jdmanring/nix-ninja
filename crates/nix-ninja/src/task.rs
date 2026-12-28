@@ -254,6 +254,9 @@ struct Task {
     // `moc_rsp_scan` planned it: (scan command, seeds). Run in the worker
     // (`moc_walk`), where a seed can be realised. None for every other edge.
     moc_scan: Option<(String, Vec<PathBuf>)>,
+    // The command whose include flags a dynamic task follows from the headers
+    // other steps write, where that is not the step's own: cmake runs moc.
+    later_scan: Option<String>,
     // RunnerConfig::emit_only: the walk realises nothing under a query.
     emit_only: bool,
     outputs: Vec<PathBuf>,
@@ -4545,6 +4548,7 @@ impl Runner {
             inputs: Vec::new(),
             store_srcs: Vec::new(),
             moc_scan: None,
+            later_scan: None,
             emit_only: self.config.emit_only,
             outputs,
             outer_stage_outputs,
@@ -5122,6 +5126,7 @@ impl Runner {
         // after the loop (the loop holds cmdline borrowed).
         let mut extra_rspfile: Option<(PathBuf, String)> = None;
         let mut moc_scan: Option<(String, Vec<PathBuf>)> = None;
+        let mut later_scan: Option<String> = None;
         let mut arg_rewrites: Vec<(String, String)> = Vec::new();
         // Positions from the end of the split argv that the `@` branch
         // respelled, so the same respelling can be applied to the original
@@ -6260,6 +6265,7 @@ impl Runner {
                         &mut input_set,
                         &mut referenced,
                     )?;
+                    later_scan = Some(orig.clone());
                 }
             }
             // The script a scanner filter command runs (graphene's
@@ -6621,6 +6627,7 @@ impl Runner {
                         &mut input_set,
                         &mut referenced,
                     )?;
+                    later_scan = Some(moc);
                     // Generated entries live in the build dir and arrive as
                     // derived inputs; only source files ride `referenced`.
                     for f in cmake_autogen_referenced_files(&text) {
@@ -6820,8 +6827,11 @@ impl Runner {
         // carries the configure-time headers under its own build-tree include
         // directories. Local mode (A, B) discovers in the real build dir and
         // needs none of this.
-        if is_gcc_task && self.config.is_output_derivation {
-            if let Some(cmd) = cmdline.as_deref() {
+        let later_scan = later_scan.or_else(|| Some(moc_scan.as_ref()?.0.clone()));
+        let later_scan = later_scan.filter(|_| self.config.is_output_derivation);
+        if self.config.is_output_derivation {
+            let own = cmdline.as_deref().filter(|_| is_gcc_task);
+            if let Some(cmd) = later_scan.as_deref().or(own) {
                 let waits_on_produced_header = input_set.iter().any(|i| {
                     matches!(i.derived_path, SingleDerivedPath::Built { .. })
                         && nix_ninja_task::derived_file::header_like(&i.build_path)
@@ -7866,6 +7876,7 @@ impl Runner {
                     .as_deref()
                     .and_then(|c| shiboken_scan(&rewrite_ancestor_paths(c, &self.config.build_dir)))
             }),
+            later_scan,
             emit_only: self.config.emit_only,
             outputs,
             outer_stage_outputs,
@@ -10824,6 +10835,11 @@ fn build_dynamic_task_derivation(
         drv.env
             .insert(b"NIX_NINJA_SCAN_ROOT"[..].into(), root.into());
     }
+    if let Some(scan) = &task.later_scan {
+        let scan = scan.clone().into_bytes();
+        drv.env
+            .insert(b"NIX_NINJA_SCAN_COMMAND"[..].into(), scan.into());
+    }
     let src_store_path: StorePath = store_dir.parse(&src)?;
     drv.inputs
         .insert(SingleDerivedPath::Opaque(src_store_path.clone()));
@@ -11293,7 +11309,8 @@ fn handle_derivation_result(
         }
     }
     // Collect built inputs when deps == "gcc" for dynamic dependency discovery
-    let built_inputs: Vec<DerivedFile> = if wants_dependency_discovery(task) {
+    let discovers = wants_dependency_discovery(task) || task.later_scan.is_some();
+    let built_inputs: Vec<DerivedFile> = if discovers {
         task.inputs
             .iter()
             .filter(|input| matches!(input.derived_path, SingleDerivedPath::Built { .. }))

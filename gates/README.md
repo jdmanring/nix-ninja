@@ -35,6 +35,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | gate | what it asks | needs |
 |---|---|---|
 | `argv0-tokenizer-repro.sh` | Which token does the driver treat as the command's binary? | Nix |
+| `autogen-generated-include-repro.sh` | With mkCMakePackage, moc reads what a generated header includes | Nix |
 | `bookkeeping-blanket-price.sh` | Price the bookkeeping filter on the implicit-input blanket against a real CMake configure, which no emission-price shape carries: emission-price.sh runs every shape with NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0 (blanket off), and emission-price-b.sh's fixtures are hand-written ninja with no CMake files | Nix |
 | `build-path-with-space-repro.sh` | An output directory whose name contains a space | Nix |
 | `built-shadows-upload-repro.sh` | A task output and an upload of the same name both claim one build path | Nix |
