@@ -587,7 +587,13 @@ fn mapped(path: &Path) -> Option<&'static [u8]> {
 
 /// The scans the drivers of a build share (`kept_scans`), by the version that
 /// wrote them, whose record it is.
-const SCANS_FILE: &str = concat!(".nix-ninja-scans-", env!("CARGO_PKG_VERSION"), ".v1");
+///
+/// The delivery count is left out on purpose. It sits in `CARGO_PKG_VERSION`
+/// and moves with every release, so keying on the whole string would make each
+/// release start with a cold scan cache and pay one extra scan of every header
+/// it read before. The shape of what a driver writes here is what decides the
+/// `.v1`; a release that changed it would change `SCANS_FILE` itself.
+const SCANS_FILE: &str = concat!(".nix-ninja-scans-", env!("CARGO_PKG_VERSION_MAJOR"), ".v1");
 
 /// Has headers scanned once in a build, where this is one.
 pub fn seed_scans() {

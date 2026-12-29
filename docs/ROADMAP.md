@@ -11,9 +11,11 @@ version changed is in [the changelog](../CHANGELOG.md).
 
 ## Milestones at a glance
 
-The first two numbers of a version name the milestone in progress, and the third
-counts what was delivered in it. So 0.3.188 means that `0.1` and `0.2` are met
-and that work is on `0.3`, not that `0.3` is nearly done.
+A version number is a claim about what was delivered: no number names a
+milestone until that milestone is met. `0.1` and `0.2` are met, so the tree
+carries `0.2.0`; every delivery since is `0.2.0-dev.N`, and the commit that
+meets `0.3` takes `0.3.0`. So a high count below means much of the next
+milestone is done, not that it is met.
 [The release policy](RELEASE_POLICY.md) has the full rule.
 
 | version | the question | how it is decided | state on 2026-12-28 |
@@ -32,7 +34,7 @@ and that work is on `0.3`, not that `0.3` is nearly done.
 [pdtpartners/nix-ninja](https://github.com/pdtpartners/nix-ninja). The numbering
 from `0.3` on is this project's own.
 
-`v0.4.0` is the release that declares `0.3` met. Before it is tagged, at the
+`v0.3.0` is the release that declares `0.3` met. Before it is tagged, at the
 revision to be tagged:
 
 1. every package that the consumer builds without the driver is built through it
@@ -170,7 +172,7 @@ results. Some readers already have files of their own in `task/`. The rest
 follows, one group at a time, and each move has to leave every derivation as it
 was. It all stays in the same crate, since moving code into
 `crates/nix-ninja-task` makes everyone build everything again. This comes after
-`v0.4.0`.
+`v0.3.0`.
 
 ## 0.3 Real packages
 
@@ -301,8 +303,8 @@ The maintainer takes them.
 
 | decision | what waits for it |
 |---|---|
-| tagging `v0.4.0` | the consumer's next full build |
-| whether `0.4` is declared at the same revision as `0.3` | the version after `v0.4.0` |
+| tagging `v0.3.0` | the consumer's next full build |
+| whether `0.4` is declared at the same revision as `0.3` | the deliveries after `v0.3.0` |
 | whether unread headers are removed by default (item 10) | less work in a second run; it builds everything once more |
 | whether the consumer's stand-ins for `cc` and `ninja` move into this repository | the private test scripts that read them |
 | a public binary cache, and who runs it | `0.9` |

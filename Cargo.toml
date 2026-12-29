@@ -11,7 +11,7 @@ resolver = "2"
 members = ["crates/*", "vendor-n2"]
 
 [workspace.package]
-version = "0.3.188"
+version = "0.2.0-dev.188"
 edition = "2021"
 
 [workspace.metadata.crane]

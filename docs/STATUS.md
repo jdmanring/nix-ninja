@@ -9,15 +9,17 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The development version is **0.3.188**, the one `Cargo.toml` carries and the
-newest changelog row. `nix-ninja --nix-ninja-version` prints it and `--version`
-answers `1.10.0`, the ninja version meson and CMake read to decide what they generate
+The tree reports **0.2.0-dev.188** from `nix-ninja --nix-ninja-version`, the
+one `Cargo.toml` carries and the newest changelog row; `--version` answers
+`1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
-inherited `0.1` correctness and `0.2` performance
-milestones are complete; `0.3` real-package resilience is in progress. The
-first two numbers name the milestone and the third counts verified deliverables
-inside it; a high number says much of `0.3` is done, not that `0.3` is met. The
-tagged release is `v0.3.0`; the tree carries commits after it. See
+inherited `0.1` correctness and `0.2` performance milestones are met, and
+`0.3` real-package resilience is the milestone in progress. A version number is
+a claim about what was delivered: no number names a milestone until that
+milestone is met, so nothing here says `0.3` until the commit that meets it,
+which is `0.3.0`. Until then the tree carries the last delivered milestone,
+`0.2.0`, and a count of deliveries since it, so a high count says much of the
+next milestone is done, not that it is met. See
 [the release policy](RELEASE_POLICY.md).
 
 The public command for an end-to-end check is:

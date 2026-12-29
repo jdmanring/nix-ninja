@@ -7,14 +7,16 @@
 # a deliverable up in, and neither changes any row's text. Two rows were
 # numbered the same in a single edit before this check existed.
 #
-# The three checks, each able to fail on its own:
+# The four checks, each able to fail on its own:
 #   unique    every row's version appears once, EXCEPT the upstream milestones
 #             whose one release is described by two rows
 #   ordered   the version sequence descends from the top of the table to the
 #             bottom, which is what makes "newest first" true rather than
 #             asserted
-#   gap-free  the highest point release under the in-progress milestone is n for
-#             n rows, so a renumbering that skips or repeats a number fails
+#   contiguous  a row numbered under one milestone follows the row above it:
+#             the same milestone with the next count down, or a milestone
+#             released at zero whose count leads it. Sorted version order is not
+#             that, because 0.2.0-dev.188 sorts above 0.3.0
 #   manifest  `Cargo.toml`'s version equals the newest row's, so the two cannot
 #             drift into answering a reader differently
 #   dates     a row's date equals the date of the newest commit it cites, which
@@ -28,12 +30,30 @@
 # not why it is skipped: an earlier version of this gate documented a split,
 # and the cost of that was a manifest that answered a reader wrongly.
 #
+# A VERSION BELOW 1.0 IS A CLAIM. It names a milestone only when that milestone
+# has been met (`docs/RELEASE_POLICY.md`), so a manifest saying `0.3.x` before
+# `0.3`'s criteria are met claims something nobody delivered. The roadmap's
+# table is where "met" is written, and this gate reads it rather than a list of
+# its own: two places saying which milestones are met would drift.
+#
+# ROWS SHIPPED UNDER THE PREVIOUS RULE KEEP THEIR NUMBERS, so the table is not
+# one sequence: the rows under the current rule carry a pre-release and count
+# deliveries, and the rows below them count under the previous numbering, from
+# `0.3.187` down to `0.3.1`, then `0.2.0`. Each row therefore has to follow the
+# row above it in ITS OWN order, not in SemVer's: same milestone with the count
+# one lower, or a milestone released at zero. Sorting is not that test.
+#
+# THE CURRENT RULE'S ROWS ARE ONE ADJACENT RUN AT THE TOP, counting down by one:
+# the table's first row is the newest delivery, so no row may sit above the run,
+# and the row below the run may only be one the previous numbering describes.
+#
 # No build, no daemon, no machine: seconds, safe during a round.
 #
-#   PASS       every row's version is unique where it must be, ordered, and the
-#              point releases under the current milestone run 1..n
-#   FAIL       a duplicate, an out-of-order version, or a gap in the sequence
-#   NO ANSWER  the changelog is absent or carries no version rows
+#   PASS       every row's version is unique where it must be, each follows the
+#              row above it, and the manifest matches the newest row
+#   FAIL       a duplicate, a row out of its own order, or a manifest that
+#              disagrees with the newest row
+#   NO ANSWER  the changelog is absent, or carries no version rows
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 [ -f "$ROOT/Cargo.toml" ] || { echo "NO ANSWER: no Cargo.toml above $0"; exit 2; }
@@ -48,7 +68,11 @@ DOC=CHANGELOG.md
 dups=$(python3 - "$DOC" <<'PY'
 import re, sys
 from collections import Counter
-VER = re.compile(r'^\| (\d+\.\d+\.\d+) \|')
+# A VERSION MAY CARRY A PRE-RELEASE SUFFIX, which is where a delivery count
+# lives while a milestone is open (`0.2.0-dev.188`). The pattern before this one
+# demanded three bare numbers, so the first row written under the current rule
+# would have been reported UNPARSED rather than read.
+VER = re.compile(r'^\| (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \|')
 # A ROW THIS CANNOT PARSE IS NOT A ROW IT MAY IGNORE. MEASURED 2026-11-18 by
 # audit: inserting `| 0.4.0-rc1 | ... |` above the newest row produced PASS,
 # because the strict pattern skipped it and "newest row" stayed 0.3.105. Every
@@ -87,16 +111,19 @@ if [ -n "$dups" ]; then
   exit 1
 fi
 
-# ORDERED AND GAP-FREE, derived together so the sequence is read once.
+# EACH ROW FOLLOWS THE ROW ABOVE IT IN ITS OWN ORDER.
 python3 - "$DOC" <<'PY'
 import re, sys
+
+VER = r'(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?'
 
 def parse(path):
     out = []
     for l in open(path, errors='replace'):
-        m = re.match(r'^\| (\d+)\.(\d+)\.(\d+) \|', l)
+        m = re.match(r'^\| ' + VER + r' \|', l)
         if m:
-            out.append(tuple(int(x) for x in m.groups()))
+            maj, mi, pa, dev = m.groups()
+            out.append((int(maj), int(mi), int(pa), int(dev) if dev is not None else None))
     return out
 
 rows = parse(sys.argv[1])
@@ -104,38 +131,75 @@ if not rows:
     print("NO ANSWER: no version rows parsed from the changelog")
     sys.exit(2)
 
-bad = 0
-# DESCENDING, top to bottom. A version block is contiguous by construction in
-# this file, so any increase is an ordering defect.
-for i in range(len(rows) - 1):
-    if rows[i] < rows[i + 1]:
-        print(f"FAIL not descending      {'.'.join(map(str,rows[i]))} is followed by "
-              f"{'.'.join(map(str,rows[i+1]))}")
-        bad += 1
+def name(r):
+    maj, mi, pa, dev = r
+    return f"{maj}.{mi}.{pa}" + (f"-dev.{dev}" if dev is not None else "")
 
-# GAP-FREE UNDER THE CURRENT MILESTONE: n rows numbered 1..n.
-current = rows[0][:2]
-pts = sorted(r[2] for r in rows if r[:2] == current)
-if pts:
-    expected = list(range(1, len(pts) + 1))
-    if pts != expected:
-        missing = sorted(set(expected) - set(pts))
-        extra = [p for p in pts if p > len(pts)]
-        if missing:
-            print(f"FAIL gap in sequence     {'.'.join(map(str,current))}.x is missing "
-                  f"{', '.join(map(str,missing))}")
+bad = 0
+# A ROW EITHER COUNTS A DELIVERY OR OPENS A MILESTONE. Under this rule the count
+# is the pre-release (`0.2.0-dev.188`); under the previous one it was the patch
+# (`0.3.188`). A row at zero with neither opens a milestone.
+def delivery(r):
+    maj, mi, pa, dev = r
+    if dev is not None:
+        return dev
+    if pa > 0:
+        return pa
+    return None
+
+# THE BLOCK SHIPPED UNDER THE PREVIOUS RULE IS READ ON ITS OWN. It is not one
+# count either: `0.3.1` is followed by `0.2.0`, so the run restarts at each
+# milestone that opens. A row must therefore be one below the row above it in
+# its own milestone, or open the milestone below that one.
+def opens(r):
+    return r[3] is None and r[2] == 0
+
+# THE ROWS WRITTEN UNDER THE CURRENT RULE ARE FOUND BY THEIR PRE-RELEASE, not
+# from the top of the table: a row shipped under the previous rule sits above
+# them and carries no pre-release, so a search starting at the top stops on its
+# first row and finds no run at all.
+under = [i for i, r in enumerate(rows) if r[3] is not None]
+if under:
+    start, end = under[0], under[-1] + 1
+    # ONE RUN, ADJACENT: two rows under the rule with an old-rule row between
+    # them is not a sequence whatever their numbers say.
+    if under != list(range(start, end)):
+        print("FAIL not contiguous      the rows under the current rule are not adjacent")
+        bad += 1
+    # One milestone's count, down by one each row.
+    cur = [delivery(rows[i]) for i in under]
+    for i in range(len(cur) - 1):
+        if cur[i + 1] != cur[i] - 1:
+            print(f"FAIL not contiguous      {name(rows[under[i]])} is followed by {name(rows[under[i + 1]])}")
             bad += 1
-        if extra:
-            print(f"FAIL sequence too long   {'.'.join(map(str,current))}.x reaches "
-                  f"{max(pts)} over {len(pts)} rows")
-            bad += 1
+    # The table's first row is the newest delivery, so nothing sits above the run.
+    if start != 0:
+        print(f"FAIL not contiguous      {name(rows[0])} is above {name(rows[start])}, which counts a delivery")
+        bad += 1
+    # BELOW THE RUN, THE ROWS THAT SHIPPED BEFORE THE RULE. A row there either
+    # opens a milestone or counts a delivery under the old numbering, which the
+    # block below continues; a row that does neither has no place in a table.
+    if end < len(rows) and not (opens(rows[end]) or rows[end][2] > 0):
+        print(f"FAIL not contiguous      {name(rows[end - 1])} is followed by {name(rows[end])}, which neither opens a milestone nor counts a delivery")
+        bad += 1
+    old = rows[end:]
+else:
+    old = rows
+
+for above, below in zip(old, old[1:]):
+    same = below[:2] == above[:2] and below[3] is None and below[2] == above[2] - 1
+    # `0.2.0` and `0.1.0` each have two rows: one upstream release, two entries.
+    twin = below == above
+    opened = opens(below) and below[:2] < above[:2]
+    if not (same or twin or opened):
+        print(f"FAIL not descending      {name(above)} is followed by {name(below)}")
+        bad += 1
 
 if bad:
     print()
     print(f"FAIL: {bad} version-sequence defect(s) in {sys.argv[1]}.")
     sys.exit(1)
-print(f"OK   version sequence    {len(rows)} row(s), {len(pts)} point release(s) under "
-      f"{'.'.join(map(str,current))}, unique and gap-free")
+print(f"OK   version sequence    {len(rows)} row(s), each following the one above it")
 PY
 rc=$?
 if [ "$rc" -ne 0 ]; then
@@ -147,7 +211,7 @@ fi
 newest=$(python3 - "$DOC" <<'PY'
 import re, sys
 for l in open(sys.argv[1], errors='replace'):
-    m = re.match(r'^\| (\d+\.\d+\.\d+) \|', l)
+    m = re.match(r'^\| (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \|', l)
     if m:
         print(m.group(1)); break
 PY
@@ -174,7 +238,7 @@ echo "OK   manifest version    $cargo matches the newest row"
 # citation gate's subject, and it refuses loudly there.
 datebad=$(python3 - "$DOC" <<'PY'
 import re, subprocess, sys
-rowre = re.compile(r'^\| (\d+\.\d+\.\d+) \| (\d{4}-\d{2}-\d{2}) \|')
+rowre = re.compile(r'^\| (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \| (\d{4}-\d{2}-\d{2}) \|')
 hashre = re.compile(r'`([0-9a-f]{7,40})`')
 out = []
 for n, l in enumerate(open(sys.argv[1], errors='replace'), 1):

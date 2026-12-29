@@ -16,9 +16,12 @@
 #
 # What it checks, derived from the page's own falsifiable claims:
 #   links       every relative link resolves to a file in this tree
-#   version     the bolded version equals Cargo.toml's
-#   other copy  no other 0.N.N on the page, and no "so N says" count, disagrees
-#               with it (the page once said 0.3.170 and, two sentences on, 166)
+#   version     the bolded version equals Cargo.toml's, pre-release and all
+#   other copy  no other X.Y.Z on the page, and no "so N says" delivery count,
+#               disagrees with it (the page once said 0.3.170 and, two
+#               sentences on, 166). The count is the `-dev.N` identifier when
+#               the version carries one, else the point release, as the older
+#               rows and the previous release rule counted it.
 #   tag         a referenced vX.Y.Z tag exists in this clone
 #   gates       every gates/<name>.sh the page names exists
 #   corpus size the count the page states for `gates/` equals the directory's
@@ -64,8 +67,8 @@ if [ "${1:-}" = --self-test ]; then
     if [ "$rc" -eq 1 ] && command grep -q "^FAIL $1" <<<"$out"; then echo "OK   refused: $1"
     else echo "FAIL a page with a wrong '$1' was not refused (rc $rc)"; bad=1; fi
   }
-  arm "version" 's/\*\*0\.([0-9]+)\.[0-9]+\*\*/**0.\1.1**/'
-  arm "other version" 's/^## Current direction$/&\n\nThe tree is at 0.3.2./'
+  arm "version" 's/\*\*(0\.[0-9]+)\.[0-9]+/\*\*\1.1/'
+  arm "other version" 's/^## Current direction$/&\n\nThe tree is at 0.2.0-dev.9./'
   arm "point count" 's/^## Current direction$/&\n\nA count, so 1 says how much is done./'
   arm "corpus size" 's/(`gates\/` carries )[0-9]+/\11/'
   [ "$bad" -eq 0 ] && echo "PASS: every broken page is refused"
@@ -118,7 +121,7 @@ cargo=$(command grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
 # ordering, so the distinct values are counted first: exactly one is required,
 # and it must be the manifest's. An earlier version compared `sort -u` output as
 # a string, which is a list test pretending to be a set test.
-claimed_list=$(command grep -oE '\*\*[0-9]+\.[0-9]+\.[0-9]+\*\*' "$PAGE" | tr -d '*' | sort -u)
+claimed_list=$(command grep -oE '\*\*[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?\*\*' "$PAGE" | tr -d '*' | sort -u)
 claimed_n=$(printf '%s\n' "$claimed_list" | command grep -c . || true)
 if [ "$claimed_n" -eq 0 ]; then
   bad "version" "the page states no bolded development version, so this check read nothing"
@@ -132,10 +135,18 @@ fi
 
 # A SECOND COPY OF THE NUMBER. The page carried the version in bold and the
 # point release again in the next sentence, and only the first was read.
-others=$(command grep -oE '(^|[^v0-9.])0\.[0-9]+\.[0-9]+' "$PAGE" | command grep -oE '0\.[0-9]+\.[0-9]+' | sort -u | command grep -vxF "$cargo" | tr '\n' ' ' || true)
+# A PAST VERSION NAMES A VERSION THAT WAS RELEASED, and the page legitimately
+# says one is met or is the next to take. What was wrong was two numbers for
+# WHERE THE TREE IS, so only the current form (a pre-release identifier) and
+# the manifest's own release are compared.
+others=$(command grep -oE '[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+' "$PAGE" | sort -u | command grep -vxF "$cargo" | tr '\n' ' ' || true)
 if [ -n "$others" ]; then bad "other version" "the page also says $others, Cargo.toml says $cargo"; fi
-count=$(tr '\n' ' ' < "$PAGE" | command grep -oE 'so [0-9]+ says' | command grep -oE '[0-9]+' | sort -u | command grep -vxF "${cargo##*.}" | tr '\n' ' ' || true)
-if [ -n "$count" ]; then bad "point count" "the page counts $count, the point release is ${cargo##*.}"; fi
+# THE DELIVERY COUNT IS THE PRE-RELEASE IDENTIFIER WHEN THERE IS ONE, the point
+# release when there is not: unreleased versions and the previous rule's
+# milestone rows count in different fields.
+delivery=$([[ "$cargo" =~ -dev\.([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}" || echo "${cargo##*.}")
+count=$(tr '\n' ' ' < "$PAGE" | command grep -oE 'so [0-9]+ says' | command grep -oE '[0-9]+' | sort -u | command grep -vxF "$delivery" | tr '\n' ' ' || true)
+if [ -n "$count" ]; then bad "point count" "the page counts $count, the delivery count is $delivery"; fi
 [ -z "$others$count" ] && ok "one version" "no other copy disagrees"
 
 # A TAG THE PAGE NAMES MUST EXIST. The page's tag sentence is the one claim a
