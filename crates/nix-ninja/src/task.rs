@@ -291,8 +291,8 @@ struct Task {
     make_dirs: Option<Bytes>,
     /// The command reopens a link input by its resolved name, so the task
     /// places every input as a copy (`NIX_NINJA_COPY_INPUTS`); set by the
-    /// xkb readers that see such a tool, for every `g-ir-scanner` run and for
-    /// a QML compile that reads a `qmldir`.
+    /// xkb readers that see such a tool, for every `g-ir-scanner` run, for a
+    /// QML compile that reads a `qmldir` and where `tells_links_apart`.
     copy_inputs: bool,
     /// This edge's outputs that some command takes as an explicit or
     /// implicit input (`Runner::command_read`), as placed. Only a custom
@@ -6200,6 +6200,7 @@ impl Runner {
             // Asked of the command as it is written: the rewritten one has
             // lost a `cd` to a directory above the build dir.
             let written = build.cmdline.as_deref().unwrap_or(cmdline);
+            copy_inputs |= tells_links_apart(written);
             let mut named = shell_script_paths(written, &self.config.build_dir);
             named.extend_from_slice(&python_cwd_files(written, &self.config.build_dir));
             for p in named {
@@ -26334,6 +26335,35 @@ fn names_carried_prefixed_toolchain(cmdline: &str) -> bool {
     })
 }
 
+/// Whether a command, or the script it runs, uses a tool to which a link is
+/// not the file it leads to. An input is placed as a link to the store: `tar`
+/// packs that link, and `find -type f` passes it over, both with no error.
+pub fn tells_links_apart(cmdline: &str) -> bool {
+    fn runs_one(text: &str) -> bool {
+        const TOOLS: [&str; 5] = ["find", "tar", "bsdtar", "cpio", "rsync"];
+        if !TOOLS.iter().any(|t| text.contains(t)) {
+            return false;
+        }
+        let ends = |c: char| c.is_whitespace() || "&|;()`\"'".contains(c);
+        let mut words = text.split(ends).filter(|w| !w.is_empty());
+        words.any(|w| {
+            Path::new(w)
+                .last_name()
+                .is_some_and(|n| TOOLS.iter().any(|t| n == *t))
+        })
+    }
+    let shell = |n: &str| matches!(n, "sh" | "bash");
+    let python = |n: &str| n.starts_with("python");
+    runs_one(cmdline)
+        || command_script_text(cmdline, ".sh", shell).is_some_and(|(text, _)| {
+            text.lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .any(runs_one)
+        })
+        || command_script_text(cmdline, ".py", python)
+            .is_some_and(|(text, _)| text.contains("tarfile"))
+}
+
 /// The programs tar runs to pack or unpack an archive, which only its flags or
 /// the name of the archive tell: `tar -c -j -f kirigami6.tar.bz2 .` runs
 /// `bzip2` (kirigami 6.33.0).
@@ -26527,6 +26557,8 @@ pub fn compiler_assignment_bare_programs(cmdline: &str) -> Vec<String> {
 }
 
 /// Programs `cmdline` runs by bare name through text the driver can read:
+/// - the command itself, past its first program: `head $(find pages -type f)`
+///   writes an empty file where there is no `find`, with no error;
 /// - a shell script it runs: the first `.sh` token that is the program or
 ///   follows `sh`/`bash`;
 /// - each inline `sh -c`/`bash -c` string: zziplib 0.13.80's `manpages.tar`
@@ -26550,6 +26582,13 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
     static SHELL: FileMemo<Vec<String>> = FileMemo::new();
     static PYTHON: FileMemo<Vec<String>> = FileMemo::new();
     let mut out: Vec<String> = Vec::new();
+    if ["|", ";", "&&", "$(", "`"]
+        .iter()
+        .any(|s| cmdline.contains(s))
+    {
+        shell_programs(&cmdline.replace(')', " "), &mut out);
+        out.retain(|name| command_program(cmdline) != Some(name));
+    }
     if let Some((sh, _)) = command_script_path(cmdline, ".sh", |n| matches!(n, "sh" | "bash")) {
         let found = SHELL.get(sh, |text| {
             let mut found = Vec::new();

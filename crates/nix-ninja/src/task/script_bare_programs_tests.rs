@@ -1,4 +1,4 @@
-use super::{script_bare_programs, tar_compressors};
+use super::{script_bare_programs, tar_compressors, tells_links_apart};
 
 /// packagekit 1.4.0's `docs/api/dbus/spec-to-docbook.sh`, verbatim, run
 /// the way its meson edge runs it. `xsltproc` is what the task lacked;
@@ -183,8 +183,8 @@ fn a_script_behind_a_gyp_cd_is_read_where_it_runs() {
         script_bare_programs("cd ../../lib/ckfw/builtins ; python3 certdata.py certdata.txt x.c");
     let no_cd = script_bare_programs("python3 certdata.py certdata.txt x.c");
     std::env::set_current_dir(prev).unwrap();
-    assert_eq!(joined, vec!["perl".to_string()]);
-    assert_eq!(spaced, vec!["perl".to_string()]);
+    assert_eq!(joined, ["perl"]);
+    assert_eq!(spaced, ["python3", "perl"]);
     assert!(no_cd.is_empty(), "{no_cd:?}");
 }
 
@@ -334,11 +334,14 @@ fn an_edited_script_is_read_again() {
     for _ in 0..2 {
         assert_eq!(
             script_bare_programs(&cmd),
-            ["xsltproc", "sassc", "tar", "dot"]
+            ["python3", "xsltproc", "sassc", "tar", "dot"]
         );
     }
     std::fs::write(&sh, "gperf\n").unwrap();
-    assert_eq!(script_bare_programs(&cmd), ["gperf", "tar", "sassc", "dot"]);
+    assert_eq!(
+        script_bare_programs(&cmd),
+        ["python3", "gperf", "tar", "sassc", "dot"]
+    );
 }
 
 /// kirigami 6.33.0's template archive, its arguments as the step had them.
@@ -360,5 +363,22 @@ fn tar_names_its_compressor_by_a_flag_or_the_archive() {
         "tar -cf o d; touch o.gz",
     ] {
         assert!(tar_compressors(cmd).is_empty(), "{cmd}");
+    }
+}
+
+/// What the command runs after its first program, which is found apart.
+#[test]
+fn a_command_names_programs_past_its_first() {
+    let cmd = "head -n 9 $(find pages -type f | sort) > out && /s/bin/gperf x; LC_ALL=C flex y";
+    assert_eq!(script_bare_programs(cmd), ["find", "sort", "flex"]);
+    let quoted = ": && /s/bin/g++ -o app a.o -Wl,-z,now && :";
+    assert!(script_bare_programs(quoted).is_empty());
+    for (cmd, links) in [
+        (cmd, true),
+        ("cmake -E tar cf x.tar docs", true),
+        ("cp -r docs out", false),
+        ("gen --find-all target.txt", false),
+    ] {
+        assert_eq!(tells_links_apart(cmd), links, "{cmd}");
     }
 }
