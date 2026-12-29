@@ -24,9 +24,9 @@ delivery, newest first; a row is added only after its work is verified, and it
 names the commit and the gate, test or measured run that supports it.
 
 This rule dates from 2026-12-29. It replaced a rule that named the milestone in
-progress in the first two fields, under which the release declaring `0.3` met
-would have carried `0.4.0` and the release declaring `1.0` met `1.1.0`, which
-claims a milestone nobody had delivered.
+progress in the first two fields, so the tree named a milestone it had not
+delivered: the work for `0.3` carried `0.3.188`, and the release that met `0.3`
+would have had to say `0.4.0`.
 
 The rows of [CHANGELOG.md](../CHANGELOG.md) shipped before this rule keep the
 number they were built under, `0.3.187` and `0.3.188` among them, along with
