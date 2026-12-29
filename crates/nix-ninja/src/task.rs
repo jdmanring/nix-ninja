@@ -11611,7 +11611,13 @@ fn mirror_for(drv: &mut Derivation, lines: &InputLines, build_dir: &Path) -> Res
     let links = nix_ninja_task::derived_file::split_encoded_list(links.as_deref().unwrap_or(""))
         .map(|link| leading_parent_components(Path::new(link)))
         .max();
-    mirror_build_dir(drv, build_dir, files.max(links.unwrap_or(0)))
+    // And the directories its includes climb through.
+    let dirs = drv.env.get(&b"NIX_NINJA_MKDIRS"[..]);
+    let dirs = dirs.map(|dirs| String::from_utf8_lossy(dirs));
+    let dirs = dirs.iter().flat_map(|dirs| dirs.split_whitespace());
+    let dirs = dirs.map(|dir| leading_parent_components(Path::new(dir)));
+    let climb = files.max(links.unwrap_or(0)).max(dirs.max().unwrap_or(0));
+    mirror_build_dir(drv, build_dir, climb)
 }
 
 /// A step's derivation, whole: `drv` with the inputs its `lines` name, and the
@@ -24622,6 +24628,8 @@ pub(crate) fn files_in_tree(dir: &Path) -> Arc<TreeFiles> {
 /// a tree would read every carried library in full for nothing, and the
 /// census that showed already-built tasks unchanged counted compiles.
 ///
+/// With them goes what `left_and_entered_again` says of the tree files.
+///
 /// ponytail: directives as `scan_directives` returns them, macro arms
 /// included, so a tree file's arms are followed like plain includes; a
 /// function-like computed include is not. Narrow to plain directives if a
@@ -24632,9 +24640,9 @@ pub(crate) fn tree_reached_headers(
     store_dir: &Path,
     carried: &[(&Path, PathBuf)],
     built: &HashMap<PathBuf, PathBuf>,
-) -> Vec<PathBuf> {
+) -> (Vec<PathBuf>, Option<PathBuf>) {
     if !command_is_compile(Some(cmdline)) {
-        return Vec::new();
+        return Default::default();
     }
     let trees: Vec<(PathBuf, &Path)> = carried
         .iter()
@@ -24644,7 +24652,7 @@ pub(crate) fn tree_reached_headers(
         .map(|(b, c)| (lexical_join(build_dir, b), c))
         .collect();
     if trees.is_empty() {
-        return Vec::new();
+        return Default::default();
     }
     let known: HashSet<PathBuf> = carried
         .iter()
@@ -24699,11 +24707,16 @@ pub(crate) fn tree_reached_headers(
         name.last_name()
             .is_some_and(|n| tree_files.iter().any(|t| t.names.contains(n)))
     };
+    let mut climbing: Vec<(PathBuf, Arc<c_include_parser::ScanResult>)> = Vec::new();
     while let Some((spelled, content, through_tree)) = pending.pop() {
         // Outside a tree only a tree hit continues the walk, so a name no
         // tree has a file of is skipped without a search.
         let wanted = |name: &Path| through_tree || in_a_tree(name);
-        let directives: Vec<(bool, PathBuf)> = c_include_parser::scan_directives(&content)
+        let scan = c_include_parser::scan_directives(&content);
+        if let Some(scan) = scan.as_ref().ok().filter(|s| through_tree && s.climbs) {
+            climbing.push((spelled.clone(), scan.clone()));
+        }
+        let directives: Vec<(bool, PathBuf)> = scan
             .map(|s| {
                 s.directives
                     .iter()
@@ -24746,7 +24759,11 @@ pub(crate) fn tree_reached_headers(
             pending.push((s, c, true));
         }
     }
-    out
+    let up = (!climbing.is_empty() && !at_exact_mirror(build_dir)).then(|| {
+        let climbing = climbing.iter().map(|(at, scan)| (&**at, &**scan));
+        left_and_entered_again(cmdline, build_dir, climbing)
+    });
+    (out, up.flatten())
 }
 
 /// The miss walk's file list: the seeds plus every scanned include, first
@@ -25074,6 +25091,10 @@ pub fn discover_c_includes(
             virtual_paths,
             dotdot_dirs,
         );
+        if !at_exact_mirror(build_dir) {
+            let scans = walk_scans.iter().map(|(p, scan)| (*p, &***scan));
+            dotdot_dirs.extend(left_and_entered_again(cmdline, build_dir, scans));
+        }
     }
     let scanned_includes = c_includes.len();
     let c_includes = {
@@ -25517,6 +25538,7 @@ pub fn discover_c_includes(
         used_declared.len() as u64,
         std::sync::atomic::Ordering::Relaxed,
     );
+    dotdot_dirs.retain(|d| is_or_may_be_made(d, build_dir, virtual_paths));
     let discovered = Discovered {
         deps: discovered_deps,
         store_paths: discovered_store_paths,
@@ -25540,6 +25562,59 @@ pub fn discover_c_includes(
         crate::discovery_cache::record(cmdline, &files, virtual_paths, carried_trees, &discovered);
     }
     Ok((discovered, defer_miss))
+}
+
+/// The highest directory above the build directory that an include climbs to and
+/// comes back from by the build directory's own names, as `../../src/own.h`
+/// does from `src/gen/a.h` built in `src`. Outside a package's build the step
+/// runs at another place, which has those names only as far up as it is told
+/// (`mirror_for`).
+fn left_and_entered_again<'a>(
+    cmdline: &str,
+    build_dir: &Path,
+    scans: impl Iterator<Item = (&'a Path, &'a c_include_parser::ScanResult)>,
+) -> Option<PathBuf> {
+    let dirs = include_dirs_placed(cmdline, |d| build_dir.join(d)).unwrap_or_default();
+    let mut highest: Option<PathBuf> = None;
+    let mut look = |path: &Path| {
+        let mut at = PathBuf::new();
+        let mut climbed = false;
+        for part in path.components() {
+            if part == std::path::Component::ParentDir {
+                climbed |= at.pop();
+                continue;
+            }
+            let from = std::mem::replace(&mut climbed, false).then(|| at.clone());
+            at.push(part);
+            if let Some(from) = from.filter(|_| build_dir.starts_with(&at)) {
+                if highest.as_ref().is_none_or(|h| h.starts_with(&from)) {
+                    highest = Some(from);
+                }
+            }
+        }
+    };
+    dirs.dirs.iter().for_each(|d| look(d));
+    for (file, scan) in scans.filter(|(_, scan)| scan.climbs) {
+        let names = scan.directives.iter().map(|d| &d.name);
+        for name in names.filter(|n| c_include_parser::holds_dotdot(n)) {
+            look(&build_dir.join(file).with_file_name("").join(name));
+            dirs.dirs.iter().for_each(|d| look(&d.join(name)));
+        }
+    }
+    highest
+}
+
+/// Whether a step may have the directory `dir`, which an include climbs out of.
+/// One that is not there is none to gcc either: it leaves such an include
+/// directory out, and would search it where the step has it. Among the sources
+/// only a step that declares a file below it makes one; in the build directory
+/// any may.
+fn is_or_may_be_made(dir: &Path, build_dir: &Path, made: Option<&dyn Files>) -> bool {
+    let at = |p: &Path| normalize_build_path_lexical(&build_dir.join(p));
+    let dir = at(dir);
+    under(&dir, build_dir)
+        || dir.is_dir()
+        || made.is_some_and(|m| m.entries().any(|(p, _)| at(p).starts_with(&dir)))
 }
 
 /// Whether `with_transitive_climbs` can find anything over the files of

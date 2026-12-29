@@ -310,6 +310,70 @@ fn a_reached_header_climbing_through_an_empty_source_dir_adds_that_dir() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Where an include leaves the build directory and enters it again by name.
+#[test]
+fn an_include_that_comes_back_by_name_says_from_where() {
+    let root = scratch("climb-back");
+    let b = root.join("src/gen");
+    let from = |flags: &str, at: &str, text: &str| {
+        let file = root.join("t.h");
+        std::fs::write(&file, text).unwrap();
+        let scan = c_include_parser::scan_directives(&file).unwrap();
+        let cmd = format!("cc {flags} -c a.c");
+        let up = left_and_entered_again(&cmd, &b, [(Path::new(at), &*scan)].into_iter());
+        up.map(|up| up.strip_prefix(&root).unwrap().to_path_buf())
+    };
+    let is = |s: &str| Some(PathBuf::from(s));
+    assert_eq!(
+        from("", "inc/x.h", "#include \"../../gen/own.h\"\n"),
+        is("src")
+    );
+    assert_eq!(
+        from("", "../inc/x.h", "#include \"../../src/n.h\"\n"),
+        is("")
+    );
+    assert_eq!(
+        from("-I../inc", "a.c", "#include <../../src/gen/n.h>\n"),
+        is("")
+    );
+    assert_eq!(from("-I../../inc/../src", "a.c", ""), is(""));
+    // Out and to another place, or never out.
+    assert_eq!(from("-I../inc", "a.c", "#include \"../inc/x.h\"\n"), None);
+    assert_eq!(from("-Iinc/..", "inc/x.h", "#include \"../own.h\"\n"), None);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A step gets no directory that the tree lacks: gcc would search it there,
+/// and here leaves it out.
+#[test]
+fn a_climb_out_of_a_missing_source_dir_makes_none() {
+    let root = scratch("climb-none");
+    let b = root.join("build");
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let mut made: HashMap<PathBuf, PathBuf> = HashMap::default();
+    made.insert("../gen/deep/x.h".into(), "/nix/store/x".into());
+    for (dir, wanted) in [
+        ("../src", true),
+        ("../none", false),
+        ("../gen", true),
+        ("../gen/deep/x", false),
+        ("later", true),
+    ] {
+        assert_eq!(
+            is_or_may_be_made(Path::new(dir), &b, Some(&made)),
+            wanted,
+            "{dir}"
+        );
+        assert_eq!(
+            is_or_may_be_made(&root.join("build").join(dir), &b, Some(&made)),
+            wanted
+        );
+    }
+    assert!(!is_or_may_be_made(Path::new("../gen"), &b, None));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// Where the walk's own answer says that nothing can climb, asking every file
 /// finds nothing: each spelling of the include directory with each of the
 /// directive, and both answers are met.

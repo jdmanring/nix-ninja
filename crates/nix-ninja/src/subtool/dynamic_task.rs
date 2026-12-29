@@ -308,7 +308,7 @@ pub fn through_tree_headers(
     build_dir: &Path,
     lines: &InputLines,
     built_paths: &HashMap<PathBuf, PathBuf>,
-) -> Vec<PathBuf> {
+) -> (Vec<PathBuf>, Option<PathBuf>) {
     let store_dir = lines.store_dir();
     let made = |f: &DerivedFile| match f.derived_path {
         SingleDerivedPath::Opaque(_) => Some(f.absolute_path(store_dir)),
@@ -350,12 +350,12 @@ pub fn discover_dynamic_dependencies(
     let built_paths = &made.paths;
     let has_tree = made.hold_a_tree() || lines.iter().any(|f| f.is_store_tree(store_dir));
     let t_trees = crate::task::PhaseTimer::new(&crate::task::DYN_THROUGH_TREES_US);
-    let through_trees = if has_tree {
+    let (through_trees, up) = if has_tree {
         // The source is read in the store, and is new to it in a first build.
         rpc_client.send_held_back(crate::task::uploads(lines.iter()))?;
         through_tree_headers(cmdline, build_dir, lines, built_paths)
     } else {
-        Vec::new()
+        Default::default()
     };
     t_trees.report();
 
@@ -391,6 +391,7 @@ pub fn discover_dynamic_dependencies(
         t_trees.report();
         found.deps.extend(uploaded);
     }
+    found.dotdot_dirs.extend(up);
     Ok((found, defer))
 }
 
@@ -1189,7 +1190,7 @@ mod tests {
         ) -> Vec<PathBuf> {
             let store_dir = self.store_dir();
             let lines = InputLines::new(files, &store_dir);
-            through_tree_headers(cmdline, &self.build, &lines, built)
+            through_tree_headers(cmdline, &self.build, &lines, built).0
         }
 
         fn run(&self, with_tree: bool, extra: &[DerivedFile]) -> Vec<PathBuf> {

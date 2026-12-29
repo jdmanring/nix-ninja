@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # A compile reads its tree through links to directories and through climbs.
 #
-# A step holds files, each at the place it is declared for. Eleven ways in
+# A step holds files, each at the place it is declared for. Thirteen ways in
 # which that was another tree than the one real gcc reads, each compiled here.
-# Where the tree is not the same the compile stops, but for `header`, `bare`
-# and `plain`.
+# Where the tree is not the same the compile stops, but for `header`, `bare`,
+# `plain` and `none`.
 #
 #   next    `-I../inc -I../a/linc -I../gen`, `a/linc` a link to `inc`. gcc leaves
 #           the link out as `inc` again, and `#include_next` goes on to `gen`.
@@ -38,10 +38,16 @@
 #           store. Each file of it was a link there, and the climb went on from
 #           the store. The header is a level down: from the directory itself,
 #           where gcc looks next, the climb leads elsewhere.
+#   within  `whole` where the climb comes back by the build directory's name,
+#           `../../../src/own.h`.
+#   none    a step makes the source. `-idirafter <tree>/none` is not there, so gcc
+#           leaves it out. The step had it, since `<../gen/none.h>` climbs out of
+#           it, and read a header by it without a word.
 #
 #   gates/dir-link-include-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.179 driver fails ten (exit 1, `failed: next climb twice
+# CONTROL, before `within` and `none`, both of which 0.3.187 fails: the 0.3.179
+# driver fails ten (exit 1, `failed: next climb twice
 # inside through header bare plain whole placed`), 0.3.180 eight (`failed:
 # inside back through header bare plain whole placed`), 0.3.181 six (`failed:
 # through header bare plain whole placed`), 0.3.182 and 0.3.183 four (`failed:
@@ -97,28 +103,33 @@ printf '#undef SIDE\n#define SIDE wrong\n' > other/part.h
 whole=include/QtX
 echo '#include "../../../z.h"' > gen/whole.h
 echo '#include "../../../../z.h"' > gen/placed.h
+echo '#include "../../../src/own.h"' > gen/within.h
 # Nothing of an earlier run is to be known, in the store or to the driver.
 for u in whole placed; do
   printf '#include <%s.h>\nint *p = &top_z, %s;\n' "$u" "n_$(date +%s%N)" > src/$u.c
 done
+printf '#include <within.h>\nint *p = &src_own, %s;\n' "n_$(date +%s%N)" > src/within.c
 sed -i 's/placed.h/sub\/placed.h/' src/placed.c
+echo '#define SIDE wrong' > gen/none.h
+printf '#define SIDE right\n#if __has_include(<../gen/none.h>)\n#undef SIDE\n#include <../gen/none.h>\n#endif\nint SIDE;\n' > src/none.txt
 # The step is given the other one only where the unit reads it too.
 printf '#include <part.h>\n#include <Core>\nint SIDE;\n' > src/plain.c
 
 failed=
 cd src
-for u in next climb twice inside back through header bare plain whole placed; do
+for u in next climb twice inside back through header bare plain whole placed within none; do
   dirs='-I../inc -I../a/linc -I../gen -Inest'
   # From a directory beside `src` its climb leads to the same file.
   [ "$u" != through ] || dirs=-Inest
   [ "$u" != header ] && [ "$u" != bare ] || dirs="-isystem ../$long"
   [ "$u" != plain ] || dirs="-isystem ../other -isystem ../$long"
-  [ "$u" != whole ] || dirs="-isystem $whole"
+  [ "$u" != whole ] && [ "$u" != within ] || dirs="-isystem $whole"
+  [ "$u" != none ] || dirs="-idirafter $TOP/none"
   [ "$u" != placed ] || dirs="-isystem ../$long/../src/$whole"
   cmd="$CC/bin/gcc $dirs -c $u.c -o $u.o"
   made='' after=''
-  if [ "$u" = whole ] || [ "$u" = placed ]; then
-    to=$whole; [ "$u" = whole ] || to=$whole/sub
+  if [ "$u" = whole ] || [ "$u" = placed ] || [ "$u" = within ]; then
+    to=$whole; [ "$u" != placed ] || to=$whole/sub
     write="mkdir -p $to x && cp ../gen/$u.h $to/$u.h && touch $whole/Whole x/X_syncqt_timestamp"
     eval "$write"
     after=' || x/X_syncqt_timestamp'
@@ -130,7 +141,7 @@ for u in next climb twice inside back through header bare plain whole placed; do
   fi
   ( PATH="$BU/bin:$CU/bin:$PATH" $cmd ) || { echo "NO ANSWER: gcc itself does not compile $u.c"; exit 2; }
   case $u in
-    header | bare | plain) grep -q right "$u.o" || { echo "NO ANSWER: gcc itself reads the other header in $u.c"; exit 2; } ;;
+    header | bare | plain | none) grep -q right "$u.o" || { echo "NO ANSWER: gcc itself reads the other header in $u.c"; exit 2; } ;;
   esac
   rm "$u.o"
   [ ! -e "$u.txt" ] || rm "$u.c"
