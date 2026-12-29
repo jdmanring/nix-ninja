@@ -17,17 +17,17 @@ Versions are milestones, not calendar releases, and a version number is a claim
 about what was delivered: no number names a milestone until that milestone is
 met. The rows from 2026-12-29 on carry the last delivered milestone, `0.2.0`,
 with a pre-release count of deliveries since it, so every row has its own
-version and `Cargo.toml` always carries the newest row's.
+version and `Cargo.toml` always carries the newest row's, which is the only row
+under this rule until another is delivered.
 [The release policy](docs/RELEASE_POLICY.md) has the full rule and what a version
 bump costs a consumer.
 
-The row under it, which this change releases, was built and shipped under the
-rule before, which named the milestone in progress in the first two numbers and
-counted deliveries in the third. It keeps the number it shipped under, `0.3.188`,
-at its shipped date, and so do the rows below it, `0.3.187` down to `0.1.0`: a
-changelog records what was released, and a row rewritten to a number nobody built
-would be a fabricated record. Read those rows' third number as the delivery count
-it was.
+Every row below the newest was built under the rule before, which named the
+milestone in progress in the first two numbers and counted deliveries in the
+third. Those rows keep the numbers they were built under, `0.3.188` down to
+`0.1.0`, at their own dates: a changelog records what was released, and a row
+rewritten to a number nobody built would be a fabricated record. Read their
+third number as the delivery count it was.
 
 `0.1` and `0.2` are `pdtpartners/nix-ninja`'s, defined as correctness and as
 performance in that repository's README. `0.3` and after are this project's own.
