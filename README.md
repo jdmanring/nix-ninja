@@ -5,7 +5,6 @@ compiled file is stored on its own, and is used again after an interruption, on
 the next build, or from a shared cache.
 
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/jdmanring/nix-ninja)](https://github.com/jdmanring/nix-ninja/releases)
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
 It is for people who use [Nix][nix], a package manager that builds each package
@@ -102,7 +101,10 @@ with which version.
    ```
 
 `example-cmake-hello` is the same with CMake, and `example-header` has a header
-of its own. All examples are in `modules/flake/examples/`. For your own project,
+of its own. Their sources are the folders under `modules/flake/examples/`; one
+folder can serve several attributes. `nix flake show` lists them by the names
+`legacyPackages` gives them, which are the attribute names used in steps 4 and
+5. For your own project,
 read [Packaging with nix-ninja](docs/packaging.md).
 
 ## If it fails
