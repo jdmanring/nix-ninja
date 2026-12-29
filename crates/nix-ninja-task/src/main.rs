@@ -727,7 +727,9 @@ fn run() -> Result<()> {
     // read the roots the tree has on the host, and cmake has already resolved
     // every path it needed. A command that left the plan as the rewrite made
     // it is the only one replaced, so a plan the command wrote itself stays.
-    restore_autogen_info(&mut plans);
+    for line in restore_autogen_info(&mut plans) {
+        eprintln!("{line}");
+    }
     if exit_code != 0 {
         println!("nix-ninja-task: Failed with exit code {exit_code}");
         std::process::exit(exit_code);
@@ -1601,29 +1603,43 @@ fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<Vec<(PathBuf,
 
 /// Puts back what `rewrite_autogen_info` rewrote, each plan to the bytes it
 /// had before the rewrite. A plan the command wrote again is left as the
-/// command wrote it: only the rewrite's own output is undone.
-fn restore_autogen_info(plans: &mut Vec<(PathBuf, String, String)>) {
+/// command wrote it: only the rewrite's own output is undone. Returns the
+/// lines to report on stderr, so the caller prints them and a test can read
+/// them.
+fn restore_autogen_info(plans: &mut Vec<(PathBuf, String, String)>) -> Vec<String> {
+    let mut said = Vec::new();
     for (path, was, made) in plans.drain(..) {
         // A plan the command wrote again is the command's to keep. One that
         // still holds the rewrite, and cannot be put back, is said: the next
         // run would read the wrong roots and the run that caused it is the
-        // only place that knows.
-        if !fs::read(&path).is_ok_and(|now| now == made.as_bytes()) {
-            continue;
+        // only place that knows. A plan the command deleted is said too: the
+        // next run finds none where the rewrite left one.
+        match fs::read(&path) {
+            Ok(now) if now == made.as_bytes() => {}
+            Ok(_) => continue,
+            Err(e) => {
+                said.push(format!(
+                    "nix-ninja-task: could not restore autogen plan {} (unreadable: {e}); \
+                     a later run reads whatever is there",
+                    path.display()
+                ));
+                continue;
+            }
         }
         match fs::write(&path, &was) {
-            Ok(()) => println!(
+            Ok(()) => said.push(format!(
                 "nix-ninja-task: restored autogen plan {} ({} bytes)",
                 path.display(),
                 was.len()
-            ),
-            Err(e) => println!(
+            )),
+            Err(e) => said.push(format!(
                 "nix-ninja-task: could not restore autogen plan {}: {e}; a later run \
                  will read the paths this one rewrote",
                 path.display()
-            ),
+            )),
         }
     }
+    said
 }
 
 /// Replace the binary dir and the source dir in one pass through a
@@ -2099,7 +2115,8 @@ mod autogen_rewrite_tests {
 
     /// The rewritten plan is put back after the command, so the tree a later
     /// run reads names the host's roots. A plan the command wrote again is
-    /// left alone: the condition is what the rewrite left, not the path.
+    /// left alone: the condition is what the rewrite left, not the path. A
+    /// plan the command deleted is named, since nothing will put it back.
     #[test]
     fn a_rewritten_plan_is_put_back_and_one_the_command_wrote_is_not() {
         use super::restore_autogen_info;
@@ -2109,15 +2126,30 @@ mod autogen_rewrite_tests {
         let plan = dir.join("AutogenInfo.json");
         let host = "\"/host/build/include/x.h\"".to_string();
         let rewritten = "\"/build/source/build/include/x.h\"".to_string();
+        let one = |p: &std::path::Path| vec![(p.to_path_buf(), host.clone(), rewritten.clone())];
+
         // The rewrite ran, the command left it: the host bytes come back.
         std::fs::write(&plan, &rewritten).unwrap();
-        restore_autogen_info(&mut vec![(plan.clone(), host.clone(), rewritten.clone())]);
+        let said = restore_autogen_info(&mut one(&plan));
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), host);
-        // The command wrote a plan of its own: it stays as written.
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("restored autogen plan"), "{said:?}");
+
+        // The command wrote a plan of its own: it stays as written, silently.
         let own = "\"/command/said/this.h\"".to_string();
         std::fs::write(&plan, &own).unwrap();
-        restore_autogen_info(&mut vec![(plan.clone(), host.clone(), rewritten.clone())]);
+        let said = restore_autogen_info(&mut one(&plan));
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), own);
+        assert!(said.is_empty(), "{said:?}");
+
+        // The command deleted the plan: nothing can be put back, and the
+        // next run is told so rather than finding it gone with no word.
+        std::fs::remove_file(&plan).unwrap();
+        let said = restore_autogen_info(&mut one(&plan));
+        assert!(!plan.exists());
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("unreadable"), "{said:?}");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
