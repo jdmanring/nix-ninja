@@ -589,14 +589,10 @@ pub fn placement_depths(graph: &Graph, placed: &HashSet<&Path>) -> HashMap<PathB
     out
 }
 
-/// The targets a run builds: the ones named, else the file's `default`
-/// statements, as ninja does. Real ninja with no target and no default builds
-/// every root node; that case refuses instead.
-/// DEFER(an invocation with no target against a build.ninja that has no
-/// `default` statement): fall back to every root node, as ninja does.
-/// The targets a run builds: the named ones less the loaded manifest, or the
-/// `default` statements when none was named. `None` when every named target
-/// was the manifest, so there is nothing to build.
+/// The targets a run builds: the named ones less the loaded manifest; where
+/// none was named those of the `default` statements, and without any, as ninja
+/// does, each output that no other step takes. `None` when that is the manifest
+/// alone, or nothing.
 pub fn targets_to_build(
     named: Vec<String>,
     manifest: &str,
@@ -607,7 +603,25 @@ pub fn targets_to_build(
     if any_named && named.is_empty() {
         return Ok(None);
     }
-    requested_targets(named, loader).map(Some)
+    let targets = requested_targets(named, loader)?;
+    if !targets.is_empty() {
+        return Ok(Some(targets));
+    }
+    let roots = roots(&loader.graph);
+    if roots.is_empty() && loader.graph.builds.all_ids().next().is_some() {
+        bail!("every output is the input of another step, so no target can be chosen");
+    }
+    let roots = without_loaded_manifest(roots, manifest);
+    Ok((!roots.is_empty()).then_some(roots))
+}
+
+/// The outputs that are no step's input, in the order of the file.
+fn roots(graph: &Graph) -> Vec<String> {
+    let outs = |id| graph.builds[id].dependencies.outs().iter();
+    let files = graph.builds.all_ids().flat_map(outs);
+    let files = files.map(|f| graph.file(*f));
+    let roots = files.filter(|f| f.dependents.is_empty());
+    roots.map(|f| f.name.clone()).collect()
 }
 
 /// The named targets less the manifest this run loaded.
@@ -650,11 +664,6 @@ fn requested_targets(named: Vec<String>, loader: &load::Loader) -> Result<Vec<St
         .iter()
         .map(|id| loader.graph.file(*id).name.clone())
         .collect();
-    if defaults.is_empty() {
-        return Err(anyhow!(
-            "no target was named and the build file has no `default` statement"
-        ));
-    }
     // n2 makes a node for any name a `default` spells, where ninja refuses an
     // unknown one at parse time; without this a typo surfaces only after
     // every other default resolved, as an internal file id.
@@ -1592,12 +1601,16 @@ mod requested_targets_tests {
         assert_eq!(requested_targets(vec!["c".into()], &l).unwrap(), ["c"]);
     }
 
-    /// No target and no default refuses, rather than guessing at roots.
+    /// No target and no default: what no other step takes, the manifest's own
+    /// step left out. Where every output is taken nothing can be chosen.
     #[test]
-    fn no_target_and_no_default_refuses() {
-        let l = loader(GRAPH);
-        let e = requested_targets(vec![], &l).unwrap_err().to_string();
-        assert!(e.contains("no `default` statement"), "{e}");
+    fn no_target_and_no_default_builds_the_roots() {
+        let build = |text: &str| super::targets_to_build(vec![], "build.ninja", &loader(text));
+        let more = format!("{GRAPH}build d: cp a | b\nbuild build.ninja: cp src\n");
+        assert_eq!(build(&more).unwrap().unwrap(), ["c", "d"]);
+        assert_eq!(build("").unwrap(), None);
+        let round = "rule r\n  command = x\nbuild a: r b\nbuild b: r a\n";
+        assert!(build(round).is_err());
     }
 
     /// A default naming a file no edge produces (a typo, or an input) is
