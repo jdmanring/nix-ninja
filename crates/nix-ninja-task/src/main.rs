@@ -177,23 +177,16 @@ fn run() -> Result<()> {
     // autogen plan, rewritten against the cwd, lost its sources). Resolve
     // each input with the root clamped and deepen only for one that ends
     // outside the build root, which is the case the defence was written for.
+    // A climb that lands exactly on the root counts too: `root` itself is no
+    // answer, so the shallowest a build dir is ever deepened to is one under
+    // it, and `under_root` clamps there, where `Path::join` would climb out.
     let root = build_root(env::var_os("NIX_BUILD_TOP"));
     let cli_build_dir = task_build_dir(cli.build_dir.clone(), &root);
     let build_dir = {
         let escapes = |dir: &std::path::Path| -> bool {
-            inputs.iter().any(|i| {
-                let mut p = dir.to_path_buf();
-                for c in i.build_path.components() {
-                    match c {
-                        std::path::Component::ParentDir => {
-                            p.pop(); // false at "/" and that is the clamp
-                        }
-                        std::path::Component::CurDir => {}
-                        other => p.push(other),
-                    }
-                }
-                !p.starts_with(&root)
-            })
+            inputs
+                .iter()
+                .any(|i| !under_root(dir, &i.build_path).starts_with(&root))
         };
         let max_up = inputs
             .iter()
@@ -205,7 +198,7 @@ fn run() -> Result<()> {
             .map(|r| r.components().count())
             .unwrap_or(usize::MAX);
         let mut b = cli_build_dir.clone();
-        if below_build != usize::MAX && max_up > below_build && escapes(&b) {
+        if below_build != usize::MAX && max_up >= below_build && escapes(&b) {
             for i in 0..(max_up - below_build) {
                 b.push(format!("nnd{i}"));
             }
@@ -330,6 +323,7 @@ fn run() -> Result<()> {
     // An output can be in a directory that another step filled, and there it is
     // a link into the store until the command writes it.
     for output in below_any(&outputs, &inputs) {
+        let output = &under_root(&build_dir, output);
         match fs::read_link(output) {
             Ok(from) if from.is_absolute() && from.is_file() => writable_copy(&from, output)?,
             _ => {}
@@ -1115,6 +1109,24 @@ mod producer_alias_tests {
         // a target with a separator: only `contains('/')` refuses it
         assert!(same_dir_aliases("orc/l.so=sub/l.so.1").is_empty());
     }
+}
+
+/// Where an encoded `build_path` lands under `root`, with `..` clamped at `/`
+/// and an absolute path treated as relative to `root`. `Path::join` does
+/// neither: it drops `root` on an absolute path and walks up on `..`, so a
+/// `build_path` read from the environment reached outside the build dir.
+fn under_root(root: &Path, build_path: &Path) -> PathBuf {
+    let mut p = root.to_path_buf();
+    for c in build_path.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                p.pop(); // false at "/" and that is the clamp
+            }
+            std::path::Component::RootDir | std::path::Component::CurDir => {}
+            other => p.push(other),
+        }
+    }
+    p
 }
 
 /// The paths of `files` that are below one of `dirs`.
@@ -2220,8 +2232,8 @@ fn dotdot_prefixes(cmdline: &str, build_top: Option<&str>) -> Vec<std::path::Pat
 
 #[cfg(test)]
 mod dotdot_prefix_tests {
-    use super::dotdot_prefixes;
-    use std::path::PathBuf;
+    use super::{dotdot_prefixes, under_root};
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn the_lz4_include_and_the_refusals() {
@@ -2247,6 +2259,35 @@ mod dotdot_prefix_tests {
         assert!(dotdot_prefixes("gcc -DFOO=a/../b -c x.c", None).is_empty());
         // No `..` anywhere: nothing to do.
         assert!(dotdot_prefixes("gcc -I/build/source/lib -c x.c", None).is_empty());
+    }
+
+    /// A `build_path` read from the environment is resolved by this, never by
+    /// `Path::join`, which drops the root on an absolute path and climbs out
+    /// on `..`. The control is the ordinary shape, which must land unchanged.
+    #[test]
+    fn a_build_path_lands_under_its_root_or_is_clamped() {
+        let root = Path::new("/build");
+        assert_eq!(
+            under_root(root, Path::new("a/b")),
+            PathBuf::from("/build/a/b")
+        );
+        // One climb goes up into the root and stops there.
+        assert_eq!(
+            under_root(root, Path::new("../src/x")),
+            PathBuf::from("/src/x")
+        );
+        assert_eq!(
+            under_root(root, Path::new("a/../b")),
+            PathBuf::from("/build/b")
+        );
+        assert_eq!(
+            under_root(root, Path::new("/etc/x")),
+            PathBuf::from("/build/etc/x")
+        );
+        assert_eq!(
+            under_root(root, Path::new("../../../../../../etc/x")),
+            PathBuf::from("/etc/x")
+        );
     }
 }
 
@@ -2522,7 +2563,7 @@ mod cmake_archive_tests {
 
 #[cfg(test)]
 mod default_build_dir_tests {
-    use super::{build_root, task_build_dir};
+    use super::{build_root, leading_ups, task_build_dir, under_root};
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -2570,5 +2611,40 @@ mod default_build_dir_tests {
                 PathBuf::from(kept)
             );
         }
+    }
+
+    /// A build dir the caller gives as the root itself is deepened to one
+    /// under it when an input climbs onto the root, and left alone when
+    /// nothing does; the second arm is the control, and it is the qtsvg case
+    /// the rule was narrowed for (a climb past the root is clamped, not
+    /// absorbed).
+    #[test]
+    fn a_climb_onto_the_root_deepens_a_root_build_dir() {
+        let root = Path::new("/build");
+        let deepen = |build_path: &str, dir: &str| -> PathBuf {
+            let max_up = leading_ups(Path::new(build_path));
+            let below_build = Path::new(dir)
+                .strip_prefix(root)
+                .map(|r| r.components().count());
+            let escapes = !under_root(Path::new(dir), Path::new(build_path)).starts_with(root);
+            let mut b = PathBuf::from(dir);
+            if let Ok(n) = below_build {
+                if max_up >= n && escapes {
+                    for i in 0..(max_up - n) {
+                        b.push(format!("nnd{i}"));
+                    }
+                }
+            }
+            b
+        };
+        assert_eq!(deepen("../x", "/build"), PathBuf::from("/build/nnd0"));
+        assert_eq!(
+            deepen("../../x", "/build"),
+            PathBuf::from("/build/nnd0/nnd1")
+        );
+        assert_eq!(
+            deepen("a/b", "/build/source/build"),
+            PathBuf::from("/build/source/build")
+        );
     }
 }

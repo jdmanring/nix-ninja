@@ -138,7 +138,11 @@ fn parse(text: &str) -> Option<BTreeMap<String, Step>> {
                     },
                     files: Vec::new(),
                 };
-                steps.extend(last.replace((fields.next()?.to_string(), step)));
+                let key = fields.next()?;
+                if key.split('\0').any(str::is_empty) {
+                    return None;
+                }
+                steps.extend(last.replace((key.to_string(), step)));
             }
         }
     }
@@ -433,7 +437,9 @@ pub fn write(state: &Path) -> std::io::Result<()> {
                 }
             }
         }
-        // Left in the store: a file there now is not this step's.
+        // Left in the store: a file there now is not this step's. A tab or a
+        // newline is refused as a key by `task_key` and would move the fields
+        // that follow it, so no such name reaches here.
         if files.is_empty() {
             steps.remove(key);
             continue;
@@ -502,7 +508,8 @@ mod tests {
                 .map(|f| ("1.2 3".into(), f.to_string()))
                 .collect(),
         };
-        let text = "/s/a.drv\t12\t9\t7\tab\t0\tdir\n\t1.2 3\tdir/x\n\t1.2 3\tdir/y z\n\
+        let text = "/s/a.drv\t12\t9\t7\tab\t0\tdir\n\
+                    \t1.2 3\tdir/x\n\t1.2 3\tdir/y z\n\
                     /s/b.drv\t12\t9\t7\tab\t1\ta\0b\n";
         let steps = parse(text).unwrap();
         assert_eq!(steps["dir"], step("/s/a.drv", &["dir/x", "dir/y z"]));
@@ -512,6 +519,9 @@ mod tests {
             "/s/a.drv",
             "\t1.2 3\tx\n",
             "/s/a.drv\tdir\n\t1.2 3\tdir/x\n",
+            // An empty output would make one more separator, not an output.
+            "/s/a.drv\t12\t9\t7\tab\t0\t\0a\n",
+            "/s/a.drv\t12\t9\t7\tab\t0\ta\0\n",
         ] {
             assert!(parse(bad).is_none(), "{bad:?}");
         }

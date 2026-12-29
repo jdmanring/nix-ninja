@@ -7,6 +7,8 @@ the next build, or from a shared cache.
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
+<!-- NO_BADGE: release -->
+
 It is for people who use [Nix][nix], a package manager that builds each package
 as one piece. nix-ninja reads the build plan that CMake or meson writes for
 [Ninja][ninja-build], and makes each step a Nix build.
