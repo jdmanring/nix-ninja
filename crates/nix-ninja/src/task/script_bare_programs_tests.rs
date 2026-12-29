@@ -1,4 +1,5 @@
-use super::{script_bare_programs, tar_compressors, tells_links_apart};
+use super::tells_links_apart;
+use super::{command_program, is_of_the_shell, script_bare_programs, tar_compressors};
 
 /// packagekit 1.4.0's `docs/api/dbus/spec-to-docbook.sh`, verbatim, run
 /// the way its meson edge runs it. `xsltproc` is what the task lacked;
@@ -381,4 +382,37 @@ fn a_command_names_programs_past_its_first() {
     ] {
         assert_eq!(tells_links_apart(cmd), links, "{cmd}");
     }
+}
+
+/// A command can begin with a word of the shell or with its signs. That names
+/// no program to look for, and the program after it is found all the same.
+#[test]
+fn a_command_that_begins_with_the_shell_names_its_programs() {
+    for (cmd, runs) in [
+        ("! grep -q x in && sed 1q in", "grep sed"),
+        ("{ sed 1q in; }", "sed"),
+        ("(sed 1q in | awk 1)", "sed awk"),
+        ("( sed 1q in )", "sed"),
+        ("for i in a b; do sed 1q $i; done", "sed"),
+        ("while read l; do awk 1; done < in", "awk"),
+        ("set -e; sed 1q in", "sed"),
+        ("exec sed 1q in", "sed"),
+        ("eval sed 1q in", "sed"),
+        ("command sed 1q in", "sed"),
+        ("[ -e in ] && sed 1q in", "sed"),
+        ("f() { sed 1q in; }; f", "sed f"),
+        ("\\sed 1q in", "sed"),
+        ("{ 'sed' 1q in; \"awk\" 1; }", "sed awk"),
+    ] {
+        assert!(command_program(cmd).is_some_and(is_of_the_shell), "{cmd}");
+        assert_eq!(script_bare_programs(cmd).join(" "), runs, "{cmd}");
+    }
+    assert!(!is_of_the_shell("sed"));
+    let mut found = Vec::new();
+    super::shell_programs("f() { sed 1q; }\necho $(date) awk\n", &mut found);
+    assert_eq!(found, ["sed"], "an argument after a substitution is none");
+    // Here the program is the one after `then`, and the test's comes beside it.
+    let cond = "if ! grep -q x in; then sed 1q in; fi";
+    assert_eq!(command_program(cond), Some("sed"));
+    assert_eq!(script_bare_programs(cond), ["grep"]);
 }

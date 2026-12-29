@@ -21,6 +21,8 @@ fn every_shape_the_pick_steps_over() {
         Some("python3")
     );
     assert_eq!(command_program("env python3 x.py"), Some("python3"));
+    let of_a_command = "A=$(sed 1q \"$(cat x)\") B=1; prog $A";
+    assert_eq!(command_program(of_a_command), Some("prog"));
     assert_eq!(command_program("env"), None);
     // meson's absolute `env` (qemu 11.1.2's docs edge), and a program
     // whose name only ends in env.

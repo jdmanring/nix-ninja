@@ -10463,7 +10463,10 @@ fn build_task_derivation<'t>(
                 // resolves identically; only an Err can become a tolerate,
                 // never an input or a PATH entry.
                 let rel = program_build_path(cmdline, &task.build_dir, cmdline_binary);
-                if !program_among_inputs(&task.inputs, &rel, cmdline_binary) {
+                // What follows a word of the shell is `script_bare_programs`'s.
+                if !is_of_the_shell(cmdline_binary)
+                    && !program_among_inputs(&task.inputs, &rel, cmdline_binary)
+                {
                     return Err(e);
                 }
             }
@@ -26417,12 +26420,14 @@ pub fn script_bare_programs(cmdline: &str) -> Vec<String> {
     static SHELL: FileMemo<Vec<String>> = FileMemo::new();
     static PYTHON: FileMemo<Vec<String>> = FileMemo::new();
     let mut out: Vec<String> = Vec::new();
-    if ["|", ";", "&&", "$(", "`"]
-        .iter()
-        .any(|s| cmdline.contains(s))
+    let first = command_program(cmdline);
+    if first.is_some_and(is_of_the_shell)
+        || ["|", ";", "&&", "$(", "`"]
+            .iter()
+            .any(|s| cmdline.contains(s))
     {
         shell_programs(&cmdline.replace(')', " "), &mut out);
-        out.retain(|name| command_program(cmdline) != Some(name));
+        out.retain(|name| first != Some(name));
     }
     if let Some((sh, _)) = command_script_path(cmdline, ".sh", |n| matches!(n, "sh" | "bash")) {
         let found = SHELL.get(sh, |text| {
@@ -27035,14 +27040,29 @@ fn python_subprocess_programs(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Words that the shell knows itself, or that every step has.
+const SHELL_WORDS: &[&str] = &[
+    "if", "then", "else", "elif", "fi", "for", "do", "done", "while", "until", "case", "esac",
+    "in", "function", "echo", "test", "[", "[[", "cd", "export", "set", "unset", "exit", "return",
+    "local", "read", "shift", "eval", "exec", "true", "false", ":", ".", "source", "trap", "wait",
+    "printf", "sh", "bash", "!", "{", "}", "command", "time", "type", "umask", "ulimit",
+    "readonly", "alias", "hash",
+];
+
+/// Those a command follows.
+const BEFORE_A_COMMAND: &[&str] = &[
+    "if", "then", "else", "elif", "do", "while", "until", "!", "{", "eval", "exec", "command",
+    "time",
+];
+
+/// Whether a command's first word is the shell's and names no program: one of
+/// its own words, or text with its signs in it, as `(cat` or `>out`.
+fn is_of_the_shell(word: &str) -> bool {
+    SHELL_WORDS.contains(&word) || word.contains(['(', ')', '<', '>', ';', '$', '\\', '`'])
+}
+
 /// Programs in command position in shell text; see `script_bare_programs`.
 fn shell_programs(text: &str, out: &mut Vec<String>) {
-    const SKIP: &[&str] = &[
-        "if", "then", "else", "elif", "fi", "for", "do", "done", "while", "until", "case", "esac",
-        "in", "function", "echo", "test", "[", "[[", "cd", "export", "set", "unset", "exit",
-        "return", "local", "read", "shift", "eval", "exec", "true", "false", ":", ".", "source",
-        "trap", "wait", "printf", "sh", "bash", "!", "{", "}",
-    ];
     for line in text.lines() {
         let line = line.trim_start();
         if line.starts_with('#') {
@@ -27053,11 +27073,21 @@ fn shell_programs(text: &str, out: &mut Vec<String>) {
             seg = seg.replace(sep, "\n");
         }
         for part in seg.split('\n') {
+            let part = part.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
             let word = part
                 .split_whitespace()
+                .skip_while(|w| {
+                    BEFORE_A_COMMAND.contains(w) || w.ends_with("()") || w.ends_with('(')
+                })
                 .find(|w| !w.contains('=') || w.starts_with('='));
             let Some(w) = word else { continue };
-            if bare_program_word(w) && !SKIP.contains(&w) && !out.iter().any(|o| o == w) {
+            // Quoted, or `\cp` for the program where an alias has its name.
+            let quoted = |q: char| w.strip_prefix(q)?.strip_suffix(q);
+            let w = quoted('"')
+                .or_else(|| quoted('\''))
+                .or_else(|| w.strip_prefix('\\'))
+                .unwrap_or(w);
+            if bare_program_word(w) && !SHELL_WORDS.contains(&w) && !out.iter().any(|o| o == w) {
                 out.push(w.to_string());
             }
         }
@@ -27718,7 +27748,16 @@ pub(crate) fn command_argv(
                 }
             }
             tok if is_shell_assignment(tok) => {
-                toks.next();
+                // `NAME=$(command ...)` is one word however many it holds.
+                let mut open = 0;
+                loop {
+                    let word = toks.next()?;
+                    open += word.matches("$(").count();
+                    open = open.saturating_sub(word.matches(')').count());
+                    if open == 0 {
+                        break;
+                    }
+                }
             }
             // A quoted assignment is one word however many spaces it holds:
             // meson wraps pipewire 1.6.12's doc edge in `env ... 'LIBPIPEWIRE_
