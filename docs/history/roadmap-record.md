@@ -330,8 +330,8 @@ differ between the passes:
 - `NIX_NINJA_ALIASES` appears, because the build-dir walk reads the soname
   links the first pass PLACED as configure-time aliases (`read_build_dir`
   checks produced nodes for uploads only, not for aliases).
-- `NIX_NINJA_INPUTS` grows from 510 to 852 entries, mostly headers under
-  `include/QtCore/` uploaded from the first pass's placed copies where the
+- `NIX_NINJA_INPUTS` grows from 510 to 852 entries, the bulk of them headers
+  under `include/QtCore/` uploaded from the first pass's placed copies where the
   first pass bound them through the producing edges' directories.
 - `NIX_NINJA_MAKE_DIRS` gains the versioned private include dirs.
 

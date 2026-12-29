@@ -12,7 +12,7 @@ version changed is in [the changelog](../CHANGELOG.md).
 ## Milestones at a glance
 
 The first two numbers of a version name the milestone in progress, and the third
-counts what was delivered in it. So 0.3.187 means that `0.1` and `0.2` are met
+counts what was delivered in it. So 0.3.188 means that `0.1` and `0.2` are met
 and that work is on `0.3`, not that `0.3` is nearly done.
 [The release policy](RELEASE_POLICY.md) has the full rule.
 
@@ -115,7 +115,7 @@ to 16 are finished; [the roadmap record](history/roadmap-record.md) has them.
 
 ### 1. Publish the test scripts
 
-`gates/` has most of the scripts that check this project. 20 more are private,
+`gates/` has most of the scripts that check this project. 21 more are private,
 the one that runs them all in turn among them, and so is the table of faults they
 belong to. Some of them are about the consumer or
 one machine and stay private. The others need a small project of their own in
