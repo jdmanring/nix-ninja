@@ -585,20 +585,23 @@ fn mapped(path: &Path) -> Option<&'static [u8]> {
     }
 }
 
-/// The scans the drivers of a build share (`kept_scans`), by the version that
+/// The scans the drivers of a build share (`kept_scans`), by the driver that
 /// wrote them, whose record it is.
 ///
-/// The delivery count is left out on purpose. It sits in `CARGO_PKG_VERSION`
-/// and moves with every release, so keying on the whole string would make each
-/// release start with a cold scan cache and pay one extra scan of every header
-/// it read before. The shape of what a driver writes here is what decides the
-/// `.v1`; a release that changed it would change `SCANS_FILE` itself.
-const SCANS_FILE: &str = concat!(".nix-ninja-scans-", env!("CARGO_PKG_VERSION_MAJOR"), ".v1");
+/// The file's name carries the driver's identity, as the resolve memo's header
+/// does and for the same reason: a record says what a header's directives
+/// resolved to, and the walk that answered is compiled into the driver. A
+/// release number would name a whole series of builds, so one build's answers
+/// would be read by another's walk. The name `.v1` is the record's shape and
+/// moves when that changes.
+fn scans_file() -> String {
+    format!(".nix-ninja-scans-{}.v1", driver_stamp())
+}
 
 /// Has headers scanned once in a build, where this is one.
 pub fn seed_scans() {
     if let (Some(top), Ok(now)) = (shared_home(), SystemTime::now().duration_since(UNIX_EPOCH)) {
-        let body = mapped(&top.join(SCANS_FILE)).unwrap_or_default();
+        let body = mapped(&top.join(scans_file())).unwrap_or_default();
         deps_infer::kept_scans::seed(body, now.as_nanos());
     }
 }
@@ -609,7 +612,10 @@ pub fn save_scans() -> std::io::Result<()> {
         return Ok(());
     };
     let mut file = fs::OpenOptions::new();
-    let mut file = file.create(true).append(true).open(top.join(SCANS_FILE))?;
+    let mut file = file
+        .create(true)
+        .append(true)
+        .open(top.join(scans_file()))?;
     file.write_all(&new)
 }
 
