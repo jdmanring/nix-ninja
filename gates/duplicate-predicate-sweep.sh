@@ -236,9 +236,9 @@ if [ -z "$tmp" ]; then
     # audit: the dot-directory ratchet firing printed "this sweep is blind" over
     # a traceback, when the sweep could see perfectly well and the tree had a
     # defect the ratchet exists to report.
-    if printf '%s' "$ctl_out" | grep -q 'tracked Rust lives under a dot-directory'; then
+    if printf '%s' "$ctl_out" | grep -q 'tracked Rust lives under a directory the walk skips'; then
       echo "NO ANSWER: the control cannot be judged while the ratchet is failing"
-      printf '%s\n' "$ctl_out" | grep 'tracked Rust lives under a dot-directory'
+      printf '%s\n' "$ctl_out" | grep 'tracked Rust lives under a directory the walk skips'
       exit 2
     fi
     echo "NO ANSWER: the control $CONTROL_REV does not name the header pair,"
