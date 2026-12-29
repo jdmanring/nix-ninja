@@ -81,9 +81,8 @@ consumer pin change is a separate campaign-boundary decision; a release tag
 does not authorize one or move the daemon's stable-builder mapping.
 
 `0.2` was met on 2026-09-05, and the changelog row of that date names the
-commits that met it. No tag was placed then. `v0.2.0` waits for the next `0.2`
-revision that must be published for another reason, and until then a reader
-finds the milestone by the row.
+commits that met it. It met its exit criteria and carried no tag, so `v0.2.0`
+was placed on that commit (`e0428a6`) on 2026-12-29, to correct the record.
 
 `v0.3.0` was placed on 2026-10-13, before this rule, on a documentation commit
 (`c96031f`) that names no changelog row. It marked the start of the `0.3` work,
