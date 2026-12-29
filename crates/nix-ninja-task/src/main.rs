@@ -656,8 +656,11 @@ fn run() -> Result<()> {
     }
 
     // CMake's AUTOGEN plan carries configure-time absolute paths, and no
-    // rewrite reaches them. See rewrite_autogen_info.
-    rewrite_autogen_info(&cli.cmdline, &build_dir)?;
+    // rewrite reaches them. See rewrite_autogen_info. What it rewrote is put
+    // back once the command is done: the plan sits inside the step's own
+    // output tree, so a rewritten one is what the store keeps and what a
+    // later run reads.
+    let mut plans = rewrite_autogen_info(&cli.cmdline, &build_dir)?;
 
     // What the command can see of a source tree above the build dir. An
     // input materialized at `../src/...` and a command told to look at
@@ -720,6 +723,11 @@ fn run() -> Result<()> {
     let command_started = std::time::Instant::now();
     let exit_code = spawn_process(Path::new("."), &cli.cmdline, prelude.as_deref())?;
     let command_secs = command_started.elapsed().as_secs_f64();
+    // Configure's plan, as it was before the rewrite above: a later run must
+    // read the roots the tree has on the host, and cmake has already resolved
+    // every path it needed. A command that left the plan as the rewrite made
+    // it is the only one replaced, so a plan the command wrote itself stays.
+    restore_autogen_info(&mut plans);
     if exit_code != 0 {
         println!("nix-ninja-task: Failed with exit code {exit_code}");
         std::process::exit(exit_code);
@@ -1522,9 +1530,10 @@ fn json_string_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 ///
 /// The rewritten file replaces the materialized symlink, so the command line
 /// needs no change and nothing else has to learn a second spelling.
-fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<()> {
+fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<Vec<(PathBuf, String, String)>> {
+    let mut rewritten = Vec::new();
     if !cmdline.contains("cmake_autogen") {
-        return Ok(());
+        return Ok(rewritten);
     }
     // The path is written to resolve from the command's own cwd, which is the
     // cd prologue's target when there is one.
@@ -1585,8 +1594,36 @@ fn rewrite_autogen_info(cmdline: &str, build_dir: &Path) -> Result<()> {
             path.display(),
             out.len()
         );
+        rewritten.push((path, text, out));
     }
-    Ok(())
+    Ok(rewritten)
+}
+
+/// Puts back what `rewrite_autogen_info` rewrote, each plan to the bytes it
+/// had before the rewrite. A plan the command wrote again is left as the
+/// command wrote it: only the rewrite's own output is undone.
+fn restore_autogen_info(plans: &mut Vec<(PathBuf, String, String)>) {
+    for (path, was, made) in plans.drain(..) {
+        // A plan the command wrote again is the command's to keep. One that
+        // still holds the rewrite, and cannot be put back, is said: the next
+        // run would read the wrong roots and the run that caused it is the
+        // only place that knows.
+        if !fs::read(&path).is_ok_and(|now| now == made.as_bytes()) {
+            continue;
+        }
+        match fs::write(&path, &was) {
+            Ok(()) => println!(
+                "nix-ninja-task: restored autogen plan {} ({} bytes)",
+                path.display(),
+                was.len()
+            ),
+            Err(e) => println!(
+                "nix-ninja-task: could not restore autogen plan {}: {e}; a later run \
+                 will read the paths this one rewrote",
+                path.display()
+            ),
+        }
+    }
 }
 
 /// Replace the binary dir and the source dir in one pass through a
@@ -2058,6 +2095,30 @@ mod autogen_rewrite_tests {
         let naive = text.replace(jb, actual_b).replace(js, actual_s);
         assert_ne!(naive, out);
         assert!(naive.contains("/build/source/build/source/"));
+    }
+
+    /// The rewritten plan is put back after the command, so the tree a later
+    /// run reads names the host's roots. A plan the command wrote again is
+    /// left alone: the condition is what the rewrite left, not the path.
+    #[test]
+    fn a_rewritten_plan_is_put_back_and_one_the_command_wrote_is_not() {
+        use super::restore_autogen_info;
+        let dir = std::env::temp_dir().join(format!("nn-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = dir.join("AutogenInfo.json");
+        let host = "\"/host/build/include/x.h\"".to_string();
+        let rewritten = "\"/build/source/build/include/x.h\"".to_string();
+        // The rewrite ran, the command left it: the host bytes come back.
+        std::fs::write(&plan, &rewritten).unwrap();
+        restore_autogen_info(&mut vec![(plan.clone(), host.clone(), rewritten.clone())]);
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), host);
+        // The command wrote a plan of its own: it stays as written.
+        let own = "\"/command/said/this.h\"".to_string();
+        std::fs::write(&plan, &own).unwrap();
+        restore_autogen_info(&mut vec![(plan.clone(), host.clone(), rewritten.clone())]);
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), own);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
