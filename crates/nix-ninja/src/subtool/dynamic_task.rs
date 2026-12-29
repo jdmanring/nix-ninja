@@ -371,11 +371,6 @@ pub fn discover_dynamic_dependencies(
             cmdline,
             (&made.seeds).into(),
             Some(made),
-            // The dynamic task reconstructs its build dir fresh inside the
-            // sandbox, so no prior run's depfile can exist there; the scan is
-            // the only source. Upstream #17's read-back applies to the outer,
-            // persistent build dir path only.
-            None,
             producer,
             // A header absent from a tree the task carries is not a miss the
             // tree's producer could answer: it already ran.

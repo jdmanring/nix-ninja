@@ -276,7 +276,6 @@ fn no_command_reader_panics_on_a_damaged_command() {
         tool_flag_bare_programs,
         undeclared_output_refusal(b),
         update_build_version_writes(b),
-        uses_precompiled_header,
         vapigen_unwritten_outputs(b, &outs),
         vapigen_vapi(b),
     ];

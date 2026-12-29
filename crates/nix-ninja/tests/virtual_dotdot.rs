@@ -142,8 +142,7 @@ fn a_preprocessed_fortran_source_declares_the_original_it_was_made_from() {
 }
 
 /// The walk gives the climbs of the files it began at, and `seed_dotdot_dirs`
-/// the same ones without a walk: a depfile read-back takes the second, every
-/// other compile the first. A header further in is in neither, and a seed
+/// the same ones without a walk. A header further in is in neither, and a seed
 /// that is still to be generated has none.
 #[test]
 fn a_walk_and_its_seeds_name_the_same_climbs() {

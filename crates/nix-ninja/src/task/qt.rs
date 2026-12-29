@@ -320,7 +320,6 @@ pub(super) fn moc_walk(
         seeds.into(),
         Some(&map),
         None,
-        None,
         &[],
         &EdgeView {
             label: "moc",

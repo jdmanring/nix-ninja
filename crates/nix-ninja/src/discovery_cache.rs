@@ -106,9 +106,7 @@ fn fingerprint_seed(build_dir: &Path, seeds: &[PathBuf]) -> Fingerprint {
 /// The cache key: edge identity plus stable seed identity. Sections joined
 /// with \x1e, items with \x1f; the hex digest is the persisted key.
 ///
-/// Sections: cmdline; seeds as given; depfile state (absent, unreadable, or
-/// path plus content hash - a depfile read-back replaces the scan, so its
-/// bytes are part of the identity); sorted virtual map; sorted carried
+/// Sections: cmdline; seeds as given; sorted virtual map; sorted carried
 /// trees; build dir; manifest size and mtime (binds entries to the exact
 /// build.ninja so a shared dir across builds goes cold, never stale).
 fn cache_key(
@@ -116,7 +114,6 @@ fn cache_key(
     cmdline: &str,
     seeds: &[PathBuf],
     virtual_paths: Option<&dyn Files>,
-    depfile: Option<&Path>,
     carried_trees: &[PathBuf],
 ) -> String {
     let mut h = Sha256::new();
@@ -132,14 +129,6 @@ fn cache_key(
             .collect::<Vec<_>>()
             .join("\x1f"),
     );
-    let dep_state = match depfile {
-        None => "none".to_string(),
-        Some(d) => match fs::read(build_dir.join(d)) {
-            Ok(bytes) => format!("{}:{:x}", d.display(), Sha256::digest(&bytes)),
-            Err(_) => format!("{}:unreadable", d.display()),
-        },
-    };
-    section(&dep_state);
     let mut virt: Vec<String> = virtual_paths
         .map(|m| {
             m.entries()
@@ -298,7 +287,6 @@ impl DiscoveryCache {
         cmdline: &str,
         seeds: &[PathBuf],
         virtual_paths: Option<&dyn Files>,
-        depfile: Option<&Path>,
         carried_trees: &[PathBuf],
     ) -> Option<Discovered> {
         let key = cache_key(
@@ -306,7 +294,6 @@ impl DiscoveryCache {
             cmdline,
             seeds,
             virtual_paths,
-            depfile,
             carried_trees,
         );
         let entry = self.unvalidated.lock().unwrap().remove(&key)?;
@@ -343,7 +330,6 @@ impl DiscoveryCache {
         cmdline: &str,
         seeds: &[PathBuf],
         virtual_paths: Option<&dyn Files>,
-        depfile: Option<&Path>,
         carried_trees: &[PathBuf],
         discovered: &Discovered,
     ) {
@@ -352,7 +338,6 @@ impl DiscoveryCache {
             cmdline,
             seeds,
             virtual_paths,
-            depfile,
             carried_trees,
         );
         let fp = fingerprint_seed(&self.build_dir, seeds);
@@ -435,11 +420,10 @@ pub fn lookup(
     cmdline: &str,
     seeds: &[PathBuf],
     virtual_paths: Option<&dyn Files>,
-    depfile: Option<&Path>,
     carried_trees: &[PathBuf],
 ) -> Option<Discovered> {
     let cache = CACHE.get()?.as_ref()?;
-    let hit = cache.lookup(cmdline, seeds, virtual_paths, depfile, carried_trees);
+    let hit = cache.lookup(cmdline, seeds, virtual_paths, carried_trees);
     crate::task::DISCOVERY_CACHE_LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     hit
 }
@@ -450,21 +434,13 @@ pub fn record(
     cmdline: &str,
     seeds: &[PathBuf],
     virtual_paths: Option<&dyn Files>,
-    depfile: Option<&Path>,
     carried_trees: &[PathBuf],
     discovered: &Discovered,
 ) {
     let Some(cache) = CACHE.get().and_then(|c| c.as_ref()) else {
         return;
     };
-    cache.record(
-        cmdline,
-        seeds,
-        virtual_paths,
-        depfile,
-        carried_trees,
-        discovered,
-    );
+    cache.record(cmdline, seeds, virtual_paths, carried_trees, discovered);
 }
 
 /// Whether an answer for `seeds` is kept for a later run. Not where one of
@@ -523,24 +499,21 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         write_seed(&dir, "build.ninja", "x");
         let seeds = vec![PathBuf::from("a.c")];
-        let base = cache_key(&dir, "cc a.c", &seeds, None, None, &[]);
-        assert_ne!(base, cache_key(&dir, "cc -O2 a.c", &seeds, None, None, &[]));
+        let base = cache_key(&dir, "cc a.c", &seeds, None, &[]);
+        assert_ne!(base, cache_key(&dir, "cc -O2 a.c", &seeds, None, &[]));
         assert_ne!(
             base,
-            cache_key(&dir, "cc a.c", &[PathBuf::from("b.c")], None, None, &[])
+            cache_key(&dir, "cc a.c", &[PathBuf::from("b.c")], None, &[])
         );
         let mut virt = HashMap::default();
         virt.insert(PathBuf::from("h.h"), PathBuf::from("gen/h.h"));
+        assert_ne!(base, cache_key(&dir, "cc a.c", &seeds, Some(&virt), &[]));
         assert_ne!(
             base,
-            cache_key(&dir, "cc a.c", &seeds, Some(&virt), None, &[])
-        );
-        assert_ne!(
-            base,
-            cache_key(&dir, "cc a.c", &seeds, None, None, &[PathBuf::from("tree")],)
+            cache_key(&dir, "cc a.c", &seeds, None, &[PathBuf::from("tree")],)
         );
         // Same inputs, same key.
-        assert_eq!(base, cache_key(&dir, "cc a.c", &seeds, None, None, &[]));
+        assert_eq!(base, cache_key(&dir, "cc a.c", &seeds, None, &[]));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -562,7 +535,7 @@ mod tests {
                 .unwrap()
                 .set_modified(when)
                 .unwrap();
-            cache_key(&dir, "cc a.c", &seeds, None, None, &[])
+            cache_key(&dir, "cc a.c", &seeds, None, &[])
         };
         let first = key_at(1_000);
         // Restamping to the same instant keeps the key: the write itself
@@ -587,8 +560,8 @@ mod tests {
             odd_header: true,
             ..Default::default()
         };
-        cache.record("cc a.c", &seeds, None, None, &[], &found);
-        let hit = cache.lookup("cc a.c", &seeds, None, None, &[]).unwrap();
+        cache.record("cc a.c", &seeds, None, &[], &found);
+        let hit = cache.lookup("cc a.c", &seeds, None, &[]).unwrap();
         assert_eq!(hit.dotdot_dirs, vec![PathBuf::from("..")]);
         assert!(hit.odd_header);
         assert!(hit.deps.is_empty() && hit.store_paths.is_empty());
@@ -609,12 +582,12 @@ mod tests {
         write_seed(&dir, "build.ninja", "x");
         let cache = test_cache(&dir);
         let seeds = vec![write_seed(&dir, "a.c", "int x;\n")];
-        cache.record("cc a.c", &seeds, None, None, &[], &Discovered::default());
+        cache.record("cc a.c", &seeds, None, &[], &Discovered::default());
         // Same byte length, different content, newer mtime: the max-mtime
         // half of the fingerprint drops it.
         write_seed(&dir, "a.c", "int y;\n");
         filetime_set(&dir.join("a.c"));
-        assert!(cache.lookup("cc a.c", &seeds, None, None, &[]).is_none());
+        assert!(cache.lookup("cc a.c", &seeds, None, &[]).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

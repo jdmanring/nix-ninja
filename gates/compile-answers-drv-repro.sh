@@ -6,8 +6,11 @@
 #
 #   climbs  the directories a `..` in a source's include spelling enters
 #           (openblas: `kernel/x86_64/../generic/impl.c`). A task creates them
-#           from NIX_NINJA_MKDIRS. The include walk names them, and where a
-#           depfile stands in for the walk, the sources alone do.
+#           from NIX_NINJA_MKDIRS. The include walk names them.
+#   again   a compile whose depfile an earlier run left in the build directory
+#           comes out as it did without one. 0.3.187 read that list in place of
+#           the scan, and the second run of an unchanged project outside a build
+#           made every compile anew.
 #   raw     whether a forwarded wrapper variable defines a macro to one of the
 #           outer derivation's own output paths (nss: `-DNIX_NSS_LIBDIR`). Such
 #           a step is given the real path; any other the stand-in.
@@ -22,14 +25,13 @@
 # A, blanket off. NN_COMPILE_DRIVER names a store directory holding
 # `bin/nix-ninja`, to run a driver cargo built (a mutant).
 #
-#   PASS       the climb is emitted from the walk and from the read-back, a
-#              plain source emits none; the define keeps the real path and an
+#   PASS       the climb is emitted from the walk, a plain source emits none;
+#              an earlier run's depfile changes nothing; the define keeps the real path and an
 #              include directory in the same variable does not; the second
 #              drive takes the headers' scans from the first and emits the
 #              same, and the third sees what an edited header includes
 #   FAIL       any of these differs
-#   NO ANSWER  (exit 2) a drive failed, emitted no single derivation, or the
-#              read-back did not happen
+#   NO ANSWER  (exit 2) a drive failed or emitted no single derivation
 set -u
 
 FEAT='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
@@ -98,9 +100,9 @@ want "climbs, from the walk" "$(env_of walk NIX_NINJA_MKDIRS)" kern/x86
 want "climbs, of a source with none" "$(env_of plain NIX_NINJA_MKDIRS)" ""
 
 printf 'climb.o: %s/src/climb.c %s/build/kern/generic/impl.c\n' "$D" "$D" > "$D/build/climb.o.d"
-drive readback climb.o
-grep -q 'read back' "$D/readback.err" || { echo "NO ANSWER: the depfile was not read back"; exit 2; }
-want "climbs, from a read-back" "$(env_of readback NIX_NINJA_MKDIRS)" kern/x86
+drive again climb.o
+cmp -s "$D/walk.json" "$D/again.json" && same=yes || same=no
+want "the same derivation beside an earlier run's depfile" "$same" yes
 
 names() { case $(env_of "$1" NIX_CFLAGS_COMPILE) in *"$OUT"*) echo real ;; *-outer-1.0*) echo stand-in ;; *) echo neither ;; esac; }
 drive define plain.o out="$OUT" NIX_CFLAGS_COMPILE="-DLIBDIR=\"$OUT/lib\""

@@ -9,7 +9,7 @@
 # every edge. Three fields differed on one edge:
 #   NIX_NINJA_ALIASES   the first pass's placed soname links, read by the
 #                       build-dir walk as configure-time aliases
-#   NIX_NINJA_INPUTS    the collected depfile read back in place of the scan:
+#   NIX_NINJA_INPUTS    the collected depfile, then read in place of the scan:
 #                       generated headers uploaded from placed copies instead
 #                       of bound to their producer
 #   NIX_NINJA_MAKE_DIRS an include dir that exists only because the first

@@ -782,24 +782,11 @@ pub fn run() -> Result<()> {
             }
         }
 
-        // Upstream #17, steps two and three. Step one made the depfile a
-        // declared content-addressed output of each task; this puts those
-        // outputs back into the build directory, which is the only thing
-        // standing between the existing read-back and a second run that
-        // skips inference entirely.
+        // ninja reads a depfile from the build directory, or from its own log
+        // of them (`ninja_state`), and neither sees one that stays in the
+        // store. One that does not arrive leaves its step out of that log,
+        // which costs ninja a build and this driver nothing.
         //
-        // Why it was never reached: `derived_files` above is the requested
-        // TARGETS, so local mode materialized the final artifacts and
-        // nothing else. Every per-object depfile stayed in the store as an
-        // output nobody asked for, `depfile_read_back` found no file on
-        // disk, and every run re-scanned from scratch. The read half has
-        // been correct and unreachable.
-        //
-        // Best-effort by design, and the polarity is the point: a depfile
-        // that fails to materialize costs a scan on the next run, which is
-        // the behavior that has always been in force. Failing the build
-        // here would turn a cache miss into a build failure, and the
-        // read-back guards freshness on its own anyway.
         // The command output ninja's `-v` promises. It reaches here as a
         // derivation OUTPUT because nothing else crosses the sandbox: the
         // driver sees no stream of a task's command and `builder-rpc-v0`'s
@@ -818,8 +805,7 @@ pub fn run() -> Result<()> {
         let depfiles = task::take_collected_depfiles();
         if !depfiles.is_empty() {
             let n = depfiles.len();
-            // Single: a depfile that does not arrive costs a scan on the next
-            // run, which is the behavior that has always been in force.
+            // Single: one that does not arrive costs ninja a build, as above.
             match local::copy_derived_files(
                 &rpc_client,
                 &cli.store_dir,
@@ -828,12 +814,11 @@ pub fn run() -> Result<()> {
                 nix_builder_rpc_client::Patience::Single,
             ) {
                 Ok(copied) => eprintln!(
-                    "nix-ninja: collected {copied}/{n} depfile(s) into the build \
-                     directory; a rebuild reads them instead of scanning"
+                    "nix-ninja: collected {copied}/{n} depfile(s) into the build directory"
                 ),
                 Err(e) => eprintln!(
-                    "nix-ninja: could not collect {n} depfile(s) ({e}); the next \
-                     run scans as before"
+                    "nix-ninja: could not collect {n} depfile(s) ({e}); ninja would \
+                     build their steps again"
                 ),
             }
         }

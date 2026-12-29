@@ -171,7 +171,6 @@ fn a_compile_that_needs_a_header_is_not_answered_by_one_that_does_not() {
                 &cmd,
                 (&made.seeds).into(),
                 Some(&made.paths),
-                None,
                 Some(index),
                 &[],
                 &view,

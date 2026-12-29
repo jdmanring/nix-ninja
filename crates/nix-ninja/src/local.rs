@@ -1481,15 +1481,9 @@ mod placed_mode_tests {
     }
 }
 
-/// Upstream #17: materialize collected depfiles as copies, not symlinks.
-///
-/// `symlink_derived_files` is right for build products - a symlink into the
-/// store costs nothing and the store path is the identity. It is wrong for a
-/// depfile, and getting that wrong made the whole read-back inert for a day:
-/// nix gives every store file mtime 1, `fs::metadata` follows the symlink, so
-/// `depfile_read_back`'s freshness guard saw a file older than every source
-/// and fell back to the scan on every run. The collection ran, printed its
-/// count, and bought nothing.
+/// Puts the collected depfiles into the build directory, as copies and not
+/// links: every store file has mtime 1, and `ninja_state` takes a depfile older
+/// than the run for one of an earlier run.
 ///
 /// A copy lands with the current mtime, which is what makes the guard mean
 /// what it says. Best effort per file: a depfile that fails to copy costs a
@@ -1645,8 +1639,7 @@ mod copied_depfile_tests {
         d
     }
 
-    /// The regression. Reverting to a symlink is what made the depfile
-    /// read-back inert: a symlinked destination reads its TARGET's mtime.
+    /// A link would read as old as its target, which is mtime 1 in the store.
     #[test]
     fn the_destination_is_a_real_file_not_a_link() {
         let d = tmp("real");

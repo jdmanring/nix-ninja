@@ -244,8 +244,9 @@ known only after another has run becomes a dynamic derivation. Nothing is kept
 from one run to the next except what is in the store.
 
 In local mode the driver builds each task through the daemon as it goes. It has
-a build directory that can outlive the run. It copies each depfile there and
-reads it back in place of the scan while it is current (`depfile_read_back`), and
+a build directory that can outlive the run. It copies each depfile there, for
+ninja and not for itself: every run finds the headers by the same scan, so an
+unchanged step comes out as the same derivation. Inside a Nix build
 a later pass reuses the derivation recorded for each step whose inputs have not
 changed (`configure_state`). The driver does not work out the inputs of such a step
 again: what the later steps need to know of it is in the record too (`left.v1`). A step that failed,

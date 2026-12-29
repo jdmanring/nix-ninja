@@ -9780,7 +9780,6 @@ fn build_task_derivation<'t>(
                 cmdline,
                 files.into(),
                 Some(&virtual_paths),
-                task.depfile.as_deref().map(Path::new),
                 defers_on_misses(task.is_gcc_task, task.cmdline.as_deref())
                     .then_some(task.producer_index.as_deref())
                     .flatten(),
@@ -10108,9 +10107,7 @@ fn build_task_derivation<'t>(
     // Nothing new is needed to carry it. `nix-ninja-task` already copies
     // every declared output out of the build dir into its placeholder, and
     // a depfile is a build-dir-relative file the command writes - so
-    // appending it to this list is the whole mechanism. What the driver then
-    // gains is a real dependency list per task, which is what #17 wants to
-    // read back in place of inference.
+    // appending it to this list is the whole mechanism.
     //
     // Gated on the command asking for a depfile, and the difference is
     // load-bearing. A declared output that the command does not produce
@@ -23346,16 +23343,9 @@ fn accepted_depfile_output_of(
     }
 }
 
-/// Upstream #17, the collection half. Every depfile a task emitted, as a
-/// derived path that can be realized after the run.
-///
-/// The read-back half already existed and could never fire on a fresh
-/// build directory, which is why this looked finished and was not: the
-/// depfile is a content-addressed OUTPUT of the task derivation, and local
-/// mode materializes only the requested TARGETS (`cli.rs`), so no
-/// per-object depfile ever reached the build directory for a later run to
-/// read. Collect them here, materialize them in local mode, and
-/// `depfile_read_back` does the skipping it was always written to do.
+/// Every depfile a task emitted, as a derived path that can be realized after
+/// the run: the depfile is an output of the task's derivation, local mode places
+/// only the requested targets, and ninja's record of the tree needs it.
 static COLLECTED_DEPFILES: LazyLock<Mutex<Vec<DerivedFile>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 
@@ -23655,140 +23645,10 @@ mod python_import_names_tests;
 mod rewrite_ancestor_paths_tests;
 
 #[cfg(test)]
-mod depfile_read_back_tests;
-
-#[cfg(test)]
 mod new_built_file_tests;
 
 #[cfg(test)]
 mod normalize_output_tests;
-
-/// Discovers C include dependencies from a command line and input files.
-/// Returns (discovered_deps, discovered_store_paths) where:
-/// - discovered_deps: DerivedFiles that need to be encoded and added to NIX_NINJA_INPUTS
-/// - discovered_store_paths: Store paths that only need to be added as input sources
-///
-#[cfg(test)]
-mod depfile_applies_here_tests;
-
-/// The freshness-guarded depfile parse behind upstream #17. Returns None -
-/// meaning "run the scan" - unless the depfile exists and is at least as
-/// new as every source file offered, and parses cleanly.
-fn depfile_read_back(
-    build_dir: &Path,
-    store_dir: &Path,
-    depfile: Option<&Path>,
-    sources: &[PathBuf],
-    virtual_declared: Option<&dyn Files>,
-) -> Option<Vec<PathBuf>> {
-    let d = depfile?;
-    let d = if d.is_absolute() {
-        d.to_path_buf()
-    } else {
-        build_dir.join(d)
-    };
-    // A symlink into the store is always stale by this test, which is why
-    // this guard silently disabled the whole feature for a day. Store files
-    // carry mtime 1 by construction, `fs::metadata` follows the symlink, and
-    // every real source is newer than the epoch - so a collected depfile
-    // materialized as a symlink took the `m > dep_m` branch every time and
-    // the scan ran anyway. `local.rs` now copies depfiles rather than
-    // symlinking them, and this refuses a store path outright rather than
-    // pretending to compare against one.
-    // The store prefix is a PARAMETER, not the `/nix/store` literal, because
-    // a guard whose subject cannot be faked cannot be tested - and this one
-    // shipped untested, which is how the bug above shipped at all.
-    if real_path(&d).is_ok_and(|c| c.starts_with(store_dir)) {
-        return None;
-    }
-    let dep_m = std::fs::metadata(&d).ok()?.modified().ok()?;
-
-    let buf = n2::scanner::read_file_with_nul(&d).ok()?;
-    let mut sc = n2::scanner::Scanner::new(&buf);
-    let parsed = n2::depfile::parse(&mut sc).ok()?;
-    let mut out: Vec<PathBuf> = Vec::new();
-    for (_, values) in parsed.iter() {
-        for v in values {
-            out.push(PathBuf::from(v));
-        }
-    }
-    // An empty parse is no answer, not an empty answer: fall back to the
-    // scan rather than declaring a TU with zero includes.
-    if out.is_empty() {
-        return None;
-    }
-
-    // Freshness is about what the depfile SPEAKS for, which is the headers.
-    // This used to compare only against `sources` - the TU files - and the
-    // headers are exactly what it claims to know. Editing a header to add an
-    // `#include` does not touch the .c file, so a stale depfile passed the
-    // guard and the new header was never declared: a silent under-declaration
-    // and a wrong artifact, which is the one failure mode this module exists
-    // to prevent. Check the TUs and every path the depfile names.
-    // The TUs are strict: one that cannot be stat'd means this is not a
-    // build directory we understand, and the scan should run.
-    for srcf in sources {
-        let p = if srcf.is_absolute() {
-            srcf.clone()
-        } else {
-            build_dir.join(srcf)
-        };
-        let m = std::fs::metadata(&p).ok()?.modified().ok()?;
-        if m > dep_m {
-            return None;
-        }
-    }
-    // The headers are checked leniently, and the asymmetry is deliberate.
-    // Strictness here re-creates the inert-feature bug in a new place: a
-    // depfile names paths as the compiler spelled them, and one that does not
-    // resolve from `build_dir` would make every read-back fail and every run
-    // re-scan. A path we cannot stat is one whose freshness we cannot judge,
-    // not evidence of staleness - and if it is genuinely gone, declaring it
-    // makes the upload fail loudly, which is the direction this pipeline
-    // wants. A header that does resolve and is newer than the depfile is the
-    // real case, and it is the one this loop exists for: editing a header to
-    // add an include does not touch the .c file, so checking only the TUs
-    // let a stale depfile under-declare silently.
-    for hdr in &out {
-        let p = if hdr.is_absolute() {
-            hdr.clone()
-        } else {
-            build_dir.join(hdr)
-        };
-        let Ok(m) = std::fs::metadata(&p).and_then(|md| md.modified()) else {
-            // A depfile is a record of the writer's filesystem, and this is
-            // where it stops being one. The task that wrote it ran in a
-            // sandbox holding every input it had been given, including
-            // generated headers materialized there. A later invocation reads
-            // it back against the outer build directory, which never received
-            // those - a graph output is produced into a task sandbox, and
-            // only what is linked back exists here.
-            //
-            // A path that cannot be stat'd is fine when the graph still
-            // accounts for it: a declared input is supplied by its producing
-            // edge, and the upload filter skips it. One that is neither on
-            // disk nor declared is a path this build cannot supply at all, so
-            // the record does not describe this filesystem and using it
-            // declares a file that will fail to upload. Fall back to the
-            // scan, which resolves a generated header through the virtual
-            // map instead of through the disk.
-            //
-            // Same polarity as the freshness guard above: toward the scan,
-            // which is the behavior in force before the read half existed.
-            if !hdr.starts_with(store_dir)
-                && !c_include_parser::is_declared_virtual(hdr, virtual_declared)
-            {
-                return None;
-            }
-            continue;
-        };
-        if m > dep_m {
-            return None;
-        }
-    }
-
-    Some(out)
-}
 
 /// The files a command line forces into the translation unit with
 /// `-include` and `-imacros`, resolved to paths on disk.
@@ -23861,29 +23721,6 @@ pub(crate) fn forced_include_seeds(cmdline: &str, build_dir: &Path) -> Vec<PathB
 
 #[cfg(test)]
 mod forced_include_seeds_tests;
-
-/// Whether this command line compiles against a precompiled header.
-///
-/// `-include <header>` is how gcc is pointed at one: it looks for
-/// `<header>.gch` beside it and uses it when it validates. The flag is the
-/// discriminator rather than the presence of a `.gch` input, because the
-/// input list is what this decision is trying to get right.
-///
-/// Not `-Winvalid-pch`, which reads like the same signal and is not: meson
-/// puts it in the default warning set of every C and C++ compile, so keying
-/// on it disabled the depfile read-back for every meson package in the
-/// distribution. Caught by building one package twice and counting what the
-/// second run read back.
-///
-/// Over-triggering costs a scan where a read-back would have done, which is
-/// the behavior that stood before the read-back existed. Under-triggering
-/// ships a task missing headers, so the polarity is deliberate.
-fn uses_precompiled_header(cmdline: &str) -> bool {
-    words_starting(cmdline, "-include").any(|a| forced_header_flag(a).is_some())
-}
-
-#[cfg(test)]
-mod precompiled_header_tests;
 
 /// Union of the textual scan and the preprocessor's depfile, scan order
 /// first, deduped. See the call site for why neither alone is sufficient.
@@ -24972,39 +24809,27 @@ pub fn discover_c_includes(
     cmdline: &str,
     mut files: Cow<[PathBuf]>,
     virtual_paths: Option<&dyn Files>,
-    depfile: Option<&Path>,
     producer: Option<&ProducerIndex>,
     carried_trees: &[PathBuf],
     // The caller's own view of this edge: the label every line prints, and
     // the local-mode task view. One struct rather than two parameters,
-    // because `discover_c_includes` already sits at clippy's argument limit
-    // and the two travel together.
+    // because the two travel together.
     view: &EdgeView,
 ) -> Result<(Discovered, Option<DeferMiss>)> {
     let _one_look = deps_infer::c_include_parser::OneLook::begin();
-    // Upstream #17, the read-back half: a depfile already on disk is the
-    // compiler's own answer to the question the BFS scan approximates, so
-    // when one exists and is fresh it replaces the scan outright. Fresh
-    // means at least as new as every source it would speak for: a stale
-    // depfile under-declares the include a later edit added, and the guard
-    // fails toward the scan (the old behavior), never toward trusting a
-    // stale answer. Incremental local builds are where this pays - ninja's
-    // own model, a depfile per object from the previous run.
+    // A depfile of an earlier run is not read in place of the scan. It lists
+    // fewer files, and the system headers by name, so the second run of an
+    // unchanged project made every compile anew: 42 s for fmt 12.2.1, as much
+    // as the first, where the third took 0.4.
     // Which answer the task got, when the task's own inputs say the answer
     // was wrong. zxing-cpp declared exactly its three graph-declared inputs
-    // and nothing discovered, and no evidence in the log distinguished "the
-    // read-back replaced the scan with a shorter answer" from "the scan ran
-    // and resolved nothing" - two defects in different crates. Neither is
-    // reproducible outside the distribution's own sandbox, so the driver
-    // says which path it took rather than the next session guessing again.
+    // and nothing discovered, and the log did not say how it had been answered.
+    // That is not reproducible outside the distribution's own sandbox, so the
+    // driver says which path it took.
     //
     // Behind an env var and never on by default: at 16,000 tasks this is
     // 16,000 lines.
     let explain = std::env::var_os("NIX_NINJA_DEBUG_DISCOVERY").is_some();
-    // Ahead of both answers, not only the scan. A depfile records the forced
-    // include, so a read-back already carries it, and seeding here keeps the
-    // two paths agreeing on run one and run two rather than fixing whichever
-    // one the reproduction happened to take.
     // The seed is also an input, and it was skipped as one. `files` is the
     // task's declared inputs, already carried, and the upload loop below
     // skips every path in it on the reasoning that a declared input needs
@@ -25034,26 +24859,6 @@ pub fn discover_c_includes(
     // Every branch below assigns exactly once, so this carries no initial
     // value to go stale.
     let answer_source: String;
-    // A depfile UNDERSTATES a compile that uses a precompiled header, so the
-    // read-back must not speak for one. gcc does not open a header already
-    // present in the PCH - the include-guard optimization - so the depfile
-    // omits every header the PCH absorbed. That answer is correct only while
-    // the PCH stays valid, and a task sandbox is where it stops being valid:
-    // gcc then falls back to processing the header textually and opens files
-    // the depfile never named.
-    //
-    // zxing-cpp 3.1.1, 80 translation units. Every one died on a
-    // header its own source includes by name - Point.h from ResultPoint.h,
-    // CharacterSet.h from AZWriter.h - and both are in that target's
-    // cmake_pch.hxx. The failing tasks declared exactly their three
-    // graph-declared inputs and nothing discovered, which is what a read-back
-    // of a PCH-shortened depfile produces.
-    //
-    // The scan is path-based and does not depend on the PCH validating, and
-    // the PCH header is already among the task's inputs, so it is a scan seed
-    // and its own includes are declared. Falling back to it is the behavior
-    // every such edge had before the read-back existed.
-    let depfile = depfile.filter(|_| !uses_precompiled_header(cmdline));
     // The persistent discovery cache answers from the previous attempt's map
     // before the scan runs. A hit replays the recorded `Discovered` with no
     // deferral: the task's Built inputs still order it behind its producers,
@@ -25061,7 +24866,7 @@ pub fn discover_c_includes(
     // so the bytes the replay carries are the bytes a recompute would upload.
     // Only no-defer answers are ever recorded (see the record site below).
     if let Some(cached) =
-        crate::discovery_cache::lookup(cmdline, &files, virtual_paths, depfile, carried_trees)
+        crate::discovery_cache::lookup(cmdline, &files, virtual_paths, carried_trees)
     {
         if explain {
             eprintln!(
@@ -25072,215 +24877,178 @@ pub fn discover_c_includes(
         return Ok((cached, None));
     }
     // What the walk read of each file, for the search for a miss below.
-    let mut walk_scans = Vec::new();
+    let walk_scans;
     // Where the includes are the walk's alone and it read every one: how many
     // of them are the files it began at, and whether a directory it searched
     // climbs. `walk_scans` then holds each include in its place, and what the
     // passes below ask of a file is answered there.
-    let mut walk_only: Option<(usize, bool)> = None;
+    let walk_only: Option<(usize, bool)>;
     // The same count where the includes are the walk's alone, read or not.
-    let mut walk_seeds: Option<usize> = None;
-    // The directories the seeds' `..` spellings enter, from the walk or, where
-    // a depfile stands in for it, from the seeds alone. A depfile records the
-    // path the compiler resolved, so the spelling that made the directory
-    // necessary is absent from it, and a read-back is the second run, where
-    // the sandbox is fresh again: taking them from the walk only would fix
-    // run one and break run two.
+    let walk_seeds: Option<usize>;
+    // The directories the seeds' `..` spellings enter.
     let mut dotdot_dirs;
-    let c_includes = match depfile_read_back(
-        build_dir,
-        AsRef::<Path>::as_ref(store_dir),
-        depfile,
-        &files,
-        virtual_paths,
-    ) {
-        Some(deps) => {
-            dotdot_dirs = c_include_parser::seed_dotdot_dirs(cmdline, &files, virtual_paths);
-            // Naming the file, because "a read-back happened" leaves the
-            // next question unanswerable: nothing in this driver writes a
-            // depfile into the build directory before the end of a run,
-            // so one that is readable during resolution came from outside
-            // it and the path is the only clue to what.
-            answer_source = format!(
-                "a depfile read-back of {}",
-                depfile.map(|d| d.display().to_string()).unwrap_or_default()
-            );
-            if explain {
+    let c_includes = {
+        let t_scan = PhaseTimer::new(&DYN_SCAN_US);
+        let scan = c_include_parser::retrieve_c_includes_checked(cmdline, &*files, virtual_paths)?;
+        walk_only = (!scan.incomplete && scan.read_all()).then_some((scan.seeds, scan.dirs_climb));
+        walk_seeds = (!scan.incomplete).then_some(scan.seeds);
+        let c_include_parser::Scan {
+            includes: scanned,
+            incomplete,
+            scans,
+            dotdot_dirs: climbs,
+            ..
+        } = scan;
+        t_scan.report();
+        walk_scans = scans;
+        dotdot_dirs = climbs;
+        // The walk's paths are kept for the process: copied where one is
+        // uploaded, and nowhere else.
+        let scanned: Vec<Cow<'static, Path>> = scanned.into_iter().map(Cow::from).collect();
+        // The scan now says when it cannot answer, and this is what
+        // acts on it. A computed include through a function-like macro
+        // needs real expansion against the command line's -D set, which
+        // a textual parser cannot do and which the preprocessor does by
+        // definition. Measured on cmake-minimal's bootstrap:
+        // `#include KWSYS_HEADER(Directory.hxx)` with
+        // -DKWSYS_NAMESPACE=cmsys, so every kwsys TU reached its task
+        // with no cmsys/ header declared and died "No such file or
+        // directory" - the scan's silence read as a complete answer.
+        //
+        // It runs for those TUs alone. The scan is exact for the
+        // overwhelming majority, and paying a preprocess per object
+        // would hand back the time per-TU derivations exist to save.
+        //
+        // The fallback's polarity is deliberate: if gcc itself fails
+        // here, keep the scan's answer and let the task fail loudly.
+        // Substituting an empty or partial set on a failed preprocess
+        // would turn a build error into a wrong artifact, which is the
+        // one outcome worse than the bug being fixed.
+        if incomplete {
+            // A generated TU is never on the driver's disk, so the
+            // confirming preprocess cannot run for it: cc1plus dies on
+            // the TU itself before reaching any include, and the scan's
+            // answer is kept anyway. Spawning it anyway costs a dead
+            // cc1plus per TU (87 in one qtwebengine round, leaf
+            //) and prints a loud warning the task's fate does
+            // not deserve: the task carries the TU as a Built input
+            // (scheduler-ordered behind its producer) and the dynamic
+            // arm recovers the TU's content at build time from realised
+            // inputs. Skip the spawn when the TU names a declared-but-
+            // unwritten generated file; a present TU, or a missing one
+            // nobody declared (a real defect), still runs the fallback
+            // exactly as before.
+            let tu_generated_absent =
+                fallback_tu_is_generated_absent(cmdline, build_dir, virtual_paths);
+            // A command that does not compile has no preprocessor to offer.
+            // The fallback runs `-MM` through the command's own first word,
+            // so a generation step (grit, rollup, lit) asks a python
+            // interpreter for a depfile. `create_deps_command` refuses it
+            // before spawning (`gcc_depfile_parser.rs:78-85`), so no
+            // process is wasted - but the refusal reached the log as
+            // `Unsupported compiler: .../python3.14` under a line saying
+            // the task "fails loudly", which sent four sessions hunting a
+            // defect that does not exist. Those edges keep a complete scan
+            // answer and build: 172 edges, 179 lines, 2026-11-13 round.
+            //
+            // Asked as a positive test, never a list of known
+            // non-compilers, which re-opens the class at the next
+            // generation tool. `command_is_compile` is the predicate
+            // `tree_reached_headers` already uses for the same reason; its
+            // documented blind spot (a compiler inside one quoted `sh -c`
+            // reads as not a compile) fails safe here, since such an edge
+            // keeps today's behavior and still runs the fallback.
+            if let FallbackSkip::Skip(reason) = fallback_skip_reason(cmdline, tu_generated_absent) {
+                // Not behind `explain`: the line this replaces claimed a
+                // failure at full volume, so its replacement is too. The
+                // `incomplete` flag rides it because an input count cannot
+                // tell "plenty" from "plenty and some known missing", and
+                // that flag is what makes the skip safe to read in a log.
+                answer_source = format!("the scan (preprocessor fallback skipped: {reason})");
                 eprintln!(
-                    "nix-ninja: discovery {seed}: read back {} include(s) from {}",
-                    deps.len(),
-                    depfile.map(|d| d.display().to_string()).unwrap_or_default(),
-                );
-            }
-            deps.into_iter().map(Cow::from).collect()
-        }
-        None => {
-            let t_scan = PhaseTimer::new(&DYN_SCAN_US);
-            let scan =
-                c_include_parser::retrieve_c_includes_checked(cmdline, &*files, virtual_paths)?;
-            walk_only =
-                (!scan.incomplete && scan.read_all()).then_some((scan.seeds, scan.dirs_climb));
-            walk_seeds = (!scan.incomplete).then_some(scan.seeds);
-            let c_include_parser::Scan {
-                includes: scanned,
-                incomplete,
-                scans,
-                dotdot_dirs: climbs,
-                ..
-            } = scan;
-            t_scan.report();
-            walk_scans = scans;
-            dotdot_dirs = climbs;
-            // The walk's paths are kept for the process: copied where one is
-            // uploaded, and nowhere else.
-            let scanned: Vec<Cow<'static, Path>> = scanned.into_iter().map(Cow::from).collect();
-            // The scan now says when it cannot answer, and this is what
-            // acts on it. A computed include through a function-like macro
-            // needs real expansion against the command line's -D set, which
-            // a textual parser cannot do and which the preprocessor does by
-            // definition. Measured on cmake-minimal's bootstrap:
-            // `#include KWSYS_HEADER(Directory.hxx)` with
-            // -DKWSYS_NAMESPACE=cmsys, so every kwsys TU reached its task
-            // with no cmsys/ header declared and died "No such file or
-            // directory" - the scan's silence read as a complete answer.
-            //
-            // It runs for those TUs alone. The scan is exact for the
-            // overwhelming majority, and paying a preprocess per object
-            // would hand back the time per-TU derivations exist to save.
-            //
-            // The fallback's polarity is deliberate: if gcc itself fails
-            // here, keep the scan's answer and let the task fail loudly.
-            // Substituting an empty or partial set on a failed preprocess
-            // would turn a build error into a wrong artifact, which is the
-            // one outcome worse than the bug being fixed.
-            if incomplete {
-                // A generated TU is never on the driver's disk, so the
-                // confirming preprocess cannot run for it: cc1plus dies on
-                // the TU itself before reaching any include, and the scan's
-                // answer is kept anyway. Spawning it anyway costs a dead
-                // cc1plus per TU (87 in one qtwebengine round, leaf
-                //) and prints a loud warning the task's fate does
-                // not deserve: the task carries the TU as a Built input
-                // (scheduler-ordered behind its producer) and the dynamic
-                // arm recovers the TU's content at build time from realised
-                // inputs. Skip the spawn when the TU names a declared-but-
-                // unwritten generated file; a present TU, or a missing one
-                // nobody declared (a real defect), still runs the fallback
-                // exactly as before.
-                let tu_generated_absent =
-                    fallback_tu_is_generated_absent(cmdline, build_dir, virtual_paths);
-                // A command that does not compile has no preprocessor to offer.
-                // The fallback runs `-MM` through the command's own first word,
-                // so a generation step (grit, rollup, lit) asks a python
-                // interpreter for a depfile. `create_deps_command` refuses it
-                // before spawning (`gcc_depfile_parser.rs:78-85`), so no
-                // process is wasted - but the refusal reached the log as
-                // `Unsupported compiler: .../python3.14` under a line saying
-                // the task "fails loudly", which sent four sessions hunting a
-                // defect that does not exist. Those edges keep a complete scan
-                // answer and build: 172 edges, 179 lines, 2026-11-13 round.
-                //
-                // Asked as a positive test, never a list of known
-                // non-compilers, which re-opens the class at the next
-                // generation tool. `command_is_compile` is the predicate
-                // `tree_reached_headers` already uses for the same reason; its
-                // documented blind spot (a compiler inside one quoted `sh -c`
-                // reads as not a compile) fails safe here, since such an edge
-                // keeps today's behavior and still runs the fallback.
-                if let FallbackSkip::Skip(reason) =
-                    fallback_skip_reason(cmdline, tu_generated_absent)
-                {
-                    // Not behind `explain`: the line this replaces claimed a
-                    // failure at full volume, so its replacement is too. The
-                    // `incomplete` flag rides it because an input count cannot
-                    // tell "plenty" from "plenty and some known missing", and
-                    // that flag is what makes the skip safe to read back.
-                    answer_source = format!("the scan (preprocessor fallback skipped: {reason})");
-                    eprintln!(
-                        "nix-ninja: discovery {seed}: skipping the preprocessor \
+                    "nix-ninja: discovery {seed}: skipping the preprocessor \
                          fallback ({reason}), keeping the scan's {} input(s) \
                          (incomplete: {}){}",
-                        scanned.len(),
-                        incomplete,
-                        edge_clause(view.label)
-                    );
-                    scanned
+                    scanned.len(),
+                    incomplete,
+                    edge_clause(view.label)
+                );
+                scanned
+            } else {
+                let t_fallback = PhaseTimer::new(&DYN_FALLBACK_US);
+                let preprocessed = deps_infer::gcc_depfile::retrieve_c_includes(cmdline);
+                t_fallback.report();
+                if preprocessed.is_ok() {
+                    DYN_FALLBACK_OK_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 } else {
-                    let t_fallback = PhaseTimer::new(&DYN_FALLBACK_US);
-                    let preprocessed = deps_infer::gcc_depfile::retrieve_c_includes(cmdline);
-                    t_fallback.report();
-                    if preprocessed.is_ok() {
-                        DYN_FALLBACK_OK_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    } else {
-                        DYN_FALLBACK_FAILED_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    match preprocessed {
-                        Ok(deps) => {
-                            // The preprocessor adds to the scan, it does not replace it.
-                            // `-MM` (include_system_headers: false) omits every header gcc
-                            // considers a SYSTEM header, and that is a property of the
-                            // FILE rather than of where it lives: gnulib writes
-                            // `#pragma GCC system_header` into the replacement headers it
-                            // generates into the build directory. So the depfile answer
-                            // silently drops build-dir files that must be materialized.
-                            // Measured on gnum4-1.4.21: `gcc -MM -I. quotearg.c`
-                            // declares 15 headers with lib/wchar.h and lib/limits.h absent,
-                            // `gcc -M` lists both, and the textual scan finds both. The
-                            // task then compiled against the SYSTEM wchar.h and died
-                            // `implicit declaration of function 'mbszero'` - a wrong-header
-                            // failure wearing a missing-prototype message, because an angle
-                            // include that was never materialized succeeds at finding the
-                            // wrong file.
-                            //
-                            // Neither answer is a superset of the other: the scan is blind
-                            // to computed includes (cmake's kwsys), the depfile is blind to
-                            // pragma-marked build-dir headers (every autotools package
-                            // carrying gnulib). Union them, scan order first. Over-declaring
-                            // is the pipeline's safe polarity - an extra input costs one
-                            // upload - while under-declaring is silent and ships the wrong
-                            // artifact.
-                            answer_source = "the scan and the preprocessor".to_string();
-                            let (deps, absent) = on_disk(deps);
-                            let merged = merge_scan_and_preprocessor(scanned, deps);
-                            eprintln!(
-                                "nix-ninja: computed include unresolvable by scan; \
+                    DYN_FALLBACK_FAILED_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                match preprocessed {
+                    Ok(deps) => {
+                        // The preprocessor adds to the scan, it does not replace it.
+                        // `-MM` (include_system_headers: false) omits every header gcc
+                        // considers a SYSTEM header, and that is a property of the
+                        // FILE rather than of where it lives: gnulib writes
+                        // `#pragma GCC system_header` into the replacement headers it
+                        // generates into the build directory. So the depfile answer
+                        // silently drops build-dir files that must be materialized.
+                        // Measured on gnum4-1.4.21: `gcc -MM -I. quotearg.c`
+                        // declares 15 headers with lib/wchar.h and lib/limits.h absent,
+                        // `gcc -M` lists both, and the textual scan finds both. The
+                        // task then compiled against the SYSTEM wchar.h and died
+                        // `implicit declaration of function 'mbszero'` - a wrong-header
+                        // failure wearing a missing-prototype message, because an angle
+                        // include that was never materialized succeeds at finding the
+                        // wrong file.
+                        //
+                        // Neither answer is a superset of the other: the scan is blind
+                        // to computed includes (cmake's kwsys), the depfile is blind to
+                        // pragma-marked build-dir headers (every autotools package
+                        // carrying gnulib). Union them, scan order first. Over-declaring
+                        // is the pipeline's safe polarity - an extra input costs one
+                        // upload - while under-declaring is silent and ships the wrong
+                        // artifact.
+                        answer_source = "the scan and the preprocessor".to_string();
+                        let (deps, absent) = on_disk(deps);
+                        let merged = merge_scan_and_preprocessor(scanned, deps);
+                        eprintln!(
+                            "nix-ninja: computed include unresolvable by scan; \
                              scan and preprocessor union to {} input(s){}",
-                                merged.len(),
-                                match absent {
-                                    0 => String::new(),
-                                    n => format!(
-                                        ", {n} header(s) it lists not generated yet, \
+                            merged.len(),
+                            match absent {
+                                0 => String::new(),
+                                n => format!(
+                                    ", {n} header(s) it lists not generated yet, \
                                          so a branch their macros decide may be missing"
-                                    ),
-                                }
-                            );
-                            merged
-                        }
-                        Err(e) => {
-                            answer_source = "the scan, the preprocessor having failed".to_string();
-                            eprintln!(
-                                "nix-ninja: computed include unresolvable by scan and the \
+                                ),
+                            }
+                        );
+                        merged
+                    }
+                    Err(e) => {
+                        answer_source = "the scan, the preprocessor having failed".to_string();
+                        eprintln!(
+                            "nix-ninja: computed include unresolvable by scan and the \
                                  preprocessor fallback failed ({e}){}; keeping the scan's {} \
                                  input(s), so the task fails loudly rather than silently \
                                  building with the wrong ones",
-                                edge_clause(view.label),
-                                scanned.len()
-                            );
-                            scanned
-                        }
+                            edge_clause(view.label),
+                            scanned.len()
+                        );
+                        scanned
                     }
                 }
-            } else {
-                answer_source = "the scan".to_string();
-                if explain {
-                    eprintln!(
-                        "nix-ninja: discovery {seed}: scanned {} include(s) from {} seed(s)",
-                        scanned.len(),
-                        files.len(),
-                    );
-                }
-                scanned
             }
+        } else {
+            answer_source = "the scan".to_string();
+            if explain {
+                eprintln!(
+                    "nix-ninja: discovery {seed}: scanned {} include(s) from {} seed(s)",
+                    scanned.len(),
+                    files.len(),
+                );
+            }
+            scanned
         }
     };
     // Every arm of a multi-arm macro, resolved from the file that defines
@@ -25682,10 +25450,9 @@ pub fn discover_c_includes(
     // is the worst failure mode a diagnostic can have.
     //
     // svt-av1 died here with `canonicalize Source/Lib/Codec/EbVersion.h` and
-    // nothing in the chain said whether that path came from a read-back or a
-    // scan, or which file was being scanned when it was resolved. Those are
-    // different defects in different crates. The failure path costs one
-    // format, runs once per failing task, and answers both.
+    // nothing in the chain said which file was being scanned when it was
+    // resolved. The failure path costs one format and runs once per failing
+    // task.
     // A named section, because this is where a round went silent: the
     // qtwebengine 2026-11-12 driver spent 35 minutes here with no line in the
     // log, and only strace could see it. The watchdog names the phase; the
@@ -25770,14 +25537,7 @@ pub fn discover_c_includes(
         && crate::discovery_cache::records(&files, crate::ninja_state::started())
         && rpc_client.send_held_back(uploads(&discovered.deps)).is_ok()
     {
-        crate::discovery_cache::record(
-            cmdline,
-            &files,
-            virtual_paths,
-            depfile,
-            carried_trees,
-            &discovered,
-        );
+        crate::discovery_cache::record(cmdline, &files, virtual_paths, carried_trees, &discovered);
     }
     Ok((discovered, defer_miss))
 }
