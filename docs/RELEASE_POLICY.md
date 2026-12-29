@@ -81,17 +81,17 @@ consumer pin change is a separate campaign-boundary decision; a release tag
 does not authorize one or move the daemon's stable-builder mapping.
 
 `0.2` was met on 2026-09-05, and the changelog row of that date names the
-commits that met it. No tag was placed then, and a milestone's tag belongs on
-the commit that carries `X.Y.0` in the manifest, so `v0.2.0` is not yet on
-`origin`. Until it is, a reader finds the milestone by the row; the tag is what
-has to follow, not an existing record the policy describes.
+commits that met it. No tag was placed then. `v0.2.0` waits for the next `0.2`
+revision that must be published for another reason, and until then a reader
+finds the milestone by the row.
 
-`v0.3.0` (2026-10-13, on `c96031f`) was placed before this rule, when the tree
-was first published, on a documentation commit. It names no changelog row and it
-marks the start of the `0.3` work rather than `0.3` met, which is the claim this
-rule forbids. It stays where it is, because a pushed tag is never moved; the
-commit that really meets `0.3` carries `0.3.0` in its manifest, and
-[the roadmap](ROADMAP.md#milestones-at-a-glance) lists what that waits for.
+`v0.3.0` was placed on 2026-10-13, before this rule, on a documentation commit
+(`c96031f`) that names no changelog row. It marked the start of the `0.3` work,
+which is the claim the rule now forbids, so it was deleted on 2026-12-29 rather
+than left to be read as `0.3` met. This is the one exception to the rule that a
+pushed tag is never deleted: a tag placed before the rule and carrying a claim
+the rule forbids is withdrawn, and its name is not reused for another commit.
+No release ever shipped under it.
 
 ## Which versions receive fixes
 
