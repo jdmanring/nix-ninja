@@ -4,6 +4,11 @@ This page lists the open work in the order in which it is done, and what each
 version needs before it is released. There are no dates: a milestone is met when
 the check named for it passes.
 
+The next release is `0.3.0`, which declares `0.3` Real packages met. Everything
+in this page's order of work leads to it, and [the section for
+`0.3`](#03-real-packages) is the list of what it waits for. `0.4` and later are
+defined here, and none of their work begins before `0.3.0` ships.
+
 The words with one fixed meaning (task, driver, configuration A, B and C, the
 consumer, re-key, gate) are defined in [the design notes](design.md#terms).
 What is supported today is on [the status page](STATUS.md), and what each
