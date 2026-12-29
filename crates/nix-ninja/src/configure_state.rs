@@ -149,7 +149,7 @@ static NOW: std::sync::Mutex<Option<rustc_hash::FxHashMap<String, Option<String>
 /// dir, and on a later pass the task derivations earlier passes wrote.
 static PASS: std::sync::Mutex<Option<Pass>> = std::sync::Mutex::new(None);
 #[cfg(test)]
-static PASS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static PASS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Clone)]
 struct Pass {
@@ -174,15 +174,20 @@ struct Pass {
     reused_edges: Vec<(String, String)>,
     /// Every output earlier passes recorded, plus every path their placement
     /// wrote: files placement manages. An edit to one that is not kept
-    /// (`keep_replaced`) is written over by placement and stays on the
+    /// (`placed_before`) is written over by placement and stays on the
     /// reuse-and-count path, policed at exit.
     managed: rustc_hash::FxHashSet<String>,
     /// Every directory prefix of every path in `managed`, so the hot
     /// membership test is two hash lookups rather than a scan.
     managed_ancestors: rustc_hash::FxHashSet<String>,
     /// Recorded outputs that the package replaced and this pass keeps
-    /// (`keep_replaced`): a reader is held to what is there now.
+    /// (`placed_before`): a reader is held to what is there now.
     kept: rustc_hash::FxHashSet<String>,
+    /// For each of `files`, when an earlier pass last derived what makes it
+    /// anew (`placed_before::derived_since`). Asked for once.
+    derived: Option<Option<Vec<i64>>>,
+    /// Edges to derive again whatever their inputs say (`note_replaced`).
+    refused: rustc_hash::FxHashSet<String>,
     /// What each recorded step left (`Left`), keyed as `earlier` is.
     left: rustc_hash::FxHashMap<String, String>,
     /// What `reuse` found at each of `files`, for the edges after it.
@@ -229,7 +234,7 @@ fn settled(stamp: &FileStamp) -> bool {
 
 /// The record's key for an edge: its outputs, joined on NUL, which no path
 /// holds (a space would make `a b` one output and two).
-fn task_key(outputs: &[PathBuf]) -> Option<String> {
+pub(crate) fn task_key(outputs: &[PathBuf]) -> Option<String> {
     let key = outputs
         .iter()
         .map(|o| o.to_string_lossy())
@@ -429,6 +434,8 @@ pub fn begin_pass(build_dir: &Path, reuse_allowed: bool, invocation: &str) -> st
         managed,
         managed_ancestors,
         kept: Default::default(),
+        refused: Default::default(),
+        derived: None,
         left,
         seen: Default::default(),
     });
@@ -601,7 +608,7 @@ pub fn reuse(outputs: &[PathBuf], present: impl Fn(&str) -> bool) -> Option<Stri
         pass.replaced.insert(key);
         return None;
     }
-    if inputs_changed(pass, &key) {
+    if pass.refused.contains(&key) || is_behind(pass, &key, outputs) || inputs_changed(pass, &key) {
         pass.replaced.insert(key.clone());
         for o in key.split('\0') {
             pass.replaced_outputs.insert(o.to_string());
@@ -620,6 +627,25 @@ pub fn reuse(outputs: &[PathBuf], present: impl Fn(&str) -> bool) -> Option<Stri
     Some(drv)
 }
 
+/// Whether a pass over some targets made one of the edge's inputs otherwise and
+/// did not come to the edge: its derivation is from before that.
+fn is_behind(pass: &mut Pass, key: &str, outputs: &[PathBuf]) -> bool {
+    let files = &pass.files;
+    let derived = pass
+        .derived
+        .get_or_insert_with(|| {
+            crate::placed_before::derived_since(files.iter().map(|(p, _)| p.as_str()))
+        })
+        .as_ref();
+    let Some((derived, last)) = derived.zip(crate::placed_before::last(outputs)) else {
+        return false;
+    };
+    let inputs = pass.edge_inputs.get(key).into_iter().flatten();
+    inputs
+        .into_iter()
+        .any(|&i| derived.get(i).is_some_and(|t| *t > last.at))
+}
+
 /// A replaced edge's output rebuilt this pass: a derivation recorded against
 /// the pre-pass bytes is stale even though the entry-time read matched (the
 /// producer rebuilds after this check runs).
@@ -631,7 +657,9 @@ fn consumes_replaced(pass: &Pass, key: &str) -> bool {
                     Some(seen) => seen.at.clone(),
                     None => input_written_at(&pass.build_dir, p),
                 };
+                // A link that the package put at an output leads elsewhere.
                 pass.replaced_outputs.contains(&q)
+                    || pass.replaced_outputs.contains(p)
                     || pass
                         .replaced_outputs
                         .iter()
@@ -646,75 +674,66 @@ pub fn any_replaced() -> bool {
     changed.as_ref().is_some_and(|c| !c.is_empty())
 }
 
-/// Whether this pass keeps the outputs of the edge with `outputs` as they are
-/// on disk: the package replaced one since an earlier pass placed it, and no
-/// input of the edge is newer or reads differently. ninja does not run such a
-/// step, and every reader takes the file that is there (libcamera builds a
-/// random signing key and puts its own over it before it builds the rest).
-///
-/// Not where the step left something beside its outputs, or an output is a
-/// directory or gone: what is there does not stand for the step then. It is
-/// named, since the recorded output is used in place of the replaced one.
-pub fn keep_replaced(outputs: &[PathBuf], inputs: impl Iterator<Item = PathBuf>) -> bool {
-    let mut pass = PASS.lock().unwrap();
-    let Some(pass) = pass.as_mut() else {
-        return false;
-    };
-    let Some(key) = task_key(outputs) else {
-        return false;
-    };
+/// Whether the package replaced one of `outputs` since an earlier pass placed
+/// it, or, of a directory among them, a file in it.
+pub fn is_replaced(outputs: &[PathBuf]) -> bool {
     let changed = CHANGED_SINCE_PLACEMENT.lock().unwrap();
     let Some(changed) = changed.as_ref().filter(|c| !c.is_empty()) else {
         return false;
     };
-    if !pass.earlier.as_ref().is_some_and(|e| e.contains_key(&key)) {
-        return false;
-    }
-    let at: Vec<String> = key
-        .split('\0')
-        .map(|o| input_written_at(&pass.build_dir, o))
-        .collect();
-    let Some(replaced) = at.iter().find(|o| changed.contains_key(*o)) else {
+    let pass = PASS.lock().unwrap();
+    let Some(pass) = pass.as_ref() else {
         return false;
     };
-    let on_disk: Option<Vec<std::time::SystemTime>> = at
-        .iter()
-        .map(|o| {
-            let meta = std::fs::metadata(pass.build_dir.join(o)).ok()?;
-            meta.is_file().then(|| meta.modified().ok())?
-        })
-        .collect();
-    let beside = pass.left.get(&key).is_some_and(|l| {
-        l.split('\t')
-            .skip(1)
-            .any(|f| f.starts_with('u') || f.starts_with('r'))
-    });
-    let Some(oldest) = on_disk
-        .filter(|_| !beside)
-        .and_then(|t| t.into_iter().min())
-    else {
-        eprintln!(
-            "nix-ninja: {replaced} was replaced since an earlier run placed it, and is not \
-             what later steps read: its step leaves more than the files it declares, or \
-             one of them is gone or a directory"
-        );
-        return false;
+    let above = above_changed(changed);
+    outputs.iter().any(|o| {
+        let o = o.to_string_lossy();
+        [input_written_at(&pass.build_dir, &o), o.into_owned()]
+            .iter()
+            .any(|o| changed.contains_key(o) || above.contains(o))
+    })
+}
+
+/// Says what becomes of the step with `outputs`, of which the package replaced
+/// one: its files are kept (libcamera builds a random signing key and puts its
+/// own over it before it builds the rest), or this pass places the recorded
+/// ones, and a derivation written from the replaced one is not taken again.
+pub fn note_replaced(outputs: &[PathBuf], kept: bool) {
+    let mut pass = PASS.lock().unwrap();
+    let (Some(pass), Some(key)) = (pass.as_mut(), task_key(outputs)) else {
+        return;
     };
-    // An input that is not there is one this pass has not placed, and older.
-    let newer = inputs
-        .filter_map(|i| {
-            std::fs::metadata(pass.build_dir.join(i))
-                .ok()?
-                .modified()
-                .ok()
-        })
-        .any(|t| t > oldest);
-    if newer || inputs_changed(pass, &key) || consumes_replaced(pass, &key) {
-        return false;
+    let at = key.split('\0');
+    if kept {
+        let at = at.map(|o| input_written_at(&pass.build_dir, o));
+        pass.kept.extend(at);
+    } else {
+        // One that configure wrote may be what its step leaves alone, and the
+        // recorded derivation has the earlier version.
+        let orig = originals(&pass.state);
+        if at
+            .clone()
+            .any(|o| std::fs::symlink_metadata(orig.join(o)).is_ok())
+        {
+            pass.refused.insert(key.clone());
+        }
+        pass.replaced_outputs.extend(at.map(str::to_string));
     }
-    eprintln!("nix-ninja: {replaced} was replaced since an earlier run placed it, and is kept");
-    pass.kept.extend(at);
-    true
+}
+
+/// Whether the step with `key` left more than its outputs in this run, or in
+/// the one whose derivation it took.
+pub(crate) fn leaves_more(key: &str) -> bool {
+    let more = |line: &String| {
+        let mut left = line.split('\t').skip(1);
+        left.any(|f| f.starts_with(['u', 'r']))
+    };
+    if let Some(line) = LEFT.lock().unwrap().get(key) {
+        return more(line);
+    }
+    let pass = PASS.lock().unwrap();
+    pass.as_ref()
+        .is_some_and(|p| p.left.get(key).is_some_and(more))
 }
 
 /// What a step leaves beside its declared outputs, as an earlier pass worked it
@@ -792,7 +811,7 @@ fn load_left(
 /// recorded derivation was built from the old content, so reusing it
 /// rebuilds nothing and the edge is derived again. Only a file outside what
 /// placement manages refuses, and one of its files that stays as the package
-/// left it (`keep_replaced`): this pass writes any other over, and an edit to
+/// left it (`placed_before`): this pass writes any other over, and an edit to
 /// it stays on the reuse-and-count path, policed at exit. Fresh reads, never the `NOW` memo: the memo answers the
 /// exit comparison from settled state, and a mid-pass read cached there
 /// would poison it (an input set aside now but placed by exit would read
@@ -813,7 +832,7 @@ fn inputs_changed(pass: &mut Pass, key: &str) -> bool {
         // Placement does not write a kept file over, so its bytes count.
         if !pass.kept.is_empty() {
             let at = input_written_at(&pass.build_dir, p);
-            if pass.kept.contains(&at) {
+            if holds(&pass.kept, &at) {
                 if tree_hash(&pass.build_dir.join(&at)).as_ref() != Some(then) {
                     return true;
                 }
@@ -896,7 +915,9 @@ fn placement_managed(
 /// Every directory prefix of every managed path: `a/b/c` contributes `a` and
 /// `a/b`. Built beside `managed` because the membership test above is run on
 /// the hot path of every reuse pass.
-fn managed_ancestors(managed: &rustc_hash::FxHashSet<String>) -> rustc_hash::FxHashSet<String> {
+fn managed_ancestors<'a>(
+    managed: impl IntoIterator<Item = &'a String>,
+) -> rustc_hash::FxHashSet<String> {
     let mut out = rustc_hash::FxHashSet::default();
     for m in managed {
         for (i, _) in m.match_indices('/') {
@@ -992,8 +1013,162 @@ fn note_changed_since_placement(build_dir: &Path, rel: &str) {
     note_left(rel, left_hash(&build_dir.join(rel)));
 }
 
+/// What earlier runs placed, by the journal.
+#[derive(Default)]
+struct Placed {
+    build_dir: PathBuf,
+    files: rustc_hash::FxHashSet<String>,
+    /// When the last of them ended.
+    ended: Option<std::time::SystemTime>,
+    there: std::sync::Arc<There>,
+}
+
+/// What earlier runs placed that nobody has touched since.
+#[derive(Default, Clone)]
+pub struct There {
+    /// Files where configure left none.
+    pub files: rustc_hash::FxHashSet<String>,
+    /// Those that lie over one of configure's.
+    over: rustc_hash::FxHashSet<String>,
+    /// Files that were placed where configure left none, and changed since.
+    pub changed: rustc_hash::FxHashSet<String>,
+    /// Directories that configure did not leave.
+    pub dirs: rustc_hash::FxHashSet<String>,
+}
+
+static PLACED: std::sync::Mutex<Option<Placed>> = std::sync::Mutex::new(None);
+
+/// Notes the files that the lines of the journal at `path` say were placed.
+fn note_placed(path: &Path, journal: &[String], build_dir: &Path) {
+    HANDLED.lock().unwrap().clear();
+    let mut placed = Placed {
+        build_dir: build_dir.to_path_buf(),
+        ended: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+        ..Default::default()
+    };
+    let mut there = There::default();
+    for line in journal {
+        let Some((kind, rel, st)) = parse_journal(line) else {
+            continue;
+        };
+        if kind == 'F' {
+            placed.files.insert(rel.to_string());
+        }
+        let is_there = is_there(build_dir, rel, st);
+        let set = match kind {
+            'F' if !is_there => &mut there.changed,
+            'F' => &mut there.files,
+            'O' => &mut there.over,
+            _ => &mut there.dirs,
+        };
+        if is_there || kind == 'F' {
+            set.insert(rel.to_string());
+        }
+    }
+    placed.there = std::sync::Arc::new(there);
+    *PLACED.lock().unwrap() = Some(placed);
+}
+
+/// Whether what a line of the journal names is still as it was placed.
+fn is_there(build_dir: &Path, rel: &str, st: Option<&str>) -> bool {
+    std::fs::symlink_metadata(build_dir.join(rel))
+        .is_ok_and(|m| st.map_or(m.is_dir(), |st| !m.is_dir() && stamp(&m) == st))
+}
+
+/// What earlier runs placed that is still there, for the walk of a build
+/// directory that was configured anew: configure left none of it.
+pub fn still_there(build_dir: &Path) -> std::sync::Arc<There> {
+    let placed = PLACED.lock().unwrap();
+    let placed = placed.as_ref().filter(|p| p.build_dir == build_dir);
+    placed.map(|p| p.there.clone()).unwrap_or_default()
+}
+
+/// Takes `files` out of what earlier runs placed, with the directories they
+/// are in: to this run they are there as a file of configure's is.
+pub fn forget_placed(files: &[String]) {
+    let mut placed = PLACED.lock().unwrap();
+    let Some(placed) = placed.as_mut() else {
+        return;
+    };
+    let there = std::sync::Arc::make_mut(&mut placed.there);
+    for rel in files {
+        placed.files.remove(rel);
+        there.files.remove(rel);
+        there.changed.remove(rel);
+        for (i, _) in rel.match_indices('/') {
+            there.dirs.remove(&rel[..i]);
+        }
+    }
+}
+
+/// The lines of the journal, by whatever configure they were written. A run
+/// outside a build does not start afresh when the manifest changes: the files
+/// of the runs before it are there.
+fn journal_of_any(path: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines = text.lines();
+    let ours = lines.next().is_some_and(|h| h.starts_with(HEADER));
+    lines.filter(|_| ours).map(str::to_owned).collect()
+}
+
+/// Where an output that configure wrote is, with the time configure ended:
+/// where it was kept (`keep_originals`) if what a run placed over it is still
+/// there, else at its own path. None for what a run placed where
+/// configure left nothing, and for a file configure did not write.
+pub fn configures_version(
+    build_dir: &Path,
+    path: &Path,
+    configured: std::time::SystemTime,
+) -> Option<PathBuf> {
+    let placed = PLACED.lock().unwrap();
+    let rel = path.to_str().unwrap_or_default();
+    if let Some(placed) = placed.as_ref() {
+        let kept = originals(&state_dir(build_dir)).join(path);
+        // A step that left it alone gave a run the same bytes to place.
+        let now = build_dir.join(path);
+        if std::fs::symlink_metadata(&kept).is_ok_and(|m| m.is_file())
+            && (placed.there.over.contains(rel) || !now.exists() || same_entry(&now, &kept))
+        {
+            return Some(kept);
+        }
+        // Configured since, a file that is not as it was placed is configure's.
+        let since = placed.ended.is_none_or(|ended| ended <= configured);
+        if placed.there.files.contains(rel) || !since && placed.files.contains(rel) {
+            return None;
+        }
+    }
+    Some(build_dir.join(path))
+}
+
+/// Those of `inputs` that an earlier run placed at or below one of `outputs`.
+pub fn placed_in<'a>(
+    outputs: &[PathBuf],
+    inputs: impl Iterator<Item = &'a PathBuf>,
+) -> Vec<PathBuf> {
+    let placed = PLACED.lock().unwrap();
+    let Some(placed) = placed.as_ref().map(|p| &p.files) else {
+        return Vec::new();
+    };
+    inputs
+        .filter(|p| outputs.iter().any(|o| p.starts_with(o)))
+        .filter(|p| p.to_str().is_some_and(|p| placed.contains(p)))
+        .cloned()
+        .collect()
+}
+
+/// The derivation this run wrote for the step with `key`.
+pub(crate) fn emitted(key: &str) -> Option<String> {
+    EMITTED.lock().unwrap().get(key).cloned()
+}
+
+/// Whether `rel` is one of `set`, or in a directory that is.
+fn holds(set: &rustc_hash::FxHashSet<String>, rel: &str) -> bool {
+    let up = |(i, _)| set.contains(&rel[..i]);
+    set.contains(rel) || rel.match_indices('/').any(up)
+}
+
 /// Every output, as the journal spells it, of the recorded steps an output of
-/// which changed since placement.
+/// which changed since placement, or a file in one that is a directory.
 fn beside_changed(build_dir: &Path) -> rustc_hash::FxHashSet<String> {
     let pass = PASS.lock().unwrap();
     let changed = CHANGED_SINCE_PLACEMENT.lock().unwrap();
@@ -1003,13 +1178,24 @@ fn beside_changed(build_dir: &Path) -> rustc_hash::FxHashSet<String> {
     ) else {
         return Default::default();
     };
+    let above = above_changed(changed);
     earlier
         .keys()
-        .filter(|k| k.contains('\0'))
+        .filter(|k| k.contains('\0') || above.contains(*k))
         .map(|k| k.split('\0').map(|o| input_written_at(build_dir, o)))
-        .filter(|outs| outs.clone().any(|o| changed.contains_key(&o)))
+        .filter(|outs| {
+            let mut outs = outs.clone();
+            outs.any(|o| changed.contains_key(&o) || above.contains(&o))
+        })
         .flatten()
         .collect()
+}
+
+/// The directories that hold what changed.
+fn above_changed(
+    changed: &rustc_hash::FxHashMap<String, Option<String>>,
+) -> rustc_hash::FxHashSet<String> {
+    managed_ancestors(changed.keys())
 }
 
 /// What a hook left at a path: its hash, or for what is there and cannot
@@ -1021,6 +1207,18 @@ fn left_hash(path: &Path) -> Option<String> {
             .is_ok_and(|m| !m.is_symlink())
             .then(|| "unreadable".to_string())
     })
+}
+
+/// The recorded outputs that are directories.
+fn recorded_dirs(build_dir: &Path) -> rustc_hash::FxHashSet<String> {
+    let pass = PASS.lock().unwrap();
+    let earlier = pass.as_ref().and_then(|p| p.earlier.as_ref());
+    let outputs = earlier.into_iter().flat_map(|e| e.keys());
+    outputs
+        .flat_map(|k| k.split('\0'))
+        .filter(|o| std::fs::symlink_metadata(build_dir.join(o)).is_ok_and(|m| m.is_dir()))
+        .map(|o| input_written_at(build_dir, o))
+        .collect()
 }
 
 /// `rel` with `h`, what the hook left there, hashed by the caller.
@@ -1688,12 +1886,15 @@ fn originals(state: &Path) -> PathBuf {
 
 /// Copies `src` to `dest` keeping what an upload hashes: a file's bytes and
 /// mode (the executable bit is in the NAR), a symlink's link text (the
-/// upload is named from the canonical path as well as the asked one).
+/// upload is named from the canonical path as well as the asked one). A file
+/// keeps its time: one older than the manifest is an output that configure
+/// wrote (`configure_time_outputs`), in a later pass as in the first.
 fn copy_entry(src: &Path, dest: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
     if meta.file_type().is_symlink() {
         std::os::unix::fs::symlink(std::fs::read_link(src)?, dest)
     } else {
-        std::fs::copy(src, dest).map(|_| ())
+        std::fs::copy(src, dest)?;
+        std::fs::File::open(dest)?.set_modified(meta.modified()?)
     }
 }
 
@@ -1734,6 +1935,11 @@ pub fn keep_originals<'a>(
     }
 }
 
+/// The paths this run has kept configure's version of: what is there after
+/// that, it placed itself.
+static HANDLED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
 fn keep_originals_in<'a>(
     state: &Path,
     build_dir: &Path,
@@ -1741,24 +1947,44 @@ fn keep_originals_in<'a>(
     placed: impl IntoIterator<Item = &'a Path>,
 ) -> std::io::Result<()> {
     let orig = originals(state);
+    let there = still_there(build_dir);
+    let strict = STRICT.load(std::sync::atomic::Ordering::Relaxed);
     let mut failed: Option<(PathBuf, std::io::Error)> = None;
     let mut keep = |rel: &Path| {
         let Some(key) = normal_rel(rel).filter(|k| r.files.contains(k)) else {
             return;
         };
         let (src, dest) = (build_dir.join(&key), orig.join(&key));
-        if std::fs::symlink_metadata(&dest).is_ok() {
+        let again = !HANDLED.lock().unwrap().insert(dest.clone());
+        let meta = std::fs::symlink_metadata(&src);
+        let kept = std::fs::symlink_metadata(&dest).is_ok();
+        // Written again since the copy was taken, and not by a run: that is the
+        // version the step finds now.
+        let is_new = !again && meta.is_ok() && !there.over.contains(&key);
+        if kept && (!is_new || same_entry(&src, &dest)) {
             return;
         }
-        let res = std::fs::symlink_metadata(&src).and_then(|meta| {
+        // Outside a build a file taken out is made anew, as with ninja.
+        if !strict && meta.is_err() {
+            return;
+        }
+        let res = meta.and_then(|meta| {
             if !meta.is_file() && !meta.file_type().is_symlink() {
                 return Ok(());
             }
             dest.parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|_| copy_entry(&src, &dest, &meta))
+                .and_then(|_| {
+                    let new = crate::local::unique_sibling(&dest);
+                    copy_entry(&src, &new, &meta)
+                        .and_then(|_| std::fs::rename(&new, &dest))
+                        .inspect_err(|_| {
+                            let _ = std::fs::remove_file(&new);
+                        })
+                })
         });
-        if let Err(e) = res {
+        // One that cannot be read leaves the copy there is.
+        if let Err(e) = res.or_else(|e| if kept { Ok(()) } else { Err(e) }) {
             failed.get_or_insert((rel.to_path_buf(), e));
         }
     };
@@ -1808,6 +2034,8 @@ pub fn use_manifest(manifest: &Path) {
     let _ = MANIFEST.set(manifest.to_path_buf());
 }
 
+const HEADER: &str = "nix-ninja-configure-state v3";
+
 /// What identifies one configure: a hash of the content of the manifest and
 /// every file it includes or subninjas (CMake keeps its rules in
 /// `CMakeFiles/rules.ninja`, and writes each file only when it changed), so
@@ -1832,7 +2060,7 @@ fn header(build_dir: &Path) -> Option<String> {
             .is_some_and(|f| f.0 == build_dir.join(manifest))
             && files.iter().all(|f| stamp_of(&f.0).as_ref() == Some(f))
         {
-            return Some(format!("nix-ninja-configure-state v3 {h:016x}"));
+            return Some(format!("{HEADER} {h:016x}"));
         }
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1871,7 +2099,7 @@ fn header(build_dir: &Path) -> Option<String> {
     }
     let h = hasher.finish();
     *seen = Some((files, h));
-    Some(format!("nix-ninja-configure-state v3 {h:016x}"))
+    Some(format!("{HEADER} {h:016x}"))
 }
 
 /// Inside a nix build (where earlier passes are not trusted, `begin_pass`),
@@ -2106,6 +2334,22 @@ fn save_in(state: &Path, build_dir: &Path, s: &ConfigureState) -> std::io::Resul
     {
         return Ok(());
     }
+    // Where a run's file still lies over one, configure did not write it anew.
+    let journal = journal_of_any(&state.join("placed.v1"));
+    let over = journal.iter().filter_map(|l| match parse_journal(l)? {
+        ('O', rel, st) => is_there(build_dir, rel, st).then_some(rel),
+        _ => None,
+    });
+    let over: HashSet<&str> = over.collect();
+    if !over.is_empty() {
+        for e in walkdir::WalkDir::new(&orig).into_iter().flatten() {
+            let rel = e.path().strip_prefix(&orig).ok().and_then(|r| r.to_str());
+            if !e.file_type().is_dir() && !rel.is_some_and(|r| over.contains(r)) {
+                std::fs::remove_file(e.path())?;
+            }
+        }
+        return Ok(());
+    }
     match std::fs::remove_dir_all(&orig) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(std::io::Error::other(format!(
             "could not clear {} ({e}); a later pass would read an earlier \
@@ -2133,7 +2377,7 @@ pub fn placed_paths<'a>(
 
 /// lstat's (mtime, size) of a placed file, as the journal records it: a
 /// later pass sets aside only a file still exactly as placement left it.
-fn stamp(meta: &std::fs::Metadata) -> String {
+pub(crate) fn stamp(meta: &std::fs::Metadata) -> String {
     format!("{}.{} {}", meta.mtime(), meta.mtime_nsec(), meta.len())
 }
 
@@ -2190,12 +2434,19 @@ fn journal_in<'a>(
     let path = state.join("placed.v1");
     // Keyed by kind and path, so a later pass's placement replaces the stamp
     // an earlier one recorded.
-    let mut entries: std::collections::BTreeMap<(char, String), String> =
-        read_lines(&path, build_dir)?
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|l| parse_journal(&l).map(|(k, rel, _)| ((k, rel.to_string()), l.clone())))
-            .collect();
+    let earlier = match read_lines(&path, build_dir)? {
+        Some(lines) => lines,
+        // Of another configure: what is still there was placed all the same.
+        None => {
+            let mut lines = journal_of_any(&path);
+            lines.retain(|l| parse_journal(l).is_some_and(|(_, r, st)| is_there(build_dir, r, st)));
+            lines
+        }
+    };
+    let mut entries: std::collections::BTreeMap<(char, String), String> = earlier
+        .into_iter()
+        .filter_map(|l| parse_journal(&l).map(|(k, rel, _)| ((k, rel.to_string()), l.clone())))
+        .collect();
     let mut add = |rel: &Path, meta: &std::fs::Metadata| {
         let key = rel.to_string_lossy().into_owned();
         if key.contains('\n') {
@@ -2209,6 +2460,9 @@ fn journal_in<'a>(
             entries.insert(('F', key.clone()), format!("F {} {key}", stamp(meta)));
         }
     };
+    let strict = STRICT.load(std::sync::atomic::Ordering::Relaxed);
+    // Of configure's files, those that were taken out and made anew.
+    let mut anew: Vec<String> = Vec::new();
     let mut placed_keys: Vec<String> = Vec::new();
     let mut written = WrittenAt::new(build_dir);
     let mut above: HashSet<PathBuf> = HashSet::default();
@@ -2233,6 +2487,10 @@ fn journal_in<'a>(
             && std::fs::symlink_metadata(build_dir.join(&key))
                 .is_ok_and(|m| !m.is_dir() && written_now(&m))
         {
+            if !strict {
+                anew.push(key);
+                continue;
+            }
             return Err(std::io::Error::other(format!(
                 "placement wrote over configure's {key} through {} without keeping \
                  configure's copy; a later pass could not read it",
@@ -2263,6 +2521,11 @@ fn journal_in<'a>(
             add(rel, &meta);
         }
         placed_keys.push(key.clone());
+    }
+    for key in anew {
+        if let Ok(m) = std::fs::symlink_metadata(build_dir.join(&key)) {
+            entries.insert(('F', key.clone()), format!("F {} {key}", stamp(&m)));
+        }
     }
     // Every path placement replaced, with the stamp of what is there now;
     // one holding exactly configure's version is no change (a generator
@@ -2361,6 +2624,9 @@ pub struct Rewind {
     originals: PathBuf,
     /// How many of them this pass put back.
     restored: usize,
+    /// Those of them where nothing was, since the package took the output out,
+    /// each with the stamp of what was put there.
+    gone: Vec<(PathBuf, String)>,
     /// `finish` already put everything back.
     done: bool,
     /// `begin` noted every edit and returned the rewind: only then does a
@@ -2410,12 +2676,16 @@ impl Rewind {
             settled: state.join("settled"),
             originals: originals(state),
             restored: 0,
+            gone: Vec::new(),
             done: false,
             begun: false,
             _lock: Some(lock),
         };
         rewind.restore()?;
+        crate::placed_before::read(state, build_dir, trusted);
         if trusted {
+            let journal = state.join("placed.v1");
+            note_placed(&journal, &journal_of_any(&journal), build_dir);
             rewind.done = true;
             return Ok(None);
         }
@@ -2424,6 +2694,7 @@ impl Rewind {
             rewind.done = true;
             return Ok(None);
         };
+        note_placed(&journal_path, &journal, build_dir);
         // Whatever fails from here, `rewind` drops and puts back what moved.
         let fail = |what: &str, rel: &Path, e: std::io::Error| {
             std::io::Error::other(format!(
@@ -2471,6 +2742,9 @@ impl Rewind {
         let mut o_left: rustc_hash::FxHashMap<&str, Option<String>> = Default::default();
         // Edits that kept the stamp, whose journal lines are marked changed.
         let mut kept_stamp: Vec<&str> = Vec::new();
+        // The outputs that are directories: ninja does not run a step again
+        // for a file taken out of one.
+        let trees = recorded_dirs(build_dir);
         // An edit that kept the stamp is a changed file too: its inode
         // changed after the last settle and its bytes are none an edge read
         // there. Its line is marked, since once put back and settled nothing
@@ -2491,6 +2765,10 @@ impl Rewind {
                     // A hook removed it: placement puts it back or the exit
                     // reads it missing.
                     let Ok(meta) = std::fs::symlink_metadata(&src) else {
+                        if holds(&trees, rel) {
+                            changed += 1;
+                            note_left(rel, None);
+                        }
                         continue;
                     };
                     // A file changed since placement is not placement's any
@@ -2541,11 +2819,11 @@ impl Rewind {
                 .map_err(|e| fail("mark an edit that kept the stamp in", state, e))?;
         }
         // The other outputs of a step whose output was replaced stay with it:
-        // `keep_replaced` answers for the step, which has them all on disk.
+        // `runs_again` answers for the step, which has them all on disk.
         let beside = beside_changed(build_dir);
         if !beside.is_empty() {
-            to_move.retain(|rel| !beside.contains(*rel));
-            replaced.retain(|(rel, _)| !beside.contains(*rel));
+            to_move.retain(|rel| !holds(&beside, rel));
+            replaced.retain(|(rel, _)| !holds(&beside, rel));
         }
         for rel in to_move {
             let (src, dest) = (build_dir.join(rel), rewind.aside.join(rel));
@@ -2617,6 +2895,10 @@ impl Rewind {
                     })
             });
             res.map_err(|e| fail("put configure's version back at", Path::new(rel), e))?;
+            if std::fs::symlink_metadata(&dest).is_err() {
+                let put = std::fs::symlink_metadata(&src).map(|m| stamp(&m));
+                rewind.gone.push((rel.into(), put.unwrap_or_default()));
+            }
             rewind.restored += 1;
             moved += 1;
         }
@@ -2666,6 +2948,14 @@ impl Rewind {
                 && set_aside
                 && same_entry(&dest, e.path())
             {
+                let _ = std::fs::remove_file(&dest);
+            }
+        }
+        // It also goes where nothing was: left there, the next run takes it for
+        // a replacement. What this pass placed there has another stamp.
+        for (rel, put) in self.gone.drain(..) {
+            let dest = self.build_dir.join(rel);
+            if std::fs::symlink_metadata(&dest).is_ok_and(|m| stamp(&m) == put) {
                 let _ = std::fs::remove_file(&dest);
             }
         }
@@ -3001,6 +3291,8 @@ mod tests {
     /// still is: the control carries the pair.
     #[test]
     fn a_configure_file_no_placement_wrote_is_not_refused() {
+        let _g = super::PASS_TEST_LOCK.lock().unwrap();
+        super::STRICT.store(true, std::sync::atomic::Ordering::Relaxed);
         let d = scratch("journal-unplaced");
         let bd = d.join("build");
         let state = d.join("state");
@@ -3027,6 +3319,7 @@ mod tests {
             journal_in(&state, &bd, placed, None).is_err(),
             "without a start the old reading refuses, so the start is what admits it"
         );
+        super::STRICT.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]
@@ -3387,6 +3680,23 @@ mod tests {
             assert_eq!(read(), "placed", "after pass {pass}");
         }
 
+        // The package takes the output out: it stays out where a pass does not
+        // place it, and what a pass places stays, though it reads the same as
+        // configure's version.
+        std::fs::remove_file(bd.join("m.json")).expect("removed");
+        for placed_again in [false, true] {
+            let rewind = begin(&state, &bd);
+            assert_eq!(read(), "", "this pass reads configure's version");
+            if placed_again {
+                std::fs::remove_file(bd.join("m.json")).expect("removed");
+                write(&bd.join("m.json"), "");
+            }
+            rewind.finish().expect("everything comes back");
+            assert_eq!(bd.join("m.json").exists(), placed_again);
+        }
+        write(&bd.join("m.json"), "placed");
+        journal_in(&state, &bd, placed.iter().map(PathBuf::as_path), None).expect("journaled");
+
         // A run that died after putting configure's version back. The lock
         // is retried: a fork in a parallel test thread can hold a copy of the
         // file descriptor for a moment, which separate drivers never see.
@@ -3403,6 +3713,7 @@ mod tests {
             settled: state.join("settled"),
             originals: super::originals(&state),
             restored: 0,
+            gone: Vec::new(),
             done: true,
             begun: true,
             _lock: None,
@@ -3446,6 +3757,7 @@ mod tests {
             settled: state.join("settled"),
             originals: super::originals(&state),
             restored: 0,
+            gone: Vec::new(),
             done: true,
             begun: true,
             _lock: None,
@@ -4163,12 +4475,10 @@ mod tests {
         end_passes(&d, &bd);
     }
 
-    /// A file the package put in place of a built one stands, as with ninja:
-    /// the step that made it is not taken again, and every reader is derived
-    /// on the new bytes, once. An input that is newer takes the step again; a
-    /// step that leaves more than its outputs is not answered for by them.
+    /// A file the package put in place of a built one: kept, every reader is
+    /// derived on it; made again, no reader keeps what it had of it.
     #[test]
-    fn a_replaced_output_is_kept_and_read() {
+    fn a_reader_of_a_replaced_output_is_derived_again() {
         let _g = super::PASS_TEST_LOCK.lock().unwrap();
         let r = ConfigureState::default();
         let edges: [Edge; 2] = [
@@ -4176,41 +4486,29 @@ mod tests {
             ("use", "/nix/store/bbb-u.drv", &["key"]),
         ];
         let place = [("key", "made"), ("use", "made")];
-        let start = |bd: &Path| {
-            *super::NOW.lock().unwrap() = None;
-            *super::CHANGED_SINCE_PLACEMENT.lock().unwrap() = None;
-            super::begin_pass(bd, true, "v").unwrap();
-            begin_result(&super::state_dir(bd), bd).expect("no failure")
-        };
         let key = [PathBuf::from("key")];
-        let keep = || super::keep_replaced(&key, [PathBuf::from("in")].into_iter());
-        let reader = || super::reuse(&[PathBuf::from("use")], |_| true);
-        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(9);
-        let age = |p: PathBuf| {
-            let f = std::fs::File::options().write(true).open(p).unwrap();
-            f.set_modified(long_ago).unwrap();
-        };
-        for case in ["replaced", "untouched", "newer input", "leaves more"] {
+        for case in ["kept", "made again", "untouched", "a link"] {
             let (d, bd) = pass_dir(&format!("kept-{}", case.replace(' ', "-")));
             write(&bd.join("in"), "seed");
-            age(bd.join("in"));
             drive_pass(&bd, &r, &edges, &place);
-            if case == "leaves more" {
-                let line = "key\t/nix/store/aaa-k.drv\tubeside".to_string();
-                super::write_lines(&super::state_dir(&bd).join("left.v1"), &bd, &[line], false)
-                    .unwrap();
-            }
             if case != "untouched" {
                 std::fs::remove_file(bd.join("key")).unwrap();
                 write(&bd.join("key"), "by hand");
             }
-            if case == "newer input" {
-                age(bd.join("key"));
-                write(&bd.join("in"), "seed");
+            if case == "a link" {
+                std::fs::rename(bd.join("key"), d.join("mine")).unwrap();
+                std::os::unix::fs::symlink(d.join("mine"), bd.join("key")).unwrap();
             }
-            let rewind = start(&bd);
-            assert_eq!(keep(), case == "replaced", "{case}");
-            assert_eq!(reader().is_none(), case == "replaced", "{case}: the reader");
+            *super::NOW.lock().unwrap() = None;
+            *super::CHANGED_SINCE_PLACEMENT.lock().unwrap() = None;
+            super::begin_pass(&bd, true, "v").unwrap();
+            let rewind = begin_result(&super::state_dir(&bd), &bd).expect("no failure");
+            assert_eq!(super::is_replaced(&key), case != "untouched", "{case}");
+            if case != "untouched" {
+                super::note_replaced(&key, case == "kept");
+            }
+            let read = super::reuse(&[PathBuf::from("use")], |_| true);
+            assert_eq!(read.is_some(), case == "untouched", "{case}");
             drop(rewind);
             end_passes(&d, &bd);
         }
@@ -5207,10 +5505,12 @@ mod tests {
     }
 
     /// A file configure left that is gone when placement replaces it has no
-    /// copy to keep: the run stops rather than leave a later pass reading
-    /// the placed one.
+    /// copy to keep: inside a build the run stops rather than leave a later pass
+    /// reading the placed one. Outside one, it is made anew and is a run's.
     #[test]
     fn a_configure_file_gone_before_placement_stops_the_run() {
+        let _g = super::PASS_TEST_LOCK.lock().unwrap();
+        let inside = |v| super::STRICT.store(v, std::sync::atomic::Ordering::Relaxed);
         let d = scratch("orig-gone");
         let bd = d.join("build");
         let state = d.join("state");
@@ -5223,7 +5523,15 @@ mod tests {
             ..Default::default()
         };
         save_in(&state, &bd, &record).expect("saved");
-        assert!(keep_originals_in(&state, &bd, &record, [Path::new("m.json")]).is_err());
+        let gone = [Path::new("m.json")];
+        inside(true);
+        assert!(keep_originals_in(&state, &bd, &record, gone).is_err());
+        inside(false);
+        assert!(keep_originals_in(&state, &bd, &record, gone).is_ok());
+        write(&bd.join("m.json"), "made anew");
+        journal_in(&state, &bd, gone, None).unwrap();
+        let journal = super::journal_of_any(&state.join("placed.v1"));
+        assert!(journal[0].starts_with("F ") && journal[0].ends_with(" m.json"));
         // A path configure did not leave has nothing to keep.
         assert!(keep_originals_in(&state, &bd, &record, [Path::new("new.h")]).is_ok());
         let _ = std::fs::remove_dir_all(&d);
@@ -5250,6 +5558,7 @@ mod tests {
             settled: state.join("settled"),
             originals: super::originals(&state),
             restored: 0,
+            gone: Vec::new(),
             done: true,
             begun: true,
             _lock: None,

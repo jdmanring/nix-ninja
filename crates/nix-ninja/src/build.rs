@@ -480,17 +480,13 @@ pub fn build(
         .all_ids()
         .filter_map(|id| {
             let b = &loader.graph.builds[id];
-            let cmd = b.cmdline.as_ref()?;
+            let command = crate::task::logged_command(b)?;
             let outs = b.dependencies.outs().iter();
             let mut outs = outs.map(|f| loader.graph.file(*f).path());
             if outs.len() == 0 || !outs.clone().all(|o| placed.contains(o)) {
                 return None;
             }
             let outs: Vec<PathBuf> = outs.by_ref().map(Path::to_path_buf).collect();
-            let command = match &b.rspfile {
-                Some(r) if !r.content.is_empty() => format!("{cmd};rspfile={}", r.content),
-                _ => cmd.clone(),
-            };
             Some(ninja_state::Edge {
                 outputs: outs,
                 command,
@@ -1346,6 +1342,8 @@ impl<'a> Scheduler<'a> {
                         }
                     }
                 } else {
+                    self.runner
+                        .note_built(&self.graph.files, &self.graph.builds[bid]);
                     self.ready_dependents(bid);
                 }
             } else {

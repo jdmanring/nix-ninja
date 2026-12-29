@@ -252,6 +252,20 @@ changed (`configure_state`). The driver does not work out the inputs of such a s
 again: what the later steps need to know of it is in the record too (`left.v1`). A step that failed,
 or that has no record, is worked out as in a first pass.
 
+A package may replace a built file, or one in a directory that a step wrote, and
+ninja then leaves it until the step has to run again. So does the driver, by
+ninja's rule (`runs_again`). The step runs if its command is another, if an
+output is gone, if a step before it runs, or if an input is newer than its last
+run or than the replaced file. When each step last ran, and by which command, is
+recorded in `made.v1` (`placed_before.rs`). In two cases the driver makes the
+file again where ninja would keep it: if the step writes files it does not
+declare, and if the run before was stopped while it placed its files.
+
+Outside a build, CMake or meson may run again between two runs. A journal,
+`placed.v1`, tells the files that earlier runs placed from those that the
+configure step wrote. A step that only passes on a file of the configure step is
+given the version written last.
+
 ### Dependency inference on generated source files
 
 A generated source includes headers of its own. `NixOS/nix`, for one, runs

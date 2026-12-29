@@ -277,6 +277,7 @@ impl Loader {
         };
         let hide_success = lookup("hide_success").is_some();
         let hide_progress = lookup("hide_progress").is_some();
+        let restat = lookup("restat").is_some_and(|v| !v.is_empty());
 
         build.cmdline = cmdline;
         build.desc = desc;
@@ -286,6 +287,7 @@ impl Loader {
         build.pool = pool;
         build.hide_success = hide_success;
         build.hide_progress = hide_progress;
+        build.restat = restat;
 
         self.graph.add_build(build)
     }

@@ -117,6 +117,9 @@ N
   drive
   cp one.txt "$TOP/$1/one.first"
   drive NIX_NINJA_MATERIALIZE_ALL=1
+  # The directory holds the files of the step now, and its input is another.
+  echo again >> ../../src/theme.sh
+  drive NIX_NINJA_MATERIALIZE_ALL=1
   (cd "$TOP/$1/build" && "$CM/bin/cmake" -P cmake_install.cmake) > "$TOP/$1/log"
   (cd "$TOP/$1/out/theme" && for f in *; do echo "$f $(grep -c . "$f")"; done; cat ./*.more) > "$TOP/$1/names"
 }

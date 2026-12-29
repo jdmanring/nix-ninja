@@ -714,6 +714,8 @@ pub fn run() -> Result<()> {
         submit_outer_output(&cli.store_dir, &final_drv, &rpc_client)?;
     } else {
         local::realise_in_waves(&rpc_client, &cli.store_dir, &derived_files, &depths);
+        crate::placed_before::placing(&crate::configure_state::state_dir(&build_dir))
+            .context("noting that this run places its outputs")?;
         let placed = local::symlink_derived_files(
             &rpc_client,
             &cli.store_dir,
@@ -881,10 +883,11 @@ fn record_placement(
             ),
         }
     }
-    match journal {
-        Some(placed) => crate::configure_state::journal_placed(build_dir, placed, held, start),
-        None => Ok(()),
-    }
+    let Some(placed) = journal else {
+        return Ok(());
+    };
+    crate::configure_state::journal_placed(build_dir, placed, held, start)?;
+    crate::placed_before::write(&crate::configure_state::state_dir(build_dir))
 }
 
 /// builder-rpc-v0 requires the submitted path's name to match the caller's

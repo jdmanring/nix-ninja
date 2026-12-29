@@ -384,6 +384,12 @@ fn place_realised(
         return Err(PlaceholderResidue(residue).into());
     }
     placed?;
+    for tree in others
+        .iter()
+        .filter(|df| df.absolute_path(store_dir).is_dir())
+    {
+        crate::placed_before::make_way(&tree.build_path)?;
+    }
     create_symlinks(prefix, store_dir, others.iter().map(|df| &***df), true)?;
     refresh_placed_mtimes(prefix, store_dir, &others)?;
     Ok(())

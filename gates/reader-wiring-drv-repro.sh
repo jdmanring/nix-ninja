@@ -4317,7 +4317,8 @@ fi
 # ... was not written by the command`. Fixture: a generator edge `cd`-ing into
 # the build subdir, declaring its own `gen.c` (the floor), the configure-time
 # `obj.c` (older than build.ninja: the subject, carried under .nn-configured
-# and copied in) and `placed.c` (newer than build.ninja, as an earlier pass
+# and copied in, by names from the directory the command ends in, since
+# outside a build the step runs elsewhere) and `placed.c` (newer than build.ninja, as an earlier pass
 # leaves it: the negative, never seeded). Control: 2877a40, the parent.
 GS_REV=$(git -C "$REPO" rev-parse "${NN_GS_REV:-2877a40}") || exit 2
 GS_DRV=${NN_GS_DRV:-$(b "git+file://$REPO?rev=$GS_REV#nix-ninja")}
@@ -4333,7 +4334,7 @@ printf 'int placed;\n' > "$S65/source/build/src/glib/placed.c"
 gs_read() { # <driver> <task> <tag>: floor seed-input cp placed-seed
   drive "$1" "$2" "$S65/source/build" src/glib/gen.c > "$D/cfgout.$3.json" \
     || { echo "NO ANSWER: the configure-output drive ($3) did not emit a derivation"; tail -3 "$S65/source/build/drive.err"; exit 2; }
-  echo "$(carries_outputs "$D/cfgout.$3.json" 'src/glib/gen.c') $(carries_inputs "$D/cfgout.$3.json" '.nn-configured/src/glib/obj.c') $(carries "$D/cfgout.$3.json" "test -e '[^']*src/glib/obj[.]c' || cp") $(carries_inputs "$D/cfgout.$3.json" '.nn-configured/src/glib/placed.c')"
+  echo "$(carries_outputs "$D/cfgout.$3.json" 'src/glib/gen.c') $(carries_inputs "$D/cfgout.$3.json" '.nn-configured/src/glib/obj.c') $(carries "$D/cfgout.$3.json" "test -e 'obj[.]c' || cp '../../[.]nn-configured/src/glib/obj[.]c' 'obj[.]c'") $(carries_inputs "$D/cfgout.$3.json" '.nn-configured/src/glib/placed.c')"
 }
 GS_HERE=$(gs_read "$NN" "$TASK" here) || { echo "$GS_HERE"; exit 2; }
 GS_CTL=$(gs_read "$GS_DRV" "$GS_TASK" ctl) || { echo "$GS_CTL"; exit 2; }

@@ -21,6 +21,7 @@ pub(crate) mod local_edge;
 pub mod made_inputs;
 pub mod narrow;
 mod ninja_state;
+mod placed_before;
 mod relative_from;
 mod resolve_cache;
 mod subtool;

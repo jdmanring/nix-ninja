@@ -239,6 +239,8 @@ pub struct Build {
     pub hide_success: bool,
     /// True if last line of output should not be shown in status.
     pub hide_progress: bool,
+    /// True if the command may leave an output as it is (ninja's `restat`).
+    pub restat: bool,
 }
 impl Build {
     pub fn new(loc: FileLoc, ins: BuildIns, outs: BuildOuts) -> Self {
@@ -257,6 +259,7 @@ impl Build {
             pool: None,
             hide_success: false,
             hide_progress: false,
+            restat: false,
         }
     }
 

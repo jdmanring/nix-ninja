@@ -2217,7 +2217,10 @@ pub struct Runner {
     /// No-op edges no producer is known to write for (`noop_edge_adoptions`),
     /// scheduled as phonies.
     noop_phonies: HashSet<BuildId>,
-    /// Outputs that stay as the package left them (`keep_replaced`): no step
+    /// The outputs of steps that ninja would run (`runs_again`). Kept only where
+    /// the package replaced something.
+    made_again: HashSet<FileId>,
+    /// Outputs that stay as the package left them (`placed_before`): no step
     /// makes them, and every reader takes the file on disk.
     kept_outputs: HashSet<FileId>,
     /// Python extension modules the graph produces, by directory, with
@@ -2475,6 +2478,7 @@ impl Runner {
             filled_dirs: HashSet::default(),
             adopted_seeds: HashSet::default(),
             noop_phonies: HashSet::default(),
+            made_again: HashSet::default(),
             kept_outputs: HashSet::default(),
             ext_modules_by_dir: None,
             soname_links: HashMap::default(),
@@ -2814,6 +2818,21 @@ impl Runner {
             .collect();
         let files = &mut graph.files;
         let ListedBuildDir { recorded, mut plan } = listed;
+        if recorded.is_none() {
+            let of_none = crate::placed_before::of_no_step(|output| {
+                let abs = n2::canon::to_owned_canon_path(
+                    self.config.build_dir.join(output).to_string_lossy(),
+                );
+                [output, &abs].iter().any(|name| {
+                    let node = files.lookup(name);
+                    node.is_some_and(|f| files.by_id[f].input.is_some())
+                })
+            });
+            if !of_none.is_empty() {
+                crate::configure_state::forget_placed(&of_none);
+                plan = plan_build_dir_walk(&self.config.build_dir, None)?;
+            }
+        }
         plan.leave_produced(&self.config.build_dir, |rel| {
             depfiles.contains(rel)
                 || files
@@ -2861,7 +2880,14 @@ impl Runner {
             // the first ran"): a preflight sweep's `-t drv` on qtwebengine's
             // pdf graph aborted every build of it that way.
             None if self.config.emit_only => {}
-            None => crate::configure_state::save(&self.config.build_dir, &plan.seen)?,
+            None => {
+                crate::configure_state::save(&self.config.build_dir, &plan.seen)?;
+                let there = crate::configure_state::still_there(&self.config.build_dir);
+                if !there.files.is_empty() {
+                    self.configure_record = Some(plan.seen.clone());
+                    crate::configure_state::answer_listings_from(plan.seen);
+                }
+            }
         }
         Ok(())
     }
@@ -3219,22 +3245,23 @@ impl Runner {
             return Ok(());
         }
 
-        // ninja makes a step with a `deps` binding again: its record of the
-        // headers is older than the file that was put there.
-        if !self.config.is_output_derivation
-            && build.deps.is_none()
-            && crate::configure_state::any_replaced()
-            && self.placed_outputs(files, build).is_some_and(|(outs, _)| {
-                let ins = build.dirtying_ins().iter();
-                let ins = ins.map(|fid| PathBuf::from(&files.by_id[*fid].name));
-                crate::configure_state::keep_replaced(&outs, ins)
-            })
-        {
-            self.kept_outputs.extend(build.outs());
-            let label = files.by_id[build.outs()[0]].name.clone();
-            tx.send(BuildResult::phony(bid, label))
-                .context("completing a build whose output is kept")?;
-            return Ok(());
+        let outs = self.placed_outputs(files, build).map(|(outs, _)| outs);
+        if let Some(outs) = outs.filter(|_| !self.config.is_output_derivation) {
+            use crate::placed_before::{any_replaced, is_replaced, keeps, note};
+            note(&outs, || command_hash(build));
+            if any_replaced() {
+                let again = self.runs_again(files, build, &outs);
+                if is_replaced(&outs) && keeps(&outs, again) {
+                    self.kept_outputs.extend(build.outs());
+                    let label = files.by_id[build.outs()[0]].name.clone();
+                    tx.send(BuildResult::phony(bid, label))
+                        .context("completing a build whose output is kept")?;
+                    return Ok(());
+                }
+                if again {
+                    self.made_again.extend(build.outs());
+                }
+            }
         }
 
         self.threads.one_ahead();
@@ -3461,6 +3488,14 @@ impl Runner {
             task.adopted_outputs.extend(installed.iter().cloned());
             // Read by the install: no empty file may stand in for one.
             task.read_outputs.extend(installed.iter().cloned());
+            // What an earlier run placed of them is no input: the command
+            // could not write there.
+            let paths = task.inputs.iter().map(|d| &d.build_path);
+            let own = crate::configure_state::placed_in(installed, paths);
+            task.inputs.retain(|d| {
+                matches!(d.derived_path, SingleDerivedPath::Built { .. })
+                    || !own.contains(&d.build_path)
+            });
         }
         let resolve_us = t0.elapsed().as_micros() as u64;
         let resolve_ms = resolve_us / 1000;
@@ -4395,6 +4430,86 @@ impl Runner {
         let built = local::build_derived_files(&self.rpc_client, &self.config.store_dir, df)
             .with_context(|| format!("building {}, which another step reads", path.display()))?;
         Ok(built.into_values().next())
+    }
+
+    /// Notes for later runs whether ninja, too, would have run the step. Where
+    /// nothing was replaced that is asked only of one that came out otherwise,
+    /// as a file that the graph does not name can bring about.
+    pub fn note_built(&mut self, files: &graph::GraphFiles, build: &Build) {
+        use crate::placed_before::{any_replaced, came_out_otherwise, note_made};
+        if self.config.is_output_derivation || build.cmdline.is_none() {
+            return;
+        }
+        let Some((outs, _)) = self.placed_outputs(files, build) else {
+            return;
+        };
+        if !any_replaced() && came_out_otherwise(&outs) && self.runs_again(files, build, &outs) {
+            self.made_again.extend(build.outs());
+        }
+        if build.outs().iter().any(|o| self.made_again.contains(o)) {
+            note_made(&outs);
+        }
+    }
+
+    /// Whether ninja would run the step (`RecomputeOutputDirty`): it never ran,
+    /// or by another command, an output is gone, a step before it runs again, or
+    /// an input is newer than its last run or than an output. Every run places
+    /// what a step before it makes, so the time of that is of the run that last
+    /// had to make it.
+    fn runs_again(&self, files: &graph::GraphFiles, build: &Build, outs: &[PathBuf]) -> bool {
+        use crate::placed_before::{depfile_inputs, is_gone, is_replaced, last, made, written};
+        let Some(last) = last(outs).filter(|l| l.command == command_hash(build)) else {
+            return true;
+        };
+        if is_gone(outs) {
+            return true;
+        }
+        let times: Option<Vec<i64>> = outs.iter().map(|o| written(o)).collect();
+        let Some(oldest) = times.and_then(|t| t.into_iter().min()) else {
+            return true;
+        };
+        let replaced = is_replaced(outs);
+        // ninja's record of the headers is older than a file put there.
+        if replaced && build.deps.is_some() {
+            return true;
+        }
+        let mut inputs = build.dirtying_ins().to_vec();
+        let mut unknown = Vec::new();
+        if let Some(depfile) = &build.depfile {
+            let Some(named) = depfile_inputs(Path::new(depfile)) else {
+                return true;
+            };
+            for name in named {
+                match files.lookup(&name) {
+                    Some(f) => inputs.push(f),
+                    None => unknown.push(name),
+                }
+            }
+        }
+        let mut newest = unknown.iter().filter_map(|n| written(Path::new(n))).max();
+        let mut seen = HashSet::default();
+        while let Some(f) = inputs.pop() {
+            if self.made_again.contains(&f) {
+                return true;
+            }
+            if !seen.insert(f) {
+                continue;
+            }
+            if let Some(behind) = self.phony_aliases.get(&f) {
+                inputs.extend(behind);
+            } else if files.by_id[f].input.is_some() && !self.kept_outputs.contains(&f) {
+                newest = newest.max(made(&files.by_id[f].name));
+            } else {
+                newest = newest.max(written(Path::new(&files.by_id[f].name)));
+            }
+        }
+        let by_output = replaced && !build.restat;
+        let since = if by_output {
+            last.at.min(oldest)
+        } else {
+            last.at
+        };
+        newest.is_some_and(|t| t > since)
     }
 
     /// The edge's outputs as a task names them, and those written inside the
@@ -6920,6 +7035,25 @@ impl Runner {
                 first.display()
             );
         }
+        // And for a directory the edge declares: a command that names a file
+        // it writes there finds the earlier run's.
+        let earlier = crate::configure_state::placed_in(&declared, input_set.paths());
+        for p in &earlier {
+            if input_set
+                .get(p)
+                .is_some_and(|i| !matches!(i.derived_path, SingleDerivedPath::Built { .. }))
+            {
+                input_set.remove(p);
+            }
+        }
+        if let Some(first) = earlier.first() {
+            eprintln!(
+                "nix-ninja: {} input(s) in a directory this edge writes dropped, first {} \
+                 (its own output from an earlier pass)",
+                earlier.len(),
+                first.display()
+            );
+        }
         // And for syncqt's `include/<Module>`, where configure also writes
         // (`<Module>Depends`, `<module>exports.h`), so the line between its
         // files and an earlier pass's is the manifest's mtime: CMake writes
@@ -6966,22 +7100,22 @@ impl Runner {
         // which writes its object: the consumer's cc shim writes a fresh
         // one-edge manifest per compile, beside objects an earlier make pass
         // left.
+        let configures =
+            |p: &Path| crate::configure_state::configures_version(build_dir, p, configured()?);
         let configured_outputs = if is_gcc_task {
             Vec::new()
         } else {
             configure_time_outputs(&declared, configured(), |p| {
-                std::fs::symlink_metadata(build_dir.join(p)).ok()
+                std::fs::symlink_metadata(configures(p)?).ok()
             })
         };
         if !configured_outputs.is_empty() {
-            for df in new_opaque_files_because(
-                &self.rpc_client,
-                build_dir,
-                &configured_outputs,
-                "configure-time output",
-            )? {
-                let mut seeded = df.clone();
-                seeded.build_path = Path::new(SEEDED_DIR).join(&df.build_path);
+            let at = |p: &PathBuf| configures(p).unwrap_or_else(|| p.clone());
+            let from: Vec<PathBuf> = configured_outputs.iter().map(at).collect();
+            let why = "configure-time output";
+            let kept = new_opaque_files_because(&self.rpc_client, build_dir, &from, why)?;
+            for (output, mut seeded) in configured_outputs.iter().zip(kept) {
+                seeded.build_path = Path::new(SEEDED_DIR).join(output);
                 input_set.put(seeded);
             }
         }
@@ -8457,6 +8591,7 @@ pub struct BuildDirWalk {
     pub aliases: Vec<(String, String)>,
     pub empty_dirs: Vec<String>,
     pub seen: crate::configure_state::ConfigureState,
+    placed: Arc<crate::configure_state::There>,
 }
 
 /// The build dir as a run finds it, with the record an earlier pass left of
@@ -8475,6 +8610,24 @@ impl ListedBuildDir {
 }
 
 impl BuildDirWalk {
+    /// Leaves out the directories made for what earlier runs placed, where
+    /// configure left nothing in them.
+    fn leave_made_dirs(&mut self, placed: &crate::configure_state::There) {
+        if placed.dirs.is_empty() {
+            return;
+        }
+        let seen = &mut self.seen;
+        let own = seen.dirs.iter().filter(|d| !placed.dirs.contains(*d));
+        let mut held: HashSet<String> = HashSet::default();
+        for p in seen.files.iter().chain(own) {
+            held.extend(p.match_indices('/').map(|(i, _)| p[..i].to_string()));
+        }
+        let made = |d: &String| placed.dirs.contains(d) && !held.contains(d);
+        seen.dirs.retain(|d| !made(d));
+        seen.empty_dirs.retain(|d| !made(d));
+        self.empty_dirs.retain(|d| !made(d));
+    }
+
     /// Leaves out of the uploads what an edge makes: `is_produced(rel)` says
     /// so (a node with an input edge, or a declared depfile). An alias in the
     /// build dir stays one. A link out of it does not: the step that makes the
@@ -8502,11 +8655,24 @@ impl BuildDirWalk {
         self.aliases.retain(|(link, _)| {
             !(is_produced(link) && alias_target_climbs_out(build_dir, &build_dir.join(link)))
         });
+        // One of an earlier run that was changed since is the step's too, in a
+        // directory that a step writes: made again or kept, it is there whole.
+        let placed = std::mem::take(&mut self.placed);
+        let in_produced = |rel: &str| rel.match_indices('/').any(|(i, _)| is_produced(&rel[..i]));
+        let changed = placed.changed.iter().map(String::as_str);
+        let theirs: HashSet<&str> = changed.filter(|rel| in_produced(rel)).collect();
+        if !theirs.is_empty() {
+            self.seen.files.retain(|f| !theirs.contains(f.as_str()));
+            self.aliases
+                .retain(|(link, _)| !theirs.contains(link.as_str()));
+            self.leave_made_dirs(&placed);
+        }
         let aliases = &self.aliases;
         self.uploads.retain(|path| {
             let rel = path.strip_prefix(build_dir).unwrap_or(path);
             let rel = rel.to_string_lossy();
-            let left = is_produced(&rel) && !aliases.iter().any(|(link, _)| **link == *rel);
+            let left = is_produced(&rel) && !aliases.iter().any(|(link, _)| **link == *rel)
+                || theirs.contains(&*rel);
             if left && diag_on() {
                 eprintln!(
                     "nix-ninja: DIAG walk {} -> produced, not uploaded",
@@ -8530,6 +8696,11 @@ pub fn plan_build_dir_walk(
     recorded: Option<&crate::configure_state::ConfigureState>,
 ) -> Result<BuildDirWalk> {
     let left = |rel: &str| recorded.is_none_or(|r| r.files.contains(rel));
+    // Configured anew, the directory holds what runs before that placed.
+    let placed = match recorded {
+        None => crate::configure_state::still_there(build_dir),
+        Some(_) => Default::default(),
+    };
     let mut plan = BuildDirWalk::default();
     let real_bd = std::fs::canonicalize(build_dir).unwrap_or_else(|_| build_dir.to_path_buf());
     for entry in WalkDir::new(build_dir).into_iter().filter_entry(|e| {
@@ -8561,6 +8732,9 @@ pub fn plan_build_dir_walk(
             .strip_prefix(build_dir)
             .map(|r| r.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if placed.files.contains(&rel) {
+            continue;
+        }
         if !rel.is_empty() {
             if entry.file_type().is_dir() {
                 plan.seen.dirs.insert(rel.clone());
@@ -8629,6 +8803,8 @@ pub fn plan_build_dir_walk(
         };
         plan.uploads.push(path);
     }
+    plan.leave_made_dirs(&placed);
+    plan.placed = placed;
     Ok(plan)
 }
 
@@ -9491,16 +9667,14 @@ fn build_task_derivation<'t>(
         .unwrap_or_default();
     // A configure-time copy of a declared output (`SEEDED_DIR`) is copied
     // into place when the command leaves that output absent.
+    let spell = spelled_after(cmdline, &task.build_dir);
     let seeds: Vec<String> = task
         .inputs
         .iter()
         .filter(|i| begins_with(&i.build_path, SEEDED_DIR))
         .filter_map(|i| {
             let out = i.build_path.strip_prefix(SEEDED_DIR).ok()?;
-            let (src, dst) = (
-                shell_quote(&task.build_dir.join(&i.build_path)),
-                shell_quote(&task.build_dir.join(out)),
-            );
+            let (src, dst) = (spell(&i.build_path), spell(out));
             Some(format!("{{ test -e {dst} || cp {src} {dst}; }}"))
         })
         .collect();
@@ -15298,14 +15472,20 @@ struct BisonRun {
     text: Arc<String>,
 }
 
-/// `cmdline` followed by a `touch` of each of `outputs`, spelled from the
-/// directory the command ends in: outside a package build the task's build
-/// directory is not at `build_dir`. A command that changes directory in a way
-/// not read here gets absolute names.
+/// `cmdline` followed by a `touch` of each of `outputs`.
 pub fn with_touched_outputs(cmdline: &str, build_dir: &Path, outputs: &[PathBuf]) -> String {
     if outputs.is_empty() {
         return cmdline.to_string();
     }
+    let spell = spelled_after(cmdline, build_dir);
+    let touched: Vec<String> = outputs.iter().map(|p| spell(p)).collect();
+    format!("{cmdline} && touch {}", touched.join(" "))
+}
+
+/// Spells a path of the build directory from the directory `cmdline` ends in:
+/// outside a package build the task's build directory is not at `build_dir`. A
+/// command that changes directory in a way not read here gets absolute names.
+fn spelled_after<'a>(cmdline: &str, build_dir: &'a Path) -> impl Fn(&Path) -> String + 'a {
     let words: Vec<&str> = cmdline.split_whitespace().collect();
     let base = match (words.iter().filter(|w| **w == "cd").count(), &words[..]) {
         (0, _) => Some(""),
@@ -15313,15 +15493,11 @@ pub fn with_touched_outputs(cmdline: &str, build_dir: &Path, outputs: &[PathBuf]
         _ => None,
     };
     let from = base.map(|b| lexical_join(build_dir, Path::new(b)));
-    let touched: Vec<String> = outputs
-        .iter()
-        .map(|p| {
-            let abs = build_dir.join(p);
-            let rel = from.as_ref().and_then(|f| relative_from(&abs, f));
-            shell_quote(&rel.unwrap_or(abs))
-        })
-        .collect();
-    format!("{cmdline} && touch {}", touched.join(" "))
+    move |p| {
+        let abs = build_dir.join(p);
+        let rel = from.as_ref().and_then(|f| relative_from(&abs, f));
+        shell_quote(&rel.unwrap_or(abs))
+    }
 }
 
 /// A path as one single-quoted shell word.
@@ -27063,6 +27239,19 @@ const BEFORE_A_COMMAND: &[&str] = &[
 /// its own words, or text with its signs in it, as `(cat` or `>out`.
 fn is_of_the_shell(word: &str) -> bool {
     SHELL_WORDS.contains(&word) || word.contains(['(', ')', '<', '>', ';', '$', '\\', '`'])
+}
+
+/// The command as ninja's log has it, with what the response file holds.
+pub fn logged_command(build: &Build) -> Option<String> {
+    let cmd = build.cmdline.as_deref()?;
+    Some(match &build.rspfile {
+        Some(r) if !r.content.is_empty() => format!("{cmd};rspfile={}", r.content),
+        _ => cmd.to_string(),
+    })
+}
+
+fn command_hash(build: &Build) -> u64 {
+    crate::ninja_state::rapidhash(logged_command(build).unwrap_or_default().as_bytes())
 }
 
 /// Programs in command position in shell text; see `script_bare_programs`.
