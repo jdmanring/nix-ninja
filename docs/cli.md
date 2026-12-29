@@ -1,0 +1,126 @@
+# The driver's command line
+
+`nix-ninja` stands in for `ninja`, so in ordinary use CMake or meson calls it
+for you. This page is for the times you call it yourself: producing a
+compilation database, reading the derivation one target becomes, or finding out
+why an option you passed did nothing.
+
+Terms (driver, task, edge, DRV mode, configuration A and B) are defined in
+[the design notes](design.md#terms). How a step's output is kept is under
+[what a step prints](design.md#what-a-step-prints).
+
+## Where it reads and writes
+
+A build writes nothing of its own. There is no `.ninja_log` and no
+`.ninja_deps`: the finished steps are in the Nix store, which is content
+addressed, so there is no local state to mark current or to sweep. This is why
+the four subtools listed under [accepted and ignored](#accepted-and-ignored)
+answer nothing.
+
+## Options
+
+`-t list` prints every subtool. The rest of this table is what the flags do
+to a build.
+
+| option | effect |
+|---|---|
+| `-C DIR` | change to `DIR` before reading anything, as ninja does |
+| `-f FILE` | the build file to read. Default `build.ninja` |
+| `-j N` | steps at a time. `0` (the default) is the core count, as ninja means it |
+| `-k N` | `1` (the default) stops at the first failed step. Any other value continues, which is the same as `NIX_NINJA_KEEP_GOING=1`. The COUNT is not honored: `-k 5` continues without limit, as `-k 0` does |
+| `-v`, `--verbose` | print each step's command and its output on stdout. See [why this is not cosmetic](#why-v-matters) |
+| `--version` | print `1.10.0`, the ninja version CMake and meson read to decide what they generate. It is not this project's version |
+| `--nix-ninja-version` | print this project's version, the one `Cargo.toml` carries |
+| `--system SYSTEM` | the system string written into every derivation, such as `aarch64-linux`. `NIX_NINJA_SYSTEM` is read next, then the host |
+| `--allow-host-commands` | let a step that runs a program from outside the store leave the sandbox. The daemon honors it only under `sandbox = relaxed` |
+| `--store-dir DIR` | the Nix store. Default `/nix/store`, from `NIX_STORE` |
+| `-t TOOL` | run a subtool instead of building |
+
+A target named after `--` (or as the last argument) is what to build. With no
+target the driver builds the `default` statements of the build file, as ninja
+does.
+
+### Why -v matters
+
+Without it, a step's output exists only in its own log, `nix log <drv>`. With
+it, the step declares its transcript as one more output and the driver prints
+it.
+
+This is not a convenience flag. CMake compiles a probe with `-v -Wl,-v` and
+parses the BUILD OUTPUT for the link line, its only source of
+`CMAKE_<LANG>_IMPLICIT_LINK_LIBRARIES`. A build tool that accepts `-v` and
+prints nothing records an empty list and then fails every Fortran link for want
+of `-lgfortran`. A command that fails has no outputs, so its transcript is
+lost with it; the driver runs it once more to print it, and a failed command
+under `-v` can therefore run twice.
+
+## Subtools
+
+| subtool | what it does |
+|---|---|
+| `-t list` | list the subtools |
+| `-t drv TARGET` | print the derivation one named target becomes, as JSON in `nix derivation show`'s shape |
+| `-t compdb [RULES]` | print a compilation database, JSON, on stdout |
+| `-t dynamic-task FILE` | the builder of a dynamic task derivation. You do not run this; the driver re-enters itself |
+
+### -t drv
+
+The derivation printed is the target's own, never its producers'. A target
+resolves to several files and a phony target to files with other names, so
+the driver accepts the name resolving to one derivation and refuses a target
+that spans several, naming that fact rather than printing the first.
+
+`-t drv` emits without building. It cannot therefore show a
+narrowed compile, which exists only after a real drive, or anything an
+emission decides at build time. To see a derivation that was really driven,
+read the pass record: `.nix-ninja-state/<hash of the build directory>/emitted.v1`,
+under `$NIX_BUILD_TOP` inside a build and in the build directory otherwise.
+
+### -t compdb
+
+`-t compdb` answers meson, which sends `-t compdb -x <rules>` to any build
+tool that advertises ninja 1.9 or later.
+
+- **`-x`** expands a response file into the command it names. Without it the
+  entry names the response file, as ninja's own does.
+- **RULES are not honored.** The driver cannot filter entries by rule name and
+  says so on stderr; it emits every edge that asks for dependency scanning
+  instead. Entries are keyed by file, so a superset is safe to consume.
+
+Both the entry count and the refusal to filter go to stderr; the database is the
+only thing on stdout.
+
+## Accepted and ignored
+
+These are accepted because something real passes them, and they change nothing
+here.
+
+| option | why it exists |
+|---|---|
+| `-l N` | ninja throttles on load average. The driver accepts the flag with a warning and does not throttle: load average is not a usable signal on this workload, because a machine can sit at load 20 with no runnable work, its load being all memory-pressure I/O |
+| `--quiet` | the driver's own lines are already progress or errors on stderr, and refusing the flag would exit 2 having built nothing |
+| `-d MODE` | ninja's debug modes do not exist here. This tree's diagnostics are `NIX_NINJA_DIAG` and its neighbours, in the design notes' environment table |
+| `-w FLAG` | warning adjustments. `-w dupbuild=err` asks for duplicate build statements to be an error and is ignored, so this driver is more permissive than the ninja the caller thinks it is running |
+| `-t restat`, `-t clean`, `-t cleandead`, `-t recompact` | all four manage local build state, and there is none. `-t restat` also accepts paths that do not exist, which CMake passes |
+
+An unknown `-t` name is refused with a message naming `-t list`.
+
+## What is data and what is a message
+
+stdout is data: `--version`, `--nix-ninja-version`, `-t list`, `-t drv`'s
+JSON, `-t compdb`'s JSON, and a `-v` build's step output. Everything else is a
+message on stderr, prefixed `nix-ninja:`, `nix-ninja-task:` or
+`nix-ninja-dynamic-task:`. The split is gated, so a script may read stdout and
+ignore stderr, or put stderr in a log and keep stdout for a parser.
+
+Run outside a build, the mode is [configuration A](design.md#terms): the driver
+has each step built by the daemon and links the results into the build
+directory. A step's command runs inside its own derivation either way.
+
+## Environment
+
+Every `NIX_NINJA_*` variable the driver reads is in
+[the design notes](design.md#environment-variables-the-driver-reads). The three
+that select a mode rather than tune one are `NIX_NINJA_DRV`,
+`NIX_NINJA_COLLECT` and `NIX_NINJA_INSTALL`, and the package builders set
+them ([Packaging](packaging.md)).

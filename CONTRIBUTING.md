@@ -53,7 +53,8 @@ row: each names a commit, and a gate or a test that is here.
 
 The words these documents use in a sense of their own (configuration A, B and C,
 the consumer, re-key, knob, reader) are defined in
-[the design notes](./docs/design.md#terms).
+[the design notes](./docs/design.md#terms). The driver's own options and
+subtools are in [the command line](./docs/cli.md).
 
 ## Project Structure
 

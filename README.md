@@ -135,6 +135,7 @@ is the original demonstration of the project and shows an older folder layout.
 | what is supported and tested today | [Status](docs/STATUS.md) |
 | what a term such as re-key, knob or configuration B means | [Terms](docs/design.md#terms) |
 | how the driver works, and the variables it reads | [Design notes](docs/design.md) |
+| what the driver's own options and subtools do | [The command line](docs/cli.md) |
 | how headers of generated sources are found | [Dynamic dependency inference](docs/dynamic-deps.md) |
 | what a Nix dynamic derivation is | [Dynamic derivations](docs/dynamic-derivations.md) |
 | whether it is faster than Ninja, with the measurements | [The comparison](docs/ROADMAP.md#07-the-comparison) |
@@ -144,6 +145,7 @@ is the original demonstration of the project and shows an older folder layout.
 | how an AI assistant should use or change this project | [AGENTS.md](AGENTS.md) |
 | which test script to run for a change, and how to add one | [The gates](gates/README.md) |
 | what each benchmark record is | [Records](bench/records/README.md) |
+| what became of each issue inherited from upstream | [Inherited issues](docs/todo.md) |
 
 ## Contributing
 

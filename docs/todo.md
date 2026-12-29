@@ -1,8 +1,9 @@
 # Inherited issues
 
 The issues that came with the project from upstream, and what became of each.
-The plan is [the roadmap](./ROADMAP.md); this page is only the record of where
-the inherited list stands. Issue numbers are upstream's.
+This is not the list of open work: the plan is [the roadmap](./ROADMAP.md), and
+this page only says where each inherited issue stands. Issue numbers are
+upstream's.
 
 ## Open
 

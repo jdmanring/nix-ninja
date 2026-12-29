@@ -131,6 +131,9 @@ what is installed: `install(TARGETS ...)` for CMake, `install: true` for meson.
 | `is not tracked by Git` | `git add flake.nix` was left out | run it, then build again |
 | `--materialize ...: No such file or directory` | the project installs nothing | ask the person whether to add the install line of step 3 to the build file |
 | `1 dependency failed` | an earlier step failed | find that step's own error, higher up |
+| `resolved to a path outside the Nix store` | the driver looked up one of the tools IT needs (`bash`, `nix`, `patchelf`, `sed`, `awk`, `m4` and a few more) and PATH found it outside the store. This only happens outside a derivation, from a shell. Most of these are optional and an unresolved one contributes nothing; the run stops only when one the driver cannot do without is missing | run the driver from a `nix shell` that provides it (see "Without a package" in Packaging), or build inside the package |
+| `Failed to find NAME: cannot find binary path` | `NAME` is a tool the DRIVER needs and PATH does not have, which is the same fault as the row above from the other side | run it from the `nix shell` of Packaging's "Without a package" |
+| `No such file or directory` for a file the project has, inside a step | the build file does not declare that file, so the step never received it | see below |
 | a file not found in a step, though the project has it | perhaps a defect of nix-ninja | see below |
 
 These warnings are harmless. Do not try to fix them: `Ignoring dynamic
@@ -181,3 +184,11 @@ a pull request: a fix comes with a test that fails without it.
   the terms.
 - [The known faults](docs/ROADMAP.md#known-faults) are the list to compare a
   failure with before you look for a new cause.
+- [The driver's command line](docs/cli.md) says what its own options and
+  subtools do, and which of them change nothing.
+- To say which test script a change needs, read [the gates](gates/README.md);
+  a fix comes with a gate that fails without it.
+- If you use the `gh` CLI here, pass `--repo jdmanring/nix-ninja` on every
+  call: with two remotes it otherwise answers about the original project
+  ([CONTRIBUTING](CONTRIBUTING.md#the-gh-cli-reads-the-wrong-repository-here)
+  says why).
