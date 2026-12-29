@@ -96,9 +96,10 @@ try:
 except (OSError, subprocess.CalledProcessError):
     tracked = None
 if tracked is not None:
-    bad = [p for p in tracked if any(s.startswith('.') for s in p.split('/'))]
+    bad = [p for p in tracked
+           if any(s.startswith('.') or s == 'local' for s in p.split('/'))]
     if bad:
-        print("NO ANSWER: tracked Rust lives under a dot-directory, which the walk skips:",
+        print("NO ANSWER: tracked Rust lives under a directory the walk skips:",
               file=sys.stderr)
         for p in bad[:5]:
             print("  " + p, file=sys.stderr)
@@ -110,9 +111,13 @@ for dirpath, dirnames, filenames in os.walk(root):
     # and report 15922 pairs where a pristine clone reports 421. The verdict was
     # not wrong about the pairs it found, it was about a DIFFERENT POPULATION,
     # which is the shape this project records for a gate whose tree is not the
-    # tree claimed.
+    # tree claimed. `local/` IS THE SAME CASE and is skipped by the same test: it
+    # is a separately versioned private tree, so a working copy holds the corpus's
+    # own source dumps (`local/runs/*/variantA.rs`) beside this tree's crate, and
+    # the run reported 721 pairs where a clone reports 4. The ratchet above asks
+    # git, and git tracks nothing under it.
     dirnames[:] = [d for d in dirnames
-                   if d not in ('target', 'vendor-n2') and not d.startswith('.')]
+                   if d not in ('target', 'vendor-n2', 'local') and not d.startswith('.')]
     for fn in filenames:
         if not fn.endswith('.rs'):
             continue

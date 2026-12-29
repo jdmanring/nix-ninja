@@ -79,10 +79,11 @@ for f in gates/*.sh; do
     bad=$((bad + 1))
   fi
   hits=$(command grep -vE '^[[:space:]]*#' "$f" \
-    | command grep -nE 'getFlake[[:space:]]*(\([[:space:]]*toString|\\?"[$/])')
-  # A variable that holds a whole reference is not a path.
-  for v in $(sed -nE 's/^[[:space:]]*([A-Z]+)="?git\+file.*/\1/p' "$f"); do
-    hits=$(printf '%s\n' "$hits" | command grep -vE "getFlake \\\\\"[$]\{?$v\b")
+    | command grep -nE 'getFlake[[:space:]]*(\([[:space:]]*toString|"[^"]*[/$])')
+  # A variable that holds a whole reference is not a path: its getFlake
+  # argument is `$FLAKE`, never the directory.
+  for v in $(sed -nE 's/^[[:space:]]*([A-Z]+)=.*git\+file.*/\1/p' "$f" | sort -u); do
+    hits=$(printf '%s\n' "$hits" | command grep -vF "getFlake \"\$$v")
   done
   if [ -n "$hits" ]; then
     echo "FAIL path-flake eval      $(basename "$f")"
