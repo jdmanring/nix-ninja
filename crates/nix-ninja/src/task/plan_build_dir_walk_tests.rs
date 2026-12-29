@@ -22,9 +22,9 @@ fn plan_build_dir_walk(
 }
 
 /// x265's archives: a link out of the build dir rides as a link and as
-/// content, whether or not an edge makes the name.
+/// content, but not where an edge makes the name.
 #[test]
-fn an_uploaded_alias_is_kept_though_an_edge_makes_it() {
+fn a_link_out_of_the_tree_is_not_left_where_an_edge_writes() {
     let d = Scratch::new(format!("nn-walkalias-{}", std::process::id()));
     let bd = d.join("build");
     std::fs::create_dir_all(&bd).unwrap();
@@ -32,14 +32,14 @@ fn an_uploaded_alias_is_kept_though_an_edge_makes_it() {
     std::fs::write(d.join("src/data.txt"), "data").unwrap();
     std::fs::write(bd.join("plain.txt"), "plain").unwrap();
     std::os::unix::fs::symlink("../src/data.txt", bd.join("data.txt")).unwrap();
-    let plan = plan_build_dir_walk(&bd, None, |_| true).unwrap();
-    let aliased = plan.aliases.iter().any(|(l, _)| l == "data.txt");
-    let kept: BTreeSet<String> = aliased
-        .then(|| "data.txt".to_string())
-        .into_iter()
-        .collect();
-    assert!(aliased, "the link is an alias");
-    assert_eq!(rels(&bd, &plan.uploads), kept);
+    std::os::unix::fs::symlink("plain.txt", bd.join("name.txt")).unwrap();
+    for made in [false, true] {
+        let plan = plan_build_dir_walk(&bd, None, |_| made).unwrap();
+        let links: Vec<&str> = plan.aliases.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(links.contains(&"data.txt"), !made, "a link out");
+        assert!(links.contains(&"name.txt"), "a name in the tree");
+        assert_eq!(rels(&bd, &plan.uploads).contains("data.txt"), !made);
+    }
 }
 
 #[test]

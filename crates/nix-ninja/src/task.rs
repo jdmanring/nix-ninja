@@ -8476,8 +8476,9 @@ impl ListedBuildDir {
 
 impl BuildDirWalk {
     /// Leaves out of the uploads what an edge makes: `is_produced(rel)` says
-    /// so (a node with an input edge, or a declared depfile). An alias that
-    /// is uploaded too keeps its upload.
+    /// so (a node with an input edge, or a declared depfile). An alias in the
+    /// build dir stays one. A link out of it does not: the step that makes the
+    /// file would write through it, to where its sandbox has nothing.
     ///
     /// A file the graph produces is not this walk's to name, and
     /// not its to upload either. The walk runs before any task is
@@ -8498,6 +8499,9 @@ impl BuildDirWalk {
     /// switch the blanket off for every later task. The producing
     /// edge keeps the node and the walk pays nothing for it.
     pub fn leave_produced(&mut self, build_dir: &Path, is_produced: impl Fn(&str) -> bool) {
+        self.aliases.retain(|(link, _)| {
+            !(is_produced(link) && alias_target_climbs_out(build_dir, &build_dir.join(link)))
+        });
         let aliases = &self.aliases;
         self.uploads.retain(|path| {
             let rel = path.strip_prefix(build_dir).unwrap_or(path);
