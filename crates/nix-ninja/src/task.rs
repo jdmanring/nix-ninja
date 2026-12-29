@@ -4457,7 +4457,9 @@ impl Runner {
     /// what a step before it makes, so the time of that is of the run that last
     /// had to make it.
     fn runs_again(&self, files: &graph::GraphFiles, build: &Build, outs: &[PathBuf]) -> bool {
-        use crate::placed_before::{depfile_inputs, is_gone, is_replaced, last, made, written};
+        use crate::placed_before::{
+            depfile_inputs, is_gone, is_replaced, last, made, made_or_written, written,
+        };
         let Some(last) = last(outs).filter(|l| l.command == command_hash(build)) else {
             return true;
         };
@@ -4486,7 +4488,7 @@ impl Runner {
                 }
             }
         }
-        let mut newest = unknown.iter().filter_map(|n| written(Path::new(n))).max();
+        let mut newest = unknown.iter().filter_map(|n| made_or_written(n)).max();
         let mut seen = HashSet::default();
         while let Some(f) = inputs.pop() {
             if self.made_again.contains(&f) {
@@ -4500,7 +4502,7 @@ impl Runner {
             } else if files.by_id[f].input.is_some() && !self.kept_outputs.contains(&f) {
                 newest = newest.max(made(&files.by_id[f].name));
             } else {
-                newest = newest.max(written(Path::new(&files.by_id[f].name)));
+                newest = newest.max(made_or_written(&files.by_id[f].name));
             }
         }
         let by_output = replaced && !build.restat;
@@ -7801,6 +7803,9 @@ impl Runner {
                 first.display()
             );
         }
+        // A query builds nothing, and cannot know what a directory holds.
+        let queries = self.config.is_output_derivation || self.config.emit_only;
+        let mut below_made = !queries && input_set.holds_below_made();
         let mut inputs = input_set.into_files();
         // Normalize away `.` components and dedup exact repeats: the same
         // file can enter input_set under two spellings of one destination
@@ -7837,7 +7842,12 @@ impl Runner {
                 self.build_dir_inputs.values(),
                 &self.tree_writer_outs,
             );
+            below_made |= !queries && !left.is_empty();
             inputs.extend(left);
+        }
+        if below_made {
+            let made = inputs.clone();
+            leave_to_trees(&self.rpc_client, &self.config.store_dir, &made, &mut inputs)?;
         }
         made_first_each_once(&mut inputs);
         // A link carried as text is not also carried as content. A command
@@ -9877,7 +9887,10 @@ fn build_task_derivation<'t>(
             |(p, _)| p.display().to_string(),
         );
         match moc_walk(rpc_client, task, scan, seeds) {
-            Ok(found) => {
+            Ok(mut found) => {
+                if task.local_mode {
+                    leave_to_trees(rpc_client, &task.store_dir, &task.inputs, &mut found.deps)?;
+                }
                 eprintln!(
                     "nix-ninja: moc {rsp}: {} include(s) carried, {} store path(s), \
                      from {} seed(s)",
@@ -11569,6 +11582,19 @@ fn handle_derivation_result(
                 t_realise.elapsed().as_micros() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
+
+            // What the first walk found on the disk in a directory that a step
+            // makes is there no more: this one reads the directory.
+            if made.hold_a_tree() {
+                let is_over = |f: &&DerivedFile| {
+                    matches!(f.derived_path, SingleDerivedPath::Opaque(_))
+                        && made.paths.contains_key(&f.build_path)
+                };
+                let over: Vec<DerivedFile> = lines.iter().filter(is_over).cloned().collect();
+                for f in &over {
+                    lines.remove(f);
+                }
+            }
 
             // The narrowing walk reads the realised view discovery reads,
             // the trees among the inputs opened. Only a compile is
@@ -16903,6 +16929,61 @@ pub fn reached_tree_inputs(
         .collect();
     out.extend(extra);
     (out, multi)
+}
+
+/// Each file of the disk among `files` with each directory above it that a
+/// step makes, of those in `made`. No object is a directory, and most of what a
+/// link reads is one.
+pub fn below_trees<'a>(
+    made: &'a [DerivedFile],
+    files: &'a [DerivedFile],
+) -> Vec<(&'a DerivedFile, &'a DerivedFile)> {
+    let is_made = |d: &&DerivedFile| matches!(d.derived_path, SingleDerivedPath::Built { .. });
+    let mut at: HashMap<&Path, Vec<&DerivedFile>> = HashMap::default();
+    for d in made.iter().filter(is_made) {
+        if !d.build_path.as_os_str().as_encoded_bytes().ends_with(b".o") {
+            at.entry(&d.build_path).or_default().push(d);
+        }
+    }
+    let mut below = Vec::new();
+    if at.is_empty() {
+        return below;
+    }
+    for file in files.iter().filter(|d| !is_made(d)) {
+        let above = file.build_path.ancestors().skip(1);
+        let trees = above.filter_map(|a| at.get(a)).flatten();
+        below.extend(trees.map(|tree| (file, *tree)));
+    }
+    below
+}
+
+/// Drops each file of the disk from `files` that a directory of `made` holds:
+/// the step that makes the directory has written over it.
+fn leave_to_trees(
+    rpc_client: &BuilderRpcClient,
+    store_dir: &StoreDir,
+    made: &[DerivedFile],
+    files: &mut Vec<DerivedFile>,
+) -> Result<()> {
+    let below = below_trees(made, files);
+    let trees: BTreeSet<&DerivedFile> = below.iter().map(|(_, tree)| *tree).collect();
+    let mut held: HashSet<PathBuf> = HashSet::default();
+    // One at a time: several can have one place.
+    for tree in trees {
+        let built = local::build_derived_files(rpc_client, store_dir, std::slice::from_ref(tree))
+            .with_context(|| format!("building {}", tree.build_path.display()))?;
+        let at = &built[&tree.build_path];
+        for (file, _) in below.iter().filter(|(_, t)| *t == tree) {
+            let rel = file.build_path.strip_prefix(&tree.build_path);
+            if rel.is_ok_and(|rel| std::fs::symlink_metadata(at.join(rel)).is_ok()) {
+                held.insert(file.build_path.clone());
+            }
+        }
+    }
+    files.retain(|f| {
+        matches!(f.derived_path, SingleDerivedPath::Built { .. }) || !held.contains(&f.build_path)
+    });
+    Ok(())
 }
 
 /// The files configure left inside a directory that a task carries as a

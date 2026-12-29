@@ -314,6 +314,8 @@ fn run() -> Result<()> {
     if env::var_os("NIX_NINJA_COPY_INPUTS").is_some() {
         archive_copy.extend(inputs.iter().map(|i| i.build_path.clone()));
     }
+    // The command may write over whatever is in a directory that it fills.
+    archive_copy.extend(below_any(&inputs, &outputs).cloned());
     // Over a copied source tree an input replaces the configure-time file.
     // Named from the build directory, which this process is in: the kernel looks
     // up a full path from the root for each.
@@ -325,6 +327,14 @@ fn run() -> Result<()> {
         &archive_copy,
     )
     .with_context(|| format!("placing inputs in {}", build_dir.display()))?;
+    // An output can be in a directory that another step filled, and there it is
+    // a link into the store until the command writes it.
+    for output in below_any(&outputs, &inputs) {
+        match fs::read_link(output) {
+            Ok(from) if from.is_absolute() && from.is_file() => writable_copy(&from, output)?,
+            _ => {}
+        }
+    }
     for tree in &edit_in_place {
         let dst = build_dir.join(&tree.build_path);
         let src = tree.absolute_path(&cli.store_dir);
@@ -334,35 +344,9 @@ fn run() -> Result<()> {
         if src.is_dir() {
             copy_tree(&src, &dst, |from, to| std::fs::copy(from, to))?;
         } else if let Some(parent) = dst.parent() {
-            // The destination may already be the store link, because a
-            // previous pass or an earlier placement put it there; `fs::copy`
-            // then opens the LINK's target, which is read-only, and dies
-            // EACCES (measured: "copy(...): Permission denied"). The link has
-            // to go first.
             fs::create_dir_all(parent)
                 .map_err(|e| anyhow::anyhow!("create_dir_all({}): {e}", parent.display()))?;
-            if fs::symlink_metadata(&dst).is_ok() {
-                fs::remove_file(&dst).map_err(|e| {
-                    anyhow::anyhow!(
-                        "remove_file({}) before copying its input: {e}",
-                        dst.display()
-                    )
-                })?;
-            }
-            fs::copy(&src, &dst).map_err(|e| {
-                anyhow::anyhow!("copy({} -> {}): {e}", src.display(), dst.display())
-            })?;
-            // The store's mode is 0444 and `fs::copy` carries it, which would
-            // leave the file as unwritable as the link it replaces and move
-            // the failure one step rather than removing it. Owner-write only,
-            // the same `mode() | 0o200` this tree uses in
-            // `local::write_restored`: `set_readonly(false)` would clear every
-            // write bit and make the file world-writable, which clippy
-            // refuses and which is not what a build tree needs.
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = fs::metadata(&dst)?.permissions();
-            perms.set_mode(perms.mode() | 0o200);
-            fs::set_permissions(&dst, perms)?;
+            writable_copy(&src, &dst)?;
         }
     }
 
@@ -1121,6 +1105,44 @@ mod producer_alias_tests {
         // a target with a separator: only `contains('/')` refuses it
         assert!(same_dir_aliases("orc/l.so=sub/l.so.1").is_empty());
     }
+}
+
+/// The paths of `files` that are below one of `dirs`.
+fn below_any<'a>(
+    files: &'a [DerivedFile],
+    dirs: &'a [DerivedFile],
+) -> impl Iterator<Item = &'a PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let below = |path: &[u8], dir: &[u8]| {
+        path.len() > dir.len() && path[dir.len()] == b'/' && path.starts_with(dir)
+    };
+    files.iter().map(|i| &i.build_path).filter(move |p| {
+        let p = p.as_os_str().as_bytes();
+        dirs.iter()
+            .any(|d| below(p, d.build_path.as_os_str().as_bytes()))
+    })
+}
+
+/// Puts a copy of `src` at `dst` that the command can write. What is there can
+/// be a link to `src`, through which `fs::copy` would write into the store, so it
+/// goes first; and the copy takes the store's mode, which nobody may write.
+/// `set_readonly(false)` would let everybody.
+fn writable_copy(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if fs::symlink_metadata(dst).is_ok() {
+        fs::remove_file(dst).map_err(|e| {
+            anyhow::anyhow!(
+                "remove_file({}) before copying its input: {e}",
+                dst.display()
+            )
+        })?;
+    }
+    fs::copy(src, dst)
+        .map_err(|e| anyhow::anyhow!("copy({} -> {}): {e}", src.display(), dst.display()))?;
+    let mut perms = fs::metadata(dst)?.permissions();
+    perms.set_mode(perms.mode() | 0o200);
+    fs::set_permissions(dst, perms)?;
+    Ok(())
 }
 
 /// Split the inputs into the ones the command edits in place and the rest.
@@ -2150,6 +2172,28 @@ mod edit_in_place_tests {
             &format!("/nix/store/00000000000000000000000000000000-x:{build_path}"),
         )
         .unwrap()
+    }
+
+    /// What is below a directory, and not what only begins as its name does. The
+    /// copy of a file that a link leads to is the command's own.
+    #[test]
+    fn a_file_below_an_output_is_the_command_s_own() {
+        let files = ["pages/one", "pages/sub/x", "pages", "pagesx/one", "one"].map(df);
+        let below = super::below_any(&files, std::slice::from_ref(&files[2]));
+        let below: Vec<_> = below.map(|p| p.to_str().unwrap()).collect();
+        assert_eq!(below, ["pages/one", "pages/sub/x"]);
+
+        let dir = std::env::temp_dir().join(format!("nn-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (store, at) = (dir.join("store"), dir.join("one"));
+        std::fs::write(&store, "first").unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o444);
+        std::fs::set_permissions(&store, mode).unwrap();
+        std::os::unix::fs::symlink(&store, &at).unwrap();
+        super::writable_copy(&store, &at).unwrap();
+        std::fs::write(&at, "second").unwrap();
+        assert_eq!(std::fs::read_to_string(&store).unwrap(), "first");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A file that is both an input and a declared output is written by the

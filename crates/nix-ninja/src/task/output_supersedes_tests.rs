@@ -122,3 +122,66 @@ fn independent_writers_of_one_tree_all_survive() {
         super::files_left_in_trees(std::slice::from_ref(&upload), all.iter(), &outs).is_empty()
     );
 }
+
+/// A file of the disk is held to each directory above it that a step makes, and
+/// to none that only begins with the same letters, that is an upload itself, or
+/// that is named as an object is.
+#[test]
+fn a_file_is_below_the_directories_that_steps_make() {
+    use crate::derived::{DerivedFile, InputSet};
+    use harmonia_store_derivation::derived_path::SingleDerivedPath;
+    use harmonia_store_path::StoreDir;
+    use std::path::Path;
+    use std::sync::Arc;
+    let store = StoreDir::new(Path::new("/nix/store")).unwrap();
+    let path = |name: &str| {
+        let path = format!("/nix/store/95s00phgrda36g09s74vcc9qs3fppm7c-{name}");
+        SingleDerivedPath::Opaque(store.parse(&path).unwrap())
+    };
+    let upload = |at: &str| DerivedFile::new(path("x"), at.into(), None);
+    let made = |at: &str| {
+        let step = SingleDerivedPath::Built {
+            drv_path: Arc::new(path("step.drv")),
+            output: "out".parse().unwrap(),
+        };
+        DerivedFile::new(step, at.into(), None)
+    };
+    let all = [
+        made("pages"),
+        made("pages/sub"),
+        made("odd.o"),
+        made("read.txt"),
+        upload("up"),
+        upload("pages/one"),
+        upload("pages/sub/three"),
+        upload("pages.txt"),
+        upload("pagesx/one"),
+        upload("up/one"),
+        upload("one"),
+    ];
+    let below = super::below_trees(&all, &all);
+    let mut below: Vec<_> = below
+        .iter()
+        .map(|(f, t)| {
+            (
+                f.build_path.to_str().unwrap(),
+                t.build_path.to_str().unwrap(),
+            )
+        })
+        .collect();
+    below.sort_unstable();
+    let want = [
+        ("pages/one", "pages"),
+        ("pages/sub/three", "pages"),
+        ("pages/sub/three", "pages/sub"),
+    ];
+    assert_eq!(below, want);
+
+    let holds = |files: &[usize]| {
+        let mut set = InputSet::default();
+        files.iter().for_each(|at| set.put(all[*at].clone()));
+        set.holds_below_made()
+    };
+    assert!(holds(&[0, 5]) && holds(&[1, 6]) && holds(&[0, 7, 8, 9, 10, 6]));
+    assert!(!holds(&[0, 1, 3, 7, 8, 10]) && !holds(&[4, 9]) && !holds(&[5, 6]) && !holds(&[1, 5]));
+}

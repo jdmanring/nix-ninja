@@ -389,6 +389,10 @@ fn place_realised(
         .filter(|df| df.absolute_path(store_dir).is_dir())
     {
         crate::placed_before::make_way(&tree.build_path)?;
+        let (from, to) = (tree.absolute_path(store_dir), prefix.join(&tree.build_path));
+        if let Some(began) = crate::ninja_state::started() {
+            clear_changed(&from, &to, began)?;
+        }
     }
     create_symlinks(prefix, store_dir, others.iter().map(|df| &***df), true)?;
     refresh_placed_mtimes(prefix, store_dir, &others)?;
@@ -563,6 +567,35 @@ fn place_file(src: &Path, dest: &Path, bytes: Option<&[u8]>) -> std::io::Result<
     })
 }
 
+/// Removes each file below `now` that the step's directory `tree` holds with
+/// other bytes: the step wrote over what configure left there. One written
+/// since the run began was placed by the run, under its own name.
+fn clear_changed(tree: &Path, now: &Path, began: std::time::SystemTime) -> std::io::Result<()> {
+    let there = match std::fs::read_dir(now) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        there => there?,
+    };
+    for entry in there {
+        let entry = entry?;
+        let (made, now) = (tree.join(entry.file_name()), entry.path());
+        let Ok(new) = std::fs::metadata(&made) else {
+            continue;
+        };
+        if entry.file_type()?.is_dir() {
+            if new.is_dir() {
+                clear_changed(&made, &now, began)?;
+            }
+        } else if new.is_file() && entry.metadata()?.modified()? < began {
+            let is_same = std::fs::metadata(&now).is_ok_and(|m| m.len() == new.len())
+                && std::fs::read(&now)? == std::fs::read(&made)?;
+            if !is_same {
+                std::fs::remove_file(&now)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Gives the files of every placed tree what `place_file` gives a file.
 /// `create_symlinks` links a directory input's contents rather than the
 /// directory, and each of those links reads as mtime 1. Left so, an autogen or
@@ -600,8 +633,18 @@ fn refresh_tree_mtimes(src: &Path, dest: &Path) -> std::io::Result<()> {
             // A name, as it is in the tree: what it leads to is seen to there.
         } else if from.is_dir() {
             refresh_tree_mtimes(&from, &to)?;
-        } else if to.is_symlink() && placement_is_ours(&to, &from) {
-            place_file(&from, &to, None)?;
+        } else if to.is_symlink() {
+            if placement_is_ours(&to, &from) {
+                place_file(&from, &to, None)?;
+            }
+        } else {
+            // One that was placed as a copy has the time of the store, and may
+            // be written.
+            let (is, was) = (std::fs::metadata(&to)?, entry.metadata()?);
+            let same = (is.mtime(), is.len()) == (was.mtime(), was.len());
+            if same && is.mode() & 0o200 != 0 {
+                std::fs::File::open(&to)?.set_modified(std::time::SystemTime::now())?;
+            }
         }
     }
     Ok(())
@@ -1395,6 +1438,11 @@ mod refresh_tree_mtimes_tests {
             std::os::unix::fs::PermissionsExt::from_mode(0o444),
         )
         .unwrap();
+        // A header is placed as a copy, with the store's time.
+        for p in [store.join("n.h"), build.join("n.h")] {
+            std::fs::write(&p, b"#define N 1").unwrap();
+            stamp(&p);
+        }
 
         let store_dir = StoreDir::new(&store_root).unwrap();
         let df =
@@ -1407,6 +1455,15 @@ mod refresh_tree_mtimes_tests {
                 .unwrap(),
             one,
             "a file the build tree held inside a placed tree keeps its time"
+        );
+
+        let time = std::fs::metadata(build.join("n.h"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert!(
+            time > one,
+            "a header placed as a copy is as new as the rest"
         );
 
         for placed in ["moc_a.cpp", "sub/moc_b.cpp"] {
@@ -1773,6 +1830,42 @@ mod placed_mtime_tests {
         assert!(placement_is_ours(&dest_real, &src_real));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory that a step made takes the place of what configure left in it
+    /// where the bytes differ, whatever the length. What the run placed under its
+    /// own name stays, and so does what the step did not write.
+    #[test]
+    fn a_made_directory_replaces_what_configure_left() {
+        let dir = std::env::temp_dir().join(format!("nn-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let began = old + std::time::Duration::from_secs(10);
+        let put = |at: &str, text: &str, time: std::time::SystemTime| {
+            let at = dir.join(at);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, text).unwrap();
+            std::fs::File::open(&at)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        for at in ["same", "size", "bytes", "own", "sub/bytes", "kind/file"] {
+            put(&format!("tree/{at}"), "new", began);
+        }
+        put("now/same", "new", old);
+        put("now/size", "older", old);
+        put("now/bytes", "old", old);
+        put("now/own", "mine", began);
+        put("now/sub/bytes", "old", old);
+        put("now/sub/left", "left", old);
+        put("now/kind", "a file where the step has a directory", old);
+        super::clear_changed(&dir.join("tree"), &dir.join("now"), began).unwrap();
+        let there = |at: &str| dir.join("now").join(at).exists();
+        assert!(!there("size") && !there("bytes") && !there("sub/bytes"));
+        assert!(there("same") && there("own") && there("sub/left") && there("kind"));
+        super::clear_changed(&dir.join("tree"), &dir.join("none"), began).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The alias case, which is a regression this guard exists to prevent.

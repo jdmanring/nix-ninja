@@ -492,6 +492,24 @@ impl InputSet {
         files.into_iter().flatten()
     }
 
+    /// Whether a file of the disk is in a directory that a step makes. Files
+    /// arrive a directory at a time, so each of those is asked about once.
+    pub fn holds_below_made(&self) -> bool {
+        let is_made = |f: &DerivedFile| matches!(f.derived_path, SingleDerivedPath::Built { .. });
+        if !self.iter().any(is_made) {
+            return false;
+        }
+        let mut last = None;
+        self.iter().filter(|f| !is_made(f)).any(|file| {
+            let dir = file.build_path.parent();
+            if last.replace(dir) == Some(dir) {
+                return false;
+            }
+            let above = dir.into_iter().flat_map(Path::ancestors);
+            above.filter_map(|a| self.get(a)).any(is_made)
+        })
+    }
+
     pub fn get(&self, build_path: &Path) -> Option<&DerivedFile> {
         self.files.get(build_path).map(|f| &f.0)
     }

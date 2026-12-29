@@ -267,6 +267,23 @@ pub fn note(outputs: &[PathBuf], command: impl FnOnce() -> u64) {
     }
 }
 
+/// When a file that a depfile names was made. One in a directory that a step
+/// writes is as new as that step where it is as placed: placing it gave it the
+/// time of that, which is after the step that read it was done.
+pub fn made_or_written(name: &str) -> Option<i64> {
+    let as_placed = |before: &Before| {
+        let step = before.maker(name)?;
+        let (st, _) = step.files.iter().find(|(_, rel)| rel == name)?;
+        let there = std::fs::symlink_metadata(before.build_dir.join(name));
+        let there = there.or_else(|_| std::fs::symlink_metadata(before.aside.join(name)));
+        there
+            .is_ok_and(|m| stamp(&m) == *st)
+            .then_some(step.last.made)
+    };
+    let made = BEFORE.lock().unwrap().as_ref().and_then(as_placed);
+    made.or_else(|| written(Path::new(name)))
+}
+
 /// When `path` was written, wherever this pass has it. None: it is gone.
 pub fn written(path: &Path) -> Option<i64> {
     let before = BEFORE.lock().unwrap();
@@ -344,21 +361,26 @@ pub fn make_way(output: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let files = step.files.iter().map(|(_, rel)| Path::new(rel));
-    remove_below(&before.build_dir, Path::new(output), files)
+    remove_below(&before.build_dir, Path::new(output), files, began())
 }
 
-/// Removes those of `files` that are below `output`. A directory of it that is
-/// a link now was put there by somebody else, and what it leads to is not ours.
+/// Removes those of `files` that are below `output`, but for what this run, which
+/// `began` then, has placed there under its own name. A directory of it that is a link now was put
+/// there by somebody else, and what it leads to is not ours.
 fn remove_below<'a>(
     build_dir: &Path,
     output: &Path,
     files: impl Iterator<Item = &'a Path>,
+    began: i64,
 ) -> std::io::Result<()> {
     let root = build_dir.canonicalize()?;
     for rel in files.filter(|rel| rel.starts_with(output) && *rel != output) {
         let Some(dir) = rel.parent() else { continue };
         let is_ours = |real: PathBuf| real == root.join(dir);
         if !build_dir.join(dir).canonicalize().is_ok_and(is_ours) {
+            continue;
+        }
+        if crate::ninja_state::mtime_ns(&build_dir.join(rel)).is_some_and(|t| t >= began) {
             continue;
         }
         match std::fs::remove_file(build_dir.join(rel)) {
@@ -377,6 +399,18 @@ pub fn write(state: &Path) -> std::io::Result<()> {
     };
     let began = began();
     let mut steps = before.steps;
+    // A directory that stays can hold a file that another step made anew.
+    if !before.kept.is_empty() {
+        let made = before.met.keys().filter(|k| !before.kept.contains(*k));
+        let made: rustc_hash::FxHashSet<&str> = made.flat_map(|k| k.split('\0')).collect();
+        let kept = steps.iter_mut().filter(|(k, _)| before.kept.contains(*k));
+        let files = kept.flat_map(|(_, step)| &mut step.files);
+        for (st, rel) in files.filter(|(_, rel)| made.contains(&**rel)) {
+            if let Ok(meta) = std::fs::symlink_metadata(before.build_dir.join(rel)) {
+                *st = stamp(&meta);
+            }
+        }
+    }
     for (key, command) in &before.met {
         if before.kept.contains(key) {
             continue;
@@ -511,8 +545,32 @@ mod tests {
         std::fs::remove_dir_all(&top).unwrap();
     }
 
-    /// Only files in the output itself go: not one that a link leads to, and
-    /// not one that a damaged record names outside it.
+    /// A header in a step's directory is as new as the step while it is as it
+    /// was placed, and one put there since as its own time says.
+    #[test]
+    fn a_header_in_a_step_s_directory_is_as_new_as_the_step() {
+        let _g = crate::configure_state::PASS_TEST_LOCK.lock().unwrap();
+        let top = std::env::temp_dir().join(format!("nn-made-or-{}", std::process::id()));
+        let (build, state) = (top.join("b"), top.join("s"));
+        std::fs::create_dir_all(build.join("inc")).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        let header = build.join("inc/n.h");
+        std::fs::write(&header, "1").unwrap();
+        let st = stamp(&std::fs::metadata(&header).unwrap());
+        let record = format!("/s/a.drv\t9\t7\t8\tab\t0\tinc\n\t{st}\tinc/n.h\n");
+        std::fs::write(state.join(RECORD), record).unwrap();
+        read(&state, &build, true);
+        assert_eq!(made_or_written("inc/n.h"), Some(7));
+        std::fs::write(&header, "22").unwrap();
+        assert_eq!(made_or_written("inc/n.h"), written(Path::new("inc/n.h")));
+        assert!(made_or_written("inc/n.h") > Some(9));
+        assert_eq!(made_or_written("inc/none.h"), None);
+        *BEFORE.lock().unwrap() = None;
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// Only files in the output itself go: not one that a link leads to, not
+    /// one that a damaged record names outside it, and none that this run placed.
     #[test]
     fn what_a_link_leads_to_stays() {
         let top = std::env::temp_dir().join(format!("nn-make-way-{}", std::process::id()));
@@ -526,7 +584,9 @@ mod tests {
         }
         let gone = ["out/a", "out/sub/b"];
         let files = named.iter().chain(&["out/no/f"]).map(Path::new);
-        remove_below(&build, Path::new("out"), files).unwrap();
+        remove_below(&build, Path::new("out"), files.clone(), 0).unwrap();
+        assert!(named.iter().all(|f| build.join(f).exists()));
+        remove_below(&build, Path::new("out"), files, i64::MAX).unwrap();
         for f in named {
             assert_eq!(build.join(f).exists(), !gone.contains(&f), "{f}");
         }
