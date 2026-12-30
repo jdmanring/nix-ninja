@@ -23371,15 +23371,34 @@ fn walk_dir_capped(
     Ok(result)
 }
 
-fn walk_dir_capped_uncached(
-    rpc_client: &Arc<BuilderRpcClient>,
-    build_dir: &Path,
+/// The files under `dir` a walk keeps, in walk order, or None once it is
+/// over `cap`. A free function so the cycle rule below can be tested without a
+/// daemon: the upload needs one, the walk does not.
+fn walk_paths_capped(
     dir: &Path,
     cap: usize,
-) -> Result<Option<Vec<DerivedFile>>> {
+    keep: impl Fn(&Path) -> bool,
+) -> Result<Option<Vec<PathBuf>>> {
     let mut paths = Vec::new();
+    // Directories already descended, by canonical path. A carried directory is
+    // a source tree, and source trees hold links that point at themselves or at
+    // an ancestor on purpose: plasma-workspace ships
+    // testdata/default/symlinktoitself/itself -> ./, and read_dir on the walk
+    // below ran to the kernel's 40-link limit and failed the whole package
+    // (read_dir(...) for dir arg: Too many levels of symbolic links). A second
+    // arrival at a directory already walked adds nothing a first visit did
+    // not, so the visit is skipped rather than followed.
+    let mut seen: HashSet<PathBuf> = HashSet::default();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
+        // A directory that cannot be canonicalized (removed under the walk)
+        // is not one to descend, and every entry it held fails to upload of
+        // its own accord.
+        if let Ok(here) = d.canonicalize() {
+            if !seen.insert(here) {
+                continue;
+            }
+        }
         let entries =
             fs::read_dir(&d).map_err(|e| anyhow!("read_dir({}) for dir arg: {e}", d.display()))?;
         for entry in entries.flatten() {
@@ -23390,9 +23409,17 @@ fn walk_dir_capped_uncached(
             if crate::configure_state::is_state_dir(&entry.file_name().to_string_lossy()) {
                 continue;
             }
-            if p.is_dir() {
+            // symlink_metadata, so a link is judged as a link: one pointing at
+            // a directory is still descended (a build tree aliases directories
+            // that way), and the seen set above is what stops a cycle.
+            let is_dir = match fs::symlink_metadata(&p) {
+                Ok(md) if md.file_type().is_symlink() => p.is_dir(),
+                Ok(md) => md.is_dir(),
+                Err(_) => false,
+            };
+            if is_dir {
                 stack.push(p);
-            } else if p.is_file() && crate::configure_state::left_by_configure(build_dir, &p) {
+            } else if p.is_file() && keep(&p) {
                 if paths.len() >= cap {
                     return Ok(None);
                 }
@@ -23400,6 +23427,21 @@ fn walk_dir_capped_uncached(
             }
         }
     }
+    Ok(Some(paths))
+}
+
+fn walk_dir_capped_uncached(
+    rpc_client: &Arc<BuilderRpcClient>,
+    build_dir: &Path,
+    dir: &Path,
+    cap: usize,
+) -> Result<Option<Vec<DerivedFile>>> {
+    let Some(paths) = walk_paths_capped(dir, cap, |p| {
+        crate::configure_state::left_by_configure(build_dir, p)
+    })?
+    else {
+        return Ok(None);
+    };
     // Upload only after the whole walk fits the cap, so an over-cap dir
     // costs a directory scan and zero store writes. Batched adds: a
     // node_modules tree is thousands of files at one round trip each.
@@ -28477,6 +28519,9 @@ mod outer_output_input_tests;
 
 #[cfg(test)]
 mod importable_subpackage_tests;
+
+#[cfg(test)]
+mod dir_arg_cycle_tests;
 
 #[cfg(test)]
 mod staged_output_name_tests;
