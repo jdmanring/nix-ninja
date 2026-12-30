@@ -122,7 +122,7 @@ to 16 are finished; [the roadmap record](history/roadmap-record.md) has them.
 
 ### 1. Publish the test scripts
 
-`gates/` has most of the scripts that check this project. 21 more are private,
+`gates/` has most of the scripts that check this project. 22 more are private,
 the one that runs them all in turn among them, and so is the table of faults they
 belong to. Some of them are about the consumer or
 one machine and stay private. The others need a small project of their own in
