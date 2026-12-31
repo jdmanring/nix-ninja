@@ -16,8 +16,8 @@
 #
 # Four more questions of the same kind. Does another document link every page
 # this repository publishes? A page nothing links is not found: the packaging
-# guide was one from the day it was written, and the conduct page was another
-# until CONTRIBUTING named it. Do the design notes name every `NIX_NINJA_*` variable
+# guide was one from the day it was written. Do the design notes name every
+# `NIX_NINJA_*` variable
 # the crates spell as a string outside their tests? A setting is otherwise known
 # only to a reader of the source. And does a page parse the way it reads: a heading
 # level that skips, a table row whose cells do not match its own header, a fence
@@ -208,11 +208,10 @@ if named == 0:
     sys.exit(2)
 
 
-# EVERY PUBLISHED PAGE HAS TO BE REACHABLE FROM ANOTHER ONE. MEASURED
-# 2026-12-31: CODE_OF_CONDUCT.md was linked from no page at all, and nothing
-# read it. The population is what a reader can open: not `local/` (private),
-# not `vendor-n2/` (another project text), and not `.github/`, whose template
-# GitHub shows by path under the page it belongs to.
+# EVERY PUBLISHED PAGE HAS TO BE REACHABLE FROM ANOTHER ONE. The population is
+# what a reader can open: not `local/` (private), not `vendor-n2/` (another
+# project text), and not `.github/`, whose template GitHub shows by path under
+# the page it belongs to.
 POP = [p for p in (run('git', 'ls-files', '*.md')
                     + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
        if p.strip() and not p.startswith(('local/', 'vendor-n2/', '.github/'))
