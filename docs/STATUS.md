@@ -93,12 +93,13 @@ delivered change.
 
 ## What remains private
 
-A table of every fault found so far, fixed or open, with its evidence, is in a
-private repository, with the 21 gate scripts that CI cannot run: the ones in
-`local/gates/` and not in `gates/`, counted on 2026-12-31, since they need the
-consumer's tree or the maintainer's machine. The table held 357 rows on that
-date. So a reader can run the published gates and see that a fault is fixed,
-but cannot check the whole list. [Item 1 of the roadmap](ROADMAP.md#1-publish-the-test-scripts) is to
+A private repository holds a table of every fault found so far, fixed or open,
+with its evidence, and 22 test scripts are in a private repository beside it:
+21 whose name is in no published `gates/`, because they need the consumer's tree
+or the maintainer's machine, and the knob pricer's wrapper, which supplies the
+consumer's pin to the published script of that name. The table has 356 rows. So
+a reader can run the published gates and see that a fault is fixed, but cannot
+check the whole list. [Item 1 of the roadmap](ROADMAP.md#1-publish-the-test-scripts) is to
 publish the scripts. The faults that are open are public, in
 [the roadmap](ROADMAP.md#known-faults).
 
