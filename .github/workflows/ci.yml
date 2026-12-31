@@ -120,7 +120,7 @@ jobs:
           # This reads only the changelog, so it needs nothing but the file.
           check changelog-versions.sh                '^PASS: every changelog row carries its own version, in sequence'
           # THE RULE'S OWN CONTROL. It accepts a table whose newest delivery
-          # follows a release and refuses four broken ones, so the rule cannot
+          # follows a release and refuses five broken ones, so the rule cannot
           # silently narrow again; seconds, no manifest, no git.
           check 'changelog-versions.sh --self-test'  '^PASS: the rule accepts a released table and the delivery after it'
           # A version bump edits a version Cargo.lock also records, and the crane

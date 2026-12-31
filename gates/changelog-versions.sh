@@ -70,7 +70,7 @@
 #              disagrees with the newest row
 #   NO ANSWER  the changelog is absent, or carries no version rows
 #
-#   --self-test  six literal tables, two the rule accepts and four it refuses:
+#   --self-test  seven literal tables, two the rule accepts and five it refuses:
 #                seconds, no changelog, no manifest, no git. Every shape in it was
 #                a real table or a real mistake.
 set -uo pipefail
@@ -157,24 +157,26 @@ def name(r):
 
 bad = 0
 
-# A BARE VERSION WITH A NON-ZERO PATCH IS NOT A NUMBER THIS RULE HAS, and it
-# is refused here rather than read. The patch field carried a delivery count
-# only under the numbering the table no longer uses, so a leftover row of that
-# shape is either an unfinished translation or a mistake. Refusing it also
-# closes a hole measured 2026-12-30 by audit: with no `-dev` row in a table,
-# the pair check below read a descending patch as a descending count, so a
-# table of nothing but `0.3.5` then `0.3.4` PASSED, while the comment under
-# this one said the shape was refused and no code made it.
+# EVERY ROW HERE HAS A ZERO PATCH, and a count of one or more when it has one.
+# A delivery is `X.Y.0-dev.N`, a milestone `X.Y.0`: the patch field carried a
+# delivery count only under the numbering the table no longer uses, and a count
+# of zero names no delivery. Both shapes are refused here rather than read,
+# because the pair check below takes a descending patch for a descending count
+# when no `-dev` row is there to say otherwise. MEASURED 2026-12-30 by audit: a
+# table of nothing but `0.3.5` then `0.3.4` PASSED while the comment under this
+# one said the shape was refused and no code made it; `0.3.5-dev.2` and
+# `0.2.0-dev.0` were the same defect one step further in, found by round two.
 for r in rows:
-    if r[3] is None and r[2] != 0:
-        print(f"FAIL unreadable version   {name(r)} carries a count in the patch field, which this rule no longer reads")
+    if r[2] != 0:
+        print(f"FAIL unreadable version   {name(r)} carries a count in the patch field, which this rule has no room for")
+        bad += 1
+    elif r[3] == 0:
+        print(f"FAIL unreadable version   {name(r)} counts a delivery at zero; a milestone's first delivery is 1")
         bad += 1
 
 # A ROW EITHER COUNTS A DELIVERY OR OPENS A MILESTONE. The count is the
-# pre-release and nothing else. The patch field held it only under the numbering
-# this table no longer uses, so a bare version with a non-zero patch is a shape
-# the rule cannot read, and the caller refuses it rather than guessing which
-# field was meant.
+# pre-release and nothing else, and the check above has already refused every
+# row whose patch field could have held one.
 def delivery(r):
     maj, mi, pa, dev = r
     return dev
@@ -272,6 +274,7 @@ if [ "${1:-}" = --self-test ]; then
   fixture bad-split  0.3.0-dev.1 0.3.0 0.3.0-dev.2 0.2.0-dev.187
   fixture bad-mixed  0.3.0-dev.1 0.2.0-dev.5 0.2.0-dev.187
   fixture bad-patch   0.3.5 0.3.4
+  fixture bad-devzer  0.2.0-dev.0
   selfbad=0
   want() { local rc
     sequence "$T/$2" >/dev/null 2>&1; rc=$?
@@ -285,9 +288,10 @@ if [ "${1:-}" = --self-test ]; then
   want 1 bad-split
   want 1 bad-mixed
   want 1 bad-patch
+  want 1 bad-devzer
   rm -rf "$T"
   [ "$selfbad" = 0 ] || { echo; echo "FAIL: the sequence rule and its control disagree."; exit 1; }
-  echo "PASS: the rule accepts a released table and the delivery after it, and refuses four broken ones"
+  echo "PASS: the rule accepts a released table and the delivery after it, and refuses five broken ones"
   exit 0
 fi
 
