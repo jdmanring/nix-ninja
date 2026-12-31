@@ -92,6 +92,8 @@ CMake project, adds the tools a step needs, and builds one target.
 }
 ```
 
+From that directory, where the attribute above now lives:
+
     nix build .#legacyPackages.x86_64-linux.hello
 
 The attribute goes under `legacyPackages` because it is an output of a
