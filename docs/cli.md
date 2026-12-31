@@ -28,6 +28,20 @@ Neither file is read back to decide what to build, which is why the four
 subtools listed under [accepted and ignored](#accepted-and-ignored) answer
 nothing.
 
+Beside ninja's records the driver keeps its own, under `.nix-ninja-state/<hash
+of the build directory>/`: at `NIX_BUILD_TOP` inside a Nix build, in the build
+directory otherwise, keyed by the build directory either way so two trees in one
+build share nothing. `emitted.v1` is the derivation of each step, `made.v1` what
+the build directory held when this run first walked it, `aside/` the files moved
+out of the way of a step's own output, `removed-dirs` the directories taken away
+since that walk, and `placing` the time a run began placing, deleted when it
+finishes, so one left behind says a run was killed and which files it had
+already placed. The resolve cache is `.nix-ninja-resolve-cache.v1` in the build
+directory, the NAR stamps are `.nix-ninja-nar-stamps.v1` at `NIX_BUILD_TOP`, and
+a directory named by `NIX_NINJA_DISCOVERY_CACHE_DIR` holds
+`.nix-ninja-discovery-cache.v1`. `is_state_dir` keeps the state directory and
+the stamps out of the driver's own walks and out of what a step declares.
+
 ## Options
 
 `-t list` prints every subtool. The rest of this table is what the flags do
