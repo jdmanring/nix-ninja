@@ -40,9 +40,9 @@ the next milestone is done, not that it is met.
 [pdtpartners/nix-ninja](https://github.com/pdtpartners/nix-ninja). The numbering
 from `0.3` on is this project's own.
 
-`0.3` was declared met at the revision that had run these three checks, and the
-number now names the commit that carries it: `e204b579`, whose manifest and all four
-lock entries say `0.3.0`, and whose pushed-head CI run is green:
+`0.3` was declared met at the revision that had run these three checks. The number
+`0.3.0` arrived on `e204b579`, where the manifest and all four lock entries
+agree and the pushed-head CI run is green:
 
 1. every package that the consumer builds without the driver is built through it
    on configuration B, and its files are compared with those of the same package
@@ -55,9 +55,11 @@ The maintainer tags it, reading the pushed-head CI result BEFORE the tag. The
 first commit to carry `0.3.0` was tagged first and read afterwards, and CI then
 failed on a lock file its own version bump had left behind. That commit is
 `0d80f2c3`, and `gates/manifest-lock.sh` now refuses the disagreement before a tag
-can be placed. The tag names `e204b579` instead: the commit whose manifest and
-lock agree, whose pushed-head CI run is green, and whose release is published.
-The changelog row has the detail.
+can be placed. `v0.3.0` names the head of `main` whose CI result was read
+green, so a reader who checks it out finds the number in the manifest and a tree
+that builds; the changelog row has the detail. The tag is named here by its
+position and not by its hash, because a hash written on this page goes stale the
+moment anything lands above it.
 
 `1.0` is not a further milestone. It is the version for the time when `0.6` to
 `0.9` are met and a release has passed without a new kind of fault.

@@ -114,9 +114,11 @@ THE TAG NAMES THE COMMIT THAT BUILDS, and moving it there is the second exceptio
 taken by the maintainer. It named `0d80f2c3`, whose manifest said `0.3.0` while its
 four lock entries disagreed, so a reader who checked it out got a tree that
 refuses to build. Nothing had consumed that tag: the consumer pins by revision,
-so no build existed whose bytes the move could contradict. It names `e204b579`,
-where the manifest and all four lock entries agree and the pushed-head CI run is
-green, and the release of this name is published from that commit.
+so no build existed whose bytes the move could contradict. It names the head of
+`main` whose pushed-head CI result was read green before the move, and the release
+of this name is published from that commit. The tag is named here by its position
+and not by its hash: a hash written on this page goes stale the moment anything
+lands above it, and both earlier placements ended that way.
 
 ## Which versions receive fixes
 
