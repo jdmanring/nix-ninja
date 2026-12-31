@@ -147,9 +147,9 @@ fi
 # the manifest's own release are compared.
 others=$(command grep -oE '[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+' "$PAGE" | sort -u | command grep -vxF "$cargo" | tr '\n' ' ' || true)
 if [ -n "$others" ]; then bad "other version" "the page also says $others, Cargo.toml says $cargo"; fi
-# THE DELIVERY COUNT IS THE PRE-RELEASE IDENTIFIER WHEN THERE IS ONE, the point
-# release when there is not: unreleased versions and the previous rule's
-# milestone rows count in different fields.
+# THE DELIVERY COUNT IS THE PRE-RELEASE IDENTIFIER WHEN THERE IS ONE, and the
+# point release when the manifest names a release with no pre-release: those are
+# the two shapes a number has under the policy, and each counts in its own field.
 delivery=$([[ "$cargo" =~ -dev\.([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}" || echo "${cargo##*.}")
 count=$(tr '\n' ' ' < "$PAGE" | command grep -oE 'so [0-9]+ says' | command grep -oE '[0-9]+' | sort -u | command grep -vxF "$delivery" | tr '\n' ' ' || true)
 if [ -n "$count" ]; then bad "point count" "the page counts $count, the delivery count is $delivery"; fi
