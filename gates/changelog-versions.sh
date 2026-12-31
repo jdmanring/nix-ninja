@@ -56,11 +56,11 @@
 # release was refused by a rule written before any release existed under it.
 #
 # THE DELIVERIES MADE BEFORE THE RULE KEEP THEIR COUNT AND TAKE ITS FORM. Those
-# rows were written at the time as `0.3.187`, naming the milestone they were
-# counting toward; the count is unchanged and sits after the milestone actually
-# delivered, `0.2.0-dev.187`. Until 2026-12-31 this check read them in their old
-# form, which is what the two versions above were working around: a table
-# carrying two schemes cannot be held to one order.
+# rows were written with the milestone they were counting toward in the first
+# two fields and the count in the third; the count is unchanged and sits after
+# the milestone actually delivered. Until 2026-12-31 this check read them in
+# their old form, which is what the two versions above were working around: a
+# table carrying two schemes cannot be held to one order.
 #
 # No build, no daemon, no machine: seconds, safe during a round.
 #
