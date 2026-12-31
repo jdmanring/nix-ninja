@@ -36,7 +36,7 @@ experimental features:
 This page describes the feature in general. nix-ninja needs
 [`recursive-nix`](../README.md#start) as well, because one of its modes builds a
 task from inside the derivation that is writing it. Step 1 of the README gives
-the whole set to enable.
+the whole set to enable, as one block to paste.
 
 At a high-level, this is all made possible because two new features:
 
