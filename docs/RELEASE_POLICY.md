@@ -42,7 +42,8 @@ table.
 
 `Cargo.toml` and the newest row carry the same number, so a reader of either knows
 where the tree is. The consumer pins by revision, so the shape of the number
-changes nothing it does.
+changes nothing it does. For the consumer, a re-key, or configurations A, B
+and C, [the terms table](design.md#terms) says what this project means.
 
 A new number makes both programs new, since `Cargo.toml` is part of their source.
 Without [the stable-builder variables](design.md#keying-a-task-on-a-generation-rather-than-on-the-builder)

@@ -10,6 +10,9 @@ gate evidence about the defect rather than about the package that showed it.
 A few drive a real project's own files instead and say so in their first
 lines; those are evidence about that project.
 
+Configurations A, B and C, the consumer, and a drop-in are defined in
+[the terms table](../docs/design.md#terms).
+
 ## Which to run
 
 | when | what | needs | time |

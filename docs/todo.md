@@ -3,7 +3,8 @@
 The issues that came with the project from upstream, and what became of each.
 This is not the list of open work: the plan is [the roadmap](./ROADMAP.md), and
 this page only says where each inherited issue stands. Issue numbers are
-upstream's.
+upstream's. Local mode, DRV mode and the consumer are defined in
+[the terms table](design.md#terms).
 
 ## Open
 

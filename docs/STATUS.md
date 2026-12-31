@@ -4,8 +4,10 @@ This page records what a reader can verify from the public repository and what
 remains deliberately outside it. Milestone criteria and ordered work live in
 [the roadmap](ROADMAP.md); delivered work and its verification live in
 [the changelog](../CHANGELOG.md). Engineering background is in
-[design notes](design.md), [dynamic dependency inference](dynamic-deps.md), and
-[dynamic derivations](dynamic-derivations.md).
+[design notes](design.md), [dynamic dependency inference](dynamic-deps.md),
+and [dynamic derivations](dynamic-derivations.md). The consumer, configuration
+B and DRV mode are this project's own terms;
+[the terms table](design.md#terms) defines them.
 
 ## Current direction
 

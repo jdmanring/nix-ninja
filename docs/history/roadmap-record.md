@@ -12,6 +12,9 @@ the third field. That delivery is `0.2.0-dev.N` in
 [the changelog](../../CHANGELOG.md), which states the translation once. This page
 keeps the text it was moved from, so its own numbers are not rewritten.
 
+Each word means what [the terms
+table](../../docs/design.md#terms) says it means.
+
 ## Finished work items
 
 ### 2. Closed classes
