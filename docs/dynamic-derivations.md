@@ -35,8 +35,8 @@ experimental features:
 
 This page describes the feature in general. nix-ninja needs
 [`recursive-nix`](../README.md#start) as well, because one of its modes builds a
-task from inside the derivation that is writing it. Step 1 of the README lists
-the exact set to enable.
+task from inside the derivation that is writing it. Step 1 of the README gives
+the whole set to enable.
 
 At a high-level, this is all made possible because two new features:
 
@@ -196,9 +196,9 @@ KMODDIR = "${builtins.placeholder "out"}/kernel";
 ```
 
 There are new placeholders, used to generate hashes for the new types of
-derivations. The two compose: a dynamic derivation's outputs are
-content-addressed, so a chain that reaches through one uses both, as the example
-below does.
+derivations. The two are not alternatives: a chain that reaches through a
+derivation one has produced uses both kinds of placeholder, as the example below
+does.
 
 - `nix-upstream-output:` for content-addressed derivations
 - `nix-computed-output:` for dynamic derivations
@@ -454,15 +454,16 @@ needs clean derivation path references without full closure information.
 Finally, dynamic derivations bring a syntax to express dynamic outputs on the
 command-line.
 
-Each `^` descends one level. The last piece is the output name, and every piece
-before it is a derivation that the piece before that produces.
+Each `^` descends one level, into a derivation that the part before it
+produced. The last piece is an output name, and everything before it is a
+derivation.
 
 | piece | what it names |
 |---|---|
-| `/nix/store/<hash>-<name>.drv` | the innermost store path |
-| `^foo.drv` | a derivation that store path produces |
-| `^bar.drv` | a derivation `foo.drv` produces |
-| `^out` | the output name, at the outermost level |
+| `/nix/store/<hash>-<name>.drv` | the outermost store path, where the chain starts |
+| `^foo.drv` | a derivation that the path before it produces |
+| `^bar.drv` | a derivation that `foo.drv` produces |
+| `^out` | the output name, on the derivation deepest in the chain |
 
 This is represented by the equivalent `dynamicOutputs`:
 
