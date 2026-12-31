@@ -205,9 +205,21 @@ into the sandbox.
   it: the daemon's own `nix.conf` lacks it.
 - **A required system feature is missing**, with `builder-rpc-v0` in the
   message: the daemon does not list it, or is a Nix without the protocol.
-- **`nix-ninja: ABORTED`** names the task derivation that failed. Read that
-  one's log, `nix log <drv>`; the package's own log says only that a dependency
-  failed.
+- **`nix-ninja: FAILED <output>`** is one failed step, and the last line about
+  it decides where to look. `(derivation <path>)` means read that derivation's
+  log, `nix log <path>`, which holds the command's own words; `(no derivation
+  was produced)` means the driver refused to write one, so that log does not
+  exist and the `caused by:` lines under it are all there is.
+- **`nix-ninja: ABORTED`** names no derivation: it gives the count and points at
+  the `FAILED` lines above it. A failure the driver reports as an abort rather
+  than a failed step carries its own error there, with the causes under it.
+  Either way the package's own log says only that a dependency failed.
+- **`refused command: <the first 400 characters>`** under a failure is the
+  driver declining to derive that step rather than the compiler failing. Either
+  the step names a compiler or binutils program and `cc` is not on PATH, or a
+  file the step writes is one the driver knows how to name and the command's
+  arguments are not the ones it reads. The line stops at 400 characters, so
+  the command in full is read from the rule in the build file.
 - **A file not found inside a task** that exists in the source tree: the build
   file does not declare it. Ninja finds such a file because it shares one
   directory; a task sees only its inputs. If the project builds with ninja, the
