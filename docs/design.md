@@ -262,7 +262,9 @@ output is gone, if a step before it runs, or if an input is newer than its last
 run or than the replaced file. When each step last ran, and by which command, is
 recorded in `made.v1` (`placed_before.rs`). In two cases the driver makes the
 file again where ninja would keep it: if the step writes files it does not
-declare, and if the run before was stopped while it placed its files.
+declare, and, outside a build, if the run before was stopped while it placed
+its files. The second is outside a build only, because it is read from the
+`placing` marker and that is written where the build directory outlives the run.
 
 Outside a build, CMake or meson may run again between two runs. A journal,
 `placed.v1`, tells the files that earlier runs placed from those that the
