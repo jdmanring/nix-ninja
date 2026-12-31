@@ -39,11 +39,12 @@ to a build.
 | `-f FILE` | the build file to read. Default `build.ninja` |
 | `-j N` | steps at a time. `0` (the default) is the core count, as ninja means it |
 | `-k N` | `1` (the default) stops at the first failed step. Any other value continues, which is the same as `NIX_NINJA_KEEP_GOING=1`. The COUNT is not honored: `-k 5` continues without limit, as `-k 0` does |
-| `-v`, `--verbose` | print each step's command and its output on stdout. See [why this is not cosmetic](#why-verbose-output-matters) |
+| `-l N` | the one-minute load average at which to admit less. `0`, the default, is off. At or above `N` the driver admits one step at a time until the load falls below it; below `N`, `-j` applies unchanged. It warns when given: load average counts processes waiting on the daemon, which this driver creates, so it reads high while no processor is starving |
+| `-v`, `--verbose` | print each step's command and its output on stdout. Off by default. See [why this is not cosmetic](#why-verbose-output-matters) |
 | `--version` | print `1.10.0`, the ninja version CMake and meson read to decide what they generate. It is not this project's version |
 | `--nix-ninja-version` | print this project's version, the one `Cargo.toml` carries |
 | `--system SYSTEM` | the system string written into every derivation, such as `aarch64-linux`. `NIX_NINJA_SYSTEM` is read next, then the host |
-| `--allow-host-commands` | let a step that runs a program from outside the store leave the sandbox. The daemon honors it only under `sandbox = relaxed` |
+| `--allow-host-commands` | let a step that runs a program from outside the store leave the sandbox. Off by default. The daemon honors it only under `sandbox = relaxed` |
 | `--store-dir DIR` | the Nix store. Default `/nix/store`, from `NIX_STORE` |
 | `-t TOOL` | run a subtool instead of building |
 
@@ -108,7 +109,6 @@ here.
 
 | option | why it exists |
 |---|---|
-| `-l N` | ninja throttles on load average. The driver accepts the flag with a warning and does not throttle: load average is not a usable signal on this workload, because a machine can sit at load 20 with no runnable work, its load being all memory-pressure I/O |
 | `--quiet` | the driver's own lines are already progress or errors on stderr, and refusing the flag would exit 2 having built nothing |
 | `-d MODE` | ninja's debug modes do not exist here. This tree's diagnostics are `NIX_NINJA_DIAG` and its neighbors, in the design notes' environment table |
 | `-w FLAG` | warning adjustments. `-w dupbuild=err` asks for duplicate build statements to be an error and is ignored, so this driver is more permissive than the ninja the caller thinks it is running |
