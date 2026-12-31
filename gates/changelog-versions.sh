@@ -7,7 +7,7 @@
 # a deliverable up in, and neither changes any row's text. Two rows were
 # numbered the same in a single edit before this check existed.
 #
-# The four checks, each able to fail on its own:
+# The five checks, each able to fail on its own:
 #   unique    every row's version appears once, EXCEPT the upstream milestones
 #             whose one release is described by two rows
 #   ordered   the version sequence descends from the top of the table to the
