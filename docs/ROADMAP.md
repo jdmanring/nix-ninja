@@ -40,9 +40,7 @@ the next milestone is done, not that it is met.
 [pdtpartners/nix-ninja](https://github.com/pdtpartners/nix-ninja). The numbering
 from `0.3` on is this project's own.
 
-`0.3` was declared met at the revision that had run these three checks. The
-number `0.3.0` first landed on `e204b579`, where the manifest and all four
-lock entries agree and the pushed-head CI run is green:
+`0.3` was declared met at the revision that had run these three checks:
 
 1. every package that the consumer builds without the driver is built through it
    on configuration B, and its files are compared with those of the same package
@@ -51,13 +49,15 @@ lock entries agree and the pushed-head CI run is green:
    what the fix touches is built again;
 3. the test scripts pass on configurations A and B.
 
-The maintainer tags it, reading the pushed-head CI result BEFORE the tag. The
-first commit to carry `0.3.0` was tagged first and read afterwards, and CI
-then failed on a lock file its own version bump had left behind. That commit
-is `0d80f2c3`, and `gates/manifest-lock.sh` now refuses the disagreement
-before a tag can be placed. `v0.3.0` names the release commit: the commit
-whose `Cargo.toml` says `0.3.0`, whose `Cargo.lock` agrees, and whose
-pushed-head CI result was read green before the tag was placed there.
+The sequence is the rule. `0.3.0` first landed on `0d80f2c3`, which was tagged
+before its CI result was read, and CI then failed on a lock file its own version
+bump had left behind. `57ed21eb` repaired the lock, and `gates/manifest-lock.sh`
+now refuses that disagreement before a tag can be placed. `v0.3.0` was then
+placed on `e204b579`, where the `Cargo.toml` says `0.3.0`, all four `Cargo.lock`
+entries agree, and the pushed-head CI run was green before the tag went there.
+So the tag names the release commit, and a release is tagged that way: the
+pushed-head result is read first.
+
 `git rev-parse v0.3.0^{commit}` in a clone reads which commit that is, so no
 hash is written on this page that a later commit can make wrong; the changelog
 row has the detail.
