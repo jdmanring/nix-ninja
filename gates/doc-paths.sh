@@ -72,8 +72,17 @@ fi
 pages=$(git ls-files '*.md' | command grep -cvE '^(local|vendor-n2|\.github)/' || true)
 bad=0
 
-names=$(git grep -hoE '"NIX_NINJA_[A-Z_]+"' -- 'crates/*/src/*.rs' ':!*/tests/*' ':!*_tests.rs' \
-  | tr -d '"' | sort -u)
+# THE PATTERN ONCE STOPPED AT A LOWERCASE LETTER, so a name carrying one stood
+# outside the population this claims to cover: `NIX_NINJA_INPUTSPath`, which the
+# task binary reads, was invisible here. Admitted, that name reduces to
+# `NIX_NINJA_INPUTS`, so the count is 47 either way and nothing below moved. The
+# widening is for the name that is NOT a passAsFile form: one with a lowercase
+# letter stood outside the population entirely, and no line here would have
+# named it. A name ending in `Path` is the passAsFile form of the name without
+# it, and design.md states that as one rule rather than listing the names it
+# would produce, so the suffix is dropped before the presence check.
+names=$(git grep -hoE '"NIX_NINJA_[A-Za-z_0-9]+"' -- 'crates/*/src/*.rs' ':!*/tests/*' ':!*_tests.rs' \
+  | tr -d '"' | sed -E 's/Path$//' | sort -u)
 vars=$(printf '%s\n' "$names" | command grep -c .)
 [ "$pages" -gt 0 ] && [ "$vars" -gt 0 ] \
   || { echo "NO ANSWER: read $pages page(s) and $vars variable(s)"; exit 2; }
