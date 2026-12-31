@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Do the published documents name files that exist, and parse as written?
+# Do the documents name files that exist, parse, and place a private one?
 #
 # The roadmap, the changelog and the design notes point a reader at files by
 # path: `crates/nix-ninja/src/local_edge.rs`, `gates/run-all.sh`. A rename or
@@ -14,14 +14,16 @@
 # tree) are absent from a clone by design and are not judged. A `#anchor` is
 # dropped before the test; a pattern holding `*` or `<` is not a path.
 #
-# Three more questions of the same kind. Does another document link every page of
+# Four more questions of the same kind. Does another document link every page of
 # `docs/`? A page nothing links is not found: the packaging guide was one from
 # the day it was written. Do the design notes name every `NIX_NINJA_*` variable
 # the crates spell as a string outside their tests? A setting is otherwise known
 # only to a reader of the source. And does a page parse the way it reads: a heading
 # level that skips, a table row whose cells do not match its own header, a fence
 # left open? A reader sees an orphaned section or a shifted column, and a parser
-# reading the same page as data sees a different document.
+# reading the same page as data sees a different document. And does a name that is
+# only in the private `local/gates/` say so? A published gate is written bare, so
+# a bare `run-all.sh` reads as one of the 120 in `gates/` and is not among them.
 #
 # Usage: doc-paths.sh
 #   PASS  every published path a tracked document names exists, every page is
@@ -183,6 +185,28 @@ for d in docs:
         if frag not in cache[path]:
             print('  ' + d + ': ' + t + '  (no heading in ' + path + ' gives that anchor)')
             bad += 1
+
+# A BARE `name.sh` READS AS A PUBLISHED GATE, because that is how the 120 in
+# `gates/` are written, `gates/README.md` included. A script that exists only
+# in the private `local/gates/` is then a path to nowhere. MEASURED
+# 2026-12-31: the corpus runner, `run-all.sh`, was named 17 times bare in the
+# changelog and the roadmap record, and a reader looked for it in `gates/`.
+BARE = re.compile(BT + '([A-Za-z0-9_-]+' + re.escape('.sh') + ')' + BT)
+public_gates = set(os.listdir('gates')) if os.path.isdir('gates') else set()
+private_gates = set(os.listdir('local/gates')) if os.path.isdir('local/gates') else set()
+named = 0
+for d in docs:
+    for line in unfence(open(d, encoding='utf-8', errors='replace').read()).split(NL):
+        for m in BARE.finditer(line):
+            n = m.group(1)
+            if n in public_gates:
+                named += 1
+            elif n in private_gates:
+                print('  ' + d + ': ' + BT + n + BT + '  (only in local/gates; name its directory)')
+                bad += 1
+if named == 0:
+    print('no bare gate name was read; the pattern found nothing')
+    sys.exit(2)
 
 if bad:
     sys.exit(1)
