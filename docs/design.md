@@ -363,7 +363,10 @@ stderr, and says nothing when neither builder path is set
 ### Environment variables the driver reads
 
 None is needed for an ordinary build. The three that key a task on a generation
-are described above and are not repeated here.
+are described above and are not repeated here. Four rows are not read in this
+crate: `NIX_NINJA_PLACEMENT_WIDTH`, `NIX_NINJA_RPC_HOST_ROUTE` and `NIX_REMOTE`
+are read in `nix-builder-rpc-client`, and `NIX_STORE` is read here and again by
+the task binary.
 
 | variable | effect |
 |---|---|
@@ -374,7 +377,7 @@ are described above and are not repeated here.
 | `NIX_NINJA_ALLOW_HOST_COMMANDS` | `--allow-host-commands`. A build step whose command runs a program from the host (absolute, outside the store and the project, such as Apple's Metal toolchain) is marked `__noChroot`, which the daemon honors only under `sandbox = relaxed`. The test is lexical: the command is split on `;`, `\|`, `&` and newlines and the first word of each piece is read, so a quoted separator can mark a step that runs no host program, and a host program inside `sh -c` or after a shell keyword is missed and fails in the sandbox. Every other step keeps the sandbox; off, nothing emitted changes. |
 | `NIX_NINJA_TASK_PRELUDE` | A script in the store that each task sources before its command, for settings computed when the task runs (a thread count from `NIX_BUILD_CORES`). It is forwarded like a `NIX_NINJA_PASS_ENV` name, so it becomes a task input; a prelude whose last command fails fails the task. Setting it moves no other emission, but the task binary that sources it is a new build, so a task derivation keyed on that binary re-keys once whether or not the variable is set. |
 | `NIX_NINJA_RESOLVE_CACHE` | `0` disables the resolve cache, `1` enables it. Unset, it is on outside a nix build and off inside one, since a sandbox starts with no cache to read. |
-| `NIX_NINJA_HEAP_LIMIT_MIB` | The driver stops with a message when its own live heap passes this while it resolves edges, instead of being killed later. Default: half of the machine's memory, which is also what `0` or a value that is not a number gives. |
+| `NIX_NINJA_HEAP_LIMIT_MIB` | The driver stops with a message when its own live heap passes this while it resolves edges, instead of being killed later. Default: half of the machine's memory, which is also what `0` or a value that is not a number gives, and never above the cgroup limit where `NIX_NINJA_MEMORY_CGROUP` names one. Where the machine's memory cannot be read at all there is no bound, rather than a guessed one. |
 | `NIX_NINJA_REALISE_AT_TASK` | `0` leaves each step unbuilt until something reads its output or the run ends, instead of building it as soon as its inputs are built ("When a step is built"). A step then names its built inputs as outputs of the steps that made them instead of by store path, so its derivation is written differently; the one Nix builds is the same. |
 | `NIX_NINJA_PLACEMENT_WIDTH` | How many requests for finished outputs the driver has open at once when it places them. Each can cost the daemon a worker's memory, so a build under a memory limit lowers it. Default: the size of the connection pool, which is also the ceiling, so a larger number is clamped to it. |
 | `NIX_NINJA_MEMORY_CGROUP` | The cgroup directory whose limit kills the builders, such as `/sys/fs/cgroup/nixbuild`. The driver then admits work by what that limit has left as well as by the machine's free memory, caps its heap limit at it, and names a kill it recorded. It works only where the driver can read the directory, which is outside a derivation: a build sandbox has no `/sys/fs/cgroup`, and there the driver warns once and goes on as if the variable were unset. |
