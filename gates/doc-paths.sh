@@ -14,7 +14,7 @@
 # tree) are absent from a clone by design and are not judged. A `#anchor` is
 # dropped before the test; a pattern holding `*` or `<` is not a path.
 #
-# Four more questions of the same kind. Does another document link every page
+# Five more questions of the same kind. Does another document link every page
 # this repository publishes? A page nothing links is not found: the packaging
 # guide was one from the day it was written. Do the design notes name every
 # `NIX_NINJA_*` variable
@@ -25,6 +25,8 @@
 # reading the same page as data sees a different document. And does a name that is
 # only in the private `local/gates/` say so? A published gate is written bare, so
 # a bare `run-all.sh` reads as one of the 120 in `gates/` and is not among them.
+# And does a documented Nix feature list match the one CI installs, spelled
+# the way that ADDS to a machine's own settings rather than replacing them?
 #
 # Usage: doc-paths.sh
 #   PASS  every published path a tracked document names exists, every page is
@@ -220,6 +222,44 @@ for p in POP:
     if os.path.realpath(p) not in inbound:
         print('  no document links ' + p)
         bad += 1
+
+# A DOCUMENTED FEATURE LIST IS COPIED BY HAND AND HAS AN AUTHORITY TO BE WRONG
+# AGAINST: the config CI installs. MEASURED 2026-12-31: README and the packaging
+# guide said `experimental-features`, which REPLACES the list, while AGENTS.md
+# said the `extra-` form, which adds to it, so a reader following the README
+# dropped a feature the machine already had without a message. The authority is
+# READ from the action rather than written here, so a change to what CI installs
+# moves this check with it instead of leaving a second copy to rot.
+AUTH = '.github/actions/setup-nix/action.yml'
+want = None
+if os.path.isfile(AUTH):
+    for line in open(AUTH, encoding='utf-8', errors='replace').read().split(NL):
+        m = re.match(r'\s*extra-experimental-features\s*=\s*(.*)$', line)
+        if m:
+            want = set(m.group(1).split())
+if not want:
+    print('  ' + AUTH + ' names no extra-experimental-features to compare against')
+    sys.exit(2)
+FEAT = re.compile(r'^\s*(extra-)?experimental-features\s*=\s*(.*)$')
+lists = 0
+for d in docs:
+    for i, line in enumerate(open(d, encoding='utf-8', errors='replace').read().split(NL), 1):
+        m = FEAT.match(line)
+        if not m:
+            continue
+        lists += 1
+        got = set(m.group(2).split())
+        if not m.group(1):
+            print('  ' + d + ':' + str(i) + ': experimental-features replaces the list; the extra- form adds to it')
+            bad += 1
+        elif got != want:
+            miss = 'missing ' + ' '.join(sorted(want - got)) if want - got else 'names ' + ' '.join(sorted(got - want))
+            print('  ' + d + ':' + str(i) + ': ' + miss + ', against ' + AUTH)
+            bad += 1
+if lists == 0:
+    print('no documented feature list was read; the pattern found nothing')
+    sys.exit(2)
+
 if bad:
     sys.exit(1)
 if checks == 0:

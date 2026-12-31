@@ -58,8 +58,10 @@ Ten run in CI, on a clone with nothing installed, and print a verdict:
 - `gates/doc-paths.sh` checks that every repository path a tracked document
 names exists, that every relative link and `#anchor` a document carries
 resolves, that another document links every page this repository publishes,
-that the design notes name every `NIX_NINJA_*` variable the code reads, and
-that every page parses as it reads: no heading level skipped, no table row
+that the design notes name every `NIX_NINJA_*` variable the code reads, that
+a documented feature list matches the one CI installs and uses the `extra-`
+form that adds to it rather than the bare key that replaces it, and that
+every page parses as it reads: no heading level skipped, no table row
 with a cell count its header does not have, no code block left open. A script
 named without a directory has to be one of the `gates/` that are published, so
 a private one has to say where it lives.
