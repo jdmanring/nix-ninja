@@ -1,7 +1,7 @@
-# Introduction to Dynamic derivations
+# Introduction to dynamic derivations
 
 Currently, Nix caches successful builds at the package level. Unfortunately, any
-small change to the source invalidates this cache---if a single source file or
+small change to the source invalidates this cache: if a single source file or
 dependency is modified, then the entire package needs to be rebuilt from
 scratch.
 
@@ -14,11 +14,11 @@ and re-use work from previous builds. This gives us incremental compilation and
 _without_ using
 [import from derivation (IFD)](https://nix.dev/manual/nix/2.33/language/import-from-derivation).
 
-It's been in the works for a while, and finally at the point where we can start
-experimenting.
+The feature is still experimental in Nix. This page describes what it provides
+and how a build tool can use it.
 
 > This document distills the docs and source code into a condensed write-up to
-> help you build tooling that leverages dynamic derivations.
+> help you build tooling that uses dynamic derivations.
 
 ## Feature flags
 
@@ -32,6 +32,11 @@ experimental features:
   regardless of inputs. This enables the "early cutoff optimization" described
   in
   [Build Systems a la Carte](https://www.microsoft.com/en-us/research/wp-content/uploads/2018/03/build-systems.pdf).
+
+This page describes the feature in general. nix-ninja needs
+[`recursive-nix`](../README.md#start) as well, because one of its modes builds a
+task from inside the derivation that is writing it. Step 1 of the README lists
+the exact set to enable.
 
 At a high-level, this is all made possible because two new features:
 
@@ -104,7 +109,7 @@ or JSON). Derivation files (`*.drv`) are
 [stored in the Nix store using the ATerm format](https://nix.dev/manual/nix/2.33/protocols/derivation-aterm).
 
 From reading `NixOS/nix` source code, it's considered cleaner to use
-`DrvWithVersion` when leveraging `dynamic-derivations` features, but it doesn't
+`DrvWithVersion` when using `dynamic-derivations` features, but it doesn't
 seem strictly necessary. Its only purpose is to check whether the current Nix
 daemon is compatible with the `DrvWithVersion(...)` on disk. They may be
 incompatible if you previously had `dynamic-derivations` enabled but disabled
@@ -191,9 +196,9 @@ KMODDIR = "${builtins.placeholder "out"}/kernel";
 ```
 
 There are new placeholders, used to generate hashes for the new types of
-derivations:
-
-<!-- kylechui: Are CA and dynamic orthogonal? Is it possible to have a CA dynamic derivation? -->
+derivations. The two compose: a dynamic derivation's outputs are
+content-addressed, so a chain that reaches through one uses both, as the example
+below does.
 
 - `nix-upstream-output:` for content-addressed derivations
 - `nix-computed-output:` for dynamic derivations
@@ -259,7 +264,7 @@ derivations, but I'd recommend generating JSON derivations directly to avoid the
 overhead of Nix evaluation. Nevertheless, I'll go over the new builtins for
 completeness:
 
-- `builtins.outputOf` returns a placeholder that references a output path of a
+- `builtins.outputOf` returns a placeholder that references an output path of a
   derivation.
 - `builtins.unsafeDiscardOutputDependency` is a leaky implementation detail that
   strips internal string metadata that refers to its output dependencies.
@@ -395,8 +400,7 @@ error:
 ```
 
 I didn't understand what this meant, but using
-`builtins.unsafeDiscardOutputDependency` fixes the issue, so let's a take a look
-at that:
+`builtins.unsafeDiscardOutputDependency` fixes the issue. Here is what it does:
 
 ```sh
 nix-repl> caDrv.drvPath
@@ -447,16 +451,18 @@ needs clean derivation path references without full closure information.
 
 ## Command-line dynamic outputs
 
-Finally, dynamic derivations brings a syntax to express dynamic outputs on the
+Finally, dynamic derivations bring a syntax to express dynamic outputs on the
 command-line.
 
-```md
-/nix/store/<hash>-<name>.drv^foo.drv^bar.drv^out
-|------------------------------------------| |-| inner deriving path output name
-|----------------------------------| |-----| even more inner deriving path
-output name |--------------------------| |-----| innermost store path output
-name
-```
+Each `^` descends one level. The last piece is the output name, and every piece
+before it is a derivation that the piece before that produces.
+
+| piece | what it names |
+|---|---|
+| `/nix/store/<hash>-<name>.drv` | the innermost store path |
+| `^foo.drv` | a derivation that store path produces |
+| `^bar.drv` | a derivation `foo.drv` produces |
+| `^out` | the output name, at the outermost level |
 
 This is represented by the equivalent `dynamicOutputs`:
 
