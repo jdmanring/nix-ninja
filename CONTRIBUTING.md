@@ -210,6 +210,9 @@ web UI is unaffected; only the CLI.
   passing `String` or `PathBuf` around.
 - A comment gives the reason the code cannot show, in normal sentences. When it
   was found out, and by whom, is in git.
+- A commit message says what was wrong, what the fault caused, and what the
+  change does, in that order, and carries no attribution trailer and no date.
+  `git log` shows the shape.
 - A deliberate simplification that cuts a real corner is marked in the code as
   `DEFER(<the trigger that makes it worth doing>): <what was deferred>` or
   `ponytail: <ceiling and upgrade path>`, never as a bare `TODO`. A deferral

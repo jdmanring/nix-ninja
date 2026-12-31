@@ -65,8 +65,13 @@ with which version.
    extra-system-features = builder-rpc-v0 recursive-nix
    ```
 
-   If you have a file `~/.config/nix/nix.conf` with a line
-   `experimental-features`, write the same features there: it takes precedence.
+   Write both lines with their `extra-` prefix. A line spelled without it,
+   `experimental-features`, replaces the list instead of adding to it, so a
+   feature the machine already had is dropped without a word. That matters
+   most in `~/.config/nix/nix.conf`, which takes precedence over
+   `/etc/nix/nix.conf`: if that file already has a plain
+   `experimental-features` line, change it to the `extra-` form rather than
+   adding a second line.
 
 2. Restart the Nix daemon, the background program that runs the builds. On a
    system with systemd:
@@ -75,8 +80,9 @@ with which version.
    sudo systemctl restart nix-daemon
    ```
 
-   On another init system, restart the service your distribution calls
-   `nix-daemon`, with that init system's own command. The daemon reads its
+   On an init system without `systemctl` the service has another name: under
+   s6, which Artix uses, it is `nix-daemon-srv`. Find yours by the name, then
+   restart it with that init system's own command. The daemon reads its
    configuration once, when it starts, so a restart is what makes step 1 take
    effect.
 
@@ -87,13 +93,14 @@ with which version.
    cd nix-ninja
    ```
 
-4. Build an example. The first time, this also builds nix-ninja.
+4. Build an example. The first time, this also compiles nix-ninja, so the run
+   takes minutes rather than seconds.
 
    ```sh
    nix build --print-out-paths .#legacyPackages.x86_64-linux.example-hello
    ```
 
-   It ends with one line, a path that starts with `/nix/store/`. A warning,
+   It prints one line, a path that starts with `/nix/store/`. A warning,
    `Ignoring dynamic derivation`, is normal. On an `aarch64` machine, write
    `aarch64-linux` in place of `x86_64-linux`, here and in the next step.
 
