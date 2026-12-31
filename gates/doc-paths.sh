@@ -222,9 +222,21 @@ def run(*a):
     return subprocess.run(a, capture_output=True, text=True).stdout
 
 
+ROOT = os.path.realpath('.')
+
+
+def outside(path):
+    # A tracked name can be a symlink to anywhere on the machine: no reader of
+    # this repository has that file, and opening it would read the machine.
+    # It is also the entry a fifo arrives in, and a fifo blocks.
+    rp = os.path.realpath(path)
+    return not (rp == ROOT or rp.startswith(ROOT + os.sep))
+
+
 docs = [p for p in (run('git', 'ls-files', '*.md')
                     + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
-        if p.strip() and not p.startswith(('local/', 'vendor-n2/')) and os.path.isfile(p)]
+        if p.strip() and not p.startswith(('local/', 'vendor-n2/'))
+        and os.path.isfile(p) and not os.path.islink(p) and not outside(p)]
 
 
 def pipes(line):
