@@ -46,8 +46,10 @@ Do not use it when:
 ## Requirements
 
 - Linux on `x86_64` or `aarch64`. Most testing is done on `x86_64`.
-- Nix 2.36.0 or newer. Version 2.35.6 does not work. `nix --version` shows
-  yours.
+- Nix 2.36.0 or newer. Version 2.35.6 does not work. `nix --version` shows the
+  client, and step 1 changes the DAEMON, so read the daemon's own version with
+  `nix store info`: its `Version:` line is the one that has to be new
+  enough.
 - The right to change the configuration of Nix on that machine.
 
 [The status page](docs/STATUS.md#what-is-supported) says what was tested, and
@@ -59,7 +61,7 @@ with which version.
    [the module](docs/packaging.md#the-host) in place of this step and the next.
 
    ```
-   experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
+   extra-experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
    extra-system-features = builder-rpc-v0 recursive-nix
    ```
 
@@ -72,6 +74,11 @@ with which version.
    ```sh
    sudo systemctl restart nix-daemon
    ```
+
+   On another init system, restart the service your distribution calls
+   `nix-daemon`, with that init system's own command. The daemon reads its
+   configuration once, when it starts, so a restart is what makes step 1 take
+   effect.
 
 3. Download nix-ninja:
 
@@ -138,7 +145,7 @@ is the original demonstration of the project and shows an older folder layout.
 | how to build a package, and what an error means | [Packaging](docs/packaging.md) |
 | what is supported and tested today | [Status](docs/STATUS.md) |
 | what a term such as re-key, knob or configuration B means | [Terms](docs/design.md#terms) |
-| how the driver works, and the variables it reads | [Design notes](docs/design.md) |
+| how the driver works, and the variables it reads | [Design notes](docs/design.md), which assumes [dynamic derivations](docs/dynamic-derivations.md) |
 | what the driver's own options and subtools do | [The command line](docs/cli.md) |
 | how headers of generated sources are found | [Dynamic dependency inference](docs/dynamic-deps.md) |
 | what a Nix dynamic derivation is | [Dynamic derivations](docs/dynamic-derivations.md) |
