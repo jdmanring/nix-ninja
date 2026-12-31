@@ -475,6 +475,22 @@ stderr only, so emission-free by construction and proved by
 identical). Unit tests pin the ceiling readers, the min, the bail and the
 drain reset; `logging-contract-repro.sh` holds the stderr contract.
 
+### 16. Enable a NixOS host from this flake
+
+LANDED (`113b256`): `nixosModules.default` sets the experimental and system
+features and takes the Nix this flake pins, the VM tests boot a machine
+configured with it and nothing else, and [Packaging](../packaging.md) describes
+the three builders.
+
+Two additions wait until someone needs them: the stable-builder mapping (an
+`extra-sandbox-paths` entry for each of the two binaries, as in
+[the design notes](../design.md#keying-a-task-on-a-generation-rather-than-on-the-builder))
+as an option of the module, and a Home Manager or nix-darwin form.
+
+This section was dropped when the roadmap was shortened, in `b8a76c58`,
+before any revision of this record carried it. Its text is as it stood
+immediately before that commit.
+
 ## As the roadmap had it at `c8bd78c`
 
 The sections below left the roadmap when it was shortened. The roadmap has what

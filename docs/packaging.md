@@ -101,6 +101,12 @@ derivation that does not exist until the build runs, which `nix flake check`
 does not accept under `packages`. A `mkRecursivePackage` result is an ordinary
 derivation and can go under either.
 
+A source of `./.` is copied by Nix from Git, so the tree has to be a
+Git repository and every file the build reads has to be added to it. A
+`CMakeLists.txt` left untracked makes the build say the source directory
+holds none. An archive is unpacked instead, and its single top-level
+directory becomes the source.
+
 ## Without a package
 
 To use the driver in a source tree of your own, as you would use ninja, open a
@@ -199,5 +205,8 @@ into the sandbox.
   file does not declare it. Ninja finds such a file because it shares one
   directory; a task sees only its inputs. If the project builds with ninja, the
   driver is expected to find it, and a report is welcome.
+- **`does not appear to contain CMakeLists.txt`**, or `is not tracked by Git`:
+  the source is a directory, and Nix copied only what Git tracks. Run
+  `git init` once and `git add .`, then build again.
 - **`the cached configuration is stale`**: configure read a file the cache had
   emptied. Name it in `configureSourceFilter`.
