@@ -159,9 +159,12 @@ notice period. Each change is named in the changelog row of the version that
 makes it, so a reader can find when an interface they depend on moved:
 
 - the command line, including the `-t` subtools;
-- what the driver prints on stdout, which is data (`--version`, `-t list`,
-  `-t drv`'s JSON, a `-v` build's task output); everything else goes to stderr
-  with a `nix-ninja:` prefix, and that split is gated;
+- what the driver prints on stdout, which is data: `--version`,
+  `--nix-ninja-version`, `-t list`, `-t drv`'s JSON, `-t compdb`'s JSON, and a
+  `-v` build's step output; and the prefixed messages it keeps on stderr. The
+  split is gated, and
+  [the command line page](cli.md#what-is-data-and-what-is-a-message) carries
+  what the tree does not hold yet;
 - the `NIX_NINJA_*` environment variables a user or a consumer's hook sets;
 - the shape of an emitted derivation. A change here re-keys outputs already
   built, so it is priced before it lands and its price is recorded, whatever
