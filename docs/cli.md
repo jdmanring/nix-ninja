@@ -142,6 +142,19 @@ Run outside a build, the mode is [configuration A](design.md#terms): the driver
 has each step built by the daemon and links the results into the build
 directory. A step's command runs inside its own derivation either way.
 
+## What it exits with
+
+| code | meaning |
+|---|---|
+| `0` | every target was built, a subtool answered, or `--help` printed the usage |
+| `1` | the run failed: an edge failed, a subtool name none of `-t` accepts, or the driver could not finish. It is `1` however many edges failed, and a caller counts them from the `FAILED` lines, one per edge. A run that dies rather than finishing prints `nix-ninja: ABORTED` and the causes behind it |
+| `2` | the command line was rejected: an unknown option, a missing value, or a value the flag cannot take. Nothing is built |
+| `101` | the driver panicked, and what it printed is Rust's panic message rather than a `nix-ninja:` line |
+
+Inside a derivation the task binary exits with the status of the command it ran,
+or `128` plus the signal number when the kernel killed it, so a step the memory
+killer took exits `137`.
+
 ## Environment
 
 Every `NIX_NINJA_*` variable the driver reads is in
