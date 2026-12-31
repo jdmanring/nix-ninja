@@ -25,8 +25,11 @@ step stops with a missing file, although the file is there. The command read it
 and the build file does not say so. The driver has to find it: the part that does
 this for one tool is called a reader.
 
-1. Find the step. `nix-ninja: ABORTED` names a derivation; `nix log` of it shows
-   the command and the file that is missing.
+1. Find the step. The `nix-ninja: FAILED <output>` line names it, and its last
+   word decides how: `(derivation <path>)` means `nix log <path>` shows the
+   command and the file that is missing, and `(no derivation was produced)` means
+   the driver refused to derive the step, so the `caused by:` lines are all there
+   is. `nix-ninja: ABORTED` names no derivation; it gives the count.
 2. Look whether the tool has a reader. They are in `crates/nix-ninja/src/task/`,
    one file for each family of tools, and the older ones in `task.rs`. Each is
    called from `new_task` in `task.rs`. With the name of your tool in place of
@@ -35,9 +38,10 @@ this for one tool is called a reader.
    which it searches directories. Do not guess it from one package.
 4. Write the reader as two functions, as `protoc_invocation` and
    `protoc_referenced_paths` do: one takes the command apart, the other names the
-   files. In `new_task`, give its result to `referenced`. A name is relative to
-   the directory the command runs in. A name in the Nix store, or outside the
-   project, is dropped without a message.
+   files. In `new_task`, push its result into the `referenced` vector, which is
+   what the rest of the function reads. A name is relative to the directory the
+   command runs in. A name in the Nix store, or outside the project, is dropped
+   without a message.
 5. Add a unit test in `crates/nix-ninja`, and a case for the tool in
    `gates/reader-tool-conformance.sh`. That gate runs the real tool and compares
    the files it opened with those the driver gives to the step.
