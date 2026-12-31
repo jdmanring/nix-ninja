@@ -52,7 +52,7 @@ case "$log" in
      printf '%s\n' "$log" | tail -8; exit 1 ;;
 esac
 
-if ! nb "$FLAKE#legacyPackages.x86_64-linux.example-hello-cached-configure" > "$D/ex.log" 2>&1; then
+if ! nb --impure "$FLAKE#legacyPackages.x86_64-linux.example-hello-cached-configure" > "$D/ex.log" 2>&1; then
   echo "FAIL: example-hello-cached-configure did not build at $REV:"; tail -5 "$D/ex.log"; exit 1
 fi
 echo "PASS: a stale configure read fails the build naming greeting.txt; example-hello-cached-configure builds"

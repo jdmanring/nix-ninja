@@ -94,7 +94,7 @@ if [ "$configured" != 0 ]; then
 fi
 echo "step 3: an edit to main.cpp rebuilt without configuring"
 
-if ! nb "$FLAKE#legacyPackages.x86_64-linux.example-cmake-hello-cached-configure" > "$D/ex.log" 2>&1; then
+if ! nb --impure "$FLAKE#legacyPackages.x86_64-linux.example-cmake-hello-cached-configure" > "$D/ex.log" 2>&1; then
   echo "FAIL: example-cmake-hello-cached-configure did not build at $REV:"; tail -5 "$D/ex.log"; exit 1
 fi
 echo "PASS: a stale configure read fails naming greeting.txt, also from a nested build directory, a clean project builds and an edit does not configure again; example-cmake-hello-cached-configure builds"
