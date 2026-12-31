@@ -90,9 +90,13 @@ whether it gives an error, until a release repairs it. What was repaired is in
 - **A memory limit set on the builds is not seen from inside a build.** The
   sandbox has no `/sys/fs/cgroup`. Set `NIX_NINJA_HEAP_LIMIT_MIB`,
   `NIX_NINJA_PLACEMENT_WIDTH` and the number of jobs by hand.
-- **The driver's memory grows with the number of steps.** The largest graph so
-  far has 23,428 steps (qtwebengine), and one reading there was 8.2 GiB. Item 6
-  has what is known.
+- **The driver keeps memory for each step and does not give it back.** 0.074 MiB
+  a task, linear, on the distribution builds, which projects to about 2.2 GiB at
+  30,000 translation units. QtWebEngineCore went past that projection: a live
+  heap of 14.82 GiB at about 21,000 tasks, and one reading of its peak resident
+  memory at 8.2 GiB near 24,000, which is a different instrument from the live
+  heap and does not make a trend with it. What holds the rest is not identified;
+  item 6 has the figures and the next action.
 - **No build has been spread over two machines, or shared between two.** Nix
   should provide both. Sharing was measured between two stores on one machine
   (item 9).
