@@ -170,6 +170,14 @@ directory. A step's command runs inside its own derivation either way.
 | `2` | the command line was rejected: an unknown option, a missing value, or a value the flag cannot take. Nothing is built |
 | `101` | the driver panicked, and what it printed is Rust's panic message rather than a `nix-ninja:` line |
 
+A test suite's own build is the one route on which none of this holds. With
+`PYTEST_CURRENT_TEST` and `NN_REAL_NINJA` both set, the driver replaces itself
+with `NN_REAL_NINJA` before it contacts the daemon, so the status is that
+program's and the table above never applies. `NN_REAL_NINJA` must be an
+absolute path, because a bare name resolves through PATH, where the drop-in
+sits, and a hand-off that leads back to the driver aborts with `1` and a
+message rather than looping.
+
 Inside a derivation the task binary exits with the status of the command it ran,
 or `128` plus the signal number when the kernel killed it, so a step the memory
 killer took exits `137`.
