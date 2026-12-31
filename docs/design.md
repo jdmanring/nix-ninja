@@ -613,12 +613,16 @@ A step's derivation names those inputs by their store paths
 look each path up, write the same derivation with the paths in place and build
 that one, and record the outputs under both.
 
-The budget is `-j`, lowered where the machine has little free memory. A step
-takes one unit of it, or more when it has very many inputs. A link takes one
-unit for every 64 MiB it links, up to the whole budget. It takes the whole
-budget at any size where a step of the run was compiled for link-time
-optimization, because such a link runs a compiler on every core, and where an
-input is not built yet.
+The budget is `-j`, tapered by available memory: the full count while at least
+half the machine's memory is available, one at a fifth or less, and between the
+two scaled in proportion (`budget_for_memory`), and cut to one while the
+one-minute load average is at or above `-l`. A step takes one unit, plus one for
+each 512 inputs it declares (`INPUTS_PER_WEIGHT`,
+`NIX_NINJA_INPUTS_PER_WEIGHT`). A link takes the larger of that and its linked
+bytes at one unit plus one for each 64 MiB (`LINKED_BYTES_PER_WEIGHT`), up to
+the whole budget. It takes the whole budget outright once a task of the run has
+been compiled for link-time optimization, because such a link runs a compiler
+on every core, or when an input is not built yet.
 
 Inside an output derivation (`NIX_NINJA_DRV`) nothing is built by the driver,
 so none of this applies.
