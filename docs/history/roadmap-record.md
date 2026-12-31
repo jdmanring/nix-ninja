@@ -267,7 +267,7 @@ together at `2e048f6`, after every fix.
 - **A DRV-mode compile and a generated header no edge ties to it.** CLOSED,
   `8ab316d`. Lix's `build-remote.cc` includes Cap'n Proto headers its meson
   graph does not order it after. Local mode already made such a compile wait;
-  DRV mode found the producer and dropped it, because it may not realise the
+  DRV mode found the producer and dropped it, because it may not realize the
   inputs the confirming preprocessor run wanted. It now confirms against its
   own tree. `example-undeclared-generated-header` builds the shape.
 - **Four include forms the scan did not read.** CLOSED, `f7196f4`. gcc and
@@ -333,7 +333,7 @@ identical on the revision before.
 
 A ninja-route package whose install phase runs the driver a second time
 (`ninja install` over `all` with every output materialized) should find every
-task it emitted in the build pass already realised. On qtbase 6.11.2 it does
+task it emitted in the build pass already realized. On qtbase 6.11.2 it does
 not: the second pass emits a different derivation for every edge and rebuilds
 the package. Read from one edge (the Xml precompiled header), three fields
 differ between the passes:
@@ -425,7 +425,7 @@ optimizes at link time still runs alone.
 ### 13. Make a signal-9 retry resume instead of restart (qtwebengine priority)
 
 LANDED. A cgroup kill of the outer derivation discarded the resolve and the
-realised task outputs with it, so the retry paid the full discovery walk
+realized task outputs with it, so the retry paid the full discovery walk
 and rebuilt what the killed attempt already banked. Items 11 and 12 are
 the two halves that make a retry cheap: the discovery map replays from
 cache and heavy links stop killing the box. The third half is the
@@ -673,7 +673,7 @@ before it is designed:
   stay a copy; hard links across the store are EXDEV).
 - The driver's serial work and a persistent per-edge derivation cache: in
   the qtbase build pass, resolution is 6.5 s and derivation adds 36 s of
-  thread time against 456 s of daemon realise, so the cache is a small win.
+  thread time against 456 s of daemon realize, so the cache is a small win.
 - A width the consumer can change while a driver runs. n2's `Runner` reads
   `parallelism` on every scheduling tick. The task binary's fileset keeps
   only n2's manifest, `src/lib.rs` and benches, so a knob in n2's `Runner`
@@ -713,7 +713,7 @@ before it is designed:
   measured on a later round: one placement request over a closure that was not
   yet built took a daemon worker to about six times that request's input
   derivation bytes, and the driver's watchdog re-sent the request while the
-  first copy still ran. The driver now waits on a silent realise instead of
+  first copy still ran. The driver now waits on a silent realize instead of
   re-sending it (`ecbe9d9`), and places outputs in waves by graph depth so
   each request covers a closure already built (`5edf8d6`). The class was held
   open until a round reached placement with both. A qtwebengine round with
