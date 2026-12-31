@@ -52,14 +52,15 @@ agree and the pushed-head CI run is green:
 3. the test scripts pass on configurations A and B.
 
 The maintainer tags it, reading the pushed-head CI result BEFORE the tag. The
-first commit to carry `0.3.0` was tagged first and read afterwards, and CI then
-failed on a lock file its own version bump had left behind. That commit is
-`0d80f2c3`, and `gates/manifest-lock.sh` now refuses the disagreement before a tag
-can be placed. `v0.3.0` names the head of `main` whose CI result was read
-green, so a reader who checks it out finds the number in the manifest and a tree
-that builds; the changelog row has the detail. The tag is named here by its
-position and not by its hash, because a hash written on this page goes stale the
-moment anything lands above it.
+first commit to carry `0.3.0` was tagged first and read afterwards, and CI
+then failed on a lock file its own version bump had left behind. That commit
+is `0d80f2c3`, and `gates/manifest-lock.sh` now refuses the disagreement
+before a tag can be placed. `v0.3.0` names the release commit: the commit
+whose `Cargo.toml` says `0.3.0`, whose `Cargo.lock` agrees, and whose
+pushed-head CI result was read green before the tag was placed there.
+`git rev-parse v0.3.0^{commit}` in a clone reads which commit that is, so no
+hash is written on this page that a later commit can make wrong; the changelog
+row has the detail.
 
 `1.0` is not a further milestone. It is the version for the time when `0.6` to
 `0.9` are met and a release has passed without a new kind of fault.

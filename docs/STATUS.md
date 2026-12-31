@@ -39,7 +39,7 @@ the evidence a closed class carries rather than prose about it. They build
 what they need, so they take minutes and a working nix, and they are meant to
 be run for the class being changed rather than all at once.
 
-Nine run in CI, on a clone with nothing installed, and print a verdict:
+Ten run in CI, on a clone with nothing installed, and print a verdict:
 
 - `gates/stdout-contract-sweep.sh` checks the logging contract.
 - `gates/duplicate-predicate-sweep.sh` reports predicates implemented twice.
@@ -48,10 +48,14 @@ Nine run in CI, on a clone with nothing installed, and print a verdict:
   are reachable from the default branch.
 - `gates/status-contract.sh` checks this page against the tree.
 - `gates/changelog-versions.sh` checks the changelog's version sequence.
+- `gates/manifest-lock.sh` checks that `Cargo.lock` records the version
+  every workspace member's manifest states, which the builders' `--locked`
+  turns into a refusal.
 - `gates/gate-repo-lookup.sh` checks that every published gate finds the
   repository from any working directory.
 - `gates/doc-paths.sh` checks that every repository path a tracked document
-  names exists, that another document links every page in `docs/`, and that the
+  names exists, that every relative link and `#anchor` a document carries
+  resolves, that another document links every page in `docs/`, and that the
   design notes name every `NIX_NINJA_*` variable the code reads.
 - `gates/inventory.sh` checks that `gates/README.md` lists every gate.
 

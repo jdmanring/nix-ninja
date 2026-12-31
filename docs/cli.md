@@ -28,7 +28,7 @@ to a build.
 | `-f FILE` | the build file to read. Default `build.ninja` |
 | `-j N` | steps at a time. `0` (the default) is the core count, as ninja means it |
 | `-k N` | `1` (the default) stops at the first failed step. Any other value continues, which is the same as `NIX_NINJA_KEEP_GOING=1`. The COUNT is not honored: `-k 5` continues without limit, as `-k 0` does |
-| `-v`, `--verbose` | print each step's command and its output on stdout. See [why this is not cosmetic](#why-v-matters) |
+| `-v`, `--verbose` | print each step's command and its output on stdout. See [why this is not cosmetic](#why-verbose-output-matters) |
 | `--version` | print `1.10.0`, the ninja version CMake and meson read to decide what they generate. It is not this project's version |
 | `--nix-ninja-version` | print this project's version, the one `Cargo.toml` carries |
 | `--system SYSTEM` | the system string written into every derivation, such as `aarch64-linux`. `NIX_NINJA_SYSTEM` is read next, then the host |
@@ -40,7 +40,7 @@ A target named after `--` (or as the last argument) is what to build. With no
 target the driver builds the `default` statements of the build file, as ninja
 does.
 
-### Why -v matters
+### Why verbose output matters
 
 Without it, a step's output exists only in its own log, `nix log <drv>`. With
 it, the step declares its transcript as one more output and the driver prints

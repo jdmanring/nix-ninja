@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Does every file a published document names still exist?
+# Does every file, link and anchor a published document names still exist?
 #
 # The roadmap, the changelog and the design notes point a reader at files by
 # path: `crates/nix-ninja/src/local_edge.rs`, `gates/run-all.sh`. A rename or
@@ -76,4 +76,112 @@ if [ "$bad" -gt 0 ]; then
   echo "FAIL: $bad page(s) or variable(s) no reader would find"
   exit 1
 fi
-echo "PASS: every published path the documents name exists ($n citations), $pages pages linked, $vars variables named"
+
+# A LINK TARGET AND AN ANCHOR ARE READ BY A PERSON, so a dead one is the same
+# defect as a dead path: the text reads as checked. MEASURED 2026-12-31:
+# `[why this is not cosmetic](#why-v-matters)` in docs/cli.md pointed at a
+# heading spelled `### Why -v matters`, and every check above passed it,
+# because a `#anchor` is dropped before the path test and no check reads a
+# link target at all.
+#
+# The slug rule is the renderer's documented one: downcase, remove what is
+# neither a word character, a space nor a hyphen, then spaces to hyphens. The
+# one place it can be wrong is a heading carrying a bare hyphen, where a
+# renderer may keep it or drop it; a heading spelled in plain words has one
+# slug under either rule, which is how these pages' headings are written.
+# Reference definitions (`[x]: path`) are read beside inline links.
+linkout=$(python3 - <<'PY'
+import os, re, subprocess, sys
+
+BT = chr(96)
+NL = chr(10)
+
+
+def run(*a):
+    return subprocess.run(a, capture_output=True, text=True).stdout
+
+
+docs = [p for p in (run('git', 'ls-files', '*.md')
+                    + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
+        if p.strip() and not p.startswith('local/') and os.path.isfile(p)]
+
+
+def unfence(text):
+    """The lines outside fenced blocks. A link shown in one is displayed, not followed."""
+    keep, infence = [], False
+    for line in text.split(NL):
+        s = line.lstrip()
+        if s.startswith(BT * 3) or s.startswith('~~~'):
+            infence = not infence
+            continue
+        if not infence:
+            keep.append(line)
+    return NL.join(keep)
+
+
+INLINE = re.compile(BT + '[^' + BT + NL + ']*' + BT)
+LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+REF = re.compile(r'^\s*\[[^\]]+\]:\s*(\S+)', re.M)
+
+
+def slug(text):
+    return re.sub(r'[^\w\s-]', '', text.strip().lower()).replace(' ', '-')
+
+
+def anchors(path):
+    out, seen = set(), {}
+    for line in unfence(open(path, encoding='utf-8', errors='replace').read()).split(NL):
+        m = re.match(r'^(#{1,6})\s+(.*?)\s*$', line)
+        if not m:
+            continue
+        h = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', m.group(2)).replace(BT, '')
+        k = slug(h)
+        n = seen.get(k, 0)
+        seen[k] = n + 1
+        out.add(k if n == 0 else k + '-' + str(n))
+    return out
+
+
+cache, targets, checks, bad = {}, 0, 0, 0
+for d in docs:
+    body = INLINE.sub('', unfence(open(d, encoding='utf-8', errors='replace').read()))
+    found = [m.group(1) for m in LINK.finditer(body)] + [m.group(1) for m in REF.finditer(body)]
+    for t in found:
+        if re.match(r'^(https?:|mailto:|/)', t):
+            continue
+        if t.startswith('#'):
+            path, frag = d, t[1:]
+        else:
+            p, _, frag = t.partition('#')
+            path = os.path.normpath(os.path.join(os.path.dirname(d), p or d))
+        if not os.path.exists(path):
+            print('  ' + d + ': ' + t + '  (no such file)')
+            bad += 1
+            continue
+        targets += 1
+        if not frag:
+            continue
+        checks += 1
+        if path not in cache:
+            cache[path] = anchors(path)
+        if frag not in cache[path]:
+            print('  ' + d + ': ' + t + '  (no heading in ' + path + ' gives that anchor)')
+            bad += 1
+
+if bad:
+    sys.exit(1)
+if checks == 0:
+    print('no anchor was read; the pattern found nothing')
+    sys.exit(2)
+print(str(targets) + ' link target(s), ' + str(checks) + ' anchor(s) checked')
+PY
+)
+lrc=$?
+if [ "$lrc" -eq 1 ]; then
+  printf '%s\n' "$linkout"
+  echo "FAIL: a document links a file or an anchor that is not there"
+  exit 1
+fi
+[ "$lrc" -eq 0 ] || { printf '%s\n' "$linkout"; echo "NO ANSWER: the link check could not run"; exit 2; }
+
+echo "PASS: every published path the documents name exists ($n citations), $pages pages linked, $vars variables named, $linkout"

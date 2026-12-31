@@ -91,34 +91,35 @@ commits that met it. It met its exit criteria and carried no tag, so `v0.2.0`
 was placed on that commit (`e0428a6`) on 2026-12-29, to correct the record.
 
 `v0.3.0` was placed on 2026-10-13, before this rule, on a documentation commit
-(`c96031f`) that names no changelog row. It marked the start of the `0.3` work,
-which is the claim the rule forbids, so it was withdrawn on 2026-12-29 rather
-than left to be read as `0.3` met; no release shipped under it. That withdrawal,
-and the move described below, are the two exceptions this page records to the
-rule that a pushed tag is never moved or deleted.
+(`c96031f`) that names no changelog row. It marked the start of the `0.3`
+work, which is the claim the rule forbids, so it was withdrawn on 2026-12-29
+rather than left to be read as `0.3` met; no release shipped under it. That
+withdrawal, and the correction described below, are the exceptions this page
+records to the rule that a pushed tag is never moved or deleted.
 
-The name was placed again on 2026-12-30, on a commit whose manifest said `0.3.0`
-while all four of its lock entries still said the delivery before it
-(`0d80f2c3`). The crane build passes `--locked`, so that tree is a refusal and not
-a warning: CI lint and packages-arm legs said so a minute after the tag was
-pushed. A name is not the claim; what the tag sits on is.
+The name was placed again on 2026-12-30, on a commit whose manifest said
+`0.3.0` while all four of its lock entries still said the delivery before it
+(`0d80f2c3`). The crane build passes `--locked`, so that tree is a refusal and
+not a warning: CI lint and packages-arm legs said so a minute after the tag
+was pushed. A name is not the claim; what the tag sits on is.
 
 That placement is the cost the order above prevents, recorded here because the
 rule offers the check and this is what it returned. The order is inspect the
 pushed-head result and THEN tag. The release commit carries `0.3.0` in the
-manifest and in all four lock entries; `gates/manifest-lock.sh` compares them as
-text, so the same disagreement fails before a tag can be placed; and the tag is
-placed on a head whose CI result has been read.
+manifest and in all four lock entries; `gates/manifest-lock.sh` compares them
+as text, so the same disagreement fails before a tag can be placed; and the
+tag is placed on a head whose CI result has been read.
 
-THE TAG NAMES THE COMMIT THAT BUILDS, and moving it there is the second exception,
-taken by the maintainer. It named `0d80f2c3`, whose manifest said `0.3.0` while its
-four lock entries disagreed, so a reader who checked it out got a tree that
-refuses to build. Nothing had consumed that tag: the consumer pins by revision,
-so no build existed whose bytes the move could contradict. It names the head of
-`main` whose pushed-head CI result was read green before the move, and the release
-of this name is published from that commit. The tag is named here by its position
-and not by its hash: a hash written on this page goes stale the moment anything
-lands above it, and both earlier placements ended that way.
+The tag names the commit that builds. Moving it there is an exception this
+page records to the rule that a pushed tag is never moved or deleted. It was
+first placed on `0d80f2c3`, whose manifest said `0.3.0` while its four lock
+entries disagreed, so a reader who checked it out got a tree that refuses to
+build. Nothing had consumed that tag: the consumer pins by revision, so no
+build existed whose bytes the move could contradict. It names the release
+commit: the commit whose `Cargo.toml` says `0.3.0`, whose `Cargo.lock` agrees,
+and whose pushed-head CI result was read green before the tag was placed
+there. `git rev-parse v0.3.0^{commit}` in a clone reads which commit that is,
+so no hash is written on this page that a later commit can make wrong.
 
 ## Which versions receive fixes
 
