@@ -236,9 +236,11 @@ nix flake check
 ```
 
 It runs the Rust tests, the format and lint checks, and builds the examples in
-NixOS virtual machines: 26 checks, of which 16 are virtual machines. Those need
-`/dev/kvm`. The Nix daemon needs the experimental features that
-[the README](../README.md#start) lists. CI runs the same on every push.
+NixOS virtual machines: 26 checks, of which 16 are virtual machines. Those are
+quick with `/dev/kvm` and run under emulation without it, several times slower:
+CI's `aarch64` legs have no KVM and take that route. The Nix daemon needs the
+experimental features that [the README](../README.md#start) lists. CI runs the
+same on every push.
 
 It is met when that passes on a clean clone, and each test script is published or
 has a written reason why it is not.

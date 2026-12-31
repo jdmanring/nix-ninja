@@ -18,7 +18,7 @@ Configurations A, B and C, the consumer, and a drop-in are defined in
 | when | what | needs | time |
 |---|---|---|---|
 | every push, by CI | the gates that need only a clone, the tests, format and lint | nothing beyond a clone | minutes |
-| every push, by CI | the VM tests, one per example shape | `/dev/kvm` | tens of minutes |
+| every push, by CI | the VM tests, one per example shape | `/dev/kvm`, or the time to emulate without it | tens of minutes |
 | a change to one mechanism | the gates that name it | a daemon with the features in [CONTRIBUTING](../CONTRIBUTING.md) | seconds to minutes each |
 | a change to what the driver emits | `emission-price.sh`, then `emission-price-b.sh` | the same | minutes |
 | before a release | the whole corpus, on both configurations | the same, and the machine to itself | hours |
