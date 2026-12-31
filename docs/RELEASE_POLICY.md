@@ -96,19 +96,18 @@ which is the claim the rule forbids, so it was withdrawn on 2026-12-29 rather
 than left to be read as `0.3` met; no release shipped under it. That withdrawal
 is the one exception to the rule that a pushed tag is never deleted.
 
-The name was then placed again, on 2026-12-30, on the commit that meets the
-criteria (`0d80f2c3`). A name is not the claim; what the tag sits on is. This
-paragraph said the name would never be reused, which was written while `0.3` was
-unmet and would have forbidden the milestone its own tag.
+The name was placed again on 2026-12-30, on a commit whose manifest said `0.3.0`
+while all four of its lock entries still said the delivery before it
+(`0d80f2c3`). The crane build passes `--locked`, so that tree is a refusal and not
+a warning: CI lint and packages-arm legs said so a minute after the tag was
+pushed. A name is not the claim; what the tag sits on is.
 
-WHAT A READER OF THAT TAG FINDS, stated here because the rule above offers the
-check and this is what it returned. The commit `v0.3.0` names moves `Cargo.toml`
-to 0.3.0 and leaves `Cargo.lock` at the version before it, and the crane build
-passes `--locked`, so that tree does not build; CI's lint and packages-arm legs
-said so a minute after the tag was pushed. The correction was a new number,
-`0.3.0-dev.1`, and the tag stays where it is, as the rule requires. The order the
-rule names, inspect the pushed-head result and THEN tag, is what would have
-caught it, and it was not followed.
+That placement is the cost the order above prevents, recorded here because the
+rule offers the check and this is what it returned. The order is inspect the
+pushed-head result and THEN tag. The release commit carries `0.3.0` in the
+manifest and in all four lock entries; `gates/manifest-lock.sh` compares them as
+text, so the same disagreement fails before a tag can be placed; and the tag is
+placed on a head whose CI result has been read.
 
 ## Which versions receive fixes
 

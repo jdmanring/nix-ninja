@@ -9,7 +9,7 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The tree reports **0.3.0-dev.1** from `nix-ninja --nix-ninja-version`, the one
+The tree reports **0.3.0** from `nix-ninja --nix-ninja-version`, the one
 `Cargo.toml` carries and the newest changelog row; `--version` answers
 `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
