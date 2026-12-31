@@ -46,7 +46,9 @@ body:
       label: Versions
       description: |
         Nix, and the experimental features enabled in the DAEMON's config as
-        well as the client's. `nix --version`, `nix config show | grep experimental`.
+        well as the client's. `nix --version` and the DAEMON's own version from
+        `nix store info`, whose `Version:` line is the one that decides.
+        `nix config show` reads the client and may not show what the daemon has.
       render: shell
     validations:
       required: true
