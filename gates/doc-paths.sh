@@ -229,7 +229,15 @@ POP = [p for p in (run('git', 'ls-files', '*.md')
                     + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
        if p.strip() and not p.startswith(('local/', 'vendor-n2/', '.github/'))
        and os.path.isfile(p) and not os.path.islink(p) and not outside(p)]
+# A DATED RECORD IS NOT A PAGE A READER BROWSES TO. The standard puts a
+# reading test's result at `docs/reports/<subject>-YYYY-MM-DD.md` and exempts
+# dated records from this rule, because a link to one goes stale the day the
+# next is written. The NAME is what exempts, not the folder, so an undated page
+# under `reports/` still has to be reachable.
+DATED = re.compile(r'^docs/reports/.+-\d{4}-\d{2}-\d{2}\.md$')
 for p in POP:
+    if DATED.match(p):
+        continue
     if os.path.realpath(p) not in inbound:
         print('  no document links ' + p)
         bad += 1
