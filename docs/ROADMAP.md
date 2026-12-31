@@ -40,8 +40,9 @@ the next milestone is done, not that it is met.
 [pdtpartners/nix-ninja](https://github.com/pdtpartners/nix-ninja). The numbering
 from `0.3` on is this project's own.
 
-`v0.3.0` was the release that declared `0.3` met, and it was tagged on
-2026-12-30 at the revision that had run these three checks:
+`0.3` was declared met at the revision that had run these three checks, and the
+number now names the commit that carries it: `e204b579`, whose manifest and all four
+lock entries say `0.3.0`, and whose pushed-head CI run is green:
 
 1. every package that the consumer builds without the driver is built through it
    on configuration B, and its files are compared with those of the same package
@@ -51,10 +52,12 @@ from `0.3` on is this project's own.
 3. the test scripts pass on configurations A and B.
 
 The maintainer tags it, reading the pushed-head CI result BEFORE the tag. The
-release commit of `0.3.0` was tagged first and read afterwards, and CI then
-failed on a lock file its own version bump had left behind, so the tree's number
-moved to `0.3.0-dev.1` and the tag stayed on the commit it names, because a
-pushed tag is never moved. The changelog row of that delivery has the detail.
+first commit to carry `0.3.0` was tagged first and read afterwards, and CI then
+failed on a lock file its own version bump had left behind. That commit is
+`0d80f2c3`, and the tag `v0.3.0` still names it, because a pushed tag is never
+moved. `gates/manifest-lock.sh` refuses the disagreement before a tag can be
+placed. Whether the tag moves onto the commit that builds or is deleted is open,
+below. The changelog row has the detail.
 
 `1.0` is not a further milestone. It is the version for the time when `0.6` to
 `0.9` are met and a release has passed without a new kind of fault.
@@ -312,7 +315,7 @@ The maintainer takes them.
 
 | decision | what waits for it |
 |---|---|
-| whether the `v0.3.0` tag is deleted, since the commit it names does not build; the release policy leaves a pushed tag where it is | nothing yet: the tree's number moved to `0.3.0-dev.1` instead |
+| whether the `v0.3.0` tag moves onto the commit that builds, or is deleted, since the commit it names does not build and the release policy leaves a pushed tag where it is | the tag names `0d80f2c3`; the number now names `e204b579` |
 | whether `0.4` is declared at the same revision as `0.3` | the deliveries after `v0.3.0` |
 | whether unread headers are removed by default (item 10) | less work in a second run; it builds everything once more |
 | whether the consumer's stand-ins for `cc` and `ninja` move into this repository | the private test scripts that read them |

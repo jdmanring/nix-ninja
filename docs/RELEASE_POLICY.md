@@ -109,6 +109,13 @@ manifest and in all four lock entries; `gates/manifest-lock.sh` compares them as
 text, so the same disagreement fails before a tag can be placed; and the tag is
 placed on a head whose CI result has been read.
 
+WHAT A READER OF THAT TAG FINDS, stated here because the rule above offers the
+check and this is what it returned. `v0.3.0` names `0d80f2c3`, whose manifest says
+`0.3.0` while its four lock entries disagree, so that tree does not build. The
+number's release commit is `e204b579`, where the manifest and all four lock entries
+agree and the pushed-head CI run is green. Whether the tag moves onto that commit
+or is deleted is an open decision in [the roadmap](ROADMAP.md#open-decisions).
+
 ## Which versions receive fixes
 
 Only the default branch. A fix lands there as the next delivery, and no
