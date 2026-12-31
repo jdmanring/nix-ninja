@@ -58,7 +58,9 @@ Ten run in CI, on a clone with nothing installed, and print a verdict:
 - `gates/doc-paths.sh` checks that every repository path a tracked document
 names exists, that every relative link and `#anchor` a document carries
 resolves, that another document links every page this repository publishes,
-that the design notes name every `NIX_NINJA_*` variable the code reads, that
+that the design notes name every variable the code reads that this project
+owns (`NIX_NINJA_*` and `NN_*`) and the Nix names it reads for its own
+behavior, that
 a documented feature list matches the one CI installs and uses the `extra-`
 form that adds to it rather than the bare key that replaces it, that a page
 saying `step 4` has a step 4, that a page giving the gates to run before a pull
@@ -91,10 +93,12 @@ delivered change.
 
 ## What remains private
 
-A table of every fault found so far, fixed or open, with its evidence, and 22
-test scripts are in a private repository. The table has 356 rows. So a reader
-can run the published gates and see that a fault is fixed, but cannot check the
-whole list. [Item 1 of the roadmap](ROADMAP.md#1-publish-the-test-scripts) is to
+A table of every fault found so far, fixed or open, with its evidence, is in a
+private repository, with the 21 gate scripts that CI cannot run: the ones in
+`local/gates/` and not in `gates/`, counted on 2026-12-31, since they need the
+consumer's tree or the maintainer's machine. The table held 357 rows on that
+date. So a reader can run the published gates and see that a fault is fixed,
+but cannot check the whole list. [Item 1 of the roadmap](ROADMAP.md#1-publish-the-test-scripts) is to
 publish the scripts. The faults that are open are public, in
 [the roadmap](ROADMAP.md#known-faults).
 
