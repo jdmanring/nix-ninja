@@ -63,6 +63,15 @@ its own, a **dynamic task derivation**, or in the driver.
   executed to perform dependency discovery.
 - The wrapper's output is the task derivation with the discovered inputs added.
 
+The wrapper is given more than the JSON, because discovery needs the tree the
+headers come from. It carries the source tree itself (`NIX_NINJA_SCAN_SRC`, or
+`src`, and an archive in that place is refused), `NIX_NINJA_SCAN_ROOT` naming
+where the tree was unpacked in the build, and `NIX_NINJA_SCAN_COMMAND` when the
+include flags to follow are not those of the task's own command
+(`later_scan`). It sets `preferLocalBuild`, since it writes one derivation to
+the store and on a remote builder that write happens there, after the sources
+are copied.
+
 **Interactive mode (`is_output_derivation = false`), called local mode elsewhere:**
 - A task that needs discovery and has built inputs is scanned by the driver.
 - `nix-ninja` has the daemon build these inputs, reads them at their store
@@ -77,9 +86,10 @@ its own, a **dynamic task derivation**, or in the driver.
 
 Both have to be true:
 1. The task wants discovery (`wants_dependency_discovery`), for any of three
-   reasons: it carries `deps = gcc` or a declared `depfile` and is not a link;
-   its command runs a C-family compiler with `-c`, whatever the edge declares;
-   or it consumes preprocessed Fortran (`consumes_preprocessed_fortran`)
+   reasons: it carries `deps = gcc` or a declared `depfile` and either its
+   outputs are not link-shaped or the command compiles; its command runs a
+   C-family compiler with `-c`, whatever the edge declares; or it consumes
+   preprocessed Fortran (`consumes_preprocessed_fortran`)
 2. The task depends on outputs from built derivations (`SingleDerivedPath::Built`)
 
 Static tasks with only opaque file inputs (`SingleDerivedPath::Opaque`) can perform
