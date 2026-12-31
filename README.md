@@ -80,11 +80,22 @@ with which version.
    sudo systemctl restart nix-daemon
    ```
 
-   On an init system without `systemctl` the service has another name: under
-   s6, which Artix uses, it is `nix-daemon-srv`. Find yours by the name, then
-   restart it with that init system's own command. The daemon reads its
-   configuration once, when it starts, so a restart is what makes step 1 take
-   effect.
+   On an init system without `systemctl` the service has another name. Under
+   s6, which Artix uses, it is `nix-daemon-srv`:
+
+   ```sh
+   sudo s6-svc -r /run/service/nix-daemon-srv
+   ```
+
+   `s6-svc -r` signals the supervisor, which stops the daemon and starts
+   it again with the configuration it finds. Find the equivalent on another
+   init system, then restart it with that system's own command. The daemon
+   reads its configuration once, when it starts, so a restart is what makes
+   step 1 take effect.
+
+   Do it while no build is running. A restart during a build leaves the
+   workers it already started with no one to supervise them, and the new
+   daemon refuses every new client until that build ends.
 
 3. Download nix-ninja:
 

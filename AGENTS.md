@@ -36,6 +36,8 @@ run step 2 again:
   `nix-ninja.enable = true;`.
 - Other Linux: add these two lines to `/etc/nix/nix.conf`, then restart the
   Nix daemon. Both need root: show them to the person and let them decide.
+  [Step 2 of the README](README.md#start) has the restart command for systemd
+  and for s6, and says why the daemon has to be idle for it.
 
   ```
   extra-experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
