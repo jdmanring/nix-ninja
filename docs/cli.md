@@ -99,7 +99,7 @@ here.
 |---|---|
 | `-l N` | ninja throttles on load average. The driver accepts the flag with a warning and does not throttle: load average is not a usable signal on this workload, because a machine can sit at load 20 with no runnable work, its load being all memory-pressure I/O |
 | `--quiet` | the driver's own lines are already progress or errors on stderr, and refusing the flag would exit 2 having built nothing |
-| `-d MODE` | ninja's debug modes do not exist here. This tree's diagnostics are `NIX_NINJA_DIAG` and its neighbours, in the design notes' environment table |
+| `-d MODE` | ninja's debug modes do not exist here. This tree's diagnostics are `NIX_NINJA_DIAG` and its neighbors, in the design notes' environment table |
 | `-w FLAG` | warning adjustments. `-w dupbuild=err` asks for duplicate build statements to be an error and is ignored, so this driver is more permissive than the ninja the caller thinks it is running |
 | `-t restat`, `-t clean`, `-t cleandead`, `-t recompact` | all four manage local build state, and there is none. `-t restat` also accepts paths that do not exist, which CMake passes |
 

@@ -95,6 +95,15 @@ import os, re, subprocess, sys
 
 BT = chr(96)
 NL = chr(10)
+ROOT = os.path.realpath('.')
+
+
+def outside(path):
+    """A document that links outside the clone: no reader has that file, and
+    opening it would read the machine instead of the repository."""
+    rp = os.path.realpath(path)
+    return not (rp == ROOT or rp.startswith(ROOT + os.sep))
+
 
 
 def run(*a):
@@ -154,6 +163,10 @@ for d in docs:
         else:
             p, _, frag = t.partition('#')
             path = os.path.normpath(os.path.join(os.path.dirname(d), p or d))
+        if outside(path):
+            print('  ' + d + ': ' + t + '  (points outside the repository)')
+            bad += 1
+            continue
         if not os.path.exists(path):
             print('  ' + d + ': ' + t + '  (no such file)')
             bad += 1
@@ -163,7 +176,7 @@ for d in docs:
             continue
         checks += 1
         if path not in cache:
-            cache[path] = anchors(path)
+            cache[path] = anchors(path) if os.path.isfile(path) else set()
         if frag not in cache[path]:
             print('  ' + d + ': ' + t + '  (no heading in ' + path + ' gives that anchor)')
             bad += 1
