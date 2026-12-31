@@ -160,12 +160,19 @@ All three pass what they do not use on to `stdenv.mkDerivation`, so
 
 Set exactly one of `target`, `targets` and `install`; anything else is refused
 at evaluation. The configure cache is refused, with the reason, for a package
-that sets its own `configurePhase` or moves its source or build directory.
+that replaces the configure phase, builds somewhere the two derivations do not
+share, or chooses its own source root:
 
-`mkRecursivePackage` takes `name`, `src`, `target`, `nativeBuildInputs`,
-`preConfigure` and `cmakeFlags` with the same meaning, and `install`, which
-here is the shell text of the install phase (default: copy `target` into
-`$out/bin`).
+| builder | refused, with the reason |
+|---|---|
+| both | `configurePhase`, which the cached path replaces |
+| `mkMesonPackage` | `dontUseMesonConfigure`, which leaves the configure derivation no build directory; an absolute `mesonBuildDir` |
+| `mkCMakePackage` | `dontUseCmakeConfigure`, for the same reason; `dontUseCmakeBuildDir`, which builds inside the source tree; a `cmakeBuildDir` that is absolute or climbs out of the tree; `sourceRoot` or `setSourceRoot`, since CMake writes the source root's absolute path into every file it generates |
+
+`mkRecursivePackage` takes `name` (required: there is no `pname` and `version`
+fallback), `src`, `target`, `nativeBuildInputs`, `preConfigure` and
+`cmakeFlags` with the same meaning, and `install`, which here is the shell
+text of the install phase (default: copy `target` into `$out/bin`).
 
 Settings the driver reads from the environment are derivation attributes here:
 `NIX_NINJA_PASS_ENV = "MY_VAR"` on the package reaches the driver that builds
