@@ -415,6 +415,37 @@ for d in docs:
 if gate_lists == 0:
     print('no block of gate commands was read; the pattern found nothing')
     sys.exit(2)
+
+# EVERY FLAG THE PARSER ACCEPTS HAS TO BE ON THE COMMAND LINE PAGE. cli.rs is
+# the authority for that question and the only route that sees the whole set:
+# three flags are `hide = true`, so `--help` omits them and the behavioural
+# probe in ninja-flag-surface.sh, which asks what the driver ACCEPTS, cannot
+# see them either. MEASURED 2026-12-31: --is-output-derivation, --collect and
+# --install were on no page, so a reader of the command line had a table of 17
+# flags that the parser would take 20 of.
+CLI = 'crates/nix-ninja/src/cli.rs'
+if not os.path.isfile(CLI):
+    print('  ' + CLI + ' is not there, so no flag set can be read')
+    sys.exit(2)
+src = open(CLI, encoding='utf-8', errors='replace').read()
+flags = set()
+for m in re.finditer(r'#\[arg\(([^)]*)\)\]\s*pub (\w+):', src):
+    attrs, field = m.group(1), m.group(2)
+    for s in re.findall(r"short = '(\w)'", attrs):
+        flags.add('-' + s)
+    for lo in re.findall(r'long = "([a-z-]+)"', attrs):
+        flags.add('--' + lo)
+    # A bare `long` takes the field's name, as --system does.
+    if re.search(r'\blong\b(?!\s*=)', attrs):
+        flags.add('--' + field.replace('_', '-'))
+if len(flags) < 15:
+    print('  read only ' + str(len(flags)) + ' flag(s) from ' + CLI + '; the parse is wrong')
+    sys.exit(2)
+text = open('docs/cli.md', encoding='utf-8', errors='replace').read()
+for f in sorted(flags):
+    if not re.search(r'(?<![\w-])' + re.escape(f) + r'(?![\w-])', text):
+        print('  docs/cli.md does not name the flag ' + f)
+        bad += 1
 if lists == 0:
     print('no documented feature list was read; the pattern found nothing')
     sys.exit(2)

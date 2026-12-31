@@ -62,6 +62,15 @@ to a build.
 | `--store-dir DIR` | the Nix store. Default `/nix/store`, from `NIX_STORE` |
 | `-t TOOL` | run a subtool instead of building |
 
+Three more flags are hidden from `--help`, because a package builder sets them
+rather than a person: `--is-output-derivation` (`NIX_NINJA_DRV`) selects the
+output-derivation route, `--collect` (`NIX_NINJA_COLLECT`) hands back one
+directory holding the files of every requested target at their build paths, so a
+target may be phony, and `--install COMMAND` (`NIX_NINJA_INSTALL`) runs COMMAND
+in the build tree with every built file placed and hands back the `$out` it
+fills. [Packaging](packaging.md) shows the builders that set them, and
+[the design notes](design.md#terms) name the route each selects.
+
 A target named after `--` (or as the last argument) is what to build. With no
 target the driver builds the `default` statements of the build file, as ninja
 does.
