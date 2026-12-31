@@ -75,10 +75,14 @@ Then find the libraries the project needs: `find_package(...)` and
 `pkgs.zlib`, `pkgs.openssl`. Leave LIBRARIES empty if there are none.
 
 Put this in `flake.nix` at the top of the project. Replace the three words in
-capitals; the text does not work without that. NAME is a name you choose. For a
-meson project "packer" that needs zlib, the three lines become
+capitals; the text does not work without that. NAME is a name you choose. On an
+ARM machine write `aarch64-linux` in place of `x86_64-linux`.
+For a meson project "packer" that needs zlib, the three lines become
 `(pkgs.mkMesonPackage {`, `name = "packer";` and `buildInputs = [ pkgs.zlib ];`.
-On ARM also write `aarch64-linux` for `x86_64-linux`.
+For a CMake project "packer" that needs zlib, `(pkgs.mkCMakePackage {`,
+`name = "packer";` and the same `buildInputs`. `nativeBuildInputs` is copied as
+it stands: `pkg-config` is harmless when the project does not call it, so there
+is nothing to remove.
 
 ```nix
 {
@@ -102,12 +106,16 @@ On ARM also write `aarch64-linux` for `x86_64-linux`.
 }
 ```
 
-Run both in the project's directory. Nix does not see a file git does not know,
-so the first one is needed. What follows `#` names the thing to build, as
+Run these in the top directory of the project. It has to be a git repository,
+and the files the build reads have to be added to it: Nix copies the tree git
+tracks, so a `CMakeLists.txt` left untracked is not there, and the build says the
+source directory holds no CMakeLists.txt. `git init` is needed once in a project
+that is in no repository yet. What follows `#` names the thing to build, as
 `flake.nix` calls it: keep it.
 
 ```sh
-git add flake.nix
+git init    # once, in a project that is in no repository yet
+git add .   # flake.nix, and every file the build reads
 nix --extra-experimental-features "nix-command flakes dynamic-derivations ca-derivations recursive-nix" build --print-out-paths .#default-package
 ```
 
@@ -128,10 +136,11 @@ what is installed: `install(TARGETS ...)` for CMake, `install: true` for meson.
 | `Cannot build '...-ninja-build-NAME.drv'` | the step that makes `NAME` failed; the source may have an error | read the compiler's error above it, or run the `nix log` line it prints |
 | `Dependency "..." not found` or `Could NOT find ...` | a library is missing in LIBRARIES | step 3 |
 | `BUILDER` or `LIBRARIES` | a word in capitals was not replaced | step 3 |
-| `is not tracked by Git` | `git add flake.nix` was left out | run it, then build again |
+| `is not tracked by Git` | the files were not added, or the directory is in no repository | `git init` once, `git add .`, then build again |
+| `does not appear to contain CMakeLists.txt`, or a file of the project is missing | only `flake.nix` was added, so Nix's copy of the tree lacks the rest | `git add .`, then build again |
 | `--materialize ...: No such file or directory` | the project installs nothing | ask the person whether to add the install line of step 3 to the build file |
 | `1 dependency failed` | an earlier step failed | find that step's own error, higher up |
-| `resolved to a path outside the Nix store` | the driver looked up one of the tools IT needs (`bash`, `nix`, `patchelf`, `sed`, `awk`, `m4` and a few more) and PATH found it outside the store. This only happens outside a derivation, from a shell. Most of these are optional and an unresolved one contributes nothing; the run stops only when one the driver cannot do without is missing | run the driver from a `nix shell` that provides it (see "Without a package" in Packaging), or build inside the package |
+| `resolved to a path outside the Nix store` | the driver looked up a tool it needs and PATH found it outside the store. Four it cannot run without (`bash`, `coreutils`, `nix`, `patchelf`) and, for a step that names a compiler, `cc`; the rest it uses only when they are there (`sed`, `awk`, `grep`, `m4`, `xxd`, `nm`, `readelf`, `ldd`) and an unresolved one contributes nothing. This happens only outside a derivation, from a shell | run the driver from a `nix shell` that provides it (see "Without a package" in Packaging), or build inside the package |
 | `Failed to find NAME: cannot find binary path` | `NAME` is a tool the DRIVER needs and PATH does not have, which is the same fault as the row above from the other side | run it from the `nix shell` of Packaging's "Without a package" |
 | `No such file or directory` for a file the project has, inside a step | the build file does not declare that file, so the step never received it | see below |
 | a file not found in a step, though the project has it | perhaps a defect of nix-ninja | see below |
