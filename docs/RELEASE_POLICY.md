@@ -10,15 +10,15 @@ field, not even as a suffix, because a suffix still puts the number on a build
 that has not earned it.
 
 So the version in `Cargo.toml` carries the last milestone actually delivered,
-and a count of the deliveries made since. `0.2.0` is delivered; delivery 188
-inside `0.3` is `0.2.0-dev.188`. The commit that meets `0.3` sets the manifest
-to `0.3.0` and carries the `v0.3.0` tag in the same commit, so a reader who
+and a count of the deliveries made since. `0.3.0` is delivered; delivery 12
+inside `0.4` is `0.3.0-dev.12`. The commit that meets `0.4` sets the manifest
+to `0.4.0` and carries the `v0.4.0` tag in the same commit, so a reader who
 checks out the tag finds the number in the manifest. The criteria and completion
 state of each milestone live in [the roadmap](ROADMAP.md).
 
 The delivery count is a pre-release identifier in [SemVer's
 form](https://semver.org/#spec-item-9), and it sorts before the release it leads
-to: `0.2.0-dev.188` is below `0.3.0`. It counts verified deliverables of every
+to: `0.3.0-dev.12` is below `0.4.0`. It counts verified deliverables of every
 kind, features and fixes alike. [CHANGELOG.md](../CHANGELOG.md) has one row per
 delivery, newest first; a row is added only after its work is verified, and it
 names the commit and the gate, test or measured run that supports it.
@@ -55,7 +55,7 @@ and a reader who assumes SemVer's meanings will misread it:
   carries it. `0.3.0` is `0.3` met; nothing before it says `0.3`.
 - The third part is zero in an unreleased version and holds only the count of
   deliveries since the last milestone, in the pre-release identifier
-  (`0.2.0-dev.188`). SemVer uses that field as a stability marker, where here
+  (`0.3.0-dev.12`). SemVer uses that field as a stability marker, where here
   it is a delivery count.
 - A version below the last delivered milestone's number would read as older to
   a tool that compares versions. Nothing here does: the consumer pins by

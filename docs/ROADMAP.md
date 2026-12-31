@@ -17,17 +17,17 @@ version changed is in [the changelog](../CHANGELOG.md).
 ## Milestones at a glance
 
 A version number is a claim about what was delivered: no number names a
-milestone until that milestone is met. `0.1` and `0.2` are met, so the tree
-carries `0.2.0`; every delivery since is `0.2.0-dev.N`, and the commit that
-meets `0.3` takes `0.3.0`. So a high count below means much of the next
-milestone is done, not that it is met.
+milestone until that milestone is met. `0.1`, `0.2` and `0.3` are met, so
+the tree carries `0.3.0`; every delivery since is `0.3.0-dev.N`, and the
+commit that meets `0.4` takes `0.4.0`. So a high count below means much of
+the next milestone is done, not that it is met.
 [The release policy](RELEASE_POLICY.md) has the full rule.
 
 | version | the question | how it is decided | state on 2026-12-28 |
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
-| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | open: no known faults, and the last build of every package to do |
+| `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | met: no known faults, and every package the consumer routes built and matched |
 | `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
 | `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, with the test scripts published | open: item 1 |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |

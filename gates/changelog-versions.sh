@@ -43,9 +43,15 @@
 # row above it in ITS OWN order, not in SemVer's: same milestone with the count
 # one lower, or a milestone released at zero. Sorting is not that test.
 #
-# THE CURRENT RULE'S ROWS ARE ONE ADJACENT RUN AT THE TOP, counting down by one:
-# the table's first row is the newest delivery, so no row may sit above the run,
-# and the row below the run may only be one the previous numbering describes.
+# THE CURRENT RULE'S ROWS ARE ONE ADJACENT RUN, counting down by one, and above
+# it may sit THE ROW THAT CLOSES THE MILESTONE THE RUN COUNTS TOWARD: the policy
+# says the commit that meets `0.3` takes `0.3.0`, and a changelog row of that
+# milestone is what a reader who checks out the tag looks for. The first version
+# of this check refused that row outright ("no row may sit above the run"), and
+# it was written when the run was the only thing under the rule; measured
+# 2026-12-30, when the `0.3.0` row landed and was rejected for it. Above the run
+# now goes nothing, or exactly one row opening the next milestone with a greater
+# number. Below it, still, only a row the previous numbering describes.
 #
 # No build, no daemon, no machine: seconds, safe during a round.
 #
@@ -172,9 +178,16 @@ if under:
         if cur[i + 1] != cur[i] - 1:
             print(f"FAIL not contiguous      {name(rows[under[i]])} is followed by {name(rows[under[i + 1]])}")
             bad += 1
-    # The table's first row is the newest delivery, so nothing sits above the run.
-    if start != 0:
-        print(f"FAIL not contiguous      {name(rows[0])} is above {name(rows[start])}, which counts a delivery")
+    # ABOVE THE RUN: nothing, or the one row that closes the milestone the run
+    # counts toward. That row opens a milestone (no pre-release, third field 0)
+    # and carries a GREATER number than the run's, which is what makes it newer
+    # than every delivery under it; `0.3.0` above `0.2.0-dev.188` is the case.
+    above = rows[:start]
+    if len(above) > 1:
+        print(f"FAIL not contiguous      {len(above)} rows sit above {name(rows[start])}, which counts a delivery")
+        bad += 1
+    elif above and not (opens(above[0]) and above[0][:3] > rows[start][:3]):
+        print(f"FAIL not contiguous      {name(above[0])} is above {name(rows[start])}, which counts a delivery")
         bad += 1
     # BELOW THE RUN, THE ROWS THAT SHIPPED BEFORE THE RULE. A row there either
     # opens a milestone or counts a delivery under the old numbering, which the

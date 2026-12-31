@@ -9,17 +9,17 @@ remains deliberately outside it. Milestone criteria and ordered work live in
 
 ## Current direction
 
-The tree reports **0.2.0-dev.188** from `nix-ninja --nix-ninja-version`, the
-one `Cargo.toml` carries and the newest changelog row; `--version` answers
+The tree reports **0.3.0** from `nix-ninja --nix-ninja-version`, the one
+`Cargo.toml` carries and the newest changelog row; `--version` answers
 `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
-inherited `0.1` correctness and `0.2` performance milestones are met, and
-`0.3` real-package resilience is the milestone in progress. A version number is
-a claim about what was delivered: no number names a milestone until that
-milestone is met, so nothing here says `0.3` until the commit that meets it,
-which is `0.3.0`. Until then the tree carries the last delivered milestone,
-`0.2.0`, and a count of deliveries since it, so a high count says much of the
-next milestone is done, not that it is met. See
+inherited `0.1` correctness and `0.2` performance milestones are met, and so
+is `0.3` real packages: every package the consumer routes around the driver
+built through it on configuration B at the tagged revision, and every file of
+every output matched the nixpkgs build. A version number is a claim about what
+was delivered, so the number moving is the claim; `0.4`, the cost of a change,
+is the milestone in progress, and a delivery inside it carries a count of
+deliveries since (`0.3.0-dev.N`). See
 [the release policy](RELEASE_POLICY.md).
 
 The public command for an end-to-end check is:
