@@ -55,6 +55,9 @@ What is kept from one driver to another:
 | what | where |
 |---|---|
 | the derivation of each step, so that an install phase can use it again | `emitted.v1`, under `.nix-ninja-state` in the build directory, or in `$NIX_BUILD_TOP` inside a Nix build; `configure_state.rs` |
+| when each step last ran and by which command, which decides whether it runs again, and the files it left beside its outputs | `made.v1`, in the same state directory; `placed_before.rs` |
+| what the build directory held when the first pass walked it, so a later pass need not read the disk, and the directories taken away since | `configure.v1`, `removed-dirs`; `configure_state.rs` |
+| the files earlier runs placed, as opposed to those the configure step wrote, when the build directory outlives the run | `placed.v1`; `configure_state.rs` |
 | the files ninja itself would leave: `.ninja_log`, `.ninja_deps` | `ninja_state.rs` |
 | headers found, for the retry of a killed build | `discovery_cache.rs` |
 | what was read and uploaded, outside a build | `resolve_cache.rs` |
