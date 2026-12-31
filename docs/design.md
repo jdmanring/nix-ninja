@@ -398,15 +398,22 @@ package builders set them ([Packaging](packaging.md)).
 
 The rest are not settings. The driver writes these into a task's environment and
 the task binary reads them back inside the sandbox: `NIX_NINJA_ALIASES`,
-`NIX_NINJA_COPY_INPUTS`, `NIX_NINJA_DEPFILE`, `NIX_NINJA_INPUTS`,
-`NIX_NINJA_MAKE_DIRS`, `NIX_NINJA_MKDIRS`, `NIX_NINJA_OUTER_LINKS`,
-`NIX_NINJA_OUTPUTS`, `NIX_NINJA_REQUIRED_OUTPUTS`, `NIX_NINJA_RSPFILE_CONTENT`,
+`NIX_NINJA_COPY_INPUTS`, `NIX_NINJA_INPUTS`, `NIX_NINJA_MAKE_DIRS`,
+`NIX_NINJA_MKDIRS`, `NIX_NINJA_OUTER_LINKS`, `NIX_NINJA_OUTPUTS`,
+`NIX_NINJA_REQUIRED_OUTPUTS`, `NIX_NINJA_RSPFILE_CONTENT`,
 `NIX_NINJA_RSPFILE_PATH` and `NIX_NINJA_VERBOSE_LOG`. A value too long for the
 environment travels in a file, which Nix names in a variable ending in `Path`
-(`NIX_NINJA_INPUTSPath`). A dynamic task is told with `NIX_NINJA_SCAN_ROOT`
-where its source was unpacked, if not beside the build directory, and with
-`NIX_NINJA_SCAN_COMMAND` whose include flags to follow, if not those of its own
-command. A driver sets
+(`NIX_NINJA_INPUTSPath`).
+
+`NIX_NINJA_DEPFILE` rides the same way and is read by nothing yet. It names the
+depfile among a task's outputs so that a collect step can take it by identity
+rather than by matching paths, and no step in this tree reads it: what a
+local-mode run needs is the depfile adopted as an output at all, which
+`accepted_depfile_output` decides and the environment does not.
+
+A dynamic task is told with `NIX_NINJA_SCAN_ROOT` where its source was unpacked,
+if not beside the build directory, and with `NIX_NINJA_SCAN_COMMAND` whose
+include flags to follow, if not those of its own command. A driver sets
 `NIX_NINJA_LOCAL_EDGE_JOBS` for a driver it starts, and
 `NIX_NINJA_HANDED_TO_REAL_NINJA` for a real ninja, to notice a loop.
 
