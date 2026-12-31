@@ -44,6 +44,9 @@ Do not use it when:
 
 ## Requirements
 
+- A project that CMake or meson builds. The plan the driver reads is the
+  one those two write, and each has a package builder of its own; nothing
+  else has been tried.
 - Linux on `x86_64` or `aarch64`. Most testing is done on `x86_64`.
 - Nix 2.36.0 or newer. 2.35.6 is too old: its daemon lacks the
   `add-to-store-scanning` feature the driver needs. `nix --version` shows the
@@ -210,9 +213,10 @@ progress back if it is wanted. The main branch there last moved in July 2026.
 
 ## License
 
-[MIT](LICENSE), with the copyright of PDT Partners. You may use nix-ninja in a
-product that you sell, as long as you keep the license text. The parser in
-`vendor-n2/` has its own license, Apache-2.0.
+[MIT](LICENSE). The copyright of the work PDT Partners did is theirs, and the
+copyright of the work in this repository belongs to James Manring. You may use
+nix-ninja in a product that you sell, as long as you keep the license text.
+The parser in `vendor-n2/` has its own license, Apache-2.0.
 
 [nix]: https://nixos.org/
 [ninja-build]: https://ninja-build.org/
