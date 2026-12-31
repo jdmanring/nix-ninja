@@ -76,7 +76,7 @@ delivered change.
 
 ## What remains private
 
-A table of every fault found so far, fixed or open, with its evidence, and 21
+A table of every fault found so far, fixed or open, with its evidence, and 22
 test scripts are in a private repository. The table has 356 rows. So a reader
 can run the published gates and see that a fault is fixed, but cannot check the
 whole list. [Item 1 of the roadmap](ROADMAP.md#1-publish-the-test-scripts) is to
