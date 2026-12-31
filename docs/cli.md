@@ -11,11 +11,22 @@ Terms (driver, task, edge, DRV mode, configuration A and B) are defined in
 
 ## Where it reads and writes
 
-A build writes nothing of its own. There is no `.ninja_log` and no
-`.ninja_deps`: the finished steps are in the Nix store, which is content
-addressed, so there is no local state to mark current or to sweep. This is why
-the four subtools listed under [accepted and ignored](#accepted-and-ignored)
-answer nothing.
+The finished steps are in the Nix store, which is content addressed, so the
+driver keeps no record of its own to mark a step current or to sweep: it derives
+each step again from the build plan.
+
+It does write ninja's two records, `.ninja_log` and `.ninja_deps`, into the
+build directory once placement has finished (`ninja_state.rs`). They are for
+other tools rather than for the driver: a caller that asks real ninja whether the
+tree is up to date (`ninja -n`, meson-python's editable install) gets its answer
+from them, and without them every edge reads as dirty. An edge is recorded only
+when this run placed every one of its outputs, and each record claims no more
+than that, so a record that is wrong shows ninja work to do rather than hiding
+it. A failed run records nothing.
+
+Neither file is read back to decide what to build, which is why the four
+subtools listed under [accepted and ignored](#accepted-and-ignored) answer
+nothing.
 
 ## Options
 
@@ -101,7 +112,7 @@ here.
 | `--quiet` | the driver's own lines are already progress or errors on stderr, and refusing the flag would exit 2 having built nothing |
 | `-d MODE` | ninja's debug modes do not exist here. This tree's diagnostics are `NIX_NINJA_DIAG` and its neighbors, in the design notes' environment table |
 | `-w FLAG` | warning adjustments. `-w dupbuild=err` asks for duplicate build statements to be an error and is ignored, so this driver is more permissive than the ninja the caller thinks it is running |
-| `-t restat`, `-t clean`, `-t cleandead`, `-t recompact` | all four manage local build state, and there is none. `-t restat` also accepts paths that do not exist, which CMake passes |
+| `-t restat`, `-t clean`, `-t cleandead`, `-t recompact` | all four manage ninja's local records, which the driver writes and never reads back. `-t restat` also accepts paths that do not exist, which CMake passes |
 
 An unknown `-t` name is refused with a message naming `-t list`.
 
