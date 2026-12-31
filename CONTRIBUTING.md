@@ -115,6 +115,7 @@ gates/cmake-byproducts-target-expression.sh  # a cmake legality question
 gates/changelog-citations.sh                 # cited commits reachable from the default branch
 gates/status-contract.sh                     # the status page against the tree
 gates/changelog-versions.sh                  # the changelog's version sequence
+gates/manifest-lock.sh                       # Cargo.lock records the manifest version
 gates/gate-repo-lookup.sh                    # every gate finds the repository from any directory
 gates/doc-paths.sh                           # the paths, pages and settings the documents name
 gates/inventory.sh                           # gates/README.md lists every gate

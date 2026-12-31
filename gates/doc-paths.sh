@@ -31,6 +31,11 @@
 # command blocks are tagged `sh`? And does a page that says `step 4`
 # carry a step 4, now that a step is inserted between two others when a
 # page is edited and the failure table under it still names the old numbers?
+# And does a page that gives the gates to run before a pull request give the
+# ones the workflow runs? A page can drop one from a list of ten and read as
+# complete, which is how `manifest-lock.sh` went missing from CONTRIBUTING
+# on 2026-12-31, and that is the gate that refuses the manifest and lock
+# disagreeing, which killed two CI legs after v0.3.0 was tagged.
 #
 # Usage: doc-paths.sh
 #   PASS  every published path a tracked document names exists, every page is
@@ -346,6 +351,53 @@ if steps == 0:
     print('no reference to a numbered step was read; the pattern found nothing')
     sys.exit(2)
 
+# A PAGE THAT GIVES THE GATES TO RUN HAS AN AUTHORITY, and it is read from the
+# workflow rather than written here, the way the feature list above is read from
+# the action. MEASURED 2026-12-31: CONTRIBUTING.md listed nine of the ten gates
+# CI runs and left out `manifest-lock.sh`, so a contributor following it
+# never met the gate that refuses a version bump that moved the manifest and
+# not the lock. A block counts as such a list only when it holds at least HALF
+# of the set, so an example naming one or two gates is not read as a claim
+# about the set and does not have to name the other eight.
+CIW = '.github/workflows/ci.yml'
+ci_gates = set()
+if os.path.isfile(CIW):
+    ci_gates = set(re.findall(r'^\s*check ([\w-]+\.sh)',
+                             open(CIW, encoding='utf-8', errors='replace').read(), re.M))
+if not ci_gates:
+    print('  ' + CIW + ' names no gate to compare a page against')
+    sys.exit(2)
+GATE = re.compile(r'^\s*gates/([\w-]+\.sh)\b')
+gate_lists = 0
+for d in docs:
+    blocks, block, inside = [], None, False
+    for line in open(d, encoding='utf-8', errors='replace').read().split(NL):
+        if line.strip().startswith(FENCE):
+            if inside and block is not None:
+                blocks.append(block)
+            block = [] if not inside else None
+            inside = not inside
+            continue
+        if inside and block is not None:
+            block.append(line)
+    if inside and block:
+        blocks.append(block)
+    for block in blocks:
+        named = set()
+        for line in block:
+            m = GATE.match(line)
+            if m:
+                named.add(m.group(1))
+        if not named or len(named) * 2 < len(ci_gates):
+            continue
+        gate_lists += 1
+        for miss in sorted(ci_gates - named):
+            print('  ' + d + ': a block of gates to run leaves out ' + miss)
+            bad += 1
+
+if gate_lists == 0:
+    print('no block of gate commands was read; the pattern found nothing')
+    sys.exit(2)
 if lists == 0:
     print('no documented feature list was read; the pattern found nothing')
     sys.exit(2)

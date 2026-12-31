@@ -1,24 +1,24 @@
 # nix-ninja
 
 nix-ninja builds C and C++ projects so that no finished work is lost: every
-compiled file is stored on its own, and is used again after an interruption, on
-the next build, or from a shared cache.
+compiled file is kept on its own, and a later build reuses it rather than
+compiling it.
 
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
-It is for people who use [Nix][nix], where a package is normally built by one
-builder that compiles all of it in a single run, so only the finished package
-is kept. nix-ninja reads the build plan that CMake or meson writes for
-[Ninja][ninja-build] and makes each step a Nix build of its own.
+A package built with [Nix][nix] is normally one builder compiling all of it in
+a single run, so only the finished package is kept. nix-ninja reads the plan
+CMake or meson writes for [Ninja][ninja-build] and makes each step a Nix build
+of its own.
 
 - **A stopped build goes on where it was.** Each finished step is kept.
-- **A small edit is a small build.** One changed source file compiles one file
-  and links again.
+- **A small edit is a small build.** A changed source file compiles one file and
+  links again.
 - **Finished files can be shared** through a Nix binary cache.
 
-**State:** under development. It builds real packages on Linux, with
-experimental features of Nix. It does not run on macOS.
+**State:** under development. It builds real packages on Linux with Nix’s
+experimental features. It does not run on macOS.
 
 | You want to | Go to |
 |---|---|
@@ -217,6 +217,7 @@ progress back if it is wanted. The main branch there last moved in July 2026.
 copyright of the work in this repository belongs to James Manring. You may use
 nix-ninja in a product that you sell, as long as you keep the license text.
 The parser in `vendor-n2/` has its own license, Apache-2.0.
+nix-ninja is made with the assistance of AI tools.
 
 [nix]: https://nixos.org/
 [ninja-build]: https://ninja-build.org/
