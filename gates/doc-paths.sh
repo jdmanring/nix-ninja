@@ -72,17 +72,33 @@ fi
 pages=$(git ls-files '*.md' | command grep -cvE '^(local|vendor-n2|\.github)/' || true)
 bad=0
 
-# THE PATTERN ONCE STOPPED AT A LOWERCASE LETTER, so a name carrying one stood
-# outside the population this claims to cover: `NIX_NINJA_INPUTSPath`, which the
-# task binary reads, was invisible here. Admitted, that name reduces to
-# `NIX_NINJA_INPUTS`, so the count is 47 either way and nothing below moved. The
-# widening is for the name that is NOT a passAsFile form: one with a lowercase
-# letter stood outside the population entirely, and no line here would have
-# named it. A name ending in `Path` is the passAsFile form of the name without
-# it, and design.md states that as one rule rather than listing the names it
-# would produce, so the suffix is dropped before the presence check.
-names=$(git grep -hoE '"NIX_NINJA_[A-Za-z_0-9]+"' -- 'crates/*/src/*.rs' ':!*/tests/*' ':!*_tests.rs' \
-  | tr -d '"' | sed -E 's/Path$//' | sort -u)
+# THE POPULATION IS THE NAMES THIS PROJECT OWNS, PLUS THE THREE NIX NAMES IT
+# READS FOR ITS OWN BEHAVIOUR. The pattern once read `NIX_NINJA_*` alone, so
+# `NIX_NINJA_INPUTSPath`, which the task binary reads, was invisible here; a name
+# ending in `Path` is the passAsFile form of the name without it, and design.md
+# states that as one rule rather than listing what it would produce, so the suffix
+# is dropped before the presence check.
+#
+# THE THREE ARE SPELLED HERE RATHER THAN DERIVED, and the reason is worth knowing
+# before adding a fourth. A quoted `NIX_*` name in this tree is not usually a
+# read: fifteen of them are arguments to `starts_with` in `unread_by_a_compile`,
+# which decides what a lone compile must not carry, and `NIX_CONFIG` is written
+# into a task's environment rather than read. So the set of Nix names the DRIVER
+# reads is not visible to a pattern, and the trio is a read at the call sites
+# (`--store-dir`'s `env =`, `SOCKET_ENV`, `builder_output_names`). A new one is
+# added here in the change that reads it. What stays automatic is every name of
+# this project's own, which is what the prefix covers.
+#
+# THE SEVEN NN_ NAMES BELOW ARE READ BY TESTS ALONE: a daemon-socket probe and a
+# licenses fixture in the rpc client, and five opt-in fixtures in the task binary.
+# They are a read of the two files, not a check, and a name that becomes
+# production has to come out of this list by hand.
+NIX_NAMES_READ='NIX_STORE NIX_REMOTE NIX_ATTRS_JSON_FILE'
+names=$( { git grep -hoE '"(NIX_NINJA_|NN_)[A-Za-z_0-9]+"' -- 'crates/*/src/*.rs' ':!*/tests/*' ':!*_tests.rs'
+           printf '%s\n' $NIX_NAMES_READ ; } \
+  | tr -d '"' | sed -E 's/Path$//' | sort -u \
+  | command grep -vxF -e NN_DAEMON_SOCKET -e NN_LICENSES_OUT -e NN_LICENSES_SOURCE \
+      -e NN_OPT_T_INLINE -e NN_OPT_T_FILE -e NN_OPT_T_BAD -e NN_OPT_T_ABSENT)
 vars=$(printf '%s\n' "$names" | command grep -c .)
 [ "$pages" -gt 0 ] && [ "$vars" -gt 0 ] \
   || { echo "NO ANSWER: read $pages page(s) and $vars variable(s)"; exit 2; }
