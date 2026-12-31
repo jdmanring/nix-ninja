@@ -69,7 +69,13 @@ if [ "${1:-}" = --self-test ]; then
   }
   arm "version" 's/\*\*(0\.[0-9]+)\.[0-9]+/\*\*\1.1/'
   arm "other version" 's/^## Current direction$/&\n\nThe tree is at 0.2.0-dev.9./'
-  arm "point count" 's/^## Current direction$/&\n\nA count, so 1 says how much is done./'
+  # TWO COUNTS, BECAUSE ONE CAN AGREE. The check compares each "so N says" against
+  # the delivery count, and this arm used the literal 1 until 2026-12-31, when the
+  # tree reached delivery 1 and the arm went inert: it was then REFUSING nothing
+  # and reporting OK, because the gate agreed with a number the arm had chosen to
+  # be right. Two distinct counts cannot both be the delivery count, whatever it
+  # is, so the arm discriminates on every tree instead of on some.
+  arm "point count" 's/^## Current direction$/&\n\nA count, so 1 says how much is done, and so 2 says how much is not./'
   arm "corpus size" 's/(`gates\/` carries )[0-9]+/\11/'
   [ "$bad" -eq 0 ] && echo "PASS: every broken page is refused"
   exit "$bad"

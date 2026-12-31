@@ -43,15 +43,16 @@
 # row above it in ITS OWN order, not in SemVer's: same milestone with the count
 # one lower, or a milestone released at zero. Sorting is not that test.
 #
-# THE CURRENT RULE'S ROWS ARE ONE ADJACENT RUN, counting down by one, and above
-# it may sit THE ROW THAT CLOSES THE MILESTONE THE RUN COUNTS TOWARD: the policy
-# says the commit that meets `0.3` takes `0.3.0`, and a changelog row of that
-# milestone is what a reader who checks out the tag looks for. The first version
-# of this check refused that row outright ("no row may sit above the run"), and
-# it was written when the run was the only thing under the rule; measured
-# 2026-12-30, when the `0.3.0` row landed and was rejected for it. Above the run
-# now goes nothing, or exactly one row opening the next milestone with a greater
-# number. Below it, still, only a row the previous numbering describes.
+# THE CURRENT RULE'S ROWS ARE DELIVERY RUNS SEPARATED BY MILESTONE ROWS. A run
+# counts down by one and names one milestone throughout. A milestone row closes
+# the run BELOW it and opens the one ABOVE: `0.3.0` sits above the `0.2.0-dev.N`
+# run that led to it and below the `0.3.0-dev.N` run that follows it, which is
+# what the release policy means by the commit that meets `0.3` taking `0.3.0`.
+# Two earlier versions of this check were wrong here: the first refused that row
+# outright ("no row may sit above the run"), the second allowed exactly one above
+# a single run, and neither could hold a table with a delivery after a release
+# (measured 2026-12-31, the day after `0.3.0` landed). Below the last run, still,
+# only rows the previous numbering describes.
 #
 # No build, no daemon, no machine: seconds, safe during a round.
 #
@@ -60,6 +61,10 @@
 #   FAIL       a duplicate, a row out of its own order, or a manifest that
 #              disagrees with the newest row
 #   NO ANSWER  the changelog is absent, or carries no version rows
+#
+#   --self-test  five literal tables, two the rule accepts and three it refuses:
+#                seconds, no changelog, no manifest, no git. Every shape in it was
+#                a real table or a real mistake.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 [ -f "$ROOT/Cargo.toml" ] || { echo "NO ANSWER: no Cargo.toml above $0"; exit 2; }
@@ -118,7 +123,8 @@ if [ -n "$dups" ]; then
 fi
 
 # EACH ROW FOLLOWS THE ROW ABOVE IT IN ITS OWN ORDER.
-python3 - "$DOC" <<'PY'
+sequence() {  # sequence <changelog>; its verdicts on stdout, its status the answer
+python3 - "$1" <<'PY'
 import re, sys
 
 VER = r'(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?'
@@ -160,34 +166,50 @@ def delivery(r):
 def opens(r):
     return r[3] is None and r[2] == 0
 
-# THE ROWS WRITTEN UNDER THE CURRENT RULE ARE FOUND BY THEIR PRE-RELEASE, not
-# from the top of the table: a row shipped under the previous rule sits above
-# them and carries no pre-release, so a search starting at the top stops on its
-# first row and finds no run at all.
-under = [i for i, r in enumerate(rows) if r[3] is not None]
-if under:
-    start, end = under[0], under[-1] + 1
-    # ONE RUN, ADJACENT: two rows under the rule with an old-rule row between
-    # them is not a sequence whatever their numbers say.
-    if under != list(range(start, end)):
-        print("FAIL not contiguous      the rows under the current rule are not adjacent")
-        bad += 1
-    # One milestone's count, down by one each row.
-    cur = [delivery(rows[i]) for i in under]
-    for i in range(len(cur) - 1):
-        if cur[i + 1] != cur[i] - 1:
-            print(f"FAIL not contiguous      {name(rows[under[i]])} is followed by {name(rows[under[i + 1]])}")
-            bad += 1
-    # ABOVE THE RUN: nothing, or the one row that closes the milestone the run
-    # counts toward. That row opens a milestone (no pre-release, third field 0)
-    # and carries a GREATER number than the run's, which is what makes it newer
-    # than every delivery under it; `0.3.0` above `0.2.0-dev.188` is the case.
-    above = rows[:start]
-    if len(above) > 1:
-        print(f"FAIL not contiguous      {len(above)} rows sit above {name(rows[start])}, which counts a delivery")
-        bad += 1
-    elif above and not (opens(above[0]) and above[0][:3] > rows[start][:3]):
-        print(f"FAIL not contiguous      {name(above[0])} is above {name(rows[start])}, which counts a delivery")
+# A MILESTONE ROW SPLITS THE DELIVERY RUNS; IT DOES NOT END THE TABLE. `0.3.0`
+# is itself a delivery, so it sits above the `0.2.0-dev.N` run that led to it and
+# below the `0.3.0-dev.N` run that follows it. Read as ONE run, no table can hold
+# both. MEASURED 2026-12-31: the first delivery after the `0.3.0` release was
+# refused by a rule written before any release existed under it.
+# The three shapes that go wrong, one check each:
+#   * a run is adjacent, and names one milestone throughout;
+#   * its count descends by one per row;
+#   * a milestone row EQUALS the milestone of the run above it, if there is one,
+#     and is GREATER than that of the run below it, if there is one.
+dev = [i for i, r in enumerate(rows) if r[3] is not None]
+if dev:
+    end = dev[-1] + 1                 # rows[:end] is the current rule's region
+    region = rows[:end]
+    runs, i = [], 0
+    while i < len(region):
+        if region[i][3] is None:
+            if not opens(region[i]):
+                print(f"FAIL not contiguous      {name(region[i])} sits among the delivery rows and opens no milestone")
+                bad += 1
+            above = runs[-1][1] if runs else None
+            below = next((r for r in region[i + 1:] if r[3] is not None), None)
+            if above is not None and above[:2] != region[i][:2]:
+                print(f"FAIL not contiguous      {name(region[i])} does not close the {name(above)} run above it")
+                bad += 1
+            if below is not None and below[:2] >= region[i][:2]:
+                print(f"FAIL not contiguous      {name(region[i])} does not open a milestone above the {name(below)} run below it")
+                bad += 1
+            i += 1
+            continue
+        j = i
+        while j < len(region) and region[j][3] is not None:
+            j += 1
+        runs.append((i, region[i]))
+        for k in range(i, j - 1):
+            if region[k][:2] != region[k + 1][:2]:
+                print(f"FAIL not contiguous      {name(region[k])} is followed by {name(region[k + 1])}, of another milestone")
+                bad += 1
+            elif delivery(region[k + 1]) != delivery(region[k]) - 1:
+                print(f"FAIL not contiguous      {name(region[k])} is followed by {name(region[k + 1])}")
+                bad += 1
+        i = j
+    if not runs:
+        print("FAIL not contiguous      no row under this rule counts a delivery")
         bad += 1
     # BELOW THE RUN, THE ROWS THAT SHIPPED BEFORE THE RULE. A row there either
     # opens a milestone or counts a delivery under the old numbering, which the
@@ -214,9 +236,42 @@ if bad:
     sys.exit(1)
 print(f"OK   version sequence    {len(rows)} row(s), each following the one above it")
 PY
-rc=$?
-if [ "$rc" -ne 0 ]; then
-  exit "$rc"
+}
+
+# THE RULE'S OWN CONTROL. Every shape below was a real table or a real mistake:
+# the table as the 0.3.0 release left it, that table with the first delivery
+# after the release, and three the rule must refuse.
+if [ "${1:-}" = --self-test ]; then
+  T=$(mktemp -d "${TMPDIR:-/tmp}/cv-self.XXXXXX") || { echo "NO ANSWER: no temp directory"; exit 2; }
+  fixture() { local f=$1 r; shift
+    { printf '| version | date | delivered | verified by |\n|---|---|---|---|\n'
+      for r in "$@"; do printf '| %s | 2026-01-01 | x | y |\n' "$r"; done; } > "$T/$f"; }
+  fixture good-now   0.3.0 0.2.0-dev.188 0.3.187
+  fixture good-next  0.3.0-dev.2 0.3.0-dev.1 0.3.0 0.2.0-dev.188 0.3.187
+  fixture bad-order  0.3.0-dev.1 0.3.0-dev.2 0.3.0 0.3.187
+  fixture bad-split  0.3.0-dev.1 0.3.0 0.3.0-dev.2 0.3.187
+  fixture bad-mixed  0.3.0-dev.1 0.2.0-dev.5 0.3.187
+  selfbad=0
+  want() { local rc
+    sequence "$T/$2" >/dev/null 2>&1; rc=$?
+    if [ "$rc" -ne "$1" ]; then
+      printf 'FAIL self-test            %-10s wanted rc %s, got %s\n' "$2" "$1" "$rc"
+      selfbad=1
+    fi; }
+  want 0 good-now
+  want 0 good-next
+  want 1 bad-order
+  want 1 bad-split
+  want 1 bad-mixed
+  rm -rf "$T"
+  [ "$selfbad" = 0 ] || { echo; echo "FAIL: the sequence rule and its control disagree."; exit 1; }
+  echo "PASS: the rule accepts a released table and the delivery after it, and refuses three broken ones"
+  exit 0
+fi
+
+sequence "$DOC"; seqrc=$?
+if [ "$seqrc" -ne 0 ]; then
+  exit "$seqrc"
 fi
 
 # THE MANIFEST AND THE NEWEST ROW ARE ONE NUMBER. Read as text rather than

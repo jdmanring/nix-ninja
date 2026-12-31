@@ -13,6 +13,14 @@
 # which has no cargo on PATH, and a NO ANSWER there would be scored as a fail.
 # The question is one comparison per member, so it needs no build system.
 #
+# WHAT THIS DOES NOT COVER: whether the lock is internally valid. MEASURED
+# 2026-12-31, by this gate's own author: a blanket rewrite of the lock set two
+# third-party crates (cpufeatures, fiat-crypto, both genuinely 0.3.0) to a
+# version no manifest names, and this gate said PASS because neither is a
+# workspace member. `cargo metadata --locked` refused it in one line. That check
+# belongs to the lint leg, which builds under `--locked`; this one is the cheap
+# early reading of the half a version bump edits.
+#
 #   PASS       every member's lock entry equals the version its manifest says
 #   FAIL       a lock entry disagrees, which --locked turns into a dead build
 #   NO ANSWER  the manifest or the lock cannot be read

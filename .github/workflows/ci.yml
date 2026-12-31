@@ -119,6 +119,10 @@ jobs:
           # one and a row can sit out of sequence without any text changing.
           # This reads only the changelog, so it needs nothing but the file.
           check changelog-versions.sh                '^PASS: every changelog row carries its own version, in sequence'
+          # THE RULE'S OWN CONTROL. It accepts a table whose newest delivery
+          # follows a release and refuses three broken ones, so the rule cannot
+          # silently narrow again; seconds, no manifest, no git.
+          check 'changelog-versions.sh --self-test'  '^PASS: the rule accepts a released table and the delivery after it'
           # A version bump edits a version Cargo.lock also records, and the crane
           # build passes --locked, so the lock's disagreement kills the build
           # rather than warning about it. MEASURED 2026-12-31: the 0.3.0 release
