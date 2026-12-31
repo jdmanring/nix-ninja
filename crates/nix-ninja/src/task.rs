@@ -9831,7 +9831,9 @@ fn build_task_derivation<'t>(
                 // which is what this cost on 2026-10-13 (a rustc/LLVM round, 32
                 // tasks, both sides reading a command from a different task that
                 // had succeeded). Truncated because a command can be megabytes and
-                // the part that matters is the head; `-v` reproduces it in full.
+                // the part that matters is the head; the rule in the build file
+                // carries the command in full, and `-v` cannot, since a refused
+                // edge never runs and only a step that ran has a transcript.
                 let shown: String = cmdline.chars().take(400).collect();
                 tools
                     .require_cc()
