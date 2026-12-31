@@ -55,7 +55,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `dir-link-include-repro.sh` | A compile reads its tree through links to directories and through climbs | Nix |
 | `discovery-cache-added-input.sh` | An input added to an edge between two driver runs, with the discovery cache present, must change the task derivation, and a cache hit must emit the exactly equal derivation to the first run | Nix |
 | `discovery-merge-two-claimants-b.sh` | One build path, two claimants, meeting in the local-mode discovery merge | Nix |
-| `doc-paths.sh` | Does every file, link and anchor a published document names still exist? | a clone |
+| `doc-paths.sh` | Do the published documents name files that exist, and parse as written? | a clone |
 | `dt-needed-alias-repro.sh` | A staged shared library's own DT_NEEDED is not an input | Nix |
 | `duplicate-predicate-sweep.sh` | One question answered in two places | a clone |
 | `emission-determinism-repro.sh` | Does one unchanged target emit one derivation? | Nix |

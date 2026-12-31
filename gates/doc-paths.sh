@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Does every file, link and anchor a published document names still exist?
+# Do the published documents name files that exist, and parse as written?
 #
 # The roadmap, the changelog and the design notes point a reader at files by
 # path: `crates/nix-ninja/src/local_edge.rs`, `gates/run-all.sh`. A rename or
@@ -14,11 +14,14 @@
 # tree) are absent from a clone by design and are not judged. A `#anchor` is
 # dropped before the test; a pattern holding `*` or `<` is not a path.
 #
-# Two more questions of the same kind. Does another document link every page of
+# Three more questions of the same kind. Does another document link every page of
 # `docs/`? A page nothing links is not found: the packaging guide was one from
 # the day it was written. Do the design notes name every `NIX_NINJA_*` variable
 # the crates spell as a string outside their tests? A setting is otherwise known
-# only to a reader of the source.
+# only to a reader of the source. And does a page parse the way it reads: a heading
+# level that skips, a table row whose cells do not match its own header, a fence
+# left open? A reader sees an orphaned section or a shifted column, and a parser
+# reading the same page as data sees a different document.
 #
 # Usage: doc-paths.sh
 #   PASS  every published path a tracked document names exists, every page is
@@ -197,4 +200,110 @@ if [ "$lrc" -eq 1 ]; then
 fi
 [ "$lrc" -eq 0 ] || { printf '%s\n' "$linkout"; echo "NO ANSWER: the link check could not run"; exit 2; }
 
-echo "PASS: every published path the documents name exists ($n citations), $pages pages linked, $vars variables named, $linkout"
+# A PAGE IS ALSO READ AS DATA: by a parser, by a table reader, by the anchor
+# list above. MEASURED 2026-12-31: one changelog row carried a pipe inside a
+# code span and rendered a column wider than its four-cell header, eight rows
+# carried three cells under a four-cell header, docs/design.md had one row whose
+# cell count did not match its header, and the roadmap record jumped from H1 to
+# H3 at its first section. All ten gates passed every one of them.
+#
+# vendor-n2 is another project's text under its own license; its pages are not
+# reformatted here and not judged. A page whose title its host supplies, a pull
+# request template, may open below H1; every other page states its own.
+shapeout=$(python3 - <<'PY'
+import os, re, subprocess, sys
+
+BT = chr(96)
+NL = chr(10)
+FENCE = BT * 3
+
+
+def run(*a):
+    return subprocess.run(a, capture_output=True, text=True).stdout
+
+
+docs = [p for p in (run('git', 'ls-files', '*.md')
+                    + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
+        if p.strip() and not p.startswith(('local/', 'vendor-n2/')) and os.path.isfile(p)]
+
+
+def pipes(line):
+    """The cell pipes a renderer splits on. An escaped pipe is text, and a pipe
+    inside a code span still splits the cell, which is why it needs the escape."""
+    n, k = 0, 0
+    while k < len(line):
+        if line[k] == chr(92) and k + 1 < len(line):
+            k += 2
+            continue
+        if line[k] == '|':
+            n += 1
+        k += 1
+    return n
+
+
+pages, rows, bad = 0, 0, 0
+for d in docs:
+    pages += 1
+    heads, hdr, fences, infence, first = [], None, 0, False, None
+    for i, line in enumerate(open(d, encoding='utf-8', errors='replace').read().split(NL), 1):
+        s = line.lstrip()
+        if s.startswith(FENCE) or s.startswith('~~~'):
+            fences += 1
+            infence = not infence
+            hdr = None
+            continue
+        if infence:
+            continue
+        m = re.match(r'^(#{1,6})\s+(.*?)\s*$', line)
+        if m:
+            if first is None:
+                first = (i, len(m.group(1)))
+            heads.append((i, len(m.group(1)), m.group(2)[:60]))
+            hdr = None
+            continue
+        if not line.strip().startswith('|'):
+            hdr = None
+            continue
+        n = pipes(line)
+        if hdr is None:
+            hdr = n
+            continue
+        if set(line.strip()) <= set('|-: '):
+            continue
+        rows += 1
+        if n != hdr:
+            print('  ' + d + ':' + str(i) + ': ' + str(n) + ' pipe(s) under a header of ' + str(hdr))
+            bad += 1
+    if fences % 2:
+        print('  ' + d + ': ' + str(fences) + ' fence line(s), so a block is left open')
+        bad += 1
+    if not heads:
+        print('  ' + d + ': no heading outside a fence')
+        bad += 1
+        continue
+    if first[1] != 1 and not d.startswith('.github/'):
+        print('  ' + d + ':' + str(first[0]) + ': the first heading is H' + str(first[1]))
+        bad += 1
+    for a in range(1, len(heads)):
+        if heads[a][1] - heads[a - 1][1] > 1:
+            print('  ' + d + ':' + str(heads[a][0]) + ': H' + str(heads[a - 1][1]) + ' to H'
+                  + str(heads[a][1]) + ' at ' + heads[a][2])
+            bad += 1
+
+if bad:
+    sys.exit(1)
+if pages == 0 or rows == 0:
+    print('read ' + str(pages) + ' page(s) and ' + str(rows) + ' table row(s)')
+    sys.exit(2)
+print(str(pages) + ' page(s) and ' + str(rows) + ' table row(s) parsed')
+PY
+)
+src=$?
+if [ "$src" -eq 1 ]; then
+  printf '%s\n' "$shapeout"
+  echo "FAIL: a published document's markup does not parse as it reads"
+  exit 1
+fi
+[ "$src" -eq 0 ] || { printf '%s\n' "$shapeout"; echo "NO ANSWER: the markup check could not run"; exit 2; }
+
+echo "PASS: every published path the documents name exists ($n citations), $pages pages linked, $vars variables named, $linkout, $shapeout"
