@@ -40,9 +40,9 @@ the next milestone is done, not that it is met.
 [pdtpartners/nix-ninja](https://github.com/pdtpartners/nix-ninja). The numbering
 from `0.3` on is this project's own.
 
-`0.3` was declared met at the revision that had run these three checks. The number
-`0.3.0` arrived on `e204b579`, where the manifest and all four lock entries
-agree and the pushed-head CI run is green:
+`0.3` was declared met at the revision that had run these three checks. The
+number `0.3.0` first landed on `e204b579`, where the manifest and all four
+lock entries agree and the pushed-head CI run is green:
 
 1. every package that the consumer builds without the driver is built through it
    on configuration B, and its files are compared with those of the same package
