@@ -4,10 +4,11 @@ This page lists the open work in the order in which it is done, and what each
 version needs before it is released. There are no dates: a milestone is met when
 the check named for it passes.
 
-The next release is `0.3.0`, which declares `0.3` Real packages met. Everything
-in this page's order of work leads to it, and [the section for
-`0.3`](#03-real-packages) is the list of what it waits for. `0.4` and later are
-defined here, and none of their work begins before `0.3.0` ships.
+The last release is `0.3.0`, which declared `0.3` Real packages met on
+2026-12-29. `0.4` The cost of a change is the milestone in progress, and
+[its section](#04-the-cost-of-a-change) is the list of what it waits for.
+`0.5` and later are defined here, and none of their work begins before
+`0.4.0` ships.
 
 The words with one fixed meaning (task, driver, configuration A, B and C, the
 consumer, re-key, gate) are defined in [the design notes](design.md#terms).
@@ -23,7 +24,7 @@ commit that meets `0.4` takes `0.4.0`. So a high count below means much of
 the next milestone is done, not that it is met.
 [The release policy](RELEASE_POLICY.md) has the full rule.
 
-| version | the question | how it is decided | state on 2026-12-28 |
+| version | the question | how it is decided | state on 2026-12-31 |
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
@@ -39,8 +40,8 @@ the next milestone is done, not that it is met.
 [pdtpartners/nix-ninja](https://github.com/pdtpartners/nix-ninja). The numbering
 from `0.3` on is this project's own.
 
-`v0.3.0` is the release that declares `0.3` met. Before it is tagged, at the
-revision to be tagged:
+`v0.3.0` was the release that declared `0.3` met, and it was tagged on
+2026-12-30 at the revision that had run these three checks:
 
 1. every package that the consumer builds without the driver is built through it
    on configuration B, and its files are compared with those of the same package
@@ -49,7 +50,11 @@ revision to be tagged:
    what the fix touches is built again;
 3. the test scripts pass on configurations A and B.
 
-The maintainer then tags it.
+The maintainer tags it, reading the pushed-head CI result BEFORE the tag. The
+release commit of `0.3.0` was tagged first and read afterwards, and CI then
+failed on a lock file its own version bump had left behind, so the tree's number
+moved to `0.3.0-dev.1` and the tag stayed on the commit it names, because a
+pushed tag is never moved. The changelog row of that delivery has the detail.
 
 `1.0` is not a further milestone. It is the version for the time when `0.6` to
 `0.9` are met and a release has passed without a new kind of fault.
@@ -90,15 +95,14 @@ whether it gives an error, until a release repairs it. What was repaired is in
 
 ## The order of work
 
-1. **Finish `0.3`.** Fix the faults above, each with a gate that fails without
-   the fix. Then build and compare all packages at the version to be tagged. The
-   consumer's next full build waits for this.
-2. **Item 1**, publish the remaining test scripts.
-3. **Item 17**, run more of the slow checks on a schedule.
-4. **Item 9**, one build on two machines.
-5. **Item 7**, the comparison on large projects, and then what it shows to be
+`0.3` is released, so this list begins with the work that waited for it.
+
+1. **Item 1**, publish the remaining test scripts.
+2. **Item 17**, run more of the slow checks on a schedule.
+3. **Item 9**, one build on two machines.
+4. **Item 7**, the comparison on large projects, and then what it shows to be
    worth fixing.
-6. **Item 18**, split the largest source file.
+5. **Item 18**, split the largest source file.
 
 Items 6, 8 and 10 advance when a large build gives new numbers. Item 5 waits for
 a machine.
@@ -177,7 +181,7 @@ results. Some readers already have files of their own in `task/`. The rest
 follows, one group at a time, and each move has to leave every derivation as it
 was. It all stays in the same crate, since moving code into
 `crates/nix-ninja-task` makes everyone build everything again. This comes after
-`v0.3.0`.
+`0.4.0`.
 
 ## 0.3 Real packages
 
@@ -308,7 +312,7 @@ The maintainer takes them.
 
 | decision | what waits for it |
 |---|---|
-| tagging `v0.3.0` | the consumer's next full build |
+| whether the `v0.3.0` tag is deleted, since the commit it names does not build; the release policy leaves a pushed tag where it is | nothing yet: the tree's number moved to `0.3.0-dev.1` instead |
 | whether `0.4` is declared at the same revision as `0.3` | the deliveries after `v0.3.0` |
 | whether unread headers are removed by default (item 10) | less work in a second run; it builds everything once more |
 | whether the consumer's stand-ins for `cc` and `ninja` move into this repository | the private test scripts that read them |

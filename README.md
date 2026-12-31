@@ -143,7 +143,7 @@ is the original demonstration of the project and shows an older folder layout.
 | how headers of generated sources are found | [Dynamic dependency inference](docs/dynamic-deps.md) |
 | what a Nix dynamic derivation is | [Dynamic derivations](docs/dynamic-derivations.md) |
 | whether it is faster than Ninja, with the measurements | [The comparison](docs/ROADMAP.md#07-the-comparison) |
-| what is open, what comes next, and what `v0.3.0` waits for | [Roadmap](docs/ROADMAP.md#milestones-at-a-glance) |
+| what each milestone needs, what is met, and what comes next | [Roadmap](docs/ROADMAP.md#milestones-at-a-glance) |
 | what each version changed | [Changelog](CHANGELOG.md) |
 | what a version number promises | [Release policy](docs/RELEASE_POLICY.md) |
 | how an AI assistant should use or change this project | [AGENTS.md](AGENTS.md) |
