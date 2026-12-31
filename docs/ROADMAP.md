@@ -54,10 +54,10 @@ lock entries say `0.3.0`, and whose pushed-head CI run is green:
 The maintainer tags it, reading the pushed-head CI result BEFORE the tag. The
 first commit to carry `0.3.0` was tagged first and read afterwards, and CI then
 failed on a lock file its own version bump had left behind. That commit is
-`0d80f2c3`, and the tag `v0.3.0` still names it, because a pushed tag is never
-moved. `gates/manifest-lock.sh` refuses the disagreement before a tag can be
-placed. Whether the tag moves onto the commit that builds or is deleted is open,
-below. The changelog row has the detail.
+`0d80f2c3`, and `gates/manifest-lock.sh` now refuses the disagreement before a tag
+can be placed. The tag names `e204b579` instead: the commit whose manifest and
+lock agree, whose pushed-head CI run is green, and whose release is published.
+The changelog row has the detail.
 
 `1.0` is not a further milestone. It is the version for the time when `0.6` to
 `0.9` are met and a release has passed without a new kind of fault.
@@ -315,7 +315,6 @@ The maintainer takes them.
 
 | decision | what waits for it |
 |---|---|
-| whether the `v0.3.0` tag moves onto the commit that builds, or is deleted, since the commit it names does not build and the release policy leaves a pushed tag where it is | the tag names `0d80f2c3`; the number now names `e204b579` |
 | whether `0.4` is declared at the same revision as `0.3` | the deliveries after `v0.3.0` |
 | whether unread headers are removed by default (item 10) | less work in a second run; it builds everything once more |
 | whether the consumer's stand-ins for `cc` and `ninja` move into this repository | the private test scripts that read them |

@@ -93,8 +93,9 @@ was placed on that commit (`e0428a6`) on 2026-12-29, to correct the record.
 `v0.3.0` was placed on 2026-10-13, before this rule, on a documentation commit
 (`c96031f`) that names no changelog row. It marked the start of the `0.3` work,
 which is the claim the rule forbids, so it was withdrawn on 2026-12-29 rather
-than left to be read as `0.3` met; no release shipped under it. That withdrawal
-is the one exception to the rule that a pushed tag is never deleted.
+than left to be read as `0.3` met; no release shipped under it. That withdrawal,
+and the move described below, are the two exceptions this page records to the
+rule that a pushed tag is never moved or deleted.
 
 The name was placed again on 2026-12-30, on a commit whose manifest said `0.3.0`
 while all four of its lock entries still said the delivery before it
@@ -109,12 +110,13 @@ manifest and in all four lock entries; `gates/manifest-lock.sh` compares them as
 text, so the same disagreement fails before a tag can be placed; and the tag is
 placed on a head whose CI result has been read.
 
-WHAT A READER OF THAT TAG FINDS, stated here because the rule above offers the
-check and this is what it returned. `v0.3.0` names `0d80f2c3`, whose manifest says
-`0.3.0` while its four lock entries disagree, so that tree does not build. The
-number's release commit is `e204b579`, where the manifest and all four lock entries
-agree and the pushed-head CI run is green. Whether the tag moves onto that commit
-or is deleted is an open decision in [the roadmap](ROADMAP.md#open-decisions).
+THE TAG NAMES THE COMMIT THAT BUILDS, and moving it there is the second exception,
+taken by the maintainer. It named `0d80f2c3`, whose manifest said `0.3.0` while its
+four lock entries disagreed, so a reader who checked it out got a tree that
+refuses to build. Nothing had consumed that tag: the consumer pins by revision,
+so no build existed whose bytes the move could contradict. It names `e204b579`,
+where the manifest and all four lock entries agree and the pushed-head CI run is
+green, and the release of this name is published from that commit.
 
 ## Which versions receive fixes
 
