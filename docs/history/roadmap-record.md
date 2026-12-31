@@ -12,6 +12,8 @@ the third field. That delivery is `0.2.0-dev.N` in
 [the changelog](../../CHANGELOG.md), which states the translation once. This page
 keeps the text it was moved from, so its own numbers are not rewritten.
 
+## Finished work items
+
 ### 2. Closed classes
 
 - **A macro arm.** CLOSED, and it took four axes rather than the one this item

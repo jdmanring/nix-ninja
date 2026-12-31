@@ -185,6 +185,9 @@ a pull request: a fix comes with a test that fails without it.
 | how it talks to the Nix daemon | `crates/nix-builder-rpc-client` |
 | the package builders | `modules/flake/pkgs` |
 
+- Every page this repository publishes is listed in [README's Documents
+  table](README.md#documents). Start there when a question is not answered
+  below.
 - An edit to `crates/nix-ninja-task` makes every user build everything again.
   Make one only where the change cannot be in `crates/nix-ninja`.
 - `vendor-n2` is another project's code, under its own license.
