@@ -100,6 +100,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `macro-named-generated-header-repro.sh` | A configure-time header named only by a -D macro value | Nix |
 | `made-qml-list-repro.sh` | A Qt resource list that a step writes: the qml compiler reads the documents it lists, and the type lists of the modules those import | Nix |
 | `make-dirs-pass-as-file-drv-repro.sh` | The make-dir list rides passAsFile when, and only when, a task carries one | Nix |
+| `manifest-lock.sh` | Does Cargo.lock record the version every workspace member's manifest now says? | a clone |
 | `mesa-macro-arm-repro.sh` | A macro defined once per arm, where the compiler takes the first and the scanner kept the last | Nix |
 | `mesa-macro-include-ccshim-repro.sh` | Refuted hypothesis, published as one | Nix |
 | `meson-compdb-postconf-repro.sh` | Meson's postconf scripts read the compilation database the driver writes | Nix |
