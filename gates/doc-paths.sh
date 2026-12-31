@@ -14,7 +14,7 @@
 # tree) are absent from a clone by design and are not judged. A `#anchor` is
 # dropped before the test; a pattern holding `*` or `<` is not a path.
 #
-# Five more questions of the same kind. Does another document link every page
+# Seven more questions of the same kind. Does another document link every page
 # this repository publishes? A page nothing links is not found: the packaging
 # guide was one from the day it was written. Do the design notes name every
 # `NIX_NINJA_*` variable
@@ -27,6 +27,10 @@
 # a bare `run-all.sh` reads as one of the 120 in `gates/` and is not among them.
 # And does a documented Nix feature list match the one CI installs, spelled
 # the way that ADDS to a machine's own settings rather than replacing them?
+# And does a fence holding a command say so, where the page's other
+# command blocks are tagged `sh`? And does a page that says `step 4`
+# carry a step 4, now that a step is inserted between two others when a
+# page is edited and the failure table under it still names the old numbers?
 #
 # Usage: doc-paths.sh
 #   PASS  every published path a tracked document names exists, every page is
@@ -129,6 +133,8 @@ def unfence(text):
             keep.append(line)
     return NL.join(keep)
 
+
+FENCE = BT * 3
 
 INLINE = re.compile(BT + '[^' + BT + NL + ']*' + BT)
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
@@ -256,6 +262,90 @@ for d in docs:
             miss = 'missing ' + ' '.join(sorted(want - got)) if want - got else 'names ' + ' '.join(sorted(got - want))
             print('  ' + d + ':' + str(i) + ': ' + miss + ', against ' + AUTH)
             bad += 1
+
+
+# A PAGE THAT SAYS `repeat steps 1 and 2` POINTS AT ITS OWN STRUCTURE, and the
+# failure table under the steps is where those numbers live: insert a step and
+# the table sends a reader to the wrong one with nothing to notice.
+# MEASURED 2026-12-31: every reference resolved, so this arm is written before
+# it had a fault of its own to report rather than after. The referent is the
+# PAGE, not the nearest list, because dynamic-deps.md carries four lists and a
+# bare `step 2` does not say which. A page that defines no step is not speaking
+# about its own and is skipped, which is what keeps the changelog's `the same
+# steps with 200 more instructions` out of the population.
+D_HEAD = re.compile(r'^#{2,4}\s+Step\s+(\d{1,2})\b')
+D_BOLD = re.compile(r'^\*{0,2}Step\s+(\d{1,2})\b')
+D_LIST = re.compile(r'^(\d{1,2})\.\s+\S')
+ONE = re.compile(r'\s*(\d{1,2})')
+SEP = re.compile(r'(\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or|to)\s+|\s*-\s*)')
+
+
+def unfenced(d):
+    # A step named inside a fenced example is not a reference to this page.
+    out, inf = [], False
+    for i, line in enumerate(open(d, encoding='utf-8', errors='replace').read().split(NL), 1):
+        s = line.lstrip()
+        if s.startswith(FENCE) or s.startswith('~~~'):
+            inf = not inf
+            continue
+        if not inf:
+            out.append((i, line))
+    return out
+
+
+def step_numbers(rest):
+    # The numbers a phrase attaches to the word step: 'steps 4 and 5' -> 4, 5.
+    out, p, rest = [], 0, rest.lstrip()
+    while True:
+        m = ONE.match(rest, p)
+        if not m:
+            break
+        out.append(int(m.group(1)))
+        p = m.end()
+        sep = SEP.match(rest[p:])
+        if not sep or not ONE.match(rest, p + sep.end()):
+            break
+        p += sep.end()
+    return out
+
+
+steps = 0
+for d in docs:
+    outside = unfenced(d)
+    defined, prev, last = set(), '', None
+    for i, line in outside:
+        for pat in (D_HEAD, D_BOLD):
+            m = pat.match(line)
+            if m:
+                defined.add(int(m.group(1)))
+        m = D_LIST.match(line)
+        if m:
+            n = int(m.group(1))
+            # a numbered line opens a step after a blank, a heading or a closed
+            # sentence, or when it continues a run; `used in steps 4 and` followed
+            # by a line beginning `5.` is a wrapped sentence, not a sixth step
+            opens = (prev.strip() == '' or prev.lstrip().startswith('#')
+                     or re.search(r'[.:!?|]\s*$', prev))
+            if opens or (last is not None and n == last + 1):
+                defined.add(n)
+            last = n
+        if line.strip():
+            prev = line
+    if not defined:
+        continue
+    for i, line in outside:
+        if D_HEAD.match(line) or D_BOLD.match(line):
+            continue
+        for m in re.finditer(r'[Ss]teps?\b', line):
+            for n in step_numbers(line[m.end():]):
+                steps += 1
+                if n not in defined:
+                    print('  ' + d + ':' + str(i) + ': step ' + str(n) + ' has no step to point at')
+                    bad += 1
+if steps == 0:
+    print('no reference to a numbered step was read; the pattern found nothing')
+    sys.exit(2)
+
 if lists == 0:
     print('no documented feature list was read; the pattern found nothing')
     sys.exit(2)
@@ -292,6 +382,11 @@ import os, re, subprocess, sys
 BT = chr(96)
 NL = chr(10)
 FENCE = BT * 3
+# A LINE A READER IS MEANT TO TYPE. A compiler line quoted out of a build log is
+# evidence about that log, not an instruction, so no compiler is named here.
+CMD = re.compile(r'^\s*(nix|sudo|git|bash|sh|make|cargo|vale|gh|python3|systemctl|s6-svc)\b'
+                 r'|^\s*(\$\s+)?\.{1,2}/'
+                 r'|^\s*[\w.-]+/[\w./-]*\.sh\b')
 
 
 def run(*a):
@@ -333,14 +428,30 @@ pages, rows, bad = 0, 0, 0
 for d in docs:
     pages += 1
     heads, hdr, fences, infence, first = [], None, 0, False, None
+    ftag, fbody, fat = '', [], 0
     for i, line in enumerate(open(d, encoding='utf-8', errors='replace').read().split(NL), 1):
         s = line.lstrip()
         if s.startswith(FENCE) or s.startswith('~~~'):
             fences += 1
             infence = not infence
             hdr = None
+            if infence:
+                ftag, fbody, fat = s.lstrip(BT + '~').strip(), [], i
+            elif not ftag:
+                # A fence with no language tag is output, an error, or a line
+                # quoted out of a log, and a reader knows not to type it. One
+                # holding commands breaks that reading: it looks like evidence
+                # when it is an instruction. MEASURED 2026-12-31: the devstore
+                # block in CONTRIBUTING.md was the only one, untagged while both
+                # other command blocks in that page say `sh`.
+                cmd = next((t for k, t in fbody if t.strip() and CMD.match(t)), None)
+                if cmd is not None:
+                    print('  ' + d + ':' + str(fat) + ': a block of commands carries no language tag: '
+                          + cmd.strip()[:56])
+                    bad += 1
             continue
         if infence:
+            fbody.append((i, line))
             continue
         m = re.match(r'^(#{1,6})\s+(.*?)\s*$', line)
         if m:

@@ -163,7 +163,7 @@ Builds in this store have no sandbox: it has no group of build users and runs as
 you, so they see the whole file system. That is fine for iteration
 and wrong for anything anyone else will consume; do not push results from it.
 
-```
+```sh
 contrib/devstore.sh selftest        # prove the store works
 contrib/devstore.sh run -- cargo test
 contrib/devstore.sh stop
@@ -216,6 +216,10 @@ web UI is unaffected; only the CLI.
   without a named trigger is rot, and the two markers are harvested by
   different commands, so use the one that fits rather than translating between
   them.
+- A fence holding commands is tagged `sh`, and one holding output, an
+  error, or a line quoted out of a log is left untagged, so a reader knows
+  whether to type it. Steps are numbered in the order they are run, and a
+  page that says `step 4` carries a step 4. `gates/doc-paths.sh` checks both.
 
 ## Implementation notes
 
