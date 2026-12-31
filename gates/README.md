@@ -1,8 +1,15 @@
 # The gates
 
-Each script answers one question about this tree and prints `PASS`, `FAIL` or
-`NO ANSWER`. `NO ANSWER` means the question could not be asked (no daemon, a
-subject that did not build) and is never a pass.
+Each script answers one question about this tree and prints a verdict, and
+`NO ANSWER` means the question could not be asked (no daemon, a subject that did
+not build): it is never a pass. Most print `PASS`, `FAIL` or `NO ANSWER`. The
+pricers print a `VERDICT:` line naming what an edit costs (`FREE`, `MOVED`,
+`GLOBAL RE-KEY`), and `example-arm-census.sh` a verdict about coverage. The two
+runners read a verdict differently: CI matches its text, because
+`duplicate-predicate-sweep.sh` exits 1 by design, and the private corpus reads the
+exit status first, so a gate that prints its PASS line and then fails scores a
+failure there. `daemon-gap-cpu-probe.sh` prints no verdict at all, because it is a
+diagnostic rather than a gate.
 
 Most gates carry a small fixture that reproduces one defect the driver once
 had. The fixture fails on the revision before the fix, which is what makes the
