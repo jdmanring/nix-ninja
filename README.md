@@ -20,7 +20,8 @@ of its own.
 - **Finished files can be shared** through a Nix binary cache.
 
 **State:** under development. It builds real packages on Linux with Nix’s
-experimental features. It does not run on macOS.
+experimental features. Nothing but Linux is supported, so it runs on neither
+macOS nor Windows.
 
 | You want to | Go to |
 |---|---|
@@ -78,6 +79,12 @@ with which version.
    `experimental-features` line, change it to the `extra-` form rather than
    adding a second line. To undo all of this later, remove the two lines and
    restart the daemon as step 2 shows. Nothing else on the machine is changed.
+
+   The experimental features are what the driver is written against. Of the two
+   system features, `recursive-nix` is what lets a build start another
+   build, which is how the driver builds inside a derivation, and
+   `builder-rpc-v0` is the protocol it submits a build's steps through.
+   [The terms](docs/design.md#terms) name the configuration each one enables.
 
 2. Restart the Nix daemon, the background program that runs the builds. On a
    system with systemd:
