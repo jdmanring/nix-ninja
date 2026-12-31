@@ -15,6 +15,9 @@ change, start a
 A change belongs in a pull request with one purpose. A fix comes with a test
 that fails without it.
 
+By taking part you agree to
+[the project's code of conduct](./CODE_OF_CONDUCT.md).
+
 ## A first fix: a file that a tool reads
 
 This is the most common fault. A package builds with ninja, and with nix-ninja a
