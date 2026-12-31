@@ -184,6 +184,8 @@ is the original demonstration of the project and shows an older folder layout.
 | which test script to run for a change, and how to add one | [The gates](gates/README.md) |
 | what each benchmark record is | [Records](bench/records/README.md) |
 | what became of each issue inherited from upstream | [Inherited issues](docs/todo.md) |
+| how people are expected to behave here | [Code of conduct](CODE_OF_CONDUCT.md) |
+| how the roadmap was decided, milestone by milestone | [The roadmap record](docs/history/roadmap-record.md) |
 
 ## Contributing
 

@@ -267,6 +267,28 @@ for p in POP:
         print('  no document links ' + p)
         bad += 1
 
+# EVERY PUBLISHED PAGE IS IN THE README'S INDEX, which is where a reader starts.
+# A page reachable only by following a link from somewhere deeper is found by
+# somebody already inside the tree. MEASURED 2026-12-31: CODE_OF_CONDUCT.md and
+# docs/history/roadmap-record.md were on no row of that table, so a newcomer
+# deciding whether to contribute had the conduct page nowhere on the front page.
+readme_text = unfence(open('README.md', encoding='utf-8', errors='replace').read())
+indexed = set()
+for line in readme_text.split(NL):
+    for m in re.finditer(r'\]\(([^)\s#]+)', line):
+        indexed.add(os.path.normpath(m.group(1).lstrip('./')))
+    for m in re.finditer(r'^\[[^\]]+\]:\s*(\S+)', line):
+        indexed.add(os.path.normpath(m.group(1).lstrip('./')))
+if not indexed:
+    print('README.md names no link; the pattern found nothing')
+    sys.exit(2)
+for p in POP:
+    if DATED.match(p) or p == 'README.md':
+        continue
+    if os.path.normpath(p) not in indexed:
+        print('  README.md does not list ' + p)
+        bad += 1
+
 # A DOCUMENTED FEATURE LIST IS COPIED BY HAND AND HAS AN AUTHORITY TO BE WRONG
 # AGAINST: the config CI installs. MEASURED 2026-12-31: README and the packaging
 # guide said `experimental-features`, which REPLACES the list, while AGENTS.md
