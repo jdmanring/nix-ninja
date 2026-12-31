@@ -86,6 +86,16 @@ For a CMake project "packer" that needs zlib, `(pkgs.mkCMakePackage {`,
 it stands: `pkg-config` is harmless when the project does not call it, so there
 is nothing to remove.
 
+`mkRecursivePackage` differs from those two in three ways, and the snippet
+above does not work for it unchanged. It has no `.target` attribute, so the
+line ends `})` and not `}).target`; it REQUIRES a `target` argument, which is
+the name of the target to build, as `"all"` or a program's name; and `install`
+is a shell command rather than a boolean, defaulting to
+`mkdir -p $out/bin && cp <target> $out/bin/`. The snippet's `install = true;`
+has to go: here that argument is a string, and a boolean in its place stops the
+build on a coercion error.
+[Packaging](docs/packaging.md#arguments) has its rows.
+
 ```nix
 {
   inputs.nix-ninja.url = "github:jdmanring/nix-ninja";
@@ -142,7 +152,7 @@ what is installed: `install(TARGETS ...)` for CMake, `install: true` for meson.
 | `does not appear to contain CMakeLists.txt`, or a file of the project is missing | only `flake.nix` was added, so Nix's copy of the tree lacks the rest | `git add .`, then build again |
 | `--materialize ...: No such file or directory` | the project installs nothing | ask the person whether to add the install line of step 3 to the build file |
 | `1 dependency failed` | an earlier step failed | find that step's own error, higher up |
-| `resolved to a path outside the Nix store` | the driver looked up a tool it needs and PATH found it outside the store. Four it cannot run without (`bash`, `coreutils`, `nix`, `patchelf`) and, for a step that names a compiler, `cc`; the rest it uses only when they are there (`sed`, `awk`, `grep`, `m4`, `xxd`, `nm`, `readelf`, `ldd`) and an unresolved one contributes nothing. This happens only outside a derivation, from a shell | run the driver from a `nix shell` that provides it (see "Without a package" in Packaging), or build inside the package |
+| `resolved to a path outside the Nix store` | the driver looked up a tool it needs and PATH found it outside the store. Six it cannot run without: `bash`, `coreutils`, `nix`, `patchelf`, and its own two programs `nix-ninja` and `nix-ninja-task` where the builder knobs are unset. For a step that names a compiler it also needs `cc`; the rest it uses only when they are there (`sed`, `awk`, `grep`, `m4`, `xxd`, `nm`, `readelf`, `ldd`) and an unresolved one contributes nothing. This happens only outside a derivation, from a shell | run the driver from a `nix shell` that provides it (see "Without a package" in Packaging), or build inside the package |
 | `Failed to find NAME: cannot find binary path` | `NAME` is a tool the DRIVER needs and PATH does not have, which is the same fault as the row above from the other side | run it from the `nix shell` of Packaging's "Without a package" |
 | `No such file or directory` for a file the project has, inside a step | the build file does not declare that file, so the step never received it | see below |
 | a file not found in a step, though the project has it | perhaps a defect of nix-ninja | see below |
