@@ -58,23 +58,53 @@ than to another page.
 
 ## Test 1, the front page
 
-Not run. It gives a reader the front page alone, with no other file and no
-search, and asks nine questions; the first eight must be answered from that
-page without a guess. It is worth running, and it is the next thing to do here
-rather than a formality: the front page is the one page a reader meets before
-deciding whether to install anything, and it has been edited many times since
-anyone read it alone.
+**Read by this session, which is not the reader the test asks for.** The front
+page was read alone, with no other file open and no search, and the first eight
+questions were answered from it at these lines:
 
-It needs a reader that has seen nothing else. Subagents raised from this
-session are required to carry a brief that names the code base, its tools and
-its gates, so a reading that used one would not be the test the standard
-describes. The reading should be run by the studio, or by a reader given the
-file and nothing else.
+| question | answer, and where it is |
+|---|---|
+| what it is | line 3: it builds C and C++ projects so that no finished work is lost. Lines 12 to 15 say how, by making each step of the plan CMake or meson writes a Nix build of its own |
+| who it is for, and when not to use it | lines 33 to 45, which give three reasons not to |
+| whether it works today, and what does not | line 22: under development, real packages on Linux with Nix's experimental features, not on macOS |
+| what is needed first | lines 47 to 58: a CMake or meson project, Linux on x86_64 or aarch64, Nix 2.36.0 or newer, and the right to change that machine's Nix configuration |
+| the first command and what it prints | steps 4 and 5, lines 113 to 134, ending in `Hello dynamic derivations!` |
+| where to look when the first command fails | the table at lines 143 to 150, then the packaging guide |
+| how to report a bug, and a security problem | lines 152 to 156 for the bug, the security section at line 204 for the private route |
+| whether a product may be sold | line 220: yes, keeping the license text |
+
+**Three places in it were still hard**, which is what the ninth question asks
+for, and they are leads rather than findings:
+
+- Line 12 opens "A package built with Nix" without saying what Nix is, and the
+  link there goes to nixos.org rather than to a sentence. The one word the page
+  depends on is the first thing an outsider meets.
+- Step 1 asks for `extra-system-features = builder-rpc-v0 recursive-nix` and
+  says nothing about what either name is for. It says the change is safe and how
+  to undo it, which is what a person needs before editing a system file, but not
+  what the two features buy.
+- Line 23 says the driver does not run on macOS, and line 45 says only Linux is
+  supported. A reader who needs Windows learns it from the second sentence, by
+  inference, after reading a sentence about a different system.
+
+**What was checked at the line.** The expected output on line 133 is the string
+`modules/flake/examples/hello/main.cpp` writes at its line 4. The version floor
+is backed by
+`local/runs/2026-12-22-comparison/release-nix-examples.out`, where every 2.35.6
+line reads `rc=1` and every 2.36.0 line `rc=0`. The protocol feature named on
+line 54 is printed by the library this tree links rather than by this tree: no
+source here carries the string.
+
+**The test the standard describes has not run.** A reading by this session does
+not stand in for it, for the reason the second test records: subagents raised
+here must carry a brief that names the code base, its tools and its gates, which
+is what this test withholds. It needs a reader given the file and nothing else.
 
 ## What would be added
 
-- **The first test, as above.** Everything else on this page rests on a reader
-  that knew the tree; the front page has had no reader at all.
+- **The first test, by a reader who has not seen the tree.** The front page has
+  now been read alone once, by the reader that also read the second test, so the
+  answers above say the page is answerable and not that it is clear.
 - **Test 2 again, by a reader who has not worked here.** This session's reading
   is a check that the pages can be reached and are accurate. It is not a check
   that they are obvious, which is what the standard is asking for.
