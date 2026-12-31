@@ -39,7 +39,7 @@ run step 2 again:
   [Step 2 of the README](README.md#start) has the restart command for systemd
   and for s6, and says why the daemon has to be idle for it.
 
-  ```
+  ```ini
   extra-experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
   extra-system-features = builder-rpc-v0 recursive-nix
   ```

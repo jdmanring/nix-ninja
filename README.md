@@ -7,11 +7,10 @@ the next build, or from a shared cache.
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
-<!-- NO_BADGE: release -->
-
-It is for people who use [Nix][nix], a package manager that builds each package
-as one piece. nix-ninja reads the build plan that CMake or meson writes for
-[Ninja][ninja-build], and makes each step a Nix build.
+It is for people who use [Nix][nix], where a package is normally built by one
+builder that compiles all of it in a single run, so only the finished package
+is kept. nix-ninja reads the build plan that CMake or meson writes for
+[Ninja][ninja-build] and makes each step a Nix build of its own.
 
 - **A stopped build goes on where it was.** Each finished step is kept.
 - **A small edit is a small build.** One changed source file compiles one file
@@ -46,9 +45,10 @@ Do not use it when:
 ## Requirements
 
 - Linux on `x86_64` or `aarch64`. Most testing is done on `x86_64`.
-- Nix 2.36.0 or newer. Version 2.35.6 does not work. `nix --version` shows the
-  client, and step 1 changes the DAEMON, so read the daemon's own version with
-  `nix store info`: its `Version:` line is the one that has to be new
+- Nix 2.36.0 or newer. 2.35.6 is too old: its daemon lacks the
+  `add-to-store-scanning` feature the driver needs. `nix --version` shows the
+  client, and step 1 changes the DAEMON, so read the daemon's version with
+  `nix store info`, whose `Version:` line is the one that has to be new
   enough.
 - The right to change the configuration of Nix on that machine.
 
@@ -60,7 +60,7 @@ with which version.
 1. Add these lines to `/etc/nix/nix.conf`. On NixOS, use
    [the module](docs/packaging.md#the-host) in place of this step and the next.
 
-   ```
+   ```ini
    extra-experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
    extra-system-features = builder-rpc-v0 recursive-nix
    ```
@@ -71,7 +71,8 @@ with which version.
    most in `~/.config/nix/nix.conf`, which takes precedence over
    `/etc/nix/nix.conf`: if that file already has a plain
    `experimental-features` line, change it to the `extra-` form rather than
-   adding a second line.
+   adding a second line. To undo all of this later, remove the two lines and
+   restart the daemon as step 2 shows. Nothing else on the machine is changed.
 
 2. Restart the Nix daemon, the background program that runs the builds. On a
    system with systemd:
@@ -130,9 +131,9 @@ with which version.
 `example-cmake-hello` is the same with CMake, and `example-header` has a header
 of its own. Their sources are the folders under `modules/flake/examples/`; one
 folder can serve several attributes. `nix flake show` lists them by the names
-`legacyPackages` gives them, which are the attribute names used in steps 4 and
-5. For your own project,
-read [Packaging with nix-ninja](docs/packaging.md).
+`legacyPackages` gives them, which are the attribute names used in
+steps 4 and 5. For your own project, read
+[Packaging with nix-ninja](docs/packaging.md).
 
 ## If it fails
 
@@ -145,8 +146,8 @@ read [Packaging with nix-ninja](docs/packaging.md).
 
 [Packaging](docs/packaging.md) explains the other messages. For a failure that is
 not there, [open an issue](https://github.com/jdmanring/nix-ninja/issues/new/choose)
-with the output of `nix --version`, the failing derivation and its log. For a
-question, start a
+with the output of `nix --version` and `nix store info`, the failing derivation
+and its log. For a question, start a
 [discussion](https://github.com/jdmanring/nix-ninja/discussions).
 
 ## Demo

@@ -22,7 +22,7 @@ NixOS needs the same lines in the daemon's own `nix.conf`, and the daemon
 restarted; a client that passes the features on its command line does not
 supply them.
 
-```
+```ini
 extra-experimental-features = nix-command flakes dynamic-derivations ca-derivations recursive-nix
 extra-system-features = builder-rpc-v0 recursive-nix
 ```

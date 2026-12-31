@@ -216,10 +216,12 @@ web UI is unaffected; only the CLI.
   without a named trigger is rot, and the two markers are harvested by
   different commands, so use the one that fits rather than translating between
   them.
-- A fence holding commands is tagged `sh`, and one holding output, an
-  error, or a line quoted out of a log is left untagged, so a reader knows
-  whether to type it. Steps are numbered in the order they are run, and a
-  page that says `step 4` carries a step 4. `gates/doc-paths.sh` checks both.
+- A fence holding commands is tagged `sh`, one holding settings to paste into
+  a config file is tagged `ini`, and one holding output, an error, or a line
+  quoted out of a log is left untagged, so a reader knows whether to type it.
+  Steps are numbered in the order they are run, and a page that says `step 4`
+  carries a step 4. `gates/doc-paths.sh` refuses an untagged block of
+  commands, and a step that points at nothing.
 
 ## Implementation notes
 
