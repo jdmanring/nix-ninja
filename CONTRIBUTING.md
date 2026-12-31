@@ -94,14 +94,21 @@ made to it.
 
 ## Developing locally
 
-These three have to pass before a pull request, and CI runs them. `nix develop`
-gives the Rust version the project pins; another one may format differently.
+These three are the fast loop, and the first two are what CI's clippy and
+format checks run. `nix develop` gives the Rust version the project pins;
+another one may format differently.
 
 ```sh
 nix develop --command cargo test --workspace
 nix develop --command cargo clippy --all-targets -- --deny warnings
 nix develop --command cargo fmt --all
 ```
+
+CI runs one command instead, `nix flake check`, which besides those two also
+builds the documentation, runs shellcheck over the scripts, the dependency audit
+and the license check, the tests under nextest, and the VM tests. It needs the
+daemon described below and takes a long time. `nix flake show` lists every check
+it runs.
 
 ### The gates
 
