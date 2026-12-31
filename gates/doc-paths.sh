@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Do the documents name files that exist, parse, and place a private one?
+# Do the documents name files that exist, parse, and stay reachable?
 #
 # The roadmap, the changelog and the design notes point a reader at files by
 # path: `crates/nix-ninja/src/local_edge.rs`, `gates/run-all.sh`. A rename or
@@ -14,9 +14,10 @@
 # tree) are absent from a clone by design and are not judged. A `#anchor` is
 # dropped before the test; a pattern holding `*` or `<` is not a path.
 #
-# Four more questions of the same kind. Does another document link every page of
-# `docs/`? A page nothing links is not found: the packaging guide was one from
-# the day it was written. Do the design notes name every `NIX_NINJA_*` variable
+# Four more questions of the same kind. Does another document link every page
+# this repository publishes? A page nothing links is not found: the packaging
+# guide was one from the day it was written, and the conduct page was another
+# until CONTRIBUTING named it. Do the design notes name every `NIX_NINJA_*` variable
 # the crates spell as a string outside their tests? A setting is otherwise known
 # only to a reader of the source. And does a page parse the way it reads: a heading
 # level that skips, a table row whose cells do not match its own header, a fence
@@ -57,14 +58,8 @@ if [ "$missing" -gt 0 ]; then
 fi
 [ "$n" -gt 0 ] || { echo "NO ANSWER: no document names a published path; the pattern read nothing"; exit 2; }
 
-pages=0 bad=0
-while IFS= read -r page; do
-  pages=$((pages+1))
-  if ! git grep -qE "(\]\(|\]: )([^) ]*/)?${page##*/}([#) ]|$)" -- '*.md' ":(exclude,literal)$page"; then
-    echo "  no document links $page"
-    bad=$((bad+1))
-  fi
-done < <(git ls-files 'docs/*.md')
+pages=$(git ls-files '*.md' | command grep -cvE '^(local|vendor-n2|\.github)/' || true)
+bad=0
 
 names=$(git grep -hoE '"NIX_NINJA_[A-Z_]+"' -- 'crates/*/src/*.rs' ':!*/tests/*' ':!*_tests.rs' \
   | tr -d '"' | sort -u)
@@ -157,6 +152,7 @@ def anchors(path):
 
 
 cache, targets, checks, bad = {}, 0, 0, 0
+inbound = {}
 for d in docs:
     body = INLINE.sub('', unfence(open(d, encoding='utf-8', errors='replace').read()))
     found = [m.group(1) for m in LINK.finditer(body)] + [m.group(1) for m in REF.finditer(body)]
@@ -177,6 +173,9 @@ for d in docs:
             bad += 1
             continue
         targets += 1
+        rp = os.path.realpath(path)
+        if rp != os.path.realpath(d):
+            inbound.setdefault(rp, set()).add(d)
         if not frag:
             continue
         checks += 1
@@ -208,6 +207,20 @@ if named == 0:
     print('no bare gate name was read; the pattern found nothing')
     sys.exit(2)
 
+
+# EVERY PUBLISHED PAGE HAS TO BE REACHABLE FROM ANOTHER ONE. MEASURED
+# 2026-12-31: CODE_OF_CONDUCT.md was linked from no page at all, and nothing
+# read it. The population is what a reader can open: not `local/` (private),
+# not `vendor-n2/` (another project text), and not `.github/`, whose template
+# GitHub shows by path under the page it belongs to.
+POP = [p for p in (run('git', 'ls-files', '*.md')
+                    + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
+       if p.strip() and not p.startswith(('local/', 'vendor-n2/', '.github/'))
+       and os.path.isfile(p) and not os.path.islink(p) and not outside(p)]
+for p in POP:
+    if os.path.realpath(p) not in inbound:
+        print('  no document links ' + p)
+        bad += 1
 if bad:
     sys.exit(1)
 if checks == 0:
@@ -219,7 +232,7 @@ PY
 lrc=$?
 if [ "$lrc" -eq 1 ]; then
   printf '%s\n' "$linkout"
-  echo "FAIL: a document links a file or an anchor that is not there"
+  echo "FAIL: a document points a reader at something that is not there"
   exit 1
 fi
 [ "$lrc" -eq 0 ] || { printf '%s\n' "$linkout"; echo "NO ANSWER: the link check could not run"; exit 2; }

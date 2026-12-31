@@ -56,13 +56,13 @@ Ten run in CI, on a clone with nothing installed, and print a verdict:
 - `gates/gate-repo-lookup.sh` checks that every published gate finds the
   repository from any working directory.
 - `gates/doc-paths.sh` checks that every repository path a tracked document
-  names exists, that every relative link and `#anchor` a document carries
-  resolves, that another document links every page in `docs/`, that the
-  design notes name every `NIX_NINJA_*` variable the code reads, and that every
-  page parses as it reads: no heading level skipped, no table row with a
-  cell count its header does not have, no code block left open. A script named
-  without a directory has to be one of the `gates/` that are published, so a
-  private one has to say where it lives.
+names exists, that every relative link and `#anchor` a document carries
+resolves, that another document links every page this repository publishes,
+that the design notes name every `NIX_NINJA_*` variable the code reads, and
+that every page parses as it reads: no heading level skipped, no table row
+with a cell count its header does not have, no code block left open. A script
+named without a directory has to be one of the `gates/` that are published, so
+a private one has to say where it lives.
 - `gates/inventory.sh` checks that `gates/README.md` lists every gate.
 
 `gates/daemon-gap-cpu-probe.sh` is a diagnostic rather than a gate: it samples
