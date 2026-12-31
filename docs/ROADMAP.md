@@ -5,7 +5,7 @@ version needs before it is released. There are no dates: a milestone is met when
 the check named for it passes.
 
 The last release is `0.3.0`, which declared `0.3` Real packages met on
-2026-12-29. `0.4` The cost of a change is the milestone in progress, and
+2026-12-29. The milestone in progress is `0.4` The cost of a change, and
 [its section](#04-the-cost-of-a-change) is the list of what it waits for.
 `0.5` and later are defined here, and none of their work begins before
 `0.4.0` ships.
