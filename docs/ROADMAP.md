@@ -24,7 +24,7 @@ commit that meets `0.4` takes `0.4.0`. So a high count below means much of
 the next milestone is done, not that it is met.
 [The release policy](RELEASE_POLICY.md) has the full rule.
 
-| version | the question | how it is decided | state on 2026-12-31 |
+| version | the question | how it is decided | state on 2026-12-30 |
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |

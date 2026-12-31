@@ -52,13 +52,13 @@
 # means by the commit that meets `0.3` taking `0.3.0`. Two earlier versions of
 # this check were wrong here: the first refused that row outright ("no row may
 # sit above the run"), and the second allowed exactly one above a single run.
-# MEASURED 2026-12-31, the day after `0.3.0` landed: the first delivery after a
+# MEASURED 2026-12-30, the day after `0.3.0` landed: the first delivery after a
 # release was refused by a rule written before any release existed under it.
 #
 # THE DELIVERIES MADE BEFORE THE RULE KEEP THEIR COUNT AND TAKE ITS FORM. Those
 # rows were written with the milestone they were counting toward in the first
 # two fields and the count in the third; the count is unchanged and sits after
-# the milestone actually delivered. Until 2026-12-31 this check read them in
+# the milestone actually delivered. Until 2026-12-30 this check read them in
 # their old form, which is what the two versions above were working around: a
 # table carrying two schemes cannot be held to one order.
 #
@@ -175,7 +175,7 @@ def opens(r):
 # A MILESTONE ROW SPLITS THE DELIVERY RUNS; IT DOES NOT END THE TABLE. `0.3.0`
 # is itself a delivery, so it sits above the `0.2.0-dev.N` run that led to it and
 # below the `0.3.0-dev.N` run that follows it. Read as ONE run, no table can hold
-# both. MEASURED 2026-12-31: the first delivery after the `0.3.0` release was
+# both. MEASURED 2026-12-30: the first delivery after the `0.3.0` release was
 # refused by a rule written before any release existed under it.
 # The three shapes that go wrong, one check each:
 #   * a run is adjacent, and names one milestone throughout;

@@ -4,7 +4,7 @@
 # A workspace member inherits \`version.workspace = true\`, so a version bump in
 # \`Cargo.toml\` edits a version that \`Cargo.lock\` also records. The crane build
 # passes \`--locked\`, so the lock's disagreement is not a warning: it refuses the
-# build. MEASURED 2026-12-31: the 0.3.0 release commit bumped the manifest alone,
+# build. MEASURED 2026-12-30: the 0.3.0 release commit bumped the manifest alone,
 # CI's lint and packages-arm legs both died on
 #   error: cannot update the lock file ... because --locked was passed
 # and the release was tagged before those results were read.
@@ -14,7 +14,7 @@
 # The question is one comparison per member, so it needs no build system.
 #
 # WHAT THIS DOES NOT COVER: whether the lock is internally valid. MEASURED
-# 2026-12-31, by this gate's own author: a blanket rewrite of the lock set two
+# 2026-12-30, by this gate's own author: a blanket rewrite of the lock set two
 # third-party crates (cpufeatures, fiat-crypto, both genuinely 0.3.0) to a
 # version no manifest names, and this gate said PASS because neither is a
 # workspace member. `cargo metadata --locked` refused it in one line. That check

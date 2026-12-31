@@ -125,7 +125,7 @@ jobs:
           check 'changelog-versions.sh --self-test'  '^PASS: the rule accepts a released table and the delivery after it'
           # A version bump edits a version Cargo.lock also records, and the crane
           # build passes --locked, so the lock's disagreement kills the build
-          # rather than warning about it. MEASURED 2026-12-31: the 0.3.0 release
+          # rather than warning about it. MEASURED 2026-12-30: the 0.3.0 release
           # commit bumped the manifest alone and the lint and packages-arm legs
           # failed on it after the tag was pushed. Text only: no cargo, no network.
           check manifest-lock.sh                     '^PASS: Cargo.lock records the manifest version'
