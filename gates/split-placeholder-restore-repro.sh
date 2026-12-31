@@ -28,7 +28,7 @@
 #              shows the class
 #   PASS       control ships residue silently; head compiles the object again,
 #              once, and two programs that link it print the real path, which
-#              0.3.174 refuses to place; a compile's derivation is the same
+#              0.2.0-dev.174 refuses to place; a compile's derivation is the same
 #              under two output paths when only a link's name holds them
 #
 # A response-file arm tested the fallback's re-exec (c6040a0) and was retired
@@ -147,7 +147,7 @@ fi
 # `static` includes the header on disk that holds the path. `made` includes a
 # header another step writes, and only that one includes config.h, so config.h
 # is found once the step is built: a different route to the raw inputs. No edge
-# declares config.h, as none of qemu's declares config-host.h. Control: b4cfc3c, 0.3.174.
+# declares config.h, as none of qemu's declares config-host.h. Control: b4cfc3c, 0.2.0-dev.174.
 LREV=${NN_LINK_CONTROL_REV:-b4cfc3c05acde9ae3f37cab17558644f9e782996}
 NN_LCTL=$(b "git+file://$REPO?rev=$LREV#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for $LREV"; exit 2; }
 larm() { # $1 label $2 driver $3 static|made|written|lto|nodeps|whole
@@ -194,11 +194,11 @@ EOF
   echo "$1: rc=$rc said='$said' compiled-again=$again"
   eval "${1}_rc=$rc ${1}_again=$again"; eval "${1}_said=\$said"
 }
-# FOUR STEPS 0.3.175 STILL REFUSED. `written`: the step that writes the header
+# FOUR STEPS 0.2.0-dev.175 STILL REFUSED. `written`: the step that writes the header
 # is given the stand-in, so a second compile read it again. `lto`: the same
 # header in a compile that has the real path from the start. `nodeps`: the rule
 # has no `deps = gcc`, so its object was not read. `whole`: one command compiles
-# and links, and writes no object. Control: 77a8f00, 0.3.175.
+# and links, and writes no object. Control: 77a8f00, 0.2.0-dev.175.
 WREV=${NN_WRITTEN_CONTROL_REV:-77a8f001fc429a857b66c6cb9353d29d602e542f}
 NN_WCTL=$(b "git+file://$REPO?rev=$WREV#nix-ninja") || { echo "NO ANSWER: the nix-ninja binary did not build for $WREV"; exit 2; }
 for kind in static made written lto nodeps whole; do
@@ -219,7 +219,7 @@ done
 # ---- NO STAND-IN WHERE NOTHING IS PLACED -----------------------------------
 # A run that submits its build as an output derivation never holds the results,
 # so a stand-in it hands out is shipped. The step must name the real path.
-# Control: 0.3.175, which writes the stand-in.
+# Control: 0.2.0-dev.175, which writes the stand-in.
 standins() { # $1 driver; prints how often the step names the stand-in and the real path
   mkdir -p "$D/submit"
   printf 'rule name\n  command = echo %s/share > $out\nbuild named: name\n' "$FAKE_OUT" > "$D/submit/build.ninja"

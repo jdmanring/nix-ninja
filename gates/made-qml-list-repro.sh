@@ -10,7 +10,7 @@
 #
 #   gates/made-qml-list-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.187 driver gives the compile the list and none of the files.
+# CONTROL: the 0.2.0-dev.187 driver gives the compile the list and none of the files.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)

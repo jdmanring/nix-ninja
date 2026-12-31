@@ -116,7 +116,7 @@ TARGET='src/lib/CMakeFiles/c-ares.dir/util/ares_threads.c.o'
 # THE MAX CLIMB IS THE MECHANISM, and it is asserted alongside the path count
 # because the path count could go to zero for a reason that is not this fix
 # (a fixture that stages nothing at all). Read from two recorded runs
-# (head 0.3.138, pin 0.1.0), the climb counts in NIX_NINJA_INPUTS are
+# (head 0.2.0-dev.138, pin 0.1.0), the climb counts in NIX_NINJA_INPUTS are
 #
 #   pin    {0: 2, 1: 33, 4: 2}   the two climb-4 entries are the host paths
 #   head   {0: 2, 1: 33}          the sources climb one, nothing deeper

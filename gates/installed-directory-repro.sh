@@ -10,9 +10,9 @@
 #
 #   gates/installed-directory-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.184 pair fails (exit 1): links are files, `24@2x` a full
+# CONTROL: the 0.2.0-dev.184 pair fails (exit 1): links are files, `24@2x` a full
 # directory, `late.svg` missing, and `24/i.svg` the light one. The driver of
-# 0.3.185 with the step program of 0.3.184 in NN_GATE_TASK (its store path)
+# 0.2.0-dev.185 with the step program of 0.2.0-dev.184 in NN_GATE_TASK (its store path)
 # fails without the last. NO ANSWER where the command's own tree does not
 # install the dark file.
 set -euo pipefail

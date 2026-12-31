@@ -3919,7 +3919,7 @@ if [ "${R35_LF:-0}" -lt 1 ]; then
   echo "FAIL: a later @file no edge produces is not itself carried"; exit 1
 fi
 
-# ---- ARMS 57 AND 58: the two ExternalProject readers 0.3.147 added ---------
+# ---- ARMS 57 AND 58: the two ExternalProject readers 0.2.0-dev.147 added ---------
 # ARM 57: `external_project_build_dir` declares the operand of `cmake --build`
 # on an ExternalProject STEP (curl-impersonate's curl build step declared only
 # its stamp, B 2026-12-12), and the same command on a non-step edge declares

@@ -46,13 +46,13 @@
 #
 #   gates/dir-link-include-repro.sh <driver-bin>
 #
-# CONTROL, before `within` and `none`, both of which 0.3.187 fails: the 0.3.179
+# CONTROL, before `within` and `none`, both of which 0.2.0-dev.187 fails: the 0.2.0-dev.179
 # driver fails ten (exit 1, `failed: next climb twice
-# inside through header bare plain whole placed`), 0.3.180 eight (`failed:
-# inside back through header bare plain whole placed`), 0.3.181 six (`failed:
-# through header bare plain whole placed`), 0.3.182 and 0.3.183 four (`failed:
-# bare plain whole placed`), 0.3.184 three (`failed: bare whole placed`). With
-# the step program of 0.3.184 in NN_GATE_TASK (its store path) a driver that
+# inside through header bare plain whole placed`), 0.2.0-dev.180 eight (`failed:
+# inside back through header bare plain whole placed`), 0.2.0-dev.181 six (`failed:
+# through header bare plain whole placed`), 0.2.0-dev.182 and 0.2.0-dev.183 four (`failed:
+# bare plain whole placed`), 0.2.0-dev.184 three (`failed: bare whole placed`). With
+# the step program of 0.2.0-dev.184 in NN_GATE_TASK (its store path) a driver that
 # passes all fails `placed`. gcc itself compiles each in the tree first, or
 # this is NO ANSWER.
 set -euo pipefail

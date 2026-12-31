@@ -19,7 +19,7 @@
 #
 #   gates/autogen-generated-include-repro.sh [FLAKE]
 #
-# CONTROL: 0.3.187 builds a program that does not know all of them from `source`,
+# CONTROL: 0.2.0-dev.187 builds a program that does not know all of them from `source`,
 # and no program from the other. Configuration C, a minute.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'

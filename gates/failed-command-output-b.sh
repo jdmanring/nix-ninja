@@ -11,7 +11,7 @@
 #   short   prints 2 lines and fails. Nix's quote holds them, and no second
 #           run is made: stdout holds nothing
 #   quiet   `long` without -v: stdout holds nothing
-# PASS: all three. The control, NN_PROBE_REV=8f616d7 (0.3.173), fails `long`.
+# PASS: all three. The control, NN_PROBE_REV=8f616d7 (0.2.0-dev.173), fails `long`.
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision
 set -u
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'

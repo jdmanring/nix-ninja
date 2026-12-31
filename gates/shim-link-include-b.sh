@@ -16,7 +16,7 @@
 # NIX_NINJA_NO_BUILD_DIR_SCAN=1. Emission is read from `-t drv`, then the
 # object is built.
 #   PASS   the task has ../ccan/str.h, and include/ccan/str.h as a file or as
-#          the link to it (since 0.3.182), object built
+#          the link to it (since 0.2.0-dev.182), object built
 #   FAIL   either spelling missing or the compile failed
 #   NN_PROBE_REV=<rev>   build driver and task binary from that revision
 #                        (a control at 41de370 or earlier shows the class)

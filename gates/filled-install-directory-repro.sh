@@ -13,8 +13,8 @@
 #
 #   gates/filled-install-directory-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.185 driver fails (exit 1): `theme.sh` does not find `icons`.
-# The 0.3.187 driver fails at the directory that several steps fill.
+# CONTROL: the 0.2.0-dev.185 driver fails (exit 1): `theme.sh` does not find `icons`.
+# The 0.2.0-dev.187 driver fails at the directory that several steps fill.
 # NO ANSWER where the commands' own tree does not install the undeclared file.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'

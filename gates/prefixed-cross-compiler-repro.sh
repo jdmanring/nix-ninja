@@ -28,7 +28,7 @@
 #   negative  the bare name inside `sh -c`, the stub still on the driver's
 #             PATH, is still REFUSED: the sandbox would look it up on a PATH
 #             that does not carry it. An unconditional fix fails here.
-#   control   the driver at NN_PFX_REV (default 0.3.152, `b3ba367`) refuses
+#   control   the driver at NN_PFX_REV (default 0.2.0-dev.152, `b3ba367`) refuses
 #             both building spellings; if it does not, the fixture does not
 #             model the class and the gate answers NO ANSWER.
 #

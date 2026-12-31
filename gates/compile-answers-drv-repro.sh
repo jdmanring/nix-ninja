@@ -8,7 +8,7 @@
 #           (openblas: `kernel/x86_64/../generic/impl.c`). A task creates them
 #           from NIX_NINJA_MKDIRS. The include walk names them.
 #   again   a compile whose depfile an earlier run left in the build directory
-#           comes out as it did without one. 0.3.187 read that list in place of
+#           comes out as it did without one. 0.2.0-dev.187 read that list in place of
 #           the scan, and the second run of an unchanged project outside a build
 #           made every compile anew.
 #   raw     whether a forwarded wrapper variable defines a macro to one of the

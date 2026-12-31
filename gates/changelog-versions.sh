@@ -31,28 +31,36 @@
 # and the cost of that was a manifest that answered a reader wrongly.
 #
 # A VERSION BELOW 1.0 IS A CLAIM. It names a milestone only when that milestone
-# has been met (`docs/RELEASE_POLICY.md`), so a manifest saying `0.3.x` before
-# `0.3`'s criteria are met claims something nobody delivered. The roadmap's
-# table is where "met" is written, and this gate reads it rather than a list of
-# its own: two places saying which milestones are met would drift.
+# has been met (`docs/RELEASE_POLICY.md`), so a manifest saying `0.4.0` before
+# `0.4`'s criteria are met claims something nobody delivered. WHICH MILESTONES
+# ARE MET IS NOT READ HERE: it is written in the roadmap, and held to the tree by
+# `local/gates/roadmap-numbers.sh`. Two places saying which milestones are met
+# would drift, so this gate holds the table's shape and neither. A sentence here
+# once claimed otherwise, and no code backed it.
 #
-# ROWS SHIPPED UNDER THE PREVIOUS RULE KEEP THEIR NUMBERS, so the table is not
-# one sequence: the rows under the current rule carry a pre-release and count
-# deliveries, and the rows below them count under the previous numbering, from
-# `0.3.187` down to `0.3.1`, then `0.2.0`. Each row therefore has to follow the
-# row above it in ITS OWN order, not in SemVer's: same milestone with the count
-# one lower, or a milestone released at zero. Sorting is not that test.
+# EVERY ROW IS ONE SCHEME, so the table is one sequence. A row is a DELIVERY,
+# which counts in the pre-release (`0.2.0-dev.188`), or a MILESTONE, a bare
+# version at zero (`0.3.0`). Each row follows the one above it in THAT order and
+# not in SemVer's: same milestone with the count one lower, or a milestone
+# released at zero. Sorting is not the test, since `0.2.0-dev.188` sorts below
+# `0.3.0` and sits above it here.
 #
-# THE CURRENT RULE'S ROWS ARE DELIVERY RUNS SEPARATED BY MILESTONE ROWS. A run
-# counts down by one and names one milestone throughout. A milestone row closes
-# the run BELOW it and opens the one ABOVE: `0.3.0` sits above the `0.2.0-dev.N`
-# run that led to it and below the `0.3.0-dev.N` run that follows it, which is
-# what the release policy means by the commit that meets `0.3` taking `0.3.0`.
-# Two earlier versions of this check were wrong here: the first refused that row
-# outright ("no row may sit above the run"), the second allowed exactly one above
-# a single run, and neither could hold a table with a delivery after a release
-# (measured 2026-12-31, the day after `0.3.0` landed). Below the last run, still,
-# only rows the previous numbering describes.
+# DELIVERY RUNS AND MILESTONE ROWS ALTERNATE. A run counts down by one and names
+# one milestone throughout. A milestone row closes the run BELOW it and opens
+# the one ABOVE: `0.3.0` sits above the `0.2.0-dev.N` run that led to it and
+# below the `0.3.0-dev.N` run that follows it, which is what the release policy
+# means by the commit that meets `0.3` taking `0.3.0`. Two earlier versions of
+# this check were wrong here: the first refused that row outright ("no row may
+# sit above the run"), and the second allowed exactly one above a single run.
+# MEASURED 2026-12-31, the day after `0.3.0` landed: the first delivery after a
+# release was refused by a rule written before any release existed under it.
+#
+# THE DELIVERIES MADE BEFORE THE RULE KEEP THEIR COUNT AND TAKE ITS FORM. Those
+# rows were written at the time as `0.3.187`, naming the milestone they were
+# counting toward; the count is unchanged and sits after the milestone actually
+# delivered, `0.2.0-dev.187`. Until 2026-12-31 this check read them in their old
+# form, which is what the two versions above were working around: a table
+# carrying two schemes cannot be held to one order.
 #
 # No build, no daemon, no machine: seconds, safe during a round.
 #
@@ -86,7 +94,7 @@ from collections import Counter
 VER = re.compile(r'^\| (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \|')
 # A ROW THIS CANNOT PARSE IS NOT A ROW IT MAY IGNORE. MEASURED 2026-11-18 by
 # audit: inserting `| 0.4.0-rc1 | ... |` above the newest row produced PASS,
-# because the strict pattern skipped it and "newest row" stayed 0.3.105. Every
+# because the strict pattern skipped it and "newest row" stayed 0.2.0-dev.105. Every
 # table data row (a pipe line that is not a separator) is therefore counted,
 # and one that names no three-part version is reported rather than passed over.
 rows, unparsed = [], []
@@ -148,21 +156,19 @@ def name(r):
     return f"{maj}.{mi}.{pa}" + (f"-dev.{dev}" if dev is not None else "")
 
 bad = 0
-# A ROW EITHER COUNTS A DELIVERY OR OPENS A MILESTONE. Under this rule the count
-# is the pre-release (`0.2.0-dev.188`); under the previous one it was the patch
-# (`0.3.188`). A row at zero with neither opens a milestone.
+# A ROW EITHER COUNTS A DELIVERY OR OPENS A MILESTONE. The count is the
+# pre-release and nothing else. The patch field held it only under the numbering
+# this table no longer uses, so a bare version with a non-zero patch is a shape
+# the rule cannot read, and the caller refuses it rather than guessing which
+# field was meant.
 def delivery(r):
     maj, mi, pa, dev = r
-    if dev is not None:
-        return dev
-    if pa > 0:
-        return pa
-    return None
+    return dev
 
-# THE BLOCK SHIPPED UNDER THE PREVIOUS RULE IS READ ON ITS OWN. It is not one
-# count either: `0.3.1` is followed by `0.2.0`, so the run restarts at each
-# milestone that opens. A row must therefore be one below the row above it in
-# its own milestone, or open the milestone below that one.
+# BELOW THE LAST RUN ARE THE MILESTONES ONLY. `0.2.0-dev.1` is followed by
+# `0.2.0`, so each run restarts under the milestone it closes. A row there opens
+# the milestone below the one above it, and an upstream milestone carries two
+# rows for its one release.
 def opens(r):
     return r[3] is None and r[2] == 0
 
@@ -211,11 +217,11 @@ if dev:
     if not runs:
         print("FAIL not contiguous      no row under this rule counts a delivery")
         bad += 1
-    # BELOW THE RUN, THE ROWS THAT SHIPPED BEFORE THE RULE. A row there either
-    # opens a milestone or counts a delivery under the old numbering, which the
-    # block below continues; a row that does neither has no place in a table.
-    if end < len(rows) and not (opens(rows[end]) or rows[end][2] > 0):
-        print(f"FAIL not contiguous      {name(rows[end - 1])} is followed by {name(rows[end])}, which neither opens a milestone nor counts a delivery")
+    # BELOW THE LAST RUN, MILESTONES ONLY. A row there that opens none has no
+    # place in the table: it either belongs to a run above, or it is a number
+    # the rule does not have.
+    if end < len(rows) and not opens(rows[end]):
+        print(f"FAIL not contiguous      {name(rows[end - 1])} is followed by {name(rows[end])}, which opens no milestone")
         bad += 1
     old = rows[end:]
 else:
@@ -246,11 +252,11 @@ if [ "${1:-}" = --self-test ]; then
   fixture() { local f=$1 r; shift
     { printf '| version | date | delivered | verified by |\n|---|---|---|---|\n'
       for r in "$@"; do printf '| %s | 2026-01-01 | x | y |\n' "$r"; done; } > "$T/$f"; }
-  fixture good-now   0.3.0 0.2.0-dev.188 0.3.187
-  fixture good-next  0.3.0-dev.2 0.3.0-dev.1 0.3.0 0.2.0-dev.188 0.3.187
-  fixture bad-order  0.3.0-dev.1 0.3.0-dev.2 0.3.0 0.3.187
-  fixture bad-split  0.3.0-dev.1 0.3.0 0.3.0-dev.2 0.3.187
-  fixture bad-mixed  0.3.0-dev.1 0.2.0-dev.5 0.3.187
+  fixture good-now   0.3.0 0.2.0-dev.188 0.2.0-dev.187
+  fixture good-next  0.3.0-dev.2 0.3.0-dev.1 0.3.0 0.2.0-dev.188 0.2.0-dev.187
+  fixture bad-order  0.3.0-dev.1 0.3.0-dev.2 0.3.0 0.2.0-dev.187
+  fixture bad-split  0.3.0-dev.1 0.3.0 0.3.0-dev.2 0.2.0-dev.187
+  fixture bad-mixed  0.3.0-dev.1 0.2.0-dev.5 0.2.0-dev.187
   selfbad=0
   want() { local rc
     sequence "$T/$2" >/dev/null 2>&1; rc=$?
@@ -300,7 +306,7 @@ echo "OK   manifest version    $cargo matches the newest row"
 
 # A ROW'S DATE IS ITS NEWEST CITED COMMIT'S DATE, which the changelog header
 # defines and nothing checked. Reproduced 2026-11-18 by audit: three rows
-# disagreed with their own commits (0.3.89, 0.3.54, 0.3.53), and the renumbering
+# disagreed with their own commits (0.2.0-dev.89, 0.2.0-dev.54, 0.2.0-dev.53), and the renumbering
 # rests on this definition, so a wrong date misplaces a deliverable in the only
 # ordering a reader has. Skipped when git cannot resolve a hash: that is the
 # citation gate's subject, and it refuses loudly there.

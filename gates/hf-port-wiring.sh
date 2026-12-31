@@ -7,7 +7,7 @@
 # Usage:  hf-port-wiring.sh [BASE_REV [HEAD_TREE]]
 #   BASE_REV   a revision WITHOUT the ports: the control that proves the
 #              description and blanket fixtures reach their code. Default
-#              d0d9028 (0.3.159), the last release before them; a revision
+#              d0d9028 (0.2.0-dev.159), the last release before them; a revision
 #              built from git, never a store path, so a collect cannot void it.
 #   HEAD_TREE  checkout to check; default: the tree this script lives in
 # Run under local/with-nix-lock, beside no other nix work. Configuration A.

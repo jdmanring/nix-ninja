@@ -161,7 +161,7 @@ if [ "$class" -gt 0 ]; then
 fi
 # EXACTLY ONE, measured and pinned. Before a924f5f the walk listed a header it
 # reached by a relative path under its real path too, and offered config.h
-# twice: 0.3.179 fails here with 2. More than one says a header has two names
+# twice: 0.2.0-dev.179 fails here with 2. More than one says a header has two names
 # again or a new route appeared, which is a finding about the tree, not a pass.
 if [ "$verdict" = built ] && [ "$guard" -eq 1 ]; then
   echo "PASS: the second claimant was offered once and the merge kept the first"

@@ -20,7 +20,7 @@
 #
 #   gates/moved-autogen-repro.sh <driver-bin>
 #
-# CONTROL: the 0.3.187 driver fails at the first build. Configuration A, a minute.
+# CONTROL: the 0.2.0-dev.187 driver fails at the first build. Configuration A, a minute.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)

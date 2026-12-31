@@ -43,9 +43,9 @@
 #
 #   gates/replaced-output-repro.sh <driver-bin>
 #
-# CONTROL: as inside a build, the 0.3.186 driver fails the cases key, all, target,
-# pair, depfile, middle and left, and 0.3.187 dir and dirgone. As outside one,
-# 0.3.187 fails all of these, again and dirnew.
+# CONTROL: as inside a build, the 0.2.0-dev.186 driver fails the cases key, all, target,
+# pair, depfile, middle and left, and 0.2.0-dev.187 dir and dirgone. As outside one,
+# 0.2.0-dev.187 fails all of these, again and dirnew.
 set -euo pipefail
 F='nix-command flakes dynamic-derivations ca-derivations recursive-nix'
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)

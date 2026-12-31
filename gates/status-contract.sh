@@ -18,7 +18,7 @@
 #   links       every relative link resolves to a file in this tree
 #   version     the bolded version equals Cargo.toml's, pre-release and all
 #   other copy  no other X.Y.Z on the page, and no "so N says" delivery count,
-#               disagrees with it (the page once said 0.3.170 and, two
+#               disagrees with it (the page once said 0.2.0-dev.170 and, two
 #               sentences on, 166). The count is the `-dev.N` identifier when
 #               the version carries one, else the point release, as the older
 #               rows and the previous release rule counted it.

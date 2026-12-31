@@ -6,6 +6,12 @@ number, which the roadmap and other documents cite. Unless a section says
 otherwise its text is as it stood in the roadmap at `93b298c`; nothing here is
 a current plan.
 
+A version number in parentheses is the name in use at `93b298c`, when a delivery
+inside the open milestone carried that milestone's own number with the count in
+the third field. That delivery is `0.2.0-dev.N` in
+[the changelog](../../CHANGELOG.md), which states the translation once. This page
+keeps the text it was moved from, so its own numbers are not rewritten.
+
 ### 2. Closed classes
 
 - **A macro arm.** CLOSED, and it took four axes rather than the one this item

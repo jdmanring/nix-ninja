@@ -25,14 +25,20 @@ names the commit and the gate, test or measured run that supports it.
 
 This rule dates from 2026-12-29. It replaced a rule that named the milestone in
 progress in the first two fields, so the tree named a milestone it had not
-delivered: the work for `0.3` carried `0.3.188`, and the release that met `0.3`
-would have had to say `0.4.0`.
+delivered: the work for `0.3` carried the open milestone's own number with a
+delivery count, and the release that met `0.3` would have had to say `0.4.0`.
 
-The rows of [CHANGELOG.md](../CHANGELOG.md) shipped before this rule keep the
-number they were built under, `0.3.187` and `0.3.188` among them, along with
-their dates. A changelog records what was released; a row rewritten to a number
-nobody built is a fabricated record. A reader of those rows should count their
-third field as the delivery count it was.
+Every row of [CHANGELOG.md](../CHANGELOG.md) is written in this rule, including
+the deliveries made before it existed. A record from that period names a
+delivery by the milestone then in progress with the count in the third field;
+read the count as the pre-release and the milestone as the one actually
+delivered, so the last such row, the 188th delivery of the work for `0.3`, is
+`0.2.0-dev.188`. No row keeps its earlier number. A column carrying two schemes
+cannot be read, and the two rows it would confuse are opposites: a delivery of
+an unreleased `0.3`, and a change made after `0.3.0` was met. Store paths,
+build logs and run directories from before 2026-12-29 keep the names they were
+built with; the step just above carries a version out of one and into this
+table.
 
 `Cargo.toml` and the newest row carry the same number, so a reader of either knows
 where the tree is. The consumer pins by revision, so the shape of the number
@@ -86,11 +92,23 @@ was placed on that commit (`e0428a6`) on 2026-12-29, to correct the record.
 
 `v0.3.0` was placed on 2026-10-13, before this rule, on a documentation commit
 (`c96031f`) that names no changelog row. It marked the start of the `0.3` work,
-which is the claim the rule now forbids, so it was deleted on 2026-12-29 rather
-than left to be read as `0.3` met. This is the one exception to the rule that a
-pushed tag is never deleted: a tag placed before the rule and carrying a claim
-the rule forbids is withdrawn, and its name is not reused for another commit.
-No release ever shipped under it.
+which is the claim the rule forbids, so it was withdrawn on 2026-12-29 rather
+than left to be read as `0.3` met; no release shipped under it. That withdrawal
+is the one exception to the rule that a pushed tag is never deleted.
+
+The name was then placed again, on 2026-12-30, on the commit that meets the
+criteria (`0d80f2c3`). A name is not the claim; what the tag sits on is. This
+paragraph said the name would never be reused, which was written while `0.3` was
+unmet and would have forbidden the milestone its own tag.
+
+WHAT A READER OF THAT TAG FINDS, stated here because the rule above offers the
+check and this is what it returned. The commit `v0.3.0` names moves `Cargo.toml`
+to 0.3.0 and leaves `Cargo.lock` at the version before it, and the crane build
+passes `--locked`, so that tree does not build; CI's lint and packages-arm legs
+said so a minute after the tag was pushed. The correction was a new number,
+`0.3.0-dev.1`, and the tag stays where it is, as the rule requires. The order the
+rule names, inspect the pushed-head result and THEN tag, is what would have
+caught it, and it was not followed.
 
 ## Which versions receive fixes
 
