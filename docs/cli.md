@@ -133,10 +133,20 @@ An unknown `-t` name is refused with a message naming `-t list`.
 ## What is data and what is a message
 
 stdout is data: `--version`, `--nix-ninja-version`, `-t list`, `-t drv`'s
-JSON, `-t compdb`'s JSON, and a `-v` build's step output. Everything else is a
-message on stderr, prefixed `nix-ninja:`, `nix-ninja-task:` or
-`nix-ninja-dynamic-task:`. The split is gated, so a script may read stdout and
-ignore stderr, or put stderr in a log and keep stdout for a parser.
+JSON, `-t compdb`'s JSON, and a `-v` build's step output. A line the driver
+means for a person to read is a message, and a message goes to stderr opening
+with `nix-ninja:`, `nix-ninja-task:` or `nix-ninja-dynamic-task:`, so a log
+line says which of the three wrote it. A script may read stdout and ignore
+stderr, which is what the split is for.
+
+The driver does not yet hold that rule everywhere, and `stdout-contract-sweep.sh`
+holds the count rather than the rule: 28 diagnostics still print to stdout, four
+of them the progress lines of `-t dynamic-task` and twenty-four in the task
+binary behind conditions no fixture in the corpus meets. Moving those twenty-four
+re-keys every banked compile in a consumer's store, so the repair is owed to a
+batch. Inside a derivation it is latent rather than live, since a builder's two
+streams reach the same derivation log and the `-v` transcript is written from
+the child's pipes. Where it matters, read the prefix and not the stream.
 
 Run outside a build, the mode is [configuration A](design.md#terms): the driver
 has each step built by the daemon and links the results into the build
