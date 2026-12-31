@@ -7,6 +7,8 @@ compiling it.
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
+<!-- NO_BADGE: release -->
+
 A package built with [Nix][nix] is normally one builder compiling all of it in
 a single run, so only the finished package is kept. nix-ninja reads the plan
 CMake or meson writes for [Ninja][ninja-build] and makes each step a Nix build
