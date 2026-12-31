@@ -1,27 +1,23 @@
 # nix-ninja
 
-nix-ninja builds C and C++ projects so that no finished work is lost: every
-compiled file is kept on its own, and a later build reuses it rather than
-compiling it.
+A package built with [Nix][nix] is normally one builder compiling all of it in a
+single run, keeping only the finished package. nix-ninja reads the plan CMake or
+meson writes for [Ninja][ninja-build] and makes each step a Nix build of its own,
+so no finished work is lost: every compiled file is kept and a later build
+reuses it rather than compiling it again.
 
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
 
 <!-- NO_BADGE: release -->
 
-A package built with [Nix][nix] is normally one builder compiling all of it in
-a single run, so only the finished package is kept. nix-ninja reads the plan
-CMake or meson writes for [Ninja][ninja-build] and makes each step a Nix build
-of its own.
-
 - **A stopped build goes on where it was.** Each finished step is kept.
 - **A small edit is a small build.** A changed source file compiles one file and
   links again.
 - **Finished files can be shared** through a Nix binary cache.
 
-**State:** under development. It builds real packages on Linux with Nix’s
-experimental features. Nothing but Linux is supported, so it runs on neither
-macOS nor Windows.
+**State:** under development, and Linux only. Real packages build with Nix's
+experimental features, and it runs on neither macOS nor Windows.
 
 | You want to | Go to |
 |---|---|
