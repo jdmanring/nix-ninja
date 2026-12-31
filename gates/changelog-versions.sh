@@ -84,7 +84,7 @@ DOC=CHANGELOG.md
 # UPSTREAM MILESTONES MAY SHARE A VERSION, and they are named rather than
 # inferred: `0.1` and `0.2` are `pdtpartners/nix-ninja`'s, where one release is
 # described by two rows. Anything else duplicated is a defect.
-dups=$(python3 - "$DOC" <<'PY'
+dups=$(python3 -P - "$DOC" <<'PY'
 import re, sys
 from collections import Counter
 # A VERSION MAY CARRY A PRE-RELEASE SUFFIX, which is where a delivery count
@@ -132,7 +132,7 @@ fi
 
 # EACH ROW FOLLOWS THE ROW ABOVE IT IN ITS OWN ORDER.
 sequence() {  # sequence <changelog>; its verdicts on stdout, its status the answer
-python3 - "$1" <<'PY'
+python3 -P - "$1" <<'PY'
 import re, sys
 
 VER = r'(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?'
@@ -302,7 +302,7 @@ fi
 
 # THE MANIFEST AND THE NEWEST ROW ARE ONE NUMBER. Read as text rather than
 # parsed, since the field is a single quoted string in both places.
-newest=$(python3 - "$DOC" <<'PY'
+newest=$(python3 -P - "$DOC" <<'PY'
 import re, sys
 for l in open(sys.argv[1], errors='replace'):
     m = re.match(r'^\| (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \|', l)
@@ -330,7 +330,7 @@ echo "OK   manifest version    $cargo matches the newest row"
 # rests on this definition, so a wrong date misplaces a deliverable in the only
 # ordering a reader has. Skipped when git cannot resolve a hash: that is the
 # citation gate's subject, and it refuses loudly there.
-datebad=$(python3 - "$DOC" <<'PY'
+datebad=$(python3 -P - "$DOC" <<'PY'
 import re, subprocess, sys
 rowre = re.compile(r'^\| (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) \| (\d{4}-\d{2}-\d{2}) \|')
 hashre = re.compile(r'`([0-9a-f]{7,40})`')

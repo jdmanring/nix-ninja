@@ -101,7 +101,7 @@ fi
 # renderer may keep it or drop it; a heading spelled in plain words has one
 # slug under either rule, which is how these pages' headings are written.
 # Reference definitions (`[x]: path`) are read beside inline links.
-linkout=$(python3 - <<'PY'
+linkout=$(python3 -P - <<'PY'
 import os, re, subprocess, sys
 
 BT = chr(96)
@@ -428,7 +428,7 @@ fi
 # vendor-n2 is another project's text under its own license; its pages are not
 # reformatted here and not judged. A page whose title its host supplies, a pull
 # request template, may open below H1; every other page states its own.
-shapeout=$(python3 - <<'PY'
+shapeout=$(python3 -P - <<'PY'
 import os, re, subprocess, sys
 
 BT = chr(96)

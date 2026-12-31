@@ -28,7 +28,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 [ -f "$REPO/Cargo.toml" ] || { echo "NO ANSWER: no Cargo.toml above $0"; exit 2; }
 cd "$REPO" || exit 2
-python3 - <<'PY'
+python3 -P - <<'PY'
 import glob, re, sys
 
 def version_of(path):
