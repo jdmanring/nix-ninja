@@ -813,10 +813,16 @@ VERDICTS = ('FREE UNDER THE KNOB', 'MOVED UNDER THE KNOB')
 # to a name no row carries. The exemption is by SHAPE, not by file: a store path
 # or a run directory is the spelling a build was made with, and both arrive
 # GLUED to a name, so a token preceded by a letter, a digit, an underscore or a
-# hyphen is not read as a delivery name. MEASURED 2026-12-31: the record page
-# carried the older spelling in its headings and parentheses while the changelog
-# header explained how the two mapped onto each other, so a round that added the
-# explanation added the second spelling beside it.
+# hyphen is not read as a delivery name. A BARE NUMBER IN PROSE IS REFUSED EVEN
+# WHEN IT NAMES ANOTHER PROJECT, because the retired scheme is the one reading
+# this repository gives a bare 0.3.N: a page that means a package's version
+# writes it beside the package, which is how these pages already write
+# `openblas-0.3.33`, and that spelling is exempt by the same rule.
+# MEASURED 2026-12-31: the record page carried the older spelling in its
+# headings and parentheses while the changelog header explained how the two
+# mapped onto each other, so a round that added the explanation added the second
+# spelling beside it; no page carries a bare one now, so the rule costs nothing
+# today and the first citation of a foreign version meets it.
 STALE = re.compile(r'(?<![0-9A-Za-z_-])0[.]3[.]([1-9][0-9]*)')
 VERSIONED = re.compile(r'(?<![0-9A-Za-z_.-])0[.][0-9]+[.][0-9]+')
 
