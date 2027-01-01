@@ -43,14 +43,14 @@ derivation, where the driver sees only what the sandbox holds.
 
 ## Out of scope
 
-- Anything requiring a hostile `nix` daemon or a hostile Nix store: the daemon is
-  trusted by construction.
+- Anything requiring a hostile `nix` daemon or a hostile Nix store: the daemon
+  is trusted by construction.
 - Experimental Nix features. The project depends on `dynamic-derivations`,
   `ca-derivations` and `recursive-nix`, all unstable by upstream's own
   definition; a defect in them belongs to Nix, not here.
 - Reports about the vendored `vendor-n2/`, which is n2 by Evan Martin and
-  carries its own license. Those go to n2's own tracker; `vendor-n2/VENDORING.md`
-  records the revision vendored here.
+  carries its own license. Those go to n2's own tracker;
+  `vendor-n2/VENDORING.md` records the revision vendored here.
 
 Reports are welcome by email even where the answer is that the issue is already
 known.
