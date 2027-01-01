@@ -227,14 +227,16 @@ It is met when:
 1. an update that does not change what a step writes costs no finished step;
 2. an update that does change it moves that number, and is paid for once.
 
-`gates/emission-price-knob.sh BASE_REV [HEAD_REV]` decides both. It emits a
-compile, a link and the other shapes at two revisions, with the two builder
-variables unset, with them set, and with the knob's number changed on one
-revision: the last is the arm that proves a verdict from this gate can move at
-all. `NN_KNOB_DYNAMIC=1` adds the driver half, which is the keys of the dynamic
-derivations. Each half it can exercise ends in one verdict line, naming it FREE
-or MOVED under the knob, and a half it cannot exercise says so rather than
-passing quietly.
+`gates/emission-price-knob.sh BASE_REV [HEAD_REV]` decides both. It emits one
+compile at two revisions, three ways each: with the two builder variables
+unset, with them set, and with the knob's number changed on one revision, which
+is the arm that proves a verdict from this gate can move at all.
+`NN_KNOB_DYNAMIC=1` adds a dynamic compile, which is the keys of the dynamic
+derivations and therefore the driver half. `NN_KNOB_OUTPUTS=1` additionally
+builds a compile and a link to compare the bytes they write; it is unset in
+both readings below. Each half it can exercise ends in one verdict line, naming
+it FREE or MOVED under the knob, and a half it cannot exercise says so rather
+than passing quietly.
 
 ```sh
 NN_KNOB_DYNAMIC=1 gates/emission-price-knob.sh <banked> <to be tagged>
