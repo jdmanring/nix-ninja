@@ -34,13 +34,6 @@ paths, run directories and quotations from that period keep the spelling they
 were built with, and the version inside one goes through the same step, count for
 count.
 
-A commit's subject cannot be changed by an edit to this file, so subjects
-written before 2026-12-30 carry the name in use then: `git log` shows
-`Release 0.3.185` for the delivery this file states as `0.2.0-dev.185`, and the
-delivery, its date and its evidence are the same row under either name. The
-renumbering was one commit that edited this file, `70f2c1f0`, whose parent is
-`cf68fee5` and which therefore sits on top of the history it describes.
-
 `0.1` and `0.2` are `pdtpartners/nix-ninja`'s, defined as correctness and as
 performance in that repository's README. `0.3` and after are this project's own.
 

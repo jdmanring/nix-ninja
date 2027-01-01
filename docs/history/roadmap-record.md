@@ -12,9 +12,7 @@ milestone carried that milestone's own number, with the count in the third
 field, and it appears here in parentheses and in a section heading. That
 delivery is `0.2.0-dev.N` in [the changelog](../../CHANGELOG.md) with the count
 unchanged, so `0.3.173` here is `0.2.0-dev.173` there. The numbers here are kept
-as the moved text had them. A commit subject cannot be restated the same way, so
-`git log` on a hash this page cites shows the name in use then;
-[the changelog's header](../../CHANGELOG.md) has the rule and one worked example.
+as the moved text had them.
 
 Each word means what [the terms
 table](../../docs/design.md#terms) says it means.
