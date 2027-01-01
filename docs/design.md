@@ -1,8 +1,7 @@
 # Design notes
 
 > [!IMPORTANT]
-> Please pre-read [dynamic derivations] as I'll assume you already understand
-> Nix dynamic derivations.
+> Read [dynamic derivations] first: this page assumes it.
 
 Passages in the first person are the original author's and explain why the
 project took its shape. Where the code has since gone another way, a NOTE says
@@ -401,10 +400,10 @@ and again by the task binary.
 
 `NIX_NINJA_IMPLICIT_INPUTS_LIMIT`, `NIX_NINJA_PLACEMENT_WIDTH`,
 `NIX_NINJA_INPUTS_PER_WEIGHT` and the two lists of names refuse a value they
-cannot use rather than replace it by the default. The distinction matters most for the blanket limit: a mistyped value
-that fell back to the default ran with the blanket on, so a gate that sets it
-to `0` to test a discovery mechanism would exercise the blanket instead and
-report a pass either way.
+cannot use rather than replace it by the default. The distinction matters most
+for the blanket limit: a mistyped value that fell back to the default ran with
+the blanket on, so a gate that sets it to `0` to test a discovery mechanism
+would exercise the blanket instead and report a pass either way.
 
 `NIX_NINJA_DRV`, `NIX_NINJA_COLLECT` and `NIX_NINJA_INSTALL` select a mode. The
 package builders set them ([Packaging](packaging.md)).
