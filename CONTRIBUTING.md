@@ -141,7 +141,7 @@ at the text of a verdict and not at the exit status.
 `changelog-citations.sh` covers every tracked Markdown document, so a stale
 commit citation fails before it lands. `gates/daemon-gap-cpu-probe.sh` is a
 diagnostic, not a gate: it samples running nix-daemon workers and prints no
-verdict, so it is run by hand.
+`PASS` or `FAIL`, so it is run by hand.
 
 The gates that stay private need the consumer's tree or the maintainer's
 machine. Item 1 of [the roadmap] is to publish the rest.
