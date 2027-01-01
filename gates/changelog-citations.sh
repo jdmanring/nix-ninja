@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Does every commit a changelog row cites still resolve?
+# Does every commit a changelog row cites still resolve, and is the row dated that day?
 #
 # A row's hashes are its evidence, and this tree rewrites history. A hash that
 # survived a rewrite on a developer's machine does not reach a reader: it is an
@@ -23,8 +23,10 @@
 #   it lands; a revision reads that revision's file, for asking what an older
 #   tree looked like. Reading only by revision was the first version and it
 #   passed a planted bad hash, because the edit was not committed yet.
-#   PASS  every cited commit in the tracked documents is on the default branch
-#   FAIL  a cited hash is absent from the default branch history
+#   PASS  every cited commit in the tracked documents is on the default branch,
+#         and every changelog row carries the date of the latest commit it cites
+#   FAIL  a cited hash is absent from the default branch history, or a row's
+#         date is not the date of the latest commit it cites
 #   NO ANSWER  the changelog cannot be read, or the branch cannot be resolved
 set -u
 REV=${1:-}
@@ -169,14 +171,98 @@ $FILES
 FILES
 bad=$((bad+dangling))
 [ "$rows" -gt 0 ] || { echo "NO ANSWER: no commit citations found in the documents at $where"; exit 2; }
+
+# A ROW'S DATE IS A CLAIM ABOUT A COMMIT, and the changelog defines it: "the
+# date is the day the row's work was last delivered, which is the date of the
+# latest commit the row cites." MEASURED 2026-12-31 over the 193 rows: every one
+# held it, so the rule was true and nothing tested it, and a date typed by hand
+# is the one column a reader cannot check without the whole history. The dates
+# are read from the same branch the citations above were judged on, so a row
+# citing a commit this branch does not carry is that arm's finding and is
+# skipped here. A date cell that is not a date is reported: it cannot be
+# compared, and passing it as "nothing to check" is how a column rots.
+ROWDOC=CHANGELOG.md
+[ -f "$REPO/$ROWDOC" ] || { echo "NO ANSWER: $ROWDOC is not there"; exit 2; }
+command -v python3 >/dev/null 2>&1 || {
+  echo "NO ANSWER: python3 is not on the path, so no row date can be compared"; exit 2; }
+WORK=$(mktemp -d 2>/dev/null) || { echo "NO ANSWER: cannot make a temporary directory"; exit 2; }
+trap 'rm -rf "$WORK"' EXIT
+git log --no-color --date=short --format='%H %ad' "$DEFAULT_REF" >"$WORK/dates" 2>/dev/null || {
+  echo "NO ANSWER: cannot read the dates of $DEFAULT_REF"; exit 2; }
+cat >"$WORK/rows.py" <<'PY'
+import re, sys
+
+# THE HISTORY THE CITATIONS WERE JUDGED ON, hash to author date.
+when = {}
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    parts = line.split()
+    if len(parts) == 2:
+        when[parts[0]] = parts[1]
+
+ISO = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
+# THE SAME SHAPE THIS GATE CALLS A CITATION: backticked, or a bare word.
+CITE = re.compile(r"`([0-9a-f]{7,40})`|\b([0-9a-f]{7,40})\b")
+
+rows = dated = 0
+for i, line in enumerate(sys.stdin.read().splitlines(), 1):
+    if not line.startswith("| 0."):
+        continue
+    cells = [c.strip() for c in line.split("|")]
+    if len(cells) < 4:
+        continue
+    version, date = cells[1], cells[2]
+    if not ISO.match(date):
+        print("  NOT A DATE    line %d: %s carries %r" % (i, version, date))
+        continue
+    rows += 1
+    latest = None
+    for backticked, bare in CITE.findall(line):
+        token = backticked or bare
+        seen = [when[h] for h in when if h.startswith(token)]
+        if seen:
+            top = max(seen)
+            if latest is None or top > latest:
+                latest = top
+    if latest is None:
+        continue
+    dated += 1
+    if latest != date:
+        print("  WRONG DATE    line %d: %s says %s, its latest cited commit is %s"
+              % (i, version, date, latest))
+print("rows=%d dated=%d" % (rows, dated))
+PY
+rowout=$(read_doc "$ROWDOC" | python3 -P "$WORK/rows.py" "$WORK/dates"); rc=$?
+[ "$rc" -eq 0 ] || { printf '%s\n' "$rowout"
+  echo "NO ANSWER: the changelog rows could not be read (rc $rc)"; exit 2; }
+rowfind=$(printf '%s\n' "$rowout" | sed '$d')
+rowcounts=$(printf '%s\n' "$rowout" | tail -1)
+case "$rowcounts" in
+  rows=*dated=*) ;;
+  *) echo "NO ANSWER: the row reader printed no counts ('${rowcounts}')"; exit 2 ;;
+esac
+rowread=${rowcounts#rows=}; rowread=${rowread%% *}
+rowdated=${rowcounts##*dated=}
+if [ "$rowread" -gt 0 ] && [ "$rowdated" -eq 0 ]; then
+  echo "NO ANSWER: $rowread row(s) read and none dated against a cited commit"; exit 2
+fi
+if [ -n "$rowfind" ]; then
+  printf '%s\n' "$rowfind"
+  rowbad=$(printf '%s\n' "$rowfind" | command grep -c '^  ')
+else
+  rowbad=0
+fi
+bad=$((bad + rowbad))
 # THE SKIP COUNT IS A COUNT OF SKIPS, not of distinct tokens: the same hash
 # planted in two documents moves it by two. Named so a reader cannot read it as
 # a population of tokens.
-summary="checked against $DEFAULT_REF: $rows citations, $skipped non-commit skips, $where"
+summary="checked against $DEFAULT_REF: $rows citations, $skipped non-commit skips, $rowdated row dates, $where"
 if [ "$bad" -eq 0 ]; then
-  echo "PASS: every cited commit is on the default branch history ($summary)"
+  echo "PASS: every cited commit is on the default branch history and every row is dated the day of its latest citation ($summary)"
   exit 0
 fi
 echo "  ($summary)"
-echo "FAIL: $bad cited hash(es) a reader cannot fetch; a document naming one reads as checked"
+fails=""
+[ "$dangling" -gt 0 ] && fails="$dangling cited hash(es) a reader cannot fetch"
+[ "$rowbad" -gt 0 ] && fails="${fails:+$fails, and }$rowbad changelog row date(s) that are not the date of the latest commit they cite"
+echo "FAIL: $fails; a document naming evidence that does not hold reads as checked"
 exit 1
