@@ -63,7 +63,7 @@ Read the counters rather than the total; the total is one machine on one day.
 - **79 MiB RSS**, 23 MiB live against 78 MiB retained. The retention gap is
   unexplained and wants a profiler rather than a guess.
 
-**What this run does NOT establish.** It is one package, one machine, warm
+**What this run does not establish.** It is one package, one machine, warm
 store, single run - no variance, no cold-store figure, and no comparison
-against plain ninja; the section above has those. Anyone quoting a speedup from this section is quoting something that
-was not measured.
+against plain ninja; the section above has those. Anyone quoting a speedup
+from this section is quoting something that was not measured.
