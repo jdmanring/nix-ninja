@@ -708,9 +708,12 @@ names a script it runs would exec (`script_bare_programs`), plus the ones the
 scanners beside it in `task.rs` find, each written for an edge that lost a tool
 no edge declared.
 
-The answer is kept for the life of the process, keyed by the `$PATH` it was
-found on, because nearly every step names one compiler and a lookup asks every
-directory before the one that holds it (`found_on_path`).
+The answer is kept for the rest of the build: in the process, and in a file
+beside the NAR stamps in `$NIX_BUILD_TOP` that the build's other drivers read,
+keyed by the `$PATH` it was found on (`found_on_path`). Nearly every step names
+one compiler and a lookup asks every directory before the one that holds it, so
+the next driver then searches none. Only an answer that stands while `$PATH`
+does is kept, and nothing is kept outside a build.
 
 In my research, it seems like CMake does generate with absolute paths, so
 perhaps we could add an option to `meson` upstream to generate rules with
