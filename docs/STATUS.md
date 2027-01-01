@@ -67,7 +67,8 @@ saying `step 4` has a step 4, that a page giving the gates to run before a pull
 request gives the ones the workflow runs, and that every page parses as it
 reads: no
 heading level skipped, no table row with a cell count its header does not
-have, no code block left open, no block of commands left untagged. A script
+have, no code block left open, no block of commands left untagged, and no run
+of capitals set in prose as emphasis. A script
 named without a directory has to be one of the `gates/` that are published, so
 a private one has to say where it lives.
 - `gates/inventory.sh` checks that `gates/README.md` lists every gate.

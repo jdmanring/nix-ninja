@@ -526,6 +526,13 @@ CMD = re.compile(r'^\s*(nix|sudo|git|bash|sh|make|cargo|vale|gh|python3|systemct
                  r'|^\s*(\$\s+)?\.{1,2}/'
                  r'|^\s*[\w.-]+/[\w./-]*\.sh\b')
 
+# A RUN OF CAPITALS IS HOW A DOCUMENT SHOUTS. This project forbids it in a
+# published page, where a reader meets a heading that lost its level, and one
+# changelog paragraph and three of its rows did it on 2026-12-31. A code span is
+# exempt, and so are these two phrases, which quote a pricer's own verdict.
+CAPS = re.compile(r'\b(?:[A-Z]{2,}[A-Z0-9]*[ ,]+){3,}[A-Z]{2,}[A-Z0-9]*\b')
+VERDICTS = ('FREE UNDER THE KNOB', 'MOVED UNDER THE KNOB')
+
 
 def run(*a):
     return subprocess.run(a, capture_output=True, text=True).stdout
@@ -591,6 +598,11 @@ for d in docs:
         if infence:
             fbody.append((i, line))
             continue
+        for cm in CAPS.finditer(re.sub(BT + '[^' + BT + ']*' + BT, ' ', line)):
+            if cm.group(0) not in VERDICTS:
+                print('  ' + d + ':' + str(i) + ': a run of capitals in prose: '
+                      + cm.group(0)[:56])
+                bad += 1
         m = re.match(r'^(#{1,6})\s+(.*?)\s*$', line)
         if m:
             if first is None:

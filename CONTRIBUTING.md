@@ -235,8 +235,10 @@ web UI is unaffected; only the CLI.
   a config file is tagged `ini`, and one holding output, an error, or a line
   quoted out of a log is left untagged, so a reader knows whether to type it.
   Steps are numbered in the order they are run, and a page that says `step 4`
-  carries a step 4. `gates/doc-paths.sh` refuses an untagged block of
-  commands, and a step that points at nothing.
+  carries a step 4. Emphasis is carried by the wording of the sentence, never
+  by capitals or by a heading that lost its level. `gates/doc-paths.sh` refuses
+  an untagged block of commands, a step that points at nothing, and a run of
+  capitals in prose.
 
 ## Implementation notes
 
