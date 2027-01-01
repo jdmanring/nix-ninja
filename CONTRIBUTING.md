@@ -109,11 +109,11 @@ nix develop --command cargo fmt --all
 ```
 
 Its lint job runs one command instead, `nix flake check`, which covers more: it
-builds the documentation, runs clippy with `--deny warnings` over every target
-and the format check, shellchecks the scripts, runs the dependency audit and the
-license check, the tests under nextest, and the VM tests. It needs the daemon
-described below and takes a long time. `nix flake show` lists every check it
-runs.
+builds the documentation, runs clippy with `--deny warnings` over every target,
+the Rust and toml format checks, shellcheck over the scripts, the dependency
+audit and the license check, the tests under nextest, and the VM tests. It needs
+the daemon described below and takes a long time. `nix flake show` lists every
+check it runs.
 
 ### The gates
 
