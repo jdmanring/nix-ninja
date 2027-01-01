@@ -144,7 +144,7 @@ jobs:
           # nothing. Commit hashes are changelog-citations.sh's; this reads
           # the paths under directories this repository publishes.
           check doc-paths.sh                         '^PASS: every published path the documents name exists'
-          # SIXTEEN ARMS FEED FOUR FAIL LINES, so an arm that narrowed still
+          # SEVENTEEN ARMS FEED FOUR FAIL LINES, so an arm that narrowed still
           # reads as a gate that works. This re-checks each one on a scratch
           # worktree, seconds, nothing beyond a clone.
           check 'doc-paths.sh --self-test'           '^PASS: every broken tree is refused'

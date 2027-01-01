@@ -213,16 +213,24 @@ if [ "${1:-}" = --self-test ]; then
     echo 'A delivery closed here (0.3.143).' >> "$W/docs/todo.md"
   }
   keep_storepath() {
-    echo "A store path ${BT}cpijdfbn1d33i44wjjkc0d9qjassqbjj-nix-ninja-task-0.3.158${BT}" \
-      "at 0.2.0-dev.158." >> "$W/docs/todo.md"
+    echo "Built at ${BT}cpijdfbn1d33i44wjjkc0d9qjassqbjj-nix-ninja-task-0.3.143${BT}." \
+      >> "$W/docs/todo.md"
   }
   keep_rundir() {
-    echo "Kept at ${BT}local/runs/2026-12-23-0.3.173-verify/${BT}" \
-      "for 0.2.0-dev.173." >> "$W/docs/todo.md"
+    echo "Kept at ${BT}local/runs/2026-12-23-0.3.143-verify/${BT}." \
+      >> "$W/docs/todo.md"
   }
   keep_milestone() {
     echo 'The milestone is 0.3.0 and its tag resolves to one commit.' \
       >> "$W/docs/todo.md"
+  }
+  # <control>: the text its line must still carry, and the names it adds
+  kept() {
+    case $1 in
+      storepath) echo 'nix-ninja-task-0.3.143 0' ;;
+      rundir)    echo '2026-12-23-0.3.143-verify 0' ;;
+      milestone) echo 'The milestone is 0.3.0 1' ;;
+    esac
   }
   ARMS='path variable link anchor private reachable index feature step
         gatelist flag caps table fence heading untagged delivery'
@@ -232,23 +240,43 @@ if [ "${1:-}" = --self-test ]; then
   # A REFUSAL ALONE IS HALF THE EVIDENCE. Every arm above asks that a broken tree
   # be refused, and a check that refused every page would satisfy all seventeen.
   # So each shape the check must LEAVE ALONE is carried into the copy as well and
-  # must pass: a store path, a run directory and the milestone's own number are
-  # the spellings a page keeps, and rewriting one cites a path that is not there.
-  # The COUNT is read as well as the verdict, because an exemption that is really
-  # the line going unread looks identical from an exit status: each line below
-  # carries one live delivery name beside the exempt shape, so the population the
-  # gate reports must rise by exactly one.
+  # must pass, and each carries THE SAME TOKEN the delivery arm is refused for:
+  # `0.3.143` alone is refused above, and the same `0.3.143` glued in a store
+  # path or a run directory is not, so the character before the number is the
+  # only difference between the two trees and the lookbehind decides both. A
+  # widened STALE reddens the arm and the controls; a narrowed one reddens the
+  # arm, which a control-only version of this check would have missed.
+  #
+  # WHAT A COUNT CANNOT PROVE, said because this paragraph used to claim it
+  # could: an exempt shape adds NOTHING to the population, so a gate that never
+  # read the line and a gate that read it and exempted it report the same
+  # number. The population is asserted at what each shape really adds, 0 for the
+  # two glued spellings and 1 for the milestone, so a control rewritten to write
+  # something else lands on the wrong number instead of passing. Whether the
+  # line was read at all is the delivery arm's question and it answers it.
+  #
+  # What the milestone's 1 holds is narrower than it looks: STALE reads 0.3.N
+  # only for N above zero, so `0.3.0` is exempt by that digit class rather
+  # than by context, and the line pins the 1 it really adds to the population. A
+  # WIDER class refuses pages everywhere, so the real tree refuses itself and
+  # this file stops before a control runs: MEASURED at `[0-9]`, which exits 2
+  # at the pre-check. This control is a second witness, not the first.
   base=$(printf '%s\n' "$subject" \
     | command sed -n 's/.*and \([0-9]*\) version name(s) parsed.*/\1/p')
   [ -n "$base" ] || { echo "NO ANSWER: the gate states no version-name population"; exit 2; }
   keep() {  # keep <name> <function that adds a shape the check must exempt>
-    local name=$1 mutate=$2 before o rc got
+    local name=$1 mutate=$2 spec marker delta before o rc got
+    spec=$(kept "$name"); marker=${spec% *}; delta=${spec##* }
     before=$(state)
     if ! "$mutate"; then
       echo "NO ANSWER: the '$name' control could not run"; bad=2; restore; return
     fi
     if [ "$(state)" = "$before" ]; then
       echo "NO ANSWER: the '$name' control changed nothing"; bad=2; restore; return
+    fi
+    if ! command grep -qF -- "$marker" "$W/docs/todo.md"; then
+      echo "NO ANSWER: the '$name' control did not write the shape it names"
+      bad=2; restore; return
     fi
     o=$(cd "$W" && bash gates/doc-paths.sh 2>&1); rc=$?
     got=$(printf '%s\n' "$o" \
@@ -257,11 +285,11 @@ if [ "${1:-}" = --self-test ]; then
       echo "FAIL a tree carrying only the '$name' shape was refused (rc $rc)"
       printf '%s\n' "$o" | command grep -E '^(FAIL|  )' | tail -3 | sed 's/^/     /'
       bad=1
-    elif [ "$got" != "$((base + 1))" ]; then
-      echo "FAIL the '$name' line was not read (counted $got of $((base + 1)))"
+    elif [ "$got" != "$((base + delta))" ]; then
+      echo "FAIL the '$name' shape counted to ${got:-nothing}, not $((base + delta))"
       bad=1
     else
-      echo "OK   exempt: $name"
+      echo "OK   exempt: $name (counted $delta name(s))"
     fi
     restore
   }
@@ -286,6 +314,8 @@ if [ "${1:-}" = --self-test ]; then
   for k in $KEEPS; do
     declare -F "keep_$k" >/dev/null \
       || { echo "NO ANSWER: '$k' is listed and has no control function"; bad=2; }
+    [ -n "$(kept "$k")" ] \
+      || { echo "NO ANSWER: '$k' is listed and states no shape or count"; bad=2; }
   done
   for f in $(declare -F | command sed -n 's/^declare -f keep_//p'); do
     printf '%s\n' $KEEPS | command grep -qx "$f" \
@@ -815,9 +845,13 @@ VERDICTS = ('FREE UNDER THE KNOB', 'MOVED UNDER THE KNOB')
 # GLUED to a name, so a token preceded by a letter, a digit, an underscore or a
 # hyphen is not read as a delivery name. A BARE NUMBER IN PROSE IS REFUSED EVEN
 # WHEN IT NAMES ANOTHER PROJECT, because the retired scheme is the one reading
-# this repository gives a bare 0.3.N: a page that means a package's version
-# writes it beside the package, which is how these pages already write
-# `openblas-0.3.33`, and that spelling is exempt by the same rule.
+# this repository gives a bare 0.3.N. The cost is stated rather than hidden: a
+# page citing ANOTHER project's 0.3.x is refused when it writes the number the
+# way these pages write every other foreign version, space-separated, as in
+# `plasma-workspace 6.8.4` or `qemu 11.1.2`, because `openblas 0.3.33` and
+# the retired spelling are the same bytes and no rule separates them. What
+# passes is the number GLUED to its name, `openblas-0.3.33`, or carrying a tag
+# prefix, `openblas v0.3.33`, which is how this tree writes the tag it placed.
 # MEASURED 2026-12-31: the record page carried the older spelling in its
 # headings and parentheses while the changelog header explained how the two
 # mapped onto each other, so a round that added the explanation added the second
