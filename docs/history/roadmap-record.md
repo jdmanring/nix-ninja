@@ -2,17 +2,17 @@
 
 Finished work items and closed classes, moved here from
 [the roadmap](../ROADMAP.md) when it was restructured. Each section keeps its
-number, which the roadmap and other documents cite. Unless a section says
-otherwise its text is as it stood in the roadmap at `93b298c`; nothing here is
-a current plan.
+number, which the roadmap and other documents cite. Text moved from the roadmap
+is as it stood there at `93b298c`, and a section whose text stood elsewhere says
+where; a section headed by a delivery number records what that delivery closed.
+Nothing here is a current plan.
 
 A version number is the name in use at the time: a delivery inside the open
 milestone carried that milestone's own number, with the count in the third
 field, and it appears here in parentheses and in a section heading. That
 delivery is `0.2.0-dev.N` in [the changelog](../../CHANGELOG.md) with the count
-unchanged, so `0.3.173` here is `0.2.0-dev.173` there; the changelog states the
-translation once. What this page keeps from `93b298c` is that revision's text,
-and none of it is rewritten to the new scheme.
+unchanged, so `0.3.173` here is `0.2.0-dev.173` there. The numbers here are kept
+as the moved text had them.
 
 Each word means what [the terms
 table](../../docs/design.md#terms) says it means.
