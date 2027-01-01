@@ -9,10 +9,8 @@ Nothing here is a current plan.
 
 A version number is the name in use at the time: a delivery inside the open
 milestone carried that milestone's own number, with the count in the third
-field, and it appears here in parentheses and in a section heading. That
-delivery is `0.2.0-dev.N` in [the changelog](../../CHANGELOG.md) with the count
-unchanged, so `0.3.173` here is `0.2.0-dev.173` there. The numbers here are kept
-as the moved text had them.
+field, and it appears here in parentheses and in a section heading. Each is
+`0.2.0-dev.N` in [the changelog](../../CHANGELOG.md), with the count unchanged.
 
 Each word means what [the terms
 table](../../docs/design.md#terms) says it means.
@@ -102,7 +100,7 @@ table](../../docs/design.md#terms) says it means.
   the real 2.48 generator found one layout that matches the plain tree byte
   for byte: regular files as copies, the eight upstream aliases as link text.
   Aliases uploaded as content exit 0 with 192 lines of different rules.
-  `c9b06d1` places the data that way (0.3.131). The class stays open until
+  `c9b06d1` places the data that way (0.2.0-dev.131). The class stays open until
   xkeyboard-config is driven on configuration B and a gate arm carries an
   alias, a regular file in a second section and a file in a `*_vndr`
   subdirectory.
@@ -121,7 +119,7 @@ table](../../docs/design.md#terms) says it means.
   and a `*_vndr` file on both tools that reopen links.
 
 - **A command that renames the output inside its own path.** CLOSED on
-  configuration B (0.3.143). zziplib 0.13.80 makes `zzipmmapped.pc` with
+  configuration B (0.2.0-dev.143). zziplib 0.13.80 makes `zzipmmapped.pc` with
   `sed -e 's/zziplib/zzipmmapped/' zziplib.pc`, which also renames the
   output inside its `prefix=` line, so the whole-path restore left the
   placeholder's hash behind and placement refused the file. The restore now
@@ -132,7 +130,7 @@ table](../../docs/design.md#terms) says it means.
   store path that does not exist, which is upstream's defect and not this
   driver's.
 - **Undeclared writes that a later edge reads, silently.** CLOSED on
-  configuration B for every member found (0.3.144). wayland 1.25.0's
+  configuration B for every member found (0.2.0-dev.144). wayland 1.25.0's
   `xml-Client-doc` edge declares two outputs while doxygen writes every
   per-struct XML file beside them, and the next edge's `xsltproc` reads those
   through `document()`; the package built and its Client and Server API
@@ -144,7 +142,7 @@ table](../../docs/design.md#terms) says it means.
   closed by comparing the package with plain nixpkgs, not by its build
   succeeding. The reader for each member is a shape, so the next undeclared
   writer is found the same way, one package at a time.
-- **A tree output loses its dotfiles.** CLOSED on configuration B in 0.3.161
+- **A tree output loses its dotfiles.** CLOSED on configuration B in 0.2.0-dev.161
   (`43373c9`).
   wayland's `-doc` lacked `book/.nojekyll`: the task binary's tree copy
   skipped every name that starts with a dot, though it was written to skip
@@ -153,9 +151,9 @@ table](../../docs/design.md#terms) says it means.
   the file, 1 dot file in 86 files as plain nixpkgs has. The change alters
   what a task writes, so the task ABI moves with the pin that takes it.
 
-#### The fifteen closed in 0.3.167
+#### The fifteen closed in 0.2.0-dev.167
 
-Found 2026-12-20 by building, on configuration B against `0.3.166`, the
+Found 2026-12-20 by building, on configuration B against `0.2.0-dev.166`, the
 packages the consumer routes around the driver that nixpkgs carries under the
 same name and that build through ninja; nixpkgs at `23bf3288`, one package at a
 time. shaderc 2026.1, nss 3.125.1, mesa 26.3.2 and qemu 11.1.2 were built
@@ -206,7 +204,7 @@ together at `2e048f6`, after every fix.
   `ea7b6bc`. nixpkgs' NetworkManager links `$out/lib/libnm.so.0` before
   building, for a typelib its documentation generators load.
 
-#### Closed in 0.3.176
+#### Closed in 0.2.0-dev.176
 
 - **A split output path from a header a build step wrote.** CLOSED, `16c0db1`.
   The header held the stand-in, so compiling again read it again. A step given
@@ -218,7 +216,7 @@ together at `2e048f6`, after every fix.
   built so far has shown either. The arms `written`, `lto`, `nodeps` and
   `whole` of `split-placeholder-restore-repro.sh` hold them.
 
-#### Closed in 0.3.175
+#### Closed in 0.2.0-dev.175
 
 - **An output path the compiler cut into pieces.** CLOSED in local mode,
   `f017520`. A header can define the path, so nothing on the command line
@@ -230,13 +228,13 @@ together at `2e048f6`, after every fix.
   Not a failure: qemu built, and built every step again after any change to its
   package.
 
-#### Closed in 0.3.174
+#### Closed in 0.2.0-dev.174
 
 - **What a failed test compile prints.** CLOSED, `92cc6a8`. A step that fails
   has no outputs, so its text came only from Nix's error, which quotes 25
   lines or none. z3 without a daemon never read its processor's name.
 
-#### Closed in 0.3.173
+#### Closed in 0.2.0-dev.173
 
 - **A QML compile and the types it uses.** CLOSED, `e792057`. The step now
   gets the documents its resource files list, and the `qmldir`, the type list
@@ -245,7 +243,7 @@ together at `2e048f6`, after every fix.
   the 34 that plasma-workspace 6.8.4's QML steps open, 12 are opened by a step
   that does not depend on the one writing them.
 
-#### Closed in 0.3.172
+#### Closed in 0.2.0-dev.172
 
 - **A file a custom target writes, declares nowhere, and the install copies.**
   CLOSED for CMake, `a099b14`. CMake's install scripts name such a file before
@@ -255,7 +253,7 @@ together at `2e048f6`, after every fix.
 - **Two steps that fill one directory.** CLOSED, `c4ccf95`. The install was
   given the files of the step that finished last.
 
-#### Closed in 0.3.171
+#### Closed in 0.2.0-dev.171
 
 - **A DRV-mode compile of a generated source and a generated header no edge
   ties to it.** CLOSED, `332a33f`. Nothing has written the source when the
@@ -264,7 +262,7 @@ together at `2e048f6`, after every fix.
   the target needs. `example-undeclared-header-generated-source` builds the
   shape. No package is known to have failed on it.
 
-#### Closed in 0.3.170
+#### Closed in 0.2.0-dev.170
 
 - **A DRV-mode compile and a generated header no edge ties to it.** CLOSED,
   `8ab316d`. Lix's `build-remote.cc` includes Cap'n Proto headers its meson
@@ -417,7 +415,7 @@ consumer-side. A parked exclusive waiter additionally latches light waiters
 behind it, so a small-task stream cannot starve the link past the bail;
 what the latch orders, the holder lines in item 15 name.
 
-Narrowed in 0.3.171, when each step began to build under its own permit
+Narrowed in 0.2.0-dev.171, when each step began to build under its own permit
 instead of at the end: a link that ran alone then held up every other step.
 Of 2,033 links in one daemon's logs, half peaked under 11 MiB of memory,
 nine in ten under 186 MiB, and eight over 4 GiB, all of them clang's own
@@ -660,17 +658,17 @@ before it is designed:
   against a copy elsewhere on the include path (a store abseil), so a scan
   miss would not always fail loudly. It re-keys every banked compile, so it
   is decided at a boundary. Header narrowing on the local discovery route is
-  implemented behind `NIX_NINJA_NARROW_COMPILE_INPUTS` (0.3.150), off by
+  implemented behind `NIX_NINJA_NARROW_COMPILE_INPUTS` (0.2.0-dev.150), off by
   default; turning it on is that boundary decision. Measured on one package
-  (kcoreaddons, 0.3.151), 57 of 60 compiles narrow with identical output.
-  On qemu's `qemu-img` target (0.3.176, 1,032 steps on a host drive) 705 of
+  (kcoreaddons, 0.2.0-dev.151), 57 of 60 compiles narrow with identical output.
+  On qemu's `qemu-img` target (0.2.0-dev.176, 1,032 steps on a host drive) 705 of
   705 compiles narrow, each carrying 354 inputs fewer, and the 706 objects
   are the same bytes; before that version all 705 were kept whole, for one
   include of a macro in a header every compile reaches. The step program
   then takes 28 ms around a compile's command where it took 84. The whole
-  package with every target, on configuration B (0.3.180): 5,030 compiles
+  package with every target, on configuration B (0.2.0-dev.180): 5,030 compiles
   narrow and five are kept whole. nss narrows 844 of its 852 compiles, where
-  0.3.176 narrowed 66; kwin narrows 1,048 and keeps none whole. For those
+  0.2.0-dev.176 narrowed 66; kwin narrows 1,048 and keeps none whole. For those
   three and for mbedtls, libcamera and z3, every file of every output is the
   same with and without the switch apart from the output's own hash and what
   follows from it. The static route and unread non-header inputs remain.
@@ -691,16 +689,16 @@ before it is designed:
 
 - **`example-nix` builds, and no pull request runs it.** Item 17 has it built on
   a schedule. It builds Nix itself per
-  translation unit and is the largest example. At `0.3.162` it builds in
+  translation unit and is the largest example. At `0.2.0-dev.162` it builds in
   configuration C and the `nix` it produces prints its version; three defects
   stood in the way, each fixed in that release: a bison grammar with its own
   location type, configure headers reached only through a produced header, and
   a library placed as a copy giving a linked binary a build-directory RPATH.
   The abort `ABORTED: submitting outer output`, a daemon refusal of a
-  duplicate output named `out`, recurred in 0.3.163 under nixos-26.11: meson
+  duplicate output named `out`, recurred in 0.2.0-dev.163 under nixos-26.11: meson
   1.12 hands its ninja to the CMake it runs for a dependency lookup, and
   CMake's `cmTC_*` try-compile submitted the outer output first. That cause is
-  established and fixed in 0.3.163; whether the earlier occurrence had the
+  established and fixed in 0.2.0-dev.163; whether the earlier occurrence had the
   same cause is not. No VM test or flake check
   builds it.
 - **DRV mode cannot read a generated file while it resolves an edge.** Inside
