@@ -146,11 +146,12 @@ one machine and stay private. The others need a small project of their own in
 place of the private tree they read.
 
 The 22 reasons are written down, one per script, in
-[the gates page](../gates/README.md#the-scripts-that-stay-private), so this
-item is discharged without publishing anything.
-`local/gates/realise-at-task-repro.sh` reads nothing outside this tree and
-could move as it stands; the two that read one private thing need that
-reference taken out of their text first.
+[the gates page](../gates/README.md#the-scripts-that-stay-private), which is
+what the `0.5` criterion asks for in place of publishing. Publishing the
+scripts themselves stays open, and one of them could move as it stands:
+`local/gates/realise-at-task-repro.sh` reads nothing outside this tree. The
+two that read one private thing need that reference taken out of their text
+first.
 
 ### 5. Real packages on `aarch64`
 
@@ -307,9 +308,15 @@ It is met when that passes on a clean clone, and each test script is published o
 has a written reason why it is not.
 
 That was read on 2027-01-01. A full clone of `origin/main` at `c4fee26a`, with
-no private tree beside it, passed every check in 5 minutes 47 seconds with
-`/dev/kvm`, and its workspace tests reported 1,476 passed and 2 skipped. Each of
-the 22 private scripts carries a written reason in
+no private tree beside it, passed all 26 `x86_64-linux` checks in 5 minutes 47
+seconds on a machine with `/dev/kvm`, and `aarch64-linux` was not run. Its
+workspace tests reported 1,476 passed and 2 skipped. One check's pass is
+conditional: the dependency audit compares the lockfile against the pinned
+advisory database under `--ignore yanked`, because a sandbox has no crates.io
+index. The reading is at `c4fee26a`, and a later commit that changes only
+documentation moves none of it, since the crate checks read the lockfile and
+the Rust source and the virtual machines read the flake and its modules. Each
+of the 22 private scripts carries a written reason in
 [the gates page](../gates/README.md#the-scripts-that-stay-private), which the
 criterion allows in place of publishing it.
 
