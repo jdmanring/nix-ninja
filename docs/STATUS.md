@@ -72,6 +72,10 @@ Ten run in CI, on a clone with nothing installed, and print a verdict:
     `--help` never shows included;
   - that a page saying `step 4` has a step 4, and that a page giving the gates
     to run before a pull request gives the ones the workflow runs;
+  - that a page names a delivery the way the changelog does, since the table
+    states one name per row and an older spelling sends a reader to a name no
+    row carries, while a store path or a run directory keeps the spelling it
+    was built with;
   - that every page parses as it reads: no heading level skipped, no table row
     with a cell count its header does not have, no code block left open, no
     block of commands left untagged, and no run of capitals set in prose as
