@@ -117,7 +117,8 @@ let
     # configure without a ninja it can version-probe:
     #     ERROR: Could not detect Ninja v1.8.2 or newer
     # and the binary that answers that probe is the driver, which reports
-    # 1.8.2 for exactly this reason. So splitting configure into its own
+    # 1.10.0 for exactly this reason (the 1.8.2 above is meson's own floor,
+    # not this driver's answer). So splitting configure into its own
     # derivation does NOT decouple it from the driver: nix-ninja's store
     # path is an input of the configure derivation too, and meson records
     # the ninja command in build.ninja's regeneration rule. That bounds
