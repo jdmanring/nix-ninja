@@ -3,7 +3,9 @@
 The documentation standard the studio sets asks both reading tests to pass
 before a project goes public, and the result to be written to a dated page in
 the project. This is that page for nix-ninja. The second test was run on this
-date and is reported below with the gaps it named. The first has not been run.
+date and is reported below with the gaps it named. The first was read once by
+this session, which is not the reader it asks for; that reading, and its
+limits, are below.
 
 ## Test 2, the working reader
 
@@ -60,7 +62,10 @@ than to another page.
 
 **Read by this session, which is not the reader the test asks for.** The front
 page was read alone, with no other file open and no search, and the first eight
-questions were answered from it at these lines:
+questions were answered from it at these lines, which are those of the front
+page at `3e5b3d2c`, the commit that made this reading. The page has grown
+since (232 lines against 227), so the line numbers moved; the section headings
+between them did not, and each heading is the stable way to find its answer.
 
 | question | answer, and where it is |
 |---|---|
@@ -109,5 +114,6 @@ is what this test withholds. It needs a reader given the file and nothing else.
   is a check that the pages can be reached and are accurate. It is not a check
   that they are obvious, which is what the standard is asking for.
 - **A date on the next reading.** The two tests are meant to be run again after
-  a page is split or the front page is rewritten. Seven commits changed the
-  front page on this date alone, and no reader has seen it without help.
+  a page is split or the front page is rewritten. Seven commits had already
+  changed the front page on this date when this reading was made, and it has
+  changed again since; no reader has seen it without help.
