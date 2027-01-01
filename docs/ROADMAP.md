@@ -340,8 +340,10 @@ The maintainer takes them.
 - **One developer, one user.** `0.9` is the answer to that.
 - **Part of the evidence is private.** Until item 1 is done, a reader cannot
   check every claim.
-- **The scale is a projection.** The largest build had 23,428 steps. What happens
-  at several times that is not known.
+- **The scale is a projection.** The largest build had 23,428 steps, a
+  qtwebengine round on the consumer's route that [the roadmap
+  record](history/roadmap-record.md#6-open-in-the-inherited-issue-list) reads.
+  What happens at several times that is not known.
 
 ## Changing this page
 
