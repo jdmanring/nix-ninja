@@ -152,7 +152,7 @@ Meson and CMake create shared-library SONAME aliases with `os.symlink` at
 configure time. No ninja edge produces `liborc-0.4.so.0`, and the only trace
 of it in the graph is a phony that lists it as an input, so a task cannot
 reach it by asking the graph. The build-directory walk records such a link as
-its link TEXT and `nix-ninja-task` recreates it after input setup, where the
+its link text and `nix-ninja-task` recreates it after input setup, where the
 relative target resolves against whatever the task materialized.
 
 Recreating the link is half of it. A link whose target is not also an input
@@ -177,7 +177,7 @@ none, at the cost of a link occasionally carrying a library it did not need.
 
 The carry is confined to a link naming a shared library. Applying it to every
 task would add inputs to every compile and every generator in a project that
-has aliases at all, which changes what the driver EMITS for targets the fix
+has aliases at all, which changes what the driver emits for targets the fix
 was not aimed at, and every emitted derivation is a cache key.
 
 ### Header files

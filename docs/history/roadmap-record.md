@@ -146,7 +146,7 @@ table](../../docs/design.md#terms) says it means.
   (`43373c9`).
   wayland's `-doc` lacked `book/.nojekyll`: the task binary's tree copy
   skipped every name that starts with a dot, though it was written to skip
-  tools' state DIRECTORIES (`.syncqt_staging` excepted). Only dot
+  tools' state directories (`.syncqt_staging` excepted). Only dot
   directories are skipped now; on configuration B wayland's `-doc` carries
   the file, 1 dot file in 86 files as plain nixpkgs has. The change alters
   what a task writes, so the task ABI moves with the pin that takes it.
@@ -339,7 +339,7 @@ the package. Read from one edge (the Xml precompiled header), three fields
 differ between the passes:
 
 - `NIX_NINJA_ALIASES` appears, because the build-dir walk reads the soname
-  links the first pass PLACED as configure-time aliases (`read_build_dir`
+  links the first pass placed as configure-time aliases (`read_build_dir`
   checks produced nodes for uploads only, not for aliases).
 - `NIX_NINJA_INPUTS` grows from 510 to 852 entries, the bulk of them headers
   under `include/QtCore/` uploaded from the first pass's placed copies where the
@@ -699,7 +699,7 @@ before it is designed:
   builds it.
 - **DRV mode cannot read a generated file while it resolves an edge.** Inside
   `builder-rpc-v0` the driver may not build anything, so an input it could
-  learn only from the CONTENT of a generated file is not declared: the headers
+  learn only from the content of a generated file is not declared: the headers
   a generated gir header includes, the modules of a generated Rust crate root, the members
   of a generated `.grd` or `.qrc`. The task then fails in its own sandbox,
   naming the file. Configuration B builds the generated file first and reads

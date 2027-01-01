@@ -88,7 +88,7 @@ is nothing to remove.
 
 `mkRecursivePackage` differs from those two in three ways, and the snippet
 above does not work for it unchanged. It has no `.target` attribute, so the
-line ends `})` and not `}).target`; it REQUIRES a `target` argument, which is
+line ends `})` and not `}).target`; it takes a `target` argument that has no default, which is
 the name of the target to build, as `"all"` or a program's name; and `install`
 is a shell command rather than a boolean, defaulting to
 `mkdir -p $out/bin && cp <target> $out/bin/`. The snippet's `install = true;`

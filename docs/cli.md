@@ -84,7 +84,7 @@ it, the step declares its transcript as one more output and the driver prints
 it.
 
 This is not a convenience flag. CMake compiles a probe with `-v -Wl,-v` and
-parses the BUILD OUTPUT for the link line, its only source of
+parses the build output for the link line, its only source of
 `CMAKE_<LANG>_IMPLICIT_LINK_LIBRARIES`. A build tool that accepts `-v` and
 prints nothing records an empty list and then fails every Fortran link for want
 of `-lgfortran`. A command that fails has no outputs, so its transcript is

@@ -528,9 +528,12 @@ CMD = re.compile(r'^\s*(nix|sudo|git|bash|sh|make|cargo|vale|gh|python3|systemct
 
 # A RUN OF CAPITALS IS HOW A DOCUMENT SHOUTS. This project forbids it in a
 # published page, where a reader meets a heading that lost its level, and one
-# changelog paragraph and three of its rows did it on 2026-12-31. A code span is
-# exempt, and so are these two phrases, which quote a pricer's own verdict.
-CAPS = re.compile(r'\b(?:[A-Z]{2,}[A-Z0-9]*[ ,]+){3,}[A-Z]{2,}[A-Z0-9]*\b')
+# changelog paragraph and three of its rows did it on 2026-12-31. MEASURED that
+# day, with the arm at three words: the only runs left in the tree are the two
+# verdicts below, quoted out of a pricer, so the threshold costs no exemption
+# beyond them. A code span and a fenced block are exempt, a two-word run is
+# outside the arm's claim, and a heading and a table row are read like prose.
+CAPS = re.compile(r'\b(?:[A-Z]{2,}[A-Z0-9]*[ ,]+){2,}[A-Z]{2,}[A-Z0-9]*\b')
 VERDICTS = ('FREE UNDER THE KNOB', 'MOVED UNDER THE KNOB')
 
 
