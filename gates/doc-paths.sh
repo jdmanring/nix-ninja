@@ -31,6 +31,9 @@
 # command blocks are tagged `sh`? And does a page that says `step 4`
 # carry a step 4, now that a step is inserted between two others when a
 # page is edited and the failure table under it still names the old numbers?
+# And does a page name a delivery the way the changelog does? The table states
+# one name per row; a page keeping an older spelling sends a reader to a name no
+# row carries, and nothing read those names.
 # And does a page that gives the gates to run before a pull request give the
 # ones the workflow runs? A page can drop one from a list of ten and read as
 # complete, which is how `manifest-lock.sh` went missing from CONTRIBUTING
@@ -43,21 +46,22 @@
 #   FAIL  the ones that are not, listed
 #   NO ANSWER  the repository or its documents cannot be read
 #
-#   gates/doc-paths.sh --self-test   break a copy of the tree once per arm and
-#              require a FAIL for each of the sixteen
+#   gates/doc-paths.sh --self-test   break a copy of the tree once per arm,
+#              require a FAIL for each of the seventeen, and a PASS for each of
+#              the three shapes the check must leave alone
 set -u
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 [ -f "$REPO/Cargo.toml" ] || { echo "NO ANSWER: no Cargo.toml above $0"; exit 2; }
 cd "$REPO" || exit 2
 #
-# A COPY OF THE TREE, BROKEN ONCE PER ARM. Sixteen arms feed four FAIL lines,
+# A COPY OF THE TREE, BROKEN ONCE PER ARM. Seventeen arms feed four FAIL lines,
 # so an arm that narrowed still reads as a gate that works: MEASURED
 # 2026-12-31, every arm refused its own mutation, and nothing in the tree
 # re-checked that afterwards. The copy is a git worktree, so `git ls-files`
 # answers in it as it does here; each arm is reverted before the next.
 #
 # EACH ARM ALSO NAMES THE LINE ITS OWN CHECK PRINTS, and that third argument is
-# the point of the arm: sixteen mutations reach four verdict lines, so an arm
+# the point of the arm: seventeen mutations reach four verdict lines, so an arm
 # refused by a DIFFERENT check still shows a red gate while its own check sits
 # inert. MEASURED 2026-12-31 by an independent audit of the first version, which
 # tested the exit status alone and therefore closed nothing.
@@ -145,6 +149,7 @@ if [ "${1:-}" = --self-test ]; then
       fence)     echo 'so a block is left open' ;;
       heading)   echo 'at a level that skips' ;;
       untagged)  echo 'a block of commands carries no language tag' ;;
+      delivery)  echo 'the spelling the changelog retired' ;;
     esac
   }
   arm_path() {
@@ -204,10 +209,65 @@ if [ "${1:-}" = --self-test ]; then
   arm_untagged() {
     { echo "${BT}${BT}${BT}"; echo 'nix build .#example-hello'; echo "${BT}${BT}${BT}"; } >> "$W/docs/todo.md"
   }
+  arm_delivery() {
+    echo 'A delivery closed here (0.3.143).' >> "$W/docs/todo.md"
+  }
+  keep_storepath() {
+    echo "A store path ${BT}cpijdfbn1d33i44wjjkc0d9qjassqbjj-nix-ninja-task-0.3.158${BT}" \
+      "at 0.2.0-dev.158." >> "$W/docs/todo.md"
+  }
+  keep_rundir() {
+    echo "Kept at ${BT}local/runs/2026-12-23-0.3.173-verify/${BT}" \
+      "for 0.2.0-dev.173." >> "$W/docs/todo.md"
+  }
+  keep_milestone() {
+    echo 'The milestone is 0.3.0 and its tag resolves to one commit.' \
+      >> "$W/docs/todo.md"
+  }
   ARMS='path variable link anchor private reachable index feature step
-        gatelist flag caps table fence heading untagged'
+        gatelist flag caps table fence heading untagged delivery'
   for a in $ARMS; do
     arm "$a" "arm_$a" "$(want "$a")"
+  done
+  # A REFUSAL ALONE IS HALF THE EVIDENCE. Every arm above asks that a broken tree
+  # be refused, and a check that refused every page would satisfy all seventeen.
+  # So each shape the check must LEAVE ALONE is carried into the copy as well and
+  # must pass: a store path, a run directory and the milestone's own number are
+  # the spellings a page keeps, and rewriting one cites a path that is not there.
+  # The COUNT is read as well as the verdict, because an exemption that is really
+  # the line going unread looks identical from an exit status: each line below
+  # carries one live delivery name beside the exempt shape, so the population the
+  # gate reports must rise by exactly one.
+  base=$(printf '%s\n' "$subject" \
+    | command sed -n 's/.*and \([0-9]*\) version name(s) parsed.*/\1/p')
+  [ -n "$base" ] || { echo "NO ANSWER: the gate states no version-name population"; exit 2; }
+  keep() {  # keep <name> <function that adds a shape the check must exempt>
+    local name=$1 mutate=$2 before o rc got
+    before=$(state)
+    if ! "$mutate"; then
+      echo "NO ANSWER: the '$name' control could not run"; bad=2; restore; return
+    fi
+    if [ "$(state)" = "$before" ]; then
+      echo "NO ANSWER: the '$name' control changed nothing"; bad=2; restore; return
+    fi
+    o=$(cd "$W" && bash gates/doc-paths.sh 2>&1); rc=$?
+    got=$(printf '%s\n' "$o" \
+      | command sed -n 's/.*and \([0-9]*\) version name(s) parsed.*/\1/p')
+    if [ "$rc" -ne 0 ]; then
+      echo "FAIL a tree carrying only the '$name' shape was refused (rc $rc)"
+      printf '%s\n' "$o" | command grep -E '^(FAIL|  )' | tail -3 | sed 's/^/     /'
+      bad=1
+    elif [ "$got" != "$((base + 1))" ]; then
+      echo "FAIL the '$name' line was not read (counted $got of $((base + 1)))"
+      bad=1
+    else
+      echo "OK   exempt: $name"
+    fi
+    restore
+  }
+  KEEPS='storepath rundir milestone'
+  for k in $KEEPS; do
+    keep "$k" "keep_$k"
   done
   # THE LIST IS A LITERAL AND THE FUNCTIONS ARE NOT, so one defined and never
   # named, or one named and never defined, leaves a check unexercised. The two
@@ -223,7 +283,16 @@ if [ "${1:-}" = --self-test ]; then
     printf '%s\n' $ARMS | command grep -qx "$f" \
       || { echo "NO ANSWER: 'arm_$f' is defined and the list does not call it"; bad=2; }
   done
-  [ "$bad" -eq 0 ] && echo "PASS: every broken tree is refused"
+  for k in $KEEPS; do
+    declare -F "keep_$k" >/dev/null \
+      || { echo "NO ANSWER: '$k' is listed and has no control function"; bad=2; }
+  done
+  for f in $(declare -F | command sed -n 's/^declare -f keep_//p'); do
+    printf '%s\n' $KEEPS | command grep -qx "$f" \
+      || { echo "NO ANSWER: 'keep_$f' is defined and the list does not call it"; bad=2; }
+  done
+  [ "$bad" -eq 0 ] \
+    && echo "PASS: every broken tree is refused, every exempt shape passes (twenty arms)"
   exit "$bad"
 fi
 DOCS=$( { git ls-files '*.md'; git ls-files --others --exclude-standard '*.md'; } 2>/dev/null ) \
@@ -739,6 +808,17 @@ CMD = re.compile(r'^\s*(nix|sudo|git|bash|sh|make|cargo|vale|gh|python3|systemct
 # outside the arm's claim, and a heading and a table row are read like prose.
 CAPS = re.compile(r'\b(?:[A-Z]{2,}[A-Z0-9]*[ ,]+){2,}[A-Z]{2,}[A-Z0-9]*\b')
 VERDICTS = ('FREE UNDER THE KNOB', 'MOVED UNDER THE KNOB')
+# A DELIVERY HAS ONE NAME, and the changelog states it as 0.2.0-dev.N with the
+# count the milestone used. A page that keeps an older spelling sends a reader
+# to a name no row carries. The exemption is by SHAPE, not by file: a store path
+# or a run directory is the spelling a build was made with, and both arrive
+# GLUED to a name, so a token preceded by a letter, a digit, an underscore or a
+# hyphen is not read as a delivery name. MEASURED 2026-12-31: the record page
+# carried the older spelling in its headings and parentheses while the changelog
+# header explained how the two mapped onto each other, so a round that added the
+# explanation added the second spelling beside it.
+STALE = re.compile(r'(?<![0-9A-Za-z_-])0[.]3[.]([1-9][0-9]*)')
+VERSIONED = re.compile(r'(?<![0-9A-Za-z_.-])0[.][0-9]+[.][0-9]+')
 
 
 def run(*a):
@@ -780,7 +860,7 @@ def pipes(line):
     return n
 
 
-pages, rows, bad = 0, 0, 0
+pages, rows, names, bad = 0, 0, 0, 0
 for d in docs:
     pages += 1
     heads, hdr, fences, infence, first = [], None, 0, False, None
@@ -814,6 +894,12 @@ for d in docs:
                 print('  ' + d + ':' + str(i) + ': a run of capitals in prose: '
                       + cm.group(0)[:56])
                 bad += 1
+        names += len(VERSIONED.findall(line))
+        for sm in STALE.finditer(line):
+            print('  ' + d + ':' + str(i) + ': ' + sm.group(0)
+                  + ' is a delivery name in the spelling the changelog retired;'
+                  + ' its row states 0.2.0-dev.' + sm.group(1))
+            bad += 1
         m = re.match(r'^(#{1,6})\s+(.*?)\s*$', line)
         if m:
             if first is None:
@@ -852,10 +938,12 @@ for d in docs:
 
 if bad:
     sys.exit(1)
-if pages == 0 or rows == 0:
-    print('read ' + str(pages) + ' page(s) and ' + str(rows) + ' table row(s)')
+if pages == 0 or rows == 0 or names == 0:
+    print('read ' + str(pages) + ' page(s), ' + str(rows) + ' table row(s) and '
+          + str(names) + ' version name(s)')
     sys.exit(2)
-print(str(pages) + ' page(s) and ' + str(rows) + ' table row(s) parsed')
+print(str(pages) + ' page(s), ' + str(rows) + ' table row(s) and '
+      + str(names) + ' version name(s) parsed')
 PY
 )
 src=$?
