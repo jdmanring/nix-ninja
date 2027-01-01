@@ -6,11 +6,13 @@ number, which the roadmap and other documents cite. Unless a section says
 otherwise its text is as it stood in the roadmap at `93b298c`; nothing here is
 a current plan.
 
-A version number in parentheses is the name in use at `93b298c`, when a delivery
-inside the open milestone carried that milestone's own number with the count in
-the third field. That delivery is `0.2.0-dev.N` in
-[the changelog](../../CHANGELOG.md), which states the translation once. This page
-keeps the text it was moved from, so its own numbers are not rewritten.
+A version number is the name in use at the time: a delivery inside the open
+milestone carried that milestone's own number, with the count in the third
+field, and it appears here in parentheses and in a section heading. That
+delivery is `0.2.0-dev.N` in [the changelog](../../CHANGELOG.md) with the count
+unchanged, so `0.3.173` here is `0.2.0-dev.173` there; the changelog states the
+translation once. What this page keeps from `93b298c` is that revision's text,
+and none of it is rewritten to the new scheme.
 
 Each word means what [the terms
 table](../../docs/design.md#terms) says it means.
