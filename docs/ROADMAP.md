@@ -227,7 +227,51 @@ It is met when:
 1. an update that does not change what a step writes costs no finished step;
 2. an update that does change it moves that number, and is paid for once.
 
-`gates/emission-price-knob.sh` decides both.
+`gates/emission-price-knob.sh BASE_REV [HEAD_REV]` decides both. It emits a
+compile, a link and the other shapes at two revisions, with the two builder
+variables unset, with them set, and with the knob's number changed on one
+revision: the last is the arm that proves a verdict from this gate can move at
+all. `NN_KNOB_DYNAMIC=1` adds the driver half, which is the keys of the dynamic
+derivations. Each half it can exercise ends in one verdict line, naming it FREE
+or MOVED under the knob, and a half it cannot exercise says so rather than
+passing quietly.
+
+```sh
+NN_KNOB_DYNAMIC=1 gates/emission-price-knob.sh <banked> <to be tagged>
+```
+
+Two readings were taken on 2027-01-01, each with the range it covers:
+
+| range | what it printed | which criterion |
+|---|---|---|
+| `e204b579` to `02cf4352`: the release and the revisions after it | `FREE UNDER THE KNOB` on the dynamic half, and `task half: not exercised` because the task binary did not move | the first, on the driver half only |
+| `77a6eda` to `e204b579`: the consumer's pin and the release | `MOVED UNDER THE KNOB` on both halves | the second |
+
+The range that moved changes what a step writes: `0.2.0-dev.173` gave a QML
+compile the modules its imports reach, and `0.2.0-dev.186` gave an install the
+directory it names rather than the files it declares. So the second reading is
+criterion 2's case and not a defect. What no reading covers yet is criterion 1
+on the task half, which needs a range where the task binary moves and nothing a
+step writes does.
+
+Before `0.4.0` is tagged:
+
+1. Take both readings at the revision to be tagged, against the consumer's pin,
+   and write the four verdict lines here. One of the two ranges has to exercise
+   both halves, so a revision that moves the task binary alone will not do.
+2. Witness on configuration B every status row that still records a package as
+   owed, rather than leaving it to the consumer's next full build.
+3. Run the gates on both configurations and read the tally.
+4. Read the changelog, move the manifest and the lock entries together, and tag
+   the commit that meets the criteria, in that same commit.
+5. Have the record above read by someone who did not write it, and fix what
+   that reading finds.
+
+The commits between `v0.3.0` and the revision this was written at change
+documentation, the gates, CI and comments only, which is what the first reading
+above depends on. That is why the open decision this milestone waits on,
+[whether `0.4` is declared at the same revision as `0.3`](#open-decisions), is a
+question about the record rather than about the code.
 
 ## 0.5 Verification
 
