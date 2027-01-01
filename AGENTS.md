@@ -144,7 +144,7 @@ file at its build path, not under `bin/`.
 
 | the message has | the cause | do this |
 |---|---|---|
-| `does not provide attribute` | the command was not copied whole, or `flake.nix` has another name than the command | copy it whole, compare the names, then step 1 |
+| `does not provide attribute` | the command was not copied whole, `flake.nix` has another name than the command, or Nix kept an evaluation made before the features were on | copy it whole and compare the names, then step 1. If it stays, add `--no-eval-cache` to the command, which rules out the cached evaluation |
 | `experimental Nix feature '...' is disabled` | it is missing in the daemon's configuration | step 1, then restart the daemon |
 | `builder-rpc-v0` and a missing system feature | the daemon does not list it, or is too old | step 1 |
 | `Operation 46 not allowed` | Fortran or C++20 modules | `mkRecursivePackage` |
