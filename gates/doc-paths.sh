@@ -55,6 +55,12 @@ cd "$REPO" || exit 2
 # 2026-12-31, every arm refused its own mutation, and nothing in the tree
 # re-checked that afterwards. The copy is a git worktree, so `git ls-files`
 # answers in it as it does here; each arm is reverted before the next.
+#
+# EACH ARM ALSO NAMES THE LINE ITS OWN CHECK PRINTS, and that third argument is
+# the point of the arm: sixteen mutations reach four verdict lines, so an arm
+# refused by a DIFFERENT check still shows a red gate while its own check sits
+# inert. MEASURED 2026-12-31 by an independent audit of the first version, which
+# tested the exit status alone and therefore closed nothing.
 if [ "${1:-}" = --self-test ]; then
   BT=$(printf '\140')
   GATE=$REPO/gates/doc-paths.sh
@@ -72,13 +78,16 @@ if [ "${1:-}" = --self-test ]; then
   # copy is rewritten after every revert, since checkout restores the committed
   # file over it.
   state() {
-    git -C "$W" status --porcelain -- . 2>/dev/null
+    # --ignored, because git reports nothing for a path .gitignore matches and
+    # an arm may put its evidence there (arm_private does): without it, a
+    # mutation that landed in an ignored file reads as one that did not land.
+    git -C "$W" status --porcelain --ignored -- . 2>/dev/null
   }
   restore() {
-    rm -f "$W/local/gates/only-here.sh"
-    rmdir "$W/local/gates" "$W/local" 2>/dev/null || true
+    # -x, so an ignored file an arm created goes too: plain clean -fd keeps it,
+    # and the next arm would start from a tree the last one made.
     git -C "$W" checkout -- . >/dev/null 2>&1
-    git -C "$W" clean -fdq . >/dev/null 2>&1
+    git -C "$W" clean -fdqx . >/dev/null 2>&1
     cp "$GATE" "$W/gates/doc-paths.sh"
   }
   # ON A TREE THAT FAILS ALREADY, an arm could be refused for the old reason.
@@ -89,8 +98,12 @@ if [ "${1:-}" = --self-test ]; then
        printf '%s\n' "$subject" | tail -3; exit 2 ;;
   esac
   bad=0
-  arm() {  # arm <name> <function that breaks the copy>
-    local name=$1 mutate=$2 before o rc
+  arm() {  # arm <name> <function that breaks the copy> <its own check's line>
+    local name=$1 mutate=$2 want=$3 before o rc
+    if [ -z "$want" ]; then
+      echo "NO ANSWER: the '$name' arm names no line of its own to look for"
+      bad=2; return
+    fi
     before=$(state)
     if ! "$mutate"; then
       echo "NO ANSWER: the '$name' arm could not run"; bad=2; restore; return
@@ -99,14 +112,40 @@ if [ "${1:-}" = --self-test ]; then
       echo "NO ANSWER: the '$name' arm changed nothing"; bad=2; restore; return
     fi
     o=$(cd "$W" && bash gates/doc-paths.sh 2>&1); rc=$?
-    if [ "$rc" -eq 1 ]; then
-      echo "OK   refused: $name"
-    else
+    if [ "$rc" -ne 1 ]; then
       echo "FAIL a tree broken in '$name' was not refused (rc $rc)"
       printf '%s\n' "$o" | tail -3 | sed 's/^/     /'
       bad=1
+    elif ! printf '%s\n' "$o" | command grep -qF -- "$want"; then
+      # A REFUSAL FROM ANOTHER CHECK IS NOT COVERAGE OF THIS ONE.
+      echo "FAIL '$name' was refused, but not by the check it targets"
+      echo "     nothing in the output said: $want"
+      printf '%s\n' "$o" | command grep -E '^(FAIL|  )' | tail -3 | sed 's/^/     /'
+      bad=1
+    else
+      echo "OK   refused: $name"
     fi
     restore
+  }
+  want() {  # the line this arm's mutation makes ITS OWN check print, no other
+    case $1 in
+      path)      echo 'no_such_reader.rs' ;;
+      variable)  echo 'does not name NIX_NINJA_IMPLICIT_INPUTS_LIMIT' ;;
+      link)      echo '(no such file)' ;;
+      anchor)    echo 'gives that anchor' ;;
+      private)   echo 'only in local/gates; name its directory' ;;
+      reachable) echo 'no document links docs/orphan-page.md' ;;
+      index)     echo 'README.md does not list docs/newpage.md' ;;
+      feature)   echo 'experimental-features replaces the list' ;;
+      step)      echo 'step 9 has no step to point at' ;;
+      gatelist)  echo 'a block of gates to run leaves out manifest-lock.sh' ;;
+      flag)      echo 'docs/cli.md does not name the flag --collect' ;;
+      caps)      echo 'a run of capitals in prose' ;;
+      table)     echo 'pipe(s) under a header of' ;;
+      fence)     echo 'so a block is left open' ;;
+      heading)   echo 'at a level that skips' ;;
+      untagged)  echo 'a block of commands carries no language tag' ;;
+    esac
   }
   arm_path() {
     echo "A path: ${BT}crates/nix-ninja/src/no_such_reader.rs${BT}." >> "$W/docs/todo.md"
@@ -168,16 +207,22 @@ if [ "${1:-}" = --self-test ]; then
   ARMS='path variable link anchor private reachable index feature step
         gatelist flag caps table fence heading untagged'
   for a in $ARMS; do
-    arm "$a" "arm_$a"
+    arm "$a" "arm_$a" "$(want "$a")"
   done
-  # THE LIST IS A LITERAL AND THE FUNCTIONS ARE NOT, so an arm that exists and
-  # is never called would go unexercised and read as covered. Both populations
-  # are compared here; an arm named and missing is caught by its own failed
-  # call, which prints what it could not run.
-  defined=$(declare -F | command grep -c ' arm_')
-  listed=$(printf '%s\n' $ARMS | command grep -c .)
-  [ "$defined" -eq "$listed" ] \
-    || { echo "NO ANSWER: $defined arm function(s) defined, $listed listed"; bad=2; }
+  # THE LIST IS A LITERAL AND THE FUNCTIONS ARE NOT, so one defined and never
+  # named, or one named and never defined, leaves a check unexercised. The two
+  # are compared BY NAME in both directions: equal counts pass over a renamed
+  # arm, which a count-only version of this check would have missed.
+  for a in $ARMS; do
+    declare -F "arm_$a" >/dev/null \
+      || { echo "NO ANSWER: '$a' is listed and has no arm function"; bad=2; }
+    [ -n "$(want "$a")" ] \
+      || { echo "NO ANSWER: '$a' is listed and names no line of its own"; bad=2; }
+  done
+  for f in $(declare -F | command sed -n 's/^declare -f arm_//p'); do
+    printf '%s\n' $ARMS | command grep -qx "$f" \
+      || { echo "NO ANSWER: 'arm_$f' is defined and the list does not call it"; bad=2; }
+  done
   [ "$bad" -eq 0 ] && echo "PASS: every broken tree is refused"
   exit "$bad"
 fi
