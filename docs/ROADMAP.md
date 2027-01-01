@@ -180,8 +180,9 @@ measurements.
 
 ### 17. Slow checks on a schedule
 
-`example-nix` and two of the comparison scripts run every week. The gates that
-need Nix can join them.
+`example-nix`, two of the comparison scripts, and the audit of the locked crates
+against the current advisories run every week (`.github/workflows/scheduled.yml`).
+The rest of the gates that need Nix can join them.
 
 ### 18. Split `task.rs`
 
