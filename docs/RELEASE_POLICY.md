@@ -99,10 +99,11 @@ withdrawal, and the correction described below, are the exceptions this page
 records to the rule that a pushed tag is never moved or deleted.
 
 The name was placed again on 2026-12-30, on a commit whose manifest said
-`0.3.0` while all four of its lock entries still said the delivery before it
-(`0d80f2c3`). The crane build passes `--locked`, so that tree is a refusal and
-not a warning: CI lint and packages-arm legs said so a minute after the tag
-was pushed. A name is not the claim; what the tag sits on is.
+`0.3.0` while the four lock entries that inherit it still said the delivery
+before it, the vendored `n2` keeping its own version (`0d80f2c3`). The crane
+build passes `--locked`, so that tree is a refusal and not a warning: CI lint
+and packages-arm legs said so a minute after the tag was pushed. A name is not
+the claim; what the tag sits on is.
 
 That placement is the cost the order above prevents, recorded here because the
 rule offers the check and this is what it returned. The order is inspect the
