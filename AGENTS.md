@@ -88,9 +88,9 @@ is nothing to remove.
 
 `mkRecursivePackage` differs from those two in three ways, and the snippet
 above does not work for it unchanged. It has no `.target` attribute, so the
-line ends `})` and not `}).target`; it takes a `target` argument that has no default, which is
-the name of the target to build, as `"all"` or a program's name; and `install`
-is a shell command rather than a boolean, defaulting to
+line ends `})` and not `}).target`; it takes a `target` argument that has no
+default, which is the name of the target to build, as `"all"` or a program's
+name; and `install` is a shell command rather than a boolean, defaulting to
 `mkdir -p $out/bin && cp <target> $out/bin/`. The snippet's `install = true;`
 has to go: here that argument is a string, and a boolean in its place stops the
 build on a coercion error.
@@ -134,6 +134,9 @@ nix --extra-experimental-features "nix-command flakes dynamic-derivations ca-der
 It prints the path of what was built, and `result` in the same directory is a
 link to it. Programs are in `bin/` there. The project's build file has to say
 what is installed: `install(TARGETS ...)` for CMake, `install: true` for meson.
+A project that installs nothing is given one target instead, with
+`target = "NAME";` in place of `install = true;`. That result holds the one
+file at its build path, not under `bin/`.
 
 [Packaging](docs/packaging.md#arguments) lists every argument. Do not guess one.
 
@@ -150,7 +153,7 @@ what is installed: `install(TARGETS ...)` for CMake, `install: true` for meson.
 | `BUILDER` or `LIBRARIES` | a word in capitals was not replaced | step 3 |
 | `is not tracked by Git` | the files were not added, or the directory is in no repository | `git init` once, `git add .`, then build again |
 | `does not appear to contain CMakeLists.txt`, or a file of the project is missing | only `flake.nix` was added, so Nix's copy of the tree lacks the rest | `git add .`, then build again |
-| `--materialize ...: No such file or directory` | the project installs nothing | ask the person whether to add the install line of step 3 to the build file |
+| `--materialize ...: No such file or directory` | the project installs nothing | name one target instead: `target = "NAME";` in place of `install = true;`, where NAME is what `add_executable` or the meson target calls it. Or ask the person whether to add the install line of step 3 to the build file |
 | `1 dependency failed` | an earlier step failed | find that step's own error, higher up |
 | `resolved to a path outside the Nix store` | the driver looked up a tool it needs and PATH found it outside the store. Six it cannot run without: `bash`, `coreutils`, `nix`, `patchelf`, and its own two programs `nix-ninja` and `nix-ninja-task` where the builder knobs are unset. For a step that names a compiler it also needs `cc`; the rest it uses only when they are there (`sed`, `awk`, `grep`, `m4`, `xxd`, `nm`, `readelf`, `ldd`) and an unresolved one contributes nothing. This happens only outside a derivation, from a shell | run the driver from a `nix shell` that provides it (see "Without a package" in Packaging), or build inside the package |
 | `Failed to find NAME: cannot find binary path` | `NAME` is a tool the DRIVER needs and PATH does not have, which is the same fault as the row above from the other side | run it from the `nix shell` of Packaging's "Without a package" |
