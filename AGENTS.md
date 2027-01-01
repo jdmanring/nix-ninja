@@ -28,9 +28,10 @@ nix store info                      # "Version:" must be 2.36.0 or newer
 
 nix-ninja needs experimental features of Nix, and they must be in the
 configuration of the Nix DAEMON. Passing them on the command line is not enough,
-and `nix config show` may not show what the daemon has. So first run step 2. If
-it works, the machine is ready. If it fails, set the machine up like this and
-run step 2 again:
+and `nix config show` may not show what the daemon has.
+
+So first run step 2. If it works, the machine is ready. If it fails, set the
+machine up like this and run step 2 again:
 
 - NixOS: import `nix-ninja.nixosModules.default` and set
   `nix-ninja.enable = true;`.
@@ -79,6 +80,7 @@ Then find the libraries the project needs: `find_package(...)` and
 Put this in `flake.nix` at the top of the project. Replace the three words in
 capitals; the text does not work without that. NAME is a name you choose. On an
 ARM machine write `aarch64-linux` in place of `x86_64-linux`.
+
 For a meson project "packer" that needs zlib, the three lines become
 `(pkgs.mkMesonPackage {`, `name = "packer";` and `buildInputs = [ pkgs.zlib ];`.
 For a CMake project "packer" that needs zlib, `(pkgs.mkCMakePackage {`,
@@ -88,12 +90,13 @@ is nothing to remove.
 
 `mkRecursivePackage` differs from those two in three ways, and the snippet
 above does not work for it unchanged. It has no `.target` attribute, so the
-line ends `})` and not `}).target`; it takes a `target` argument that has no
-default, which is the name of the target to build, as `"all"` or a program's
-name; and `install` is a shell command rather than a boolean, defaulting to
-`mkdir -p $out/bin && cp <target> $out/bin/`. The snippet's `install = true;`
-has to go: here that argument is a string, and a boolean in its place stops the
-build on a coercion error.
+line ends `})` and not `}).target`, and it takes a `target` argument that has
+no default, which is the name of the target to build, as `"all"` or a
+program's name.
+
+The third is `install`, a shell command here rather than a boolean, defaulting
+to `mkdir -p $out/bin && cp <target> $out/bin/`. The snippet's `install = true;`
+has to go: a boolean in its place stops the build on a coercion error.
 [Packaging](docs/packaging.md#arguments) has its rows.
 
 ```nix
@@ -122,8 +125,9 @@ Run these in the top directory of the project. It has to be a git repository,
 and the files the build reads have to be added to it: Nix copies the tree git
 tracks, so a `CMakeLists.txt` left untracked is not there, and the build says the
 source directory holds no CMakeLists.txt. `git init` is needed once in a project
-that is in no repository yet. What follows `#` names the thing to build, as
-`flake.nix` calls it: keep it.
+that is in no repository yet.
+
+What follows `#` names the thing to build, as `flake.nix` calls it: keep it.
 
 ```sh
 git init    # once, in a project that is in no repository yet
@@ -134,6 +138,7 @@ nix --extra-experimental-features "nix-command flakes dynamic-derivations ca-der
 It prints the path of what was built, and `result` in the same directory is a
 link to it. Programs are in `bin/` there. The project's build file has to say
 what is installed: `install(TARGETS ...)` for CMake, `install: true` for meson.
+
 A project that installs nothing is given one target instead, with
 `target = "NAME";` in place of `install = true;`. That result holds the one
 file at its build path, not under `bin/`.
