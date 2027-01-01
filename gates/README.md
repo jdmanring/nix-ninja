@@ -8,8 +8,9 @@ pricers print a `VERDICT:` line naming what an edit costs (`FREE`, `MOVED`,
 runners read a verdict differently: CI matches its text, because
 `duplicate-predicate-sweep.sh` exits 1 by design, and the private corpus reads the
 exit status first, so a gate that prints its PASS line and then fails scores a
-failure there. `daemon-gap-cpu-probe.sh` prints no verdict at all, because it is a
-diagnostic rather than a gate.
+failure there. `daemon-gap-cpu-probe.sh` prints no `PASS` or `FAIL`, because it
+is a diagnostic rather than a gate: it prints a table of samples, and `NO ANSWER`
+when it cannot read the process table, so none of its output can be scored.
 
 Most gates carry a small fixture that reproduces one defect the driver once
 had. The fixture fails on the revision before the fix, which is what makes the

@@ -73,8 +73,8 @@ a private one has to say where it lives.
 - `gates/inventory.sh` checks that `gates/README.md` lists every gate.
 
 `gates/daemon-gap-cpu-probe.sh` is a diagnostic rather than a gate: it samples
-live daemon workers, prints no verdict, and is run by hand during a watchdog
-gap.
+live daemon workers, prints a table rather than a `PASS` or a `FAIL`, and is run
+by hand during a watchdog gap.
 
 Two of the CI gates read git history, so a full clone is required:
 `duplicate-predicate-sweep.sh` rebuilds a control from an older commit and
