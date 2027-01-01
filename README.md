@@ -69,8 +69,9 @@ with which version.
 
    Write both lines with their `extra-` prefix. A line spelled without it,
    `experimental-features`, replaces the list instead of adding to it, so a
-   feature the machine already had is dropped without a word. That matters
-   most in `~/.config/nix/nix.conf`, which takes precedence over
+   feature the machine already had is dropped without a word.
+
+   That matters most in `~/.config/nix/nix.conf`, which takes precedence over
    `/etc/nix/nix.conf`: if that file already has a plain
    `experimental-features` line, change it to the `extra-` form rather than
    adding a second line. To undo all of this later, remove the two lines and
