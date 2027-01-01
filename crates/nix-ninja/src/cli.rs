@@ -46,10 +46,13 @@ pub struct Cli {
     #[arg(short = 'j', default_value = "0", hide = true)]
     pub jobs: usize,
 
-    /// Accepted for ninja compatibility and ignored, with a warning
-    // Generators pass it unasked, so an error would break them. Load average
-    // says little here: with the machine short of memory it was 20.6 while no
-    // process waited for a processor.
+    /// The one-minute load average at or above which a step runs alone
+    /// (`budget_for_load`). `0` is off.
+    // Hidden from `--help` with the rest of ninja's flags. Generators pass it
+    // unasked, so refusing it would break them, and load average says little
+    // on this workload: with the machine short of memory it was 20.6 while no
+    // process waited for a processor. `warn_ignored_flags` says so when it is
+    // given, because this comment said "ignored" while the limit was honored.
     #[arg(short = 'l', default_value = "0.0", hide = true)]
     pub load_average: f64,
 

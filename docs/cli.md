@@ -64,14 +64,21 @@ to a build.
 | `--store-dir DIR` | the Nix store. Default `/nix/store`, from `NIX_STORE` |
 | `-t TOOL` | run a subtool instead of building |
 
-Three more flags are hidden from `--help`, because a package builder sets them
-rather than a person: `--is-output-derivation` (`NIX_NINJA_DRV`) selects the
-output-derivation route, `--collect` (`NIX_NINJA_COLLECT`) hands back one
-directory holding the files of every requested target at their build paths, so a
-target may be phony, and `--install COMMAND` (`NIX_NINJA_INSTALL`) runs COMMAND
-in the build tree with every built file placed and hands back the `$out` it
-fills. [Packaging](packaging.md) shows the builders that set them, and
-[the design notes](design.md#terms) name the route each selects.
+`--help` omits nine flags, each for a reason. Three are hidden because a
+package builder sets them rather than a person: `--is-output-derivation`
+(`NIX_NINJA_DRV`) selects the output-derivation route, `--collect`
+(`NIX_NINJA_COLLECT`) hands back one directory holding the files of every
+requested target at their build paths, so a target may be phony, and
+`--install COMMAND` (`NIX_NINJA_INSTALL`) runs COMMAND in the build tree with
+every built file placed and hands back the `$out` it fills.
+[Packaging](packaging.md) shows the builders that set them, and
+[the design notes](design.md#terms) name the route each selects. The other six
+are ninja's: `-j`, `-k` and `-l` set something and are in the table above,
+where `--quiet`, `-d` and `-w` change nothing and are under
+[accepted and ignored](#accepted-and-ignored). Generators pass them unasked, so
+hiding them keeps `--help` to the flags a person chooses. All nine are still
+accepted, so a flag missing from that list is missing from the short list and
+not from the command line.
 
 A target named after `--` (or as the last argument) is what to build. With no
 target the driver builds the `default` statements of the build file, as ninja
