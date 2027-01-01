@@ -34,8 +34,9 @@ The documents, the changelog and the gates use these words in one sense each.
 
 ## The path of a build
 
-What the driver does, in order, and where that is in the code. Look for the name:
-line numbers change. Files without a folder are in `crates/nix-ninja/src/`.
+What the driver does, in order, and where that is in the code. Look for the
+name rather than the line: line numbers change. Files without a folder are in
+`crates/nix-ninja/src/`.
 
 | step | what happens | where |
 |---|---|---|
@@ -248,11 +249,13 @@ from one run to the next except what is in the store.
 In local mode the driver builds each task through the daemon as it goes. It has
 a build directory that can outlive the run. It copies each depfile there, for
 ninja and not for itself: every run finds the headers by the same scan, so an
-unchanged step comes out as the same derivation. Inside a Nix build
-a later pass reuses the derivation recorded for each step whose inputs have not
-changed (`configure_state`). The driver does not work out the inputs of such a step
-again: what the later steps need to know of it is in the record too (`left.v1`). A step that failed,
-or that has no record, is worked out as in a first pass.
+unchanged step comes out as the same derivation.
+
+Inside a Nix build, a later pass reuses the derivation recorded for each step
+whose inputs have not changed (`configure_state`). The driver does not work out
+the inputs of such a step again: what the later steps need to know of it is in
+the record too (`left.v1`). A step that failed, or that has no record, is worked
+out as in a first pass.
 
 A package may replace a built file, or one in a directory that a step wrote, and
 ninja then leaves it until the step has to run again. So does the driver, by
@@ -656,14 +659,15 @@ the outer output (`crates/nix-ninja/src/collect.rs`):
   path outside it with a copy; a link naming a file inside `$out`, such as a
   library's soname alias, stays a link.
 
-`mkCMakePackage` and `mkMesonPackage` expose these as `targets = [ ... ]`
-and `install = true`.
-With `install`, `mkCMakePackage` passes install directories relative to the prefix and links
-with the install RPATH (`$ORIGIN/../lib`), because a task has already
-rewritten each built file's RPATH and `cmake --install` would find no
-build-tree RPATH to replace. The installed tree of `example-cmake-install`
-then refers to no per-step output. A package passing only `target` gets the
-derivation it got before.
+`mkCMakePackage` and `mkMesonPackage` expose these as `targets = [ ... ]` and
+`install = true`. A package passing only `target` gets the derivation it got
+before.
+
+With `install`, `mkCMakePackage` passes install directories relative to the
+prefix and links with the install RPATH (`$ORIGIN/../lib`), because a task has
+already rewritten each built file's RPATH and `cmake --install` would find no
+build-tree RPATH to replace. The installed tree of `example-cmake-install` then
+refers to no per-step output.
 
 `meson install` writes under the configure-time prefix, which on this route
 is `/nonexistent`, so `mkMesonPackage` installs into a destination directory
