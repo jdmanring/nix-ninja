@@ -363,10 +363,10 @@ stderr, and says nothing when neither builder path is set
 ### Environment variables the driver reads
 
 None is needed for an ordinary build. The three that key a task on a generation
-are described above and are not repeated here. Four rows are not read in this
-crate: `NIX_NINJA_PLACEMENT_WIDTH`, `NIX_NINJA_RPC_HOST_ROUTE` and `NIX_REMOTE`
-are read in `nix-builder-rpc-client`, and `NIX_STORE` is read here and again by
-the task binary.
+are described above and are not repeated here. Four rows name where else they
+are read as well: `NIX_NINJA_PLACEMENT_WIDTH`, `NIX_NINJA_RPC_HOST_ROUTE` and
+`NIX_REMOTE` belong to `nix-builder-rpc-client`, and `NIX_STORE` is read here
+and again by the task binary.
 
 | variable | effect |
 |---|---|
@@ -476,9 +476,9 @@ command that fails under `-v` can therefore run twice.
 
 ### Explicit /nix/store references
 
-Since `meson setup build` is configuring in a Nix environment, either locally
-with `nix-shell` or inside a Nix derivation, the generated `build.ninja`
-usually have hard-coded references to `/nix/store` paths:
+Since `meson setup build` configures in a Nix environment, either locally with
+`nix-shell` or inside a Nix derivation, the generated `build.ninja` usually
+carries hard-coded references to `/nix/store` paths:
 
 ```build.ninja
 build src/libutil/libnixutil.so.p/archive.cc.o: cpp_COMPILER ../src/libutil/archive.cc
@@ -487,11 +487,18 @@ build src/libutil/libnixutil.so.p/archive.cc.o: cpp_COMPILER ../src/libutil/arch
  ARGS = -Isrc/libutil/libnixutil.so.p -Isrc/libutil -I../src/libutil -I../src/libutil/widecharwidth -Isrc/libutil/linux -I../src/libutil/linux -Isrc/libutil/unix -I../src/libutil/unix -I/nix/store/47zbszclyyy55nb5z7dvpcki4x5g99v4-libarchive-3.7.7-dev/include -I/nix/store/c303g1m646jv9rir4zv49q1ggphsh9b5-nlohmann_json-3.11.3/include -I/nix/store/8kcw2s7dd48vlfgy64qdlf8c9983ikg8-libblake3-1.5.5/include -I/nix/store/73cqf7hqf4mwc3pbmgkpyl473bahn3s4-openssl-3.3.2-dev/include -I/nix/store/zvdysv520xmqd4yc684c4rhvr44mvvby-libsodium-1.0.20-dev/include -I/nix/store/m69rxkn1154drqhcbnqjr6i7xbar4yb4-brotli-1.1.0-dev/include -I/nix/store/x94kpcx52cs705iwlzan0y2h9m0mqqfb-libcpuid-0.7.0/include/libcpuid -flto=auto -fdiagnostics-color=always -D_GLIBCXX_ASSERTIONS=1 -D_FILE_OFFSET_BITS=64 -Wall -Winvalid-pch -std=c++2a -O3 -include config-util.hh -Wdeprecated-copy -Werror=suggest-override -Werror=switch -Werror=switch-enum -Werror=unused-result -Wignored-qualifiers -Wimplicit-fallthrough -Wno-deprecated-declarations -fPIC -DBOOST_CONTEXT_DYN_LINK=1 -DBOOST_COROUTINES_DYN_LINK=1 -DBOOST_ALL_NO_LIB -pthread
 ```
 
-In `$ARGS`, we find `-I/nix/store/47zbszclyyy55nb5z7dvpcki4x5g99v4-libarchive-3.7.7-dev/include`
-which needs to be added as a derivation `inputSrc`, otherwise the path will
-be missing inside the Nix sandbox. For that we're using a regex and scan
-through the evaluated `cmdline` to extract any `/nix/store` paths. Just check
-that the path exists before you add it to `inputSrc`.
+In `$ARGS` that path is
+`-I/nix/store/47zbszclyyy55nb5z7dvpcki4x5g99v4-libarchive-3.7.7-dev/include`,
+and it has to be an input of the step or it is missing inside the sandbox. Every
+string a step works with is scanned for spellings of a store path: its command
+line, the value of a variable it is given, the content of a file it reads. A
+spelling that exists on disk becomes an entry of the step's `inputSrcs`, with
+two exceptions taken up below: one that names a derivation, and one of the outer
+derivation's own outputs. The scan is hand-written rather than a regular
+expression, because compiling the expression alone came to a tenth of what a
+step that builds one compile executes, and the shape it recognizes is fixed:
+32 characters of Nix's base-32 alphabet, a dash, then a name
+(`store_path_spellings`).
 
 #### The outer derivation's own output
 
@@ -504,8 +511,8 @@ gcc -I$out/private/nss -I$out/public/nss -c ../../lib/util/utf8.c -o utf8.o
 ```
 
 `$out` exists on disk at that point, so it passes the check, but it is not a
-valid store path until the build that produces it finishes. Adding it as an
-`inputSrc` is refused:
+valid store path until the build that produces it finishes. Adding it to
+`inputSrcs` is refused:
 
 ```
 AddToStore: remote error: path '/nix/store/...-nss-3.112.5' is not valid
