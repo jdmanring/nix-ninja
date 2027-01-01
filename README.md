@@ -96,6 +96,10 @@ with which version.
    sudo s6-svc -r /run/service/nix-daemon-srv
    ```
 
+   A restart prints nothing when it works, on either init system. Step 4 is
+   where it shows: a store path means the daemon has the features, and a
+   message about a disabled feature means it does not.
+
    `s6-svc -r` signals the supervisor, which stops the daemon and starts
    it again with the configuration it finds. Find the equivalent on another
    init system, then restart it with that system's own command. The daemon
@@ -218,13 +222,14 @@ original design, the milestones `0.1` and `0.2`, and the choice of the parser
 are theirs. This repository continues the project independently, and offers its
 progress back if it is wanted. The main branch there last moved in July 2026.
 
+The code here is written with the assistance of AI tools.
+
 ## License
 
 [MIT](LICENSE). The copyright of the work PDT Partners did is theirs, and the
 copyright of the work in this repository belongs to James Manring. You may use
 nix-ninja in a product that you sell, as long as you keep the license text.
 The parser in `vendor-n2/` has its own license, Apache-2.0.
-nix-ninja is made with the assistance of AI tools.
 
 [nix]: https://nixos.org/
 [ninja-build]: https://ninja-build.org/

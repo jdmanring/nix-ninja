@@ -2,10 +2,10 @@
 
 The documentation standard the studio sets asks both reading tests to pass
 before a project goes public, and the result to be written to a dated page in
-the project. This is that page for nix-ninja. The second test was run on this
-date and is reported below with the gaps it named. The first was read once by
-this session, which is not the reader it asks for; that reading, and its
-limits, are below.
+the project. This is that page for nix-ninja. Both tests have now been run on
+this date by readers that had never seen the project, and both passed. The
+session that wrote the pages read them as well, and those readings are kept
+below as a second pass, with their limits stated.
 
 ## Test 2, the working reader
 
@@ -100,20 +100,53 @@ line reads `rc=1` and every 2.36.0 line `rc=0`. The protocol feature named on
 line 54 is printed by the library this tree links rather than by this tree: no
 source here carries the string.
 
-**The test the standard describes has not run here, and cannot be run from this
-repository.** The second test gives the reason, and it was measured on this date
-rather than assumed: a subagent raised in this tree is refused unless its brief
-carries a standing preamble, and that preamble names the code base, its layout
-and its gates. A reader holding it already knows the project is a build driver,
-which is the first thing these tests ask a reader to work out. Two attempts were
-refused, one on a role and one on the fast tier. So the reading above is a check
-by someone who had already read the tree, and none of it stands in for the cold
-reading the standard asks for.
+**None of this is the test.** The page was read by the session that wrote it, so
+an answer above could be confirmed by memory rather than by the text, and one of
+them was: the two errors this page reports earlier were found afterwards, by
+going to the code.
+
+The test itself cannot be run from inside this repository, which was measured on
+this date rather than assumed. A subagent raised here is refused unless its
+brief carries a standing preamble, and that preamble names the code base, its
+layout and its gates, so a reader holding it already knows the project is a build
+driver, which is the first question the test asks. Two attempts were refused, one
+on a role and one on the fast tier. It has to be raised where this repository's
+brief rule does not apply, and on this date it was.
+
+## The two tests, run by cold readers
+
+Another session exported the tree at `ed8c4235` and raised both readers from it.
+Each was given the pages the standard names and nothing else, and neither was
+told what the project is.
+
+**Test 1, the front page: eight of eight.** Every answer came from the page. Two
+are worth recording because this session had doubted them. Asked who should not
+use it, the reader answered from lines 37 to 42, including that a small package
+took 1.5 to 6.3 times as long as Ninja, which is the page arguing against itself
+where a reader is deciding whether to install anything. Asked whether a product
+may be sold, it answered from lines 223 to 226 and kept the two copyright holders
+and the parser's separate license apart. The session that raised it opened every
+line it cited before accepting an answer.
+
+**Test 2, the working reader: four of four**, each answer naming a page that
+exists and a function that is there: `symlink_derived_files` in
+`crates/nix-ninja/src/local.rs`, reached from `AGENTS.md` and from the design
+notes; the three commands to run, with the verdict vocabulary quoted correctly,
+including that `NO ANSWER` is never a pass and that the pricers print a
+`VERDICT` line; `-f`, defaulting to `build.ninja`, with its second fallback;
+and the disabled-feature fault with the recovery in the front page's first
+steps. The citations were checked at the source the same way.
+
+**What they found.** One gap: step 2 gave no sign of success, and the reader took
+its signal from step 4 instead. The page now says that a restart prints nothing
+and that step 4 is where it shows. That is the whole of what two cold readings
+of a page that had been edited ten times that day turned up, which is worth
+knowing when the next round is planned.
 
 ## An independent read, at HEAD
 
-The pages were then read a second time by a reviewer that had not written them,
-over sixty documentation commits touching nineteen files, and it returned
+The pages were also read by a reviewer that had not written them, over sixty
+documentation commits touching nineteen files, and it returned
 SIGN-OFF. It traced the high-consequence claims to the code and the history
 rather than to other prose, ran the five text gates that need no build, and
 re-derived the counts each of those pages states. Its limits are in its report,
@@ -126,14 +159,10 @@ table lives in the private tree. Nothing else in the range was left open.
 
 ## What would be added
 
-- **The first test, by a reader who has not seen the tree.** The front page has
-  now been read alone once, by the reader that also read the second test, so the
-  answers above say the page is answerable and not that it is clear. It has to
-  be raised where this repository's brief rule does not apply.
-- **Test 2 again, by a reader who has not worked here.** This session's reading
-  is a check that the pages can be reached and are accurate. It is not a check
-  that they are obvious, which is what the standard is asking for.
-- **A date on the next reading.** The two tests are meant to be run again after
-  a page is split or the front page is rewritten. Seven commits had already
-  changed the front page on this date when this reading was made, and it has
-  changed again since; no reader has seen it without help.
+- **Both tests again, after the next change to the front page.** The cold readers
+  read `ed8c4235`, and the restart clause and the origins line have changed
+  since, so the next reader meets a page nobody has checked. A reading is cheap;
+  the brief that raises it is the only cost.
+- **A date on the reading that follows.** The two tests exist to be run again
+  whenever a page is split or the front page is rewritten, and this date alone
+  has ten commits to the front page.
