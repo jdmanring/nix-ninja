@@ -172,3 +172,48 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `version-script-generated-repro.sh` | A linker script named inside -Wl and written by another edge | Nix |
 | `x265-symlink-repro.sh` | x265's failure class, end to end, with its own negative control | Nix |
 <!-- /inventory -->
+
+## The scripts that stay private
+
+`local/` is a private tree beside this repository rather than part of it, and
+`gates/` holds the 120 scripts it publishes. The private corpus holds 138: 116
+are links to a gate published here, and the 22 below are real files.
+
+`0.5` is met when `nix flake check` passes on a clean clone and each test
+script is published or has a written reason why it is not. These are the 22
+reasons, each recorded on 2027-01-01 by reading the script for the paths it
+opens, so a row states what the script needs rather than what it was meant to.
+
+| script | what it needs that a clone does not have | why it is not published |
+|---|---|---|
+| `local/gates/as-ninja-over-runs-repro.sh` | the fuzz generators under `local/tools/fuzz/` | the generators are private tools, and driving them is the whole script |
+| `local/gates/claude-md-citations.sh` | `local/instructions/CLAUDE.md` | the file it audits is private; it measures that document, not the driver |
+| `local/gates/compiler-rt-syms-byproduct-configure.sh` | a compiler-rt source in the store | it asserts about compiler-rt rather than this tree, and it names the private note its declaration lives in |
+| `local/gates/emission-price-knob.sh` | this machine's lock directory for its own builds, and the consumer's pin | a fifteen-line wrapper supplying the two defaults the published `gates/emission-price-knob.sh` cannot carry |
+| `local/gates/gcc-reproducibility-probe.sh` | a profile store and a built server closure | written and never run by design, because its `--run` half costs a gcc build |
+| `local/gates/generator-edge-execution-b.sh` | the consumer's ninja shim, copied into a derivation | the route it drives is the consumer's |
+| `local/gates/land-ready.sh` | the verification directory, the audit report, and a shellcheck outside any store | it is run by hand at landing, and a corpus has nothing to pass it |
+| `local/gates/licenses-credits-b.sh` | about 4 GB of chromium source, from `qt6.qtwebengine.src` | one recursive-nix build of minutes, too heavy for a corpus pass |
+| `local/gates/licenses-credits-identity.sh` | a real qtwebengine source tree as its argument | no clone has one, and a synthetic tree cannot test what it exists to test |
+| `local/gates/nix-daemon-stack-mirror.sh` | the consumer's `patches/nix/build-daemon/`, and `local/pending/nix-daemon-stack-4d4c7633ab` | it compares two things that are both private |
+| `local/gates/pin-floor.sh` | the consumer's `flake.lock` | it answers a question about the consumer's pin rather than about this tree |
+| `local/gates/realise-at-task-repro.sh` | nothing outside this tree | it is private only because the corpus that invokes it is, and it could move as it stands |
+| `local/gates/registered.sh` | the private corpus and the private records | counting the private arms is the whole of its subject |
+| `local/gates/roadmap-numbers.sh` | `local/claude-md-status-table.md` | it refuses with `NO ANSWER` when that page is absent, so it cannot move as it stands |
+| `local/gates/round-intercept-sweep.sh` | a round's log, given as its argument | no clone has a round log, and the log is the subject |
+| `local/gates/run-all.sh` | the private arms it invokes | it is the corpus, and without them it would score an empty set |
+| `local/gates/shim-forced-include-repro.sh` | a `builder-rpc-v0` daemon, and the consumer's `scripts/nn-cc-shim.sh` | the shim is the consumer's file |
+| `local/gates/shim-intercept-count-repro.sh` | a retained build directory of a round, and the consumer's shim | retained directories are root-owned, and the shim is the consumer's |
+| `local/gates/shim-plain-materializes-repro.sh` | the consumer's real shim | the shim is the caller meson-python actually reaches |
+| `local/gates/stable-builder-mapping-read.sh` | `/etc/nix/nix.conf`, and a build for its `--daemon` half | what it asserts is a property of the machine, and that half is a build |
+| `local/gates/stable-task-builder-repro.sh` | a `builder-rpc-v0` daemon | it is the precondition half of the mapping read, and its subject takes minutes on configuration A |
+| `local/gates/verify-branches.sh` | the `pr/*` branches of the maintainer's clone | it iterates upstream staging, which `local/upstream/README.md` covers |
+
+Nine of the 22 carry no entry in `local/gates/registered.sh`, the table a new
+arm joins by hand, so for those the reason above comes from the script's own
+header: the gap is in the registration rather than in the record.
+`local/gates/realise-at-task-repro.sh` reads nothing outside this tree, so
+publishing it is a move rather than a rewrite. `local/gates/roadmap-numbers.sh`
+and `local/gates/compiler-rt-syms-byproduct-configure.sh` would each need a
+private reference taken out of their text first.
+
