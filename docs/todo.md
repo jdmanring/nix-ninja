@@ -62,7 +62,9 @@ upstream's. Local mode, DRV mode and the consumer are defined in
 - **#16, configure caching.** `useConfigureCache` on `mkMesonPackage` and
   `mkCMakePackage` configures in a derivation of its own. That derivation sees a
   stub source, in which only build-system files keep their contents, so an edit
-  to a source file leaves it cached (item 3 of the roadmap).
+  to a source file leaves it cached.
+
+  Item 3 of [the record](history/roadmap-record.md) has the reasoning.
 - **Dependencies of generated sources** ([dynamic dependency
   inference](./dynamic-deps.md)).
 - **Concurrent store uploads**, in `0.2.0`. On a project of 345 tasks, 34,371 of
