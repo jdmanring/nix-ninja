@@ -47,7 +47,8 @@ Ten run in CI, on a clone with nothing installed, and print a verdict:
 - `gates/duplicate-predicate-sweep.sh` reports predicates implemented twice.
 - `gates/cmake-byproducts-target-expression.sh` checks a CMake output rule.
 - `gates/changelog-citations.sh` checks that tracked-document commit citations
-  are reachable from the default branch.
+  are reachable from the default branch, and that every changelog row carries
+  the date of the latest commit it cites.
 - `gates/status-contract.sh` checks this page against the tree.
 - `gates/changelog-versions.sh` checks the changelog's version sequence.
 - `gates/manifest-lock.sh` checks that `Cargo.lock` records the version

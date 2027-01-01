@@ -177,10 +177,16 @@ bad=$((bad+dangling))
 # latest commit the row cites." MEASURED 2026-12-31 over the 193 rows: every one
 # held it, so the rule was true and nothing tested it, and a date typed by hand
 # is the one column a reader cannot check without the whole history. The dates
-# are read from the same branch the citations above were judged on, so a row
-# citing a commit this branch does not carry is that arm's finding and is
-# skipped here. A date cell that is not a date is reported: it cannot be
-# compared, and passing it as "nothing to check" is how a column rots.
+# are read from the same branch the citations above were judged on.
+#
+# EVERY PIPE ROW IS ACCOUNTED FOR, one of three ways: dated and equal, dated and
+# wrong, or reported as unfit to date. REPRODUCED 2026-12-31 by review: a row
+# citing no commit on this branch was skipped silently, and the guard only asked
+# whether *some* row had been dated, so one undatable row shrank the count and a
+# document that lost its citations still PASSed. The same shape had the row
+# selector keyed on `| 0.`, which sees a release only while its version starts
+# with a zero. The header and its rule are now named rather than pattern-matched,
+# and a row whose shape cannot be read is a finding instead of a `continue`.
 ROWDOC=CHANGELOG.md
 [ -f "$REPO/$ROWDOC" ] || { echo "NO ANSWER: $ROWDOC is not there"; exit 2; }
 command -v python3 >/dev/null 2>&1 || {
@@ -205,12 +211,21 @@ CITE = re.compile(r"`([0-9a-f]{7,40})`|\b([0-9a-f]{7,40})\b")
 
 rows = dated = 0
 for i, line in enumerate(sys.stdin.read().splitlines(), 1):
-    if not line.startswith("| 0."):
+    if not line.startswith("|"):
         continue
     cells = [c.strip() for c in line.split("|")]
     if len(cells) < 4:
+        print("  NOT A ROW     line %d: %d cell(s), which is not a release row"
+              % (i, max(len(cells) - 2, 0)))
         continue
     version, date = cells[1], cells[2]
+    # THE HEADER AND ITS RULE ARE NAMED, not skipped by a shape a version
+    # happens to have.
+    if version == "version" or (version and set(version) <= set("-: ")):
+        continue
+    if not version:
+        print("  NOT A ROW     line %d: no version cell" % i)
+        continue
     if not ISO.match(date):
         print("  NOT A DATE    line %d: %s carries %r" % (i, version, date))
         continue
@@ -224,6 +239,8 @@ for i, line in enumerate(sys.stdin.read().splitlines(), 1):
             if latest is None or top > latest:
                 latest = top
     if latest is None:
+        print("  NO CITATION   line %d: %s cites no commit on %s"
+              % (i, version, sys.argv[2] if len(sys.argv) > 2 else "the branch"))
         continue
     dated += 1
     if latest != date:
@@ -231,7 +248,7 @@ for i, line in enumerate(sys.stdin.read().splitlines(), 1):
               % (i, version, date, latest))
 print("rows=%d dated=%d" % (rows, dated))
 PY
-rowout=$(read_doc "$ROWDOC" | python3 -P "$WORK/rows.py" "$WORK/dates"); rc=$?
+rowout=$(read_doc "$ROWDOC" | python3 -P "$WORK/rows.py" "$WORK/dates" "$DEFAULT_REF"); rc=$?
 [ "$rc" -eq 0 ] || { printf '%s\n' "$rowout"
   echo "NO ANSWER: the changelog rows could not be read (rc $rc)"; exit 2; }
 rowfind=$(printf '%s\n' "$rowout" | sed '$d')
@@ -242,14 +259,22 @@ case "$rowcounts" in
 esac
 rowread=${rowcounts#rows=}; rowread=${rowread%% *}
 rowdated=${rowcounts##*dated=}
-if [ "$rowread" -gt 0 ] && [ "$rowdated" -eq 0 ]; then
-  echo "NO ANSWER: $rowread row(s) read and none dated against a cited commit"; exit 2
-fi
 if [ -n "$rowfind" ]; then
   printf '%s\n' "$rowfind"
   rowbad=$(printf '%s\n' "$rowfind" | command grep -c '^  ')
 else
   rowbad=0
+fi
+if [ "$rowread" -eq 0 ] && [ "$rowbad" -eq 0 ]; then
+  echo "NO ANSWER: no changelog row carries a date to compare"; exit 2
+fi
+# A SHORTFALL MUST COME WITH A FINDING. Every pipe row is either the header, its
+# rule, counted as dated, or printed above as unfit; a row that vanishes between
+# those counts is a reader that stopped early, which is not a verdict about the
+# document. This is the check the guard used to make by asking only whether
+# *some* row had been dated, so one undatable row shrank the count in silence.
+if [ "$rowread" -gt "$rowdated" ] && [ "$rowbad" -eq 0 ]; then
+  echo "NO ANSWER: $rowread dated row(s), $rowdated checked, and no finding to explain the rest"; exit 2
 fi
 bad=$((bad + rowbad))
 # THE SKIP COUNT IS A COUNT OF SKIPS, not of distinct tokens: the same hash
@@ -263,6 +288,6 @@ fi
 echo "  ($summary)"
 fails=""
 [ "$dangling" -gt 0 ] && fails="$dangling cited hash(es) a reader cannot fetch"
-[ "$rowbad" -gt 0 ] && fails="${fails:+$fails, and }$rowbad changelog row date(s) that are not the date of the latest commit they cite"
+[ "$rowbad" -gt 0 ] && fails="${fails:+$fails, and }$rowbad changelog row finding(s), each named above"
 echo "FAIL: $fails; a document naming evidence that does not hold reads as checked"
 exit 1

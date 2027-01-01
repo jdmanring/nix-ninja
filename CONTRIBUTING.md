@@ -126,7 +126,7 @@ opening a pull request; CI runs them on every push, and
 gates/stdout-contract-sweep.sh               # stdout writes against the logging contract
 gates/duplicate-predicate-sweep.sh           # any predicate implemented twice
 gates/cmake-byproducts-target-expression.sh  # a cmake legality question
-gates/changelog-citations.sh                 # cited commits reachable from the default branch
+gates/changelog-citations.sh                 # cited commits and row dates, against the default branch
 gates/status-contract.sh                     # the status page against the tree
 gates/changelog-versions.sh                  # the changelog's version sequence
 gates/manifest-lock.sh                       # Cargo.lock records the manifest version

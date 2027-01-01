@@ -52,7 +52,7 @@ ones that need only a clone; the rest need Nix with the experimental features.
 | `built-shadows-upload-repro.sh` | A task output and an upload of the same name both claim one build path | Nix |
 | `cd-parent-script-b.sh` | A custom target that cd's to the source tree and runs a script there by absolute path, on configuration B | Nix |
 | `cd-parent-script-repro.sh` | A custom target that cd's to the build dir's parent and runs a script there by absolute path, on configuration A | Nix |
-| `changelog-citations.sh` | Does every commit a changelog row cites still resolve? | a clone |
+| `changelog-citations.sh` | Does every commit a changelog row cites still resolve, and is the row dated that day? | a clone |
 | `changelog-versions.sh` | Does every changelog row carry its own version, and is the sequence sound? | a clone |
 | `cmake-byproducts-target-expression.sh` | Why compiler-rt's .syms byproducts declaration does not compile | a clone |
 | `cmake-configure-cache-reads.sh` | mkCMakePackage's useConfigureCache, the three things it must do | Nix |
