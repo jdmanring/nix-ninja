@@ -351,7 +351,6 @@ The maintainer takes them.
 
 Where the table at the top and the section of a milestone differ, the section
 counts. A change to what a milestone needs is a commit of its own, with the
-reason. A
-finished item keeps its number, and its text moves to
-[the roadmap record](history/roadmap-record.md). An open fault stays in the list
-until its gate passes.
+reason. A finished item keeps its number, and its text moves to
+[the roadmap record](history/roadmap-record.md). An open fault stays in the
+list until its gate passes.
