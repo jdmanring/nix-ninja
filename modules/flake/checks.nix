@@ -145,7 +145,8 @@
           touch "$out"
         '';
 
-        # Audit dependencies
+        # Check the lockfile against the pinned advisory database. Crane
+        # ignores yanked status; the sandbox has no crates.io index.
         nix-ninja-audit = craneLib.cargoAudit {
           inherit src;
           inherit (inputs) advisory-db;
