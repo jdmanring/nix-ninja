@@ -69,7 +69,17 @@ if [ "$missing" -gt 0 ]; then
 fi
 [ "$n" -gt 0 ] || { echo "NO ANSWER: no document names a published path; the pattern read nothing"; exit 2; }
 
-pages=$(git ls-files '*.md' | command grep -cvE '^(local|vendor-n2|\.github)/' || true)
+# THE PAGE COUNT IS THE POPULATION THE LINK ARM JUDGES, not a floor. It read 19
+# while the arm below read 20 and the shape arm 21, and the PASS line called the
+# smallest of the three "pages linked". The three differ by decision: `local/` is
+# private, `.github/` is a template whose title its host supplies, and
+# `vendor-n2/VENDORING.md` is the one page in another project's directory that
+# this project writes. The link arm reads that page; the shape arm also reads the
+# template, so it prints one more.
+pages=$(git ls-files '*.md' \
+  | command grep -vE '^(local|\.github)/' \
+  | command grep -vP '^vendor-n2/(?!VENDORING\.md)' \
+  | command grep -c . || true)
 bad=0
 
 # THE POPULATION IS THE NAMES THIS PROJECT OWNS, PLUS THE THREE NIX NAMES IT
