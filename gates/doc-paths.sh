@@ -476,11 +476,13 @@ if gate_lists == 0:
 
 # EVERY FLAG THE PARSER ACCEPTS HAS TO BE ON THE COMMAND LINE PAGE. cli.rs is
 # the authority for that question and the only route that sees the whole set:
-# three flags are `hide = true`, so `--help` omits them and the behavioral
-# probe in ninja-flag-surface.sh, which asks what the driver ACCEPTS, cannot
-# see them either. MEASURED 2026-12-31: --is-output-derivation, --collect and
-# --install were on no page, so a reader of the command line had a table of 17
-# flags that the parser would take 20 of.
+# nine flags are `hide = true`, six short and three long, so `--help` omits them
+# and the behavioral probe in ninja-flag-surface.sh, which asks what the driver
+# ACCEPTS, cannot see them either. MEASURED 2026-12-31: --is-output-derivation,
+# --collect and --install were on no page, so a reader of the command line had a
+# table of 17 flags that the parser would take 20 of. This comment said "three
+# flags are hide = true" until the count was measured, and three is the long
+# ones alone.
 CLI = 'crates/nix-ninja/src/cli.rs'
 if not os.path.isfile(CLI):
     print('  ' + CLI + ' is not there, so no flag set can be read')

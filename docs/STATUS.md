@@ -56,22 +56,29 @@ Ten run in CI, on a clone with nothing installed, and print a verdict:
   turns into a refusal.
 - `gates/gate-repo-lookup.sh` checks that every published gate finds the
   repository from any working directory.
-- `gates/doc-paths.sh` checks that every repository path a tracked document
-names exists, that every relative link and `#anchor` a document carries
-resolves, that another document links every page this repository publishes,
-that the design notes name every variable the code reads that this project
-owns (`NIX_NINJA_*` and `NN_*`) and the Nix names it reads for its own
-behavior, that
-a documented feature list matches the one CI installs and uses the `extra-`
-form that adds to it rather than the bare key that replaces it, that a page
-saying `step 4` has a step 4, that a page giving the gates to run before a pull
-request gives the ones the workflow runs, and that every page parses as it
-reads: no
-heading level skipped, no table row with a cell count its header does not
-have, no code block left open, no block of commands left untagged, and no run
-of capitals set in prose as emphasis. A script
-named without a directory has to be one of the `gates/` that are published, so
-a private one has to say where it lives.
+- `gates/doc-paths.sh` reads the pages the way a reader meets them. It checks:
+  - that every repository path a tracked document names exists, and that every
+    relative link and `#anchor` resolves;
+  - that another document links every page this repository publishes, and that
+    the README's index lists each page, since that table is where a reader
+    starts: a page reachable only from somewhere deeper is found by somebody
+    already inside the tree;
+  - that the design notes name every variable the code reads that this project
+    owns (`NIX_NINJA_*` and `NN_*`) and the Nix names it reads for its own
+    behavior;
+  - that a documented feature list matches the one CI installs, and uses the
+    `extra-` form that adds to it rather than the bare key that replaces it;
+  - that every flag the parser accepts is on the command line page, the ones
+    `--help` never shows included;
+  - that a page saying `step 4` has a step 4, and that a page giving the gates
+    to run before a pull request gives the ones the workflow runs;
+  - that every page parses as it reads: no heading level skipped, no table row
+    with a cell count its header does not have, no code block left open, no
+    block of commands left untagged, and no run of capitals set in prose as
+    emphasis.
+
+  A script named without a directory has to be one of the `gates/` that are
+  published, so a private one has to say where it lives.
 - `gates/inventory.sh` checks that `gates/README.md` lists every gate.
 
 `gates/daemon-gap-cpu-probe.sh` is a diagnostic rather than a gate: it samples
