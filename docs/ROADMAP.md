@@ -314,8 +314,9 @@ workspace tests reported 1,476 passed and 2 skipped. One check's pass is
 conditional: the dependency audit compares the lockfile against the pinned
 advisory database under `--ignore yanked`, because a sandbox has no crates.io
 index. The reading is at `c4fee26a`, and a later commit that changes only
-documentation moves none of it, since the crate checks read the lockfile and
-the Rust source and the virtual machines read the flake and its modules. Each
+documentation does not change its pass/fail result. It can still re-key
+checks whose fileset carries that documentation, so this is a result transfer,
+not a derivation-identity claim. Each
 of the 22 private scripts carries a written reason in
 [the gates page](../gates/README.md#the-scripts-that-stay-private), which the
 criterion allows in place of publishing it.
