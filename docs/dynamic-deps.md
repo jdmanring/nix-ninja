@@ -75,10 +75,9 @@ are copied.
 **Interactive mode (`is_output_derivation = false`), called local mode elsewhere:**
 - A task that needs discovery and has built inputs is scanned by the driver.
 - `nix-ninja` has the daemon build these inputs, reads them at their store
-  paths, and discovers dependencies.
-  - This is different than derivation mode because we have no access to a
-    `$src` attribute. Just like how `nix-ninja` in interactive mode has direct
-    access to source files, so should dynamic dependency discovery.
+  paths, and discovers dependencies. No `$src` attribute is involved, as it is
+  in derivation mode: the driver already reads the source tree, so the scan
+  reads it there.
 - The driver adds the discovered inputs to the task derivation before it hands
   the derivation to the daemon.
 
