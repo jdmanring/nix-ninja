@@ -8,8 +8,8 @@ upstream's. Local mode, DRV mode and the consumer are defined in
 
 ## Open
 
-- **Derivation caching for local mode.** A local drive derives every step again
-  instead of reading a persisted graph. It would take something like n2's
+- **Derivation caching for local mode.** A driver in local mode derives every
+  step again instead of reading a persisted graph. It would take something like n2's
   database or ninja's deps log, and mtime dirtying in the scheduler. Item 6 of
   the roadmap has the first action.
 - **Where a campaign's wall clock goes.** Three full distribution builds on

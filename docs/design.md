@@ -493,9 +493,10 @@ and it has to be an input of the step or it is missing inside the sandbox. Every
 string a step works with is scanned for spellings of a store path: its command
 line, the value of a variable it is given, the content of a file it reads. A
 spelling that exists on disk becomes an entry of the step's `inputSrcs`, with
-two exceptions taken up below: one that names a derivation, and one of the outer
-derivation's own outputs. The scan is hand-written rather than a regular
-expression, because compiling the expression alone came to a tenth of what a
+two exceptions: one that names a derivation, since a `.drv` is not a file a step
+reads, and one of the outer derivation's own outputs, which the section below
+takes up. The scan is hand-written rather than a regular expression, because
+compiling the expression alone came to a tenth of what a
 step that builds one compile executes, and the shape it recognizes is fixed:
 32 characters of Nix's base-32 alphabet, a dash, then a name
 (`store_path_spellings`).
@@ -684,8 +685,8 @@ replaced.
 
 ### Implicit /nix/store references
 
-Some references are to binaries like `g++` but meson generates them without
-absolute paths. Unfortunately, the binary may not even be the first argument:
+Some references are to binaries like `g++`, and meson writes them without an
+absolute path. The binary need not be the first argument either:
 
 ```build.ninja
 rule STATIC_LINKER
@@ -693,9 +694,20 @@ rule STATIC_LINKER
  description = Linking static target $out
 ```
 
-In the example above `ar` comes from a store path that `meson` found in `$PATH`,
-so we need to `shell_words::split` and attempt to `which::which`
-each one to construct the derivation's `$PATH` variable.
+In the example above `ar` comes from a store path that `meson` found on `$PATH`,
+so the command line is split into words (`deps_infer::words::split`) and each
+program it names is looked up on the caller's `$PATH`, outside the sandbox
+(`which_store_path_opt`). A word whose answer lies inside the store becomes an
+input of the step, and `<store>/bin` of it is added to the step's `$PATH`; a
+word that resolves to nothing contributes nothing, and the step then fails with
+the tool's own message. The command's own program is looked up first, then the
+names a script it runs would exec (`script_bare_programs`), plus the ones the
+scanners beside it in `task.rs` find, each written for an edge that lost a tool
+no edge declared.
+
+The answer is kept for the life of the process, keyed by the `$PATH` it was
+found on, because nearly every step names one compiler and a lookup asks every
+directory before the one that holds it (`found_on_path`).
 
 In my research, it seems like CMake does generate with absolute paths, so
 perhaps we could add an option to `meson` upstream to generate rules with
