@@ -495,8 +495,12 @@ immediately before that commit.
 
 ## As the roadmap had it at `c8bd78c`
 
-The sections below left the roadmap when it was shortened. The roadmap has what
-is still to be done in each; here is the detail and the measurements.
+The sections below left the roadmap when it was shortened. The roadmap has
+what is still to be done in each; here is the detail and the measurements,
+counted at `c8bd78c`. A count here that no longer matches the tree is that
+difference rather than a contradiction.
+[The status page](../STATUS.md#public-verification-surface) carries today's
+number of scripts.
 
 ### 1. Publish the wider corpus, cheapest group first
 
@@ -589,8 +593,8 @@ original environment before the second depends on it.
 None of these is a milestone item, because none has a diagnosis. They are
 carried here so that the inherited list is not the only record of them.
 
-- **Local-mode derivation caching.** A local drive re-derives instead of
-  reading a persisted graph, so it adopts neither n2's database nor ninja's
+- **Local-mode derivation caching.** A driver in local mode re-derives instead
+  of reading a persisted graph, so it adopts neither n2's database nor ninja's
   deps log, and the scheduler does no mtime dirtying. First action: decide
   whether the local route is worth a cache at all, since the consumer's route
   is inside a derivation and never sees it.
