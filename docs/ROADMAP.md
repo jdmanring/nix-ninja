@@ -263,8 +263,10 @@ Before `0.4.0` is tagged:
 1. Take both readings at the revision to be tagged, against the consumer's pin,
    and write the four verdict lines here. One of the two ranges has to exercise
    both halves, so a revision that moves the task binary alone will not do.
-2. Witness on configuration B every status row that still records a package as
-   owed, rather than leaving it to the consumer's next full build.
+2. Witness on configuration B every status row whose package witness the
+   private table still records as owed, spelled there `witness owed` or
+   `Package witness owed`; a row already stating `built on B`, `verified B`
+   or `B full` carries its witness.
 3. Run the gates on both configurations and read the tally.
 4. Read the changelog, move the manifest and the lock entries together, and tag
    the commit that meets the criteria, in that same commit.
