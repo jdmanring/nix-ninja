@@ -31,9 +31,10 @@ this for one tool is called a reader.
    the driver refused to derive the step, so the `caused by:` lines are all there
    is. `nix-ninja: ABORTED` names no derivation; it gives the count.
 2. Look whether the tool has a reader. They are in `crates/nix-ninja/src/task/`,
-   one file for each family of tools, and the older ones in `task.rs`. Each is
+   a group of tools to a file, and the older ones in `task.rs`. Each is
    called from `new_task` in `task.rs`. With the name of your tool in place of
-   `flatc`, `grep -rnE 'fn [a-z0-9_]*flatc' crates/nix-ninja/src` finds it.
+   `flatc`, `grep -rn 'fn flatc_' crates/nix-ninja/src/task` names its readers
+   and their tests.
 3. Read the tool's own documentation, or run it under `strace`, for the order in
    which it searches directories. Do not guess it from one package.
 4. Write the reader as two functions, as `protoc_invocation` and
