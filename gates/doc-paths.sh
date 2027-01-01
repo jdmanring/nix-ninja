@@ -73,7 +73,7 @@ pages=$(git ls-files '*.md' | command grep -cvE '^(local|vendor-n2|\.github)/' |
 bad=0
 
 # THE POPULATION IS THE NAMES THIS PROJECT OWNS, PLUS THE THREE NIX NAMES IT
-# READS FOR ITS OWN BEHAVIOUR. The pattern once read `NIX_NINJA_*` alone, so
+# READS FOR ITS OWN BEHAVIOR. The pattern once read `NIX_NINJA_*` alone, so
 # `NIX_NINJA_INPUTSPath`, which the task binary reads, was invisible here; a name
 # ending in `Path` is the passAsFile form of the name without it, and design.md
 # states that as one rule rather than listing what it would produce, so the suffix
@@ -250,9 +250,19 @@ if named == 0:
 # what a reader can open: not `local/` (private), not `vendor-n2/` (another
 # project text), and not `.github/`, whose template GitHub shows by path under
 # the page it belongs to.
+#
+# `vendor-n2/VENDORING.md` IS THIS PROJECT'S, and is the one page in that
+# directory that is. MEASURED 2026-12-31, by running this file's revision before
+# the change against a control: the link and anchor arms always read it, because
+# their population excludes `local/` alone, but this reachability arm and the
+# shape arm below did not, so a page linked from the README was outside the rule
+# that every page is reachable and that every page's markup parses.
+OURS_IN_VENDOR = 'vendor-n2/VENDORING.md'
 POP = [p for p in (run('git', 'ls-files', '*.md')
                     + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
-       if p.strip() and not p.startswith(('local/', 'vendor-n2/', '.github/'))
+       if p.strip()
+       and (p == OURS_IN_VENDOR
+            or not p.startswith(('local/', 'vendor-n2/', '.github/')))
        and os.path.isfile(p) and not os.path.islink(p) and not outside(p)]
 # A DATED RECORD IS NOT A PAGE A READER BROWSES TO. The standard puts a
 # reading test's result at `docs/reports/<subject>-YYYY-MM-DD.md` and exempts
@@ -456,7 +466,7 @@ if gate_lists == 0:
 
 # EVERY FLAG THE PARSER ACCEPTS HAS TO BE ON THE COMMAND LINE PAGE. cli.rs is
 # the authority for that question and the only route that sees the whole set:
-# three flags are `hide = true`, so `--help` omits them and the behavioural
+# three flags are `hide = true`, so `--help` omits them and the behavioral
 # probe in ninja-flag-surface.sh, which asks what the driver ACCEPTS, cannot
 # see them either. MEASURED 2026-12-31: --is-output-derivation, --collect and
 # --install were on no page, so a reader of the command line had a table of 17
@@ -512,8 +522,10 @@ fi
 # H3 at its first section. All ten gates passed every one of them.
 #
 # vendor-n2 is another project's text under its own license; its pages are not
-# reformatted here and not judged. A page whose title its host supplies, a pull
-# request template, may open below H1; every other page states its own.
+# reformatted here and not judged. VENDORING.md is this project's page and is
+# judged with the rest (see OURS_IN_VENDOR above). A page whose title its host
+# supplies, a pull request template, may open below H1; every other page states
+# its own.
 shapeout=$(python3 -P - <<'PY'
 import os, re, subprocess, sys
 
@@ -552,9 +564,13 @@ def outside(path):
     return not (rp == ROOT or rp.startswith(ROOT + os.sep))
 
 
+# `vendor-n2/VENDORING.md` is this project's page and is read like every other
+# one; the rest of that directory is n2's own text and is not.
 docs = [p for p in (run('git', 'ls-files', '*.md')
                     + run('git', 'ls-files', '--others', '--exclude-standard', '*.md')).split(NL)
-        if p.strip() and not p.startswith(('local/', 'vendor-n2/'))
+        if p.strip()
+        and (p == 'vendor-n2/VENDORING.md'
+             or not p.startswith(('local/', 'vendor-n2/')))
         and os.path.isfile(p) and not os.path.islink(p) and not outside(p)]
 
 

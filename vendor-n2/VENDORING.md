@@ -46,4 +46,8 @@ Ten changes to n2's code. Each is prepared as a patch that can be offered to n2:
 
 The manifest also differs: jemalloc is no longer on by default, and clippy's
 style, complexity, perf and suspicious groups are allowed. The end-to-end tests
-find the `n2` binary through Cargo. `git log -- vendor-n2` has the commits. A change that n2 takes is dropped from here at the next update.
+find the `n2` binary through Cargo. `git log -- vendor-n2` has the commits.
+
+The patches are not in this repository. They are in the private one that
+[the status page](../docs/STATUS.md#what-remains-private) describes,
+and a change that n2 takes is dropped from here at the next update.
