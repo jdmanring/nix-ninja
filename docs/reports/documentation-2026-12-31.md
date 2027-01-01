@@ -100,16 +100,36 @@ line reads `rc=1` and every 2.36.0 line `rc=0`. The protocol feature named on
 line 54 is printed by the library this tree links rather than by this tree: no
 source here carries the string.
 
-**The test the standard describes has not run.** A reading by this session does
-not stand in for it, for the reason the second test records: subagents raised
-here must carry a brief that names the code base, its tools and its gates, which
-is what this test withholds. It needs a reader given the file and nothing else.
+**The test the standard describes has not run here, and cannot be run from this
+repository.** The second test gives the reason, and it was measured on this date
+rather than assumed: a subagent raised in this tree is refused unless its brief
+carries a standing preamble, and that preamble names the code base, its layout
+and its gates. A reader holding it already knows the project is a build driver,
+which is the first thing these tests ask a reader to work out. Two attempts were
+refused, one on a role and one on the fast tier. So the reading above is a check
+by someone who had already read the tree, and none of it stands in for the cold
+reading the standard asks for.
+
+## An independent read, at HEAD
+
+The pages were then read a second time by a reviewer that had not written them,
+over sixty documentation commits touching nineteen files, and it returned
+SIGN-OFF. It traced the high-consequence claims to the code and the history
+rather than to other prose, ran the five text gates that need no build, and
+re-derived the counts each of those pages states. Its limits are in its report,
+which stays in the private tree: it sampled rather than reading all 1,071
+inserted lines, and it could not check the fault table or the private scripts,
+which are not in this repository.
+
+The one claim it could not settle is the fault table's row count, because the
+table lives in the private tree. Nothing else in the range was left open.
 
 ## What would be added
 
 - **The first test, by a reader who has not seen the tree.** The front page has
   now been read alone once, by the reader that also read the second test, so the
-  answers above say the page is answerable and not that it is clear.
+  answers above say the page is answerable and not that it is clear. It has to
+  be raised where this repository's brief rule does not apply.
 - **Test 2 again, by a reader who has not worked here.** This session's reading
   is a check that the pages can be reached and are accurate. It is not a check
   that they are obvious, which is what the standard is asking for.
