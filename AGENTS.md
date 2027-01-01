@@ -83,10 +83,9 @@ ARM machine write `aarch64-linux` in place of `x86_64-linux`.
 
 For a meson project "packer" that needs zlib, the three lines become
 `(pkgs.mkMesonPackage {`, `name = "packer";` and `buildInputs = [ pkgs.zlib ];`.
-For a CMake project "packer" that needs zlib, `(pkgs.mkCMakePackage {`,
-`name = "packer";` and the same `buildInputs`. `nativeBuildInputs` is copied as
-it stands: `pkg-config` is harmless when the project does not call it, so there
-is nothing to remove.
+For a CMake project, `(pkgs.mkCMakePackage {`, `name = "packer";` and the
+same `buildInputs`. `nativeBuildInputs` is copied as it stands: `pkg-config`
+is harmless when the project does not call it, so remove nothing.
 
 `mkRecursivePackage` differs from those two in three ways, and the snippet
 above does not work for it unchanged. It has no `.target` attribute, so the
@@ -122,10 +121,9 @@ has to go: a boolean in its place stops the build on a coercion error.
 ```
 
 Run these in the top directory of the project. It has to be a git repository,
-and the files the build reads have to be added to it: Nix copies the tree git
-tracks, so a `CMakeLists.txt` left untracked is not there, and the build says the
-source directory holds no CMakeLists.txt. `git init` is needed once in a project
-that is in no repository yet.
+with every file the build reads added to it: Nix copies the tree git tracks, so a
+`CMakeLists.txt` left untracked is not there, and the build says the source
+directory holds none. `git init` is needed once where there is no repository.
 
 What follows `#` names the thing to build, as `flake.nix` calls it: keep it.
 

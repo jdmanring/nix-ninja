@@ -3,8 +3,8 @@
 A package built with [Nix][nix] is normally one builder compiling all of it in a
 single run, keeping only the finished package. nix-ninja reads the plan CMake or
 meson writes for [Ninja][ninja-build] and makes each step a Nix build of its own,
-so no finished work is lost: every compiled file is kept and a later build
-reuses it rather than compiling it again.
+so no finished work is lost: every compiled file is kept, and a later build
+reuses it.
 
 [![CI](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/nix-ninja/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/jdmanring/nix-ninja)](LICENSE)
