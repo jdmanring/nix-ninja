@@ -234,27 +234,29 @@ is the arm that proves a verdict from this gate can move at all.
 `NN_KNOB_DYNAMIC=1` adds a dynamic compile, which is the keys of the dynamic
 derivations and therefore the driver half. `NN_KNOB_OUTPUTS=1` additionally
 builds a compile and a link to compare the bytes they write; it is unset in
-both readings below. Each half it can exercise ends in one verdict line, naming
-it FREE or MOVED under the knob, and a half it cannot exercise says so rather
-than passing quietly.
+all three readings below. Each half it can exercise ends in one verdict line,
+naming it FREE or MOVED under the knob, and a half it cannot exercise says so
+rather than passing quietly.
 
 ```sh
 NN_KNOB_DYNAMIC=1 gates/emission-price-knob.sh <banked> <to be tagged>
 ```
 
-Two readings were taken on 2027-01-01, each with the range it covers:
+Three readings were taken on 2027-01-01, each with the range it covers:
 
 | range | what it printed | which criterion |
 |---|---|---|
 | `e204b579` to `02cf4352`: the release and the revisions after it | `FREE UNDER THE KNOB` on the dynamic half, and `task half: not exercised` because the task binary did not move | the first, on the driver half only |
 | `77a6eda` to `e204b579`: the consumer's pin and the release | `MOVED UNDER THE KNOB` on both halves | the second |
+| `2c98a457` to `a5d6de6a`: five manifest lines and no code | `FREE UNDER THE KNOB` on both halves, while the same emission without the knob moved | the first, on both halves |
 
 The range that moved changes what a step writes: `0.2.0-dev.173` gave a QML
 compile the modules its imports reach, and `0.2.0-dev.186` gave an install the
 directory it names rather than the files it declares. So the second reading is
-criterion 2's case and not a defect. What no reading covers yet is criterion 1
-on the task half, which needs a range where the task binary moves and nothing a
-step writes does.
+criterion 2's case and not a defect. The third is the first criterion's own
+case: nothing in that range is code, the emission without the knob moved
+because the task binary did, and the emission with it did not. Both criteria
+are therefore read on both halves.
 
 Before `0.4.0` is tagged:
 
