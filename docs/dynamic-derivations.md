@@ -150,6 +150,13 @@ builder-rpc client depend on `harmonia-store-derivation`, whose
 [`BasicDerivation`][harmonia-basic] defines the version used when generating
 JSON derivations.
 
+That version is 4. The struct's `default_version` sets it, and nothing in this
+repository overrides it. The same struct is what reads a derivation document
+back, so one written in another version is refused with `unsupported derivation
+version: <n>, expected 4` rather than guessed at. The notes below are about
+version 3, kept from this page's first form: they explain the field, not what
+this project writes.
+
 [harmonia]: https://github.com/nix-community/harmonia
 [harmonia-derivation]: https://github.com/nix-community/harmonia/tree/main/harmonia-store-derivation
 [harmonia-basic]: https://github.com/nix-community/harmonia/blob/main/harmonia-store-derivation/src/derivation/basic_derivation.rs
