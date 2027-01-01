@@ -138,8 +138,8 @@ gates/inventory.sh                           # gates/README.md lists every gate
 ```
 
 Each prints a verdict line. `duplicate-predicate-sweep.sh` exits non-zero when
-it finds pairs. Each pair is for you to read and need not be a fault, so CI looks
-at the text of a verdict and not at the exit status.
+it finds pairs. Each pair is for you to read and need not be a fault, so CI
+looks at the text of a verdict and not at the exit status.
 `changelog-citations.sh` covers every tracked Markdown document, so a stale
 commit citation fails before it lands. `gates/daemon-gap-cpu-probe.sh` is a
 diagnostic, not a gate: it samples running nix-daemon workers and prints no
@@ -158,6 +158,10 @@ To add a gate:
 4. Raise the number of scripts in `docs/STATUS.md`; `gates/status-contract.sh`
    compares it with the directory. If the gate needs only a clone, add it to the
    list there and to `.github/workflows/ci.yml`.
+5. If several checks feed one verdict line, add a `--self-test` that breaks a
+   copy of the gate's subject once per check and requires a refusal for each,
+   as `gates/doc-paths.sh` does. One check that has stopped firing is
+   invisible from outside, and the self-test is what keeps it visible.
 
 ### A daemon to develop against
 

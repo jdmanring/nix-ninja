@@ -42,10 +42,145 @@
 #         linked and every variable named
 #   FAIL  the ones that are not, listed
 #   NO ANSWER  the repository or its documents cannot be read
+#
+#   gates/doc-paths.sh --self-test   break a copy of the tree once per arm and
+#              require a FAIL for each of the sixteen
 set -u
 REPO=$(cd "$(dirname "$0")" && while [ ! -f Cargo.toml ] && [ "$PWD" != / ]; do cd ..; done; pwd)
 [ -f "$REPO/Cargo.toml" ] || { echo "NO ANSWER: no Cargo.toml above $0"; exit 2; }
 cd "$REPO" || exit 2
+#
+# A COPY OF THE TREE, BROKEN ONCE PER ARM. Sixteen arms feed four FAIL lines,
+# so an arm that narrowed still reads as a gate that works: MEASURED
+# 2026-12-31, every arm refused its own mutation, and nothing in the tree
+# re-checked that afterwards. The copy is a git worktree, so `git ls-files`
+# answers in it as it does here; each arm is reverted before the next.
+if [ "${1:-}" = --self-test ]; then
+  BT=$(printf '\140')
+  GATE=$REPO/gates/doc-paths.sh
+  [ -f "$GATE" ] || { echo "NO ANSWER: $GATE is absent"; exit 2; }
+  T=$(mktemp -d) || exit 2
+  W=$T/tree
+  trap 'git -C "$REPO" worktree remove --force "$W" >/dev/null 2>&1 || rm -rf "$W"; git -C "$REPO" worktree prune >/dev/null 2>&1; rm -rf "$T"' EXIT
+  git -C "$REPO" worktree add --detach -q "$W" HEAD >/dev/null 2>&1 \
+    || { echo "NO ANSWER: cannot make a scratch worktree in $T"; exit 2; }
+  # THE COPY RUNS THIS FILE, NOT THE COMMITTED ONE. A worktree at HEAD carries
+  # the gate as it was committed, so an edit under test would be invisible and
+  # the self-test would report on its own predecessor.
+  cp "$GATE" "$W/gates/doc-paths.sh"
+  # WHAT THE ARMS CHANGE, as one comparable string, and how it goes back. The
+  # copy is rewritten after every revert, since checkout restores the committed
+  # file over it.
+  state() {
+    git -C "$W" status --porcelain -- . 2>/dev/null
+  }
+  restore() {
+    rm -f "$W/local/gates/only-here.sh"
+    rmdir "$W/local/gates" "$W/local" 2>/dev/null || true
+    git -C "$W" checkout -- . >/dev/null 2>&1
+    git -C "$W" clean -fdq . >/dev/null 2>&1
+    cp "$GATE" "$W/gates/doc-paths.sh"
+  }
+  # ON A TREE THAT FAILS ALREADY, an arm could be refused for the old reason.
+  subject=$(cd "$W" && bash gates/doc-paths.sh 2>&1)
+  case $subject in
+    PASS:*) ;;
+    *) echo "NO ANSWER: the tree itself does not pass; fix that first"
+       printf '%s\n' "$subject" | tail -3; exit 2 ;;
+  esac
+  bad=0
+  arm() {  # arm <name> <function that breaks the copy>
+    local name=$1 mutate=$2 before o rc
+    before=$(state)
+    if ! "$mutate"; then
+      echo "NO ANSWER: the '$name' arm could not run"; bad=2; restore; return
+    fi
+    if [ "$(state)" = "$before" ]; then
+      echo "NO ANSWER: the '$name' arm changed nothing"; bad=2; restore; return
+    fi
+    o=$(cd "$W" && bash gates/doc-paths.sh 2>&1); rc=$?
+    if [ "$rc" -eq 1 ]; then
+      echo "OK   refused: $name"
+    else
+      echo "FAIL a tree broken in '$name' was not refused (rc $rc)"
+      printf '%s\n' "$o" | tail -3 | sed 's/^/     /'
+      bad=1
+    fi
+    restore
+  }
+  arm_path() {
+    echo "A path: ${BT}crates/nix-ninja/src/no_such_reader.rs${BT}." >> "$W/docs/todo.md"
+  }
+  arm_variable() {
+    sed -i 's/NIX_NINJA_IMPLICIT_INPUTS_LIMIT/NIX_NINJA_IMPLICIT_LIMIT/g' "$W/docs/design.md"
+  }
+  arm_link() {
+    echo '[a page that is not there](no-such-page.md)' >> "$W/docs/todo.md"
+  }
+  arm_anchor() {
+    echo '[a heading that is not there](#no-such-heading-anywhere)' >> "$W/docs/todo.md"
+  }
+  arm_private() {
+    mkdir -p "$W/local/gates"
+    echo '#!/bin/sh' > "$W/local/gates/only-here.sh"
+    echo true >> "$W/local/gates/only-here.sh"
+    echo "Only the private corpus has ${BT}only-here.sh${BT}." >> "$W/docs/todo.md"
+  }
+  arm_reachable() {
+    echo '# A page nothing links' > "$W/docs/orphan-page.md"
+    echo >> "$W/docs/orphan-page.md"
+    echo 'Body.' >> "$W/docs/orphan-page.md"
+  }
+  arm_index() {
+    echo '# A linked page with no index row' > "$W/docs/newpage.md"
+    echo >> "$W/docs/newpage.md"
+    echo 'Body.' >> "$W/docs/newpage.md"
+    echo '[the new page](newpage.md)' >> "$W/docs/todo.md"
+  }
+  arm_feature() {
+    echo 'experimental-features = nix-command flakes' >> "$W/docs/todo.md"
+  }
+  arm_step() {
+    echo 'Then see step 9 for the rest.' >> "$W/README.md"
+  }
+  arm_gatelist() {
+    grep -v '^gates/manifest-lock.sh' "$W/CONTRIBUTING.md" > "$W/c.tmp"
+    mv "$W/c.tmp" "$W/CONTRIBUTING.md"
+  }
+  arm_flag() {
+    sed -i 's/--collect/--collected/g' "$W/docs/cli.md"
+  }
+  arm_caps() {
+    echo 'THIS MUST BE SHOUTING.' >> "$W/docs/todo.md"
+  }
+  arm_table() {
+    { echo '| a | b |'; echo '|---|---|'; echo '| one | two | three |'; } >> "$W/docs/todo.md"
+  }
+  arm_fence() {
+    { echo "${BT}${BT}${BT}sh"; echo 'nix build .#example-hello'; } >> "$W/docs/todo.md"
+  }
+  arm_heading() {
+    echo '#### a level that skips' >> "$W/docs/todo.md"
+  }
+  arm_untagged() {
+    { echo "${BT}${BT}${BT}"; echo 'nix build .#example-hello'; echo "${BT}${BT}${BT}"; } >> "$W/docs/todo.md"
+  }
+  ARMS='path variable link anchor private reachable index feature step
+        gatelist flag caps table fence heading untagged'
+  for a in $ARMS; do
+    arm "$a" "arm_$a"
+  done
+  # THE LIST IS A LITERAL AND THE FUNCTIONS ARE NOT, so an arm that exists and
+  # is never called would go unexercised and read as covered. Both populations
+  # are compared here; an arm named and missing is caught by its own failed
+  # call, which prints what it could not run.
+  defined=$(declare -F | command grep -c ' arm_')
+  listed=$(printf '%s\n' $ARMS | command grep -c .)
+  [ "$defined" -eq "$listed" ] \
+    || { echo "NO ANSWER: $defined arm function(s) defined, $listed listed"; bad=2; }
+  [ "$bad" -eq 0 ] && echo "PASS: every broken tree is refused"
+  exit "$bad"
+fi
 DOCS=$( { git ls-files '*.md'; git ls-files --others --exclude-standard '*.md'; } 2>/dev/null ) \
   || { echo "NO ANSWER: cannot list the documents"; exit 2; }
 [ -n "$DOCS" ] || { echo "NO ANSWER: no markdown documents"; exit 2; }

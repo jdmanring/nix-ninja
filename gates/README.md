@@ -18,6 +18,12 @@ gate evidence about the defect rather than about the package that showed it.
 A few drive a real project's own files instead and say so in their first
 lines; those are evidence about that project.
 
+Where one verdict line is fed by several checks, the gate carries a
+`--self-test` that breaks a throwaway copy of its own subject once per check and
+requires a refusal for each: `doc-paths.sh`, `status-contract.sh` and
+`changelog-versions.sh`. Without one, a check that stopped firing reads from
+outside as a gate that works, which is the defect this list exists to catch.
+
 Configurations A, B and C, the consumer, and a drop-in are defined in
 [the terms table](../docs/design.md#terms).
 

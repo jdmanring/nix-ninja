@@ -98,7 +98,14 @@ jobs:
             if printf '%s' "$out" | grep -Eq "$2"; then
               printf '%s' "$out" | grep -oE "$2" | head -1
             else
-              echo "VERDICT NOT PRINTED: $(printf '%s' "$out" | tail -1 | cut -c1-58)"
+              # THE BODY IS THE EVIDENCE, and it was thrown away here: a
+              # doc-paths failure printed one line clipped to 58 characters,
+              # so a reader of the log got a verdict naming a class and none
+              # of the findings under it. MEASURED 2026-12-31 by forcing a
+              # mismatch: the arm's own line, naming the flag or the page,
+              # never reached the log at all.
+              echo "VERDICT NOT PRINTED, expected /$2/:"
+              printf '%s\n' "$out" | tail -40 | sed 's/^/    /'
               fail=1
             fi
           }
@@ -137,6 +144,10 @@ jobs:
           # nothing. Commit hashes are changelog-citations.sh's; this reads
           # the paths under directories this repository publishes.
           check doc-paths.sh                         '^PASS: every published path the documents name exists'
+          # SIXTEEN ARMS FEED FOUR FAIL LINES, so an arm that narrowed still
+          # reads as a gate that works. This re-checks each one on a scratch
+          # worktree, seconds, nothing beyond a clone.
+          check 'doc-paths.sh --self-test'           '^PASS: every broken tree is refused'
           # The list of gates is written from the scripts; this refuses a gate
           # that arrived or left without it.
           check inventory.sh                         '^PASS: gates/README.md lists every gate'
