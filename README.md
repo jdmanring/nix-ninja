@@ -141,10 +141,12 @@ with which version.
    ```
 
 `example-cmake-hello` is the same with CMake, and `example-header` has a header
-of its own. Their sources are the folders under `modules/flake/examples/`; one
-folder can serve several attributes. `nix flake show` lists them by the names
-`legacyPackages` gives them, which are the attribute names used in
-steps 4 and 5. For your own project, read
+of its own. Their sources are the folders under `modules/flake/examples/`, and
+one folder can serve several attributes. The names are listed in
+`modules/flake/packages.nix`, one line each, and those are the names steps 4 and
+5 use. `nix flake show` does not print them: each is a dynamic derivation's
+output rather than an ordinary package, and that command prints only the ordinary
+ones. For your own project, read
 [Packaging with nix-ninja](docs/packaging.md).
 
 ## If it fails
