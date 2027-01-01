@@ -248,7 +248,7 @@ Three readings were taken on 2027-01-01, each with the range it covers:
 |---|---|---|
 | `e204b579` to `02cf4352`: the release and the revisions after it | `FREE UNDER THE KNOB` on the dynamic half, and `task half: not exercised` because the task binary did not move | the first, on the driver half only |
 | `77a6eda` to `e204b579`: the consumer's pin and the release | `MOVED UNDER THE KNOB` on both halves | the second |
-| `2c98a457` to `a5d6de6a`: five manifest lines and no code | `FREE UNDER THE KNOB` on both halves, while the same emission without the knob moved | the first, on both halves |
+| `2c98a457` to `a5d6de6a`: one version line and four lock entries, and nothing under `crates/` | `FREE UNDER THE KNOB` on both halves, while the same emission without the knob moved | the first, on both halves |
 
 The range that moved changes what a step writes: `0.2.0-dev.173` gave a QML
 compile the modules its imports reach, and `0.2.0-dev.186` gave an install the
