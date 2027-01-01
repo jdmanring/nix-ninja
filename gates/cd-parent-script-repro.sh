@@ -6,7 +6,7 @@
 # dir, and the tree is configured at <src>/build, so CMake emits
 # `cd <src> && python3 <src>/utils/add_copyright.py --check` with nothing
 # in DEPENDS. The driver rewrote the cd target to a bare `..`, which the
-# ancestor test (looking for `../`) did not recognise, so the command
+# ancestor test (looking for `../`) did not recognize, so the command
 # took the descent branch: `cd .. && python3 ../utils/add_copyright.py`,
 # one directory too high, and the script was never uploaded. The B twin
 # is `cd-parent-script-b.sh`.

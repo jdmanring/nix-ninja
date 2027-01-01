@@ -129,7 +129,7 @@ fi
 # run of this gate (2026-09-19, on 8a786a1) found the second by being red
 # after the first was closed. The control names which one it reproduced.
 msg=$(command grep -oE 'non-absolute store path "[^"]*"' "$D/build.log" | head -1)
-# gcc DECORATES its own sentence: the `-o` is wrapped in colour codes and
+# gcc DECORATES its own sentence: the `-o` is wrapped in color codes and
 # an OSC 8 hyperlink even with no tty, so a grep for the literal `'-o'`
 # misses it. Anchor on the two plain phrases either side of the decoration.
 # The exported PATH carries the store tools alone, so no sed: the two plain

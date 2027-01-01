@@ -101,7 +101,7 @@ export NIX_NINJA_IMPLICIT_INPUTS_LIMIT=0
 set +e
 nix-ninja lib/forced.c.o lib/both.c.o > "$D/build.log" 2>&1; brc=$?
 set -e
-# gcc DECORATES the sentence with colour codes between every phrase even
+# gcc DECORATES the sentence with color codes between every phrase even
 # with no tty, so a grep for the plain spelling misses it; anchor on the two
 # plain phrases either side. Printed as those phrases rather than the raw
 # line, because the gate's PATH carries the store tools alone and no sed.

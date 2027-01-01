@@ -73,7 +73,7 @@ set -e
 echo "$out" | tail -20
 echo "exit $rc"
 # MUTATION-CHECKED 2026-09-04 against a driver whose command_is_compile
-# answers false (the pre-f381c92 behaviour), built in the store with its
+# answers false (the pre-f381c92 behavior), built in the store with its
 # unit tests skipped because one of them fails on that mutation, which is
 # the first detector. OBJSUF=o stayed green (the name test still admits an
 # object) and OBJSUF=so reproduced the error above verbatim. So the pair

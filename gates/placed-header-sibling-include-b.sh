@@ -101,7 +101,7 @@ in p.stdenv.mkDerivation {
     # THE DRIVER ALREADY RELAYS THE TASK'S OUTPUT in its abort message, so
     # the diagnostic is in arm2.log. 'nix log' is not available in here (no
     # network, no cache dir) and its failure is not a missing measurement.
-    # STRIP ANSI FIRST: cc1 colours the path and the severity, so escapes sit
+    # STRIP ANSI FIRST: cc1 colors the path and the severity, so escapes sit
     # between the column number and the word error, and a pattern written
     # against plain text matches nothing and reads as no diagnostic at all.
     sed -r 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\x1b\[K//g' \$NIX_BUILD_TOP/arm2.log > \$NIX_BUILD_TOP/arm2.plain

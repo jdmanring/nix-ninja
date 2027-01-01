@@ -22,7 +22,7 @@
 { self, pkgs, lib, ... }:
 let
   # Filtered (allowlisted) copy of the flake for the VM to build from, so the
-  # test derivation only depends on files that affect what it builds —
+  # test derivation only depends on files that affect what it builds,
   # changes to e.g. README or CI config don't invalidate the tests. The
   # allowlist must cover everything the in-VM `nix build` evaluates,
   # producing filesets identical to the ones the flake modules construct

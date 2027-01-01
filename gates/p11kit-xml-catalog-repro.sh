@@ -22,7 +22,7 @@
 #
 # The control arm is the point, and here it is free: run the same script with
 # NN_DROP_CATALOG=1 and the harness unsets the variable in the outer
-# environment, so the driver has nothing to forward and the pre-fix behaviour
+# environment, so the driver has nothing to forward and the pre-fix behavior
 # is reproduced without a second driver.
 #
 #   gates/p11kit-xml-catalog-repro.sh <driver-bin>

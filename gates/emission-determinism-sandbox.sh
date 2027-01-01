@@ -21,7 +21,7 @@
 # So the PRIMARY comparison builds between the two emissions. Two emissions
 # with nothing between them is the CONTROL; on its own it would assert only
 # what resolve_cache.rs:160 already states in one line, which is
-# current-correct behaviour and cannot cover an open class.
+# current-correct behavior and cannot cover an open class.
 #
 # Written before the first run so the result cannot be fitted to:
 #   control  expect IDENTICAL - the stamps file is not written here and
@@ -132,14 +132,14 @@ fail=0
 [ "$pri" = "$EXPECT_PRI" ] || { echo "UNEXPECTED: $pri (expected $EXPECT_PRI)"; fail=1; }
 if [ $fail -ne 0 ]; then
   echo
-  echo "One of the two recorded behaviours moved. If the blanket now excludes"
+  echo "One of the two recorded behaviors moved. If the blanket now excludes"
   echo "the build's own outputs, that is the class 27 fix landing: update this"
   echo "arm's expectations and update class 27. Do not edit the table to make"
   echo "the arm green without deciding which of those it is."
   exit 1
 fi
 
-echo "PASS: emission measured in CONFIGURATION B; both recorded behaviours held."
+echo "PASS: emission measured in CONFIGURATION B; both recorded behaviors held."
 echo "  $ctl"
 echo "  $pri"
 echo "  The growth the consumer measured across 61 packages still happens -"

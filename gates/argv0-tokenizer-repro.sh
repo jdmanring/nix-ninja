@@ -197,10 +197,10 @@ echo
 # a file other than the one holding its build statement, so G and I are
 # EXPECTED to lose argv[0] today. When that is fixed they flip, this arm goes
 # red, and the expectations have to be changed on purpose. That is the point:
-# the parser every build.ninja goes through must not change scope behaviour
+# the parser every build.ninja goes through must not change scope behavior
 # without somebody editing this table.
 #
-# A gate that only ever asserts current-correct behaviour cannot cover an open
+# A gate that only ever asserts current-correct behavior cannot cover an open
 # class, and an open class covered by nothing is how three of these reached a
 # round.
 expect() { # tag rc-zero? loses-argv0? why
@@ -217,7 +217,7 @@ expect() { # tag rc-zero? loses-argv0? why
     "$tag" "$rc" "$loss" "$want_ok" "$want_loss" "$why"; return 1
 }
 
-echo "pinned behaviour:"
+echo "pinned behavior:"
 fails=0
 expect D-control-plain     yes 0 "the control builds"                        || fails=$((fails+1))
 expect C-quoted-space      yes 0 "a quoted define with a space is not the defect" || fails=$((fails+1))

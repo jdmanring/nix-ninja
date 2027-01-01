@@ -233,7 +233,7 @@ esac
 # are recorded edges, so they land in NEITHER `reused` nor `fresh` (fresh is
 # keys no earlier pass recorded); the `re-derived` field is what names them.
 # Before that field existed this arm asserted nonzero `stale`, from the
-# contract before 87d6c6b, and could not be corrected: the behaviour it
+# contract before 87d6c6b, and could not be corrected: the behavior it
 # wanted to see had no way to appear on the line.
 printf '/* edited */\n' >> foo.c
 run "$NN/bin/nix-ninja" all >> "$D/ninja.log" 2>&1 || { echo "  ninja: the stale pass failed"; fails=$((fails + 1)); }

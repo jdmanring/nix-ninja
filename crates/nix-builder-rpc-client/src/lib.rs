@@ -51,7 +51,7 @@ use tokio_util::either::Either;
 /// Env var the daemon sets inside a `builder-rpc-v0` sandbox.
 pub const SOCKET_ENV: &str = "NIX_REMOTE";
 
-/// Fallback for when `$NIX_REMOTE` is unset — Nix's standard daemon socket path.
+/// Fallback for when `$NIX_REMOTE` is unset: Nix's standard daemon socket path.
 const DEFAULT_DAEMON_SOCKET: &str = "/nix/var/nix/daemon-socket/socket";
 
 /// Waits between connect attempts, in seconds. A connect failure means the
@@ -2249,7 +2249,7 @@ const SLOW_REALISE_MS: u64 = 30_000;
 // rather than when a test runs. It was written as a #[test] full of literal
 // comparisons against the constant, which clippy reads as an assertion with a
 // constant value and is right to: nothing in it could fail at run time, so it
-// read as a behavioural test while being a compile-time fact. A round that
+// read as a behavioral test while being a compile-time fact. A round that
 // spends minutes in one realise must trip it; a healthy sub-second realise
 // must not.
 const _: () = assert!(SLOW_REALISE_MS < 735_000);
@@ -3232,7 +3232,7 @@ impl BuilderRpcClient {
 
     /// Build the given derived paths and return the store path each one
     /// resolves to, in input order. Only usable outside a `builder-rpc-v0`
-    /// sandbox — the restricted allowlist does not include `BuildPaths`.
+    /// sandbox: the restricted allowlist does not include `BuildPaths`.
     /// Realise `paths`, skipping any this client has already realised.
     ///
     /// The cache is checked here rather than inside the request builder
@@ -3257,7 +3257,7 @@ impl BuilderRpcClient {
         // store path, for every path of every call, with `self.realised`
         // held across the whole loop. Round 90 measured 6,082,577 paths asked
         // against 38,378 sent - so the memo had removed 99.4% of the daemon
-        // round trips and kept a stat and an allocation per ask, serialised.
+        // round trips and kept a stat and an allocation per ask, serialized.
         // At task 17,500 `realise` was 6905 s of a 13,050 s dyn phase while
         // the machine sat 88% idle with all 26 driver threads in state S:
         // blocked on this mutex, not computing.
@@ -5118,7 +5118,7 @@ fn quoted_cgroup_paths(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
     })
 }
 
-/// `text` without its terminal colouring. Nix master wraps every value it
+/// `text` without its terminal coloring. Nix master wraps every value it
 /// formats into an error in SGR escapes (`HintFmt`'s `Magenta`, and the
 /// errno text of a `SystemError`), and the daemon sends them as they are.
 fn without_sgr(text: &str) -> String {
@@ -5231,7 +5231,7 @@ mod daemon_error_text_tests {
 mod transient_error_tests {
     use super::transient_daemon_error;
 
-    /// A value as nix master's `HintFmt` colours it (`Magenta`).
+    /// A value as nix master's `HintFmt` colors it (`Magenta`).
     fn magenta(v: &str) -> String {
         format!("\u{1b}[35;1m{v}\u{1b}[0m")
     }
@@ -5254,7 +5254,7 @@ mod transient_error_tests {
         "/sys/fs/cgroup/nixbuild/nix-daemon/nix-build@mv5ywykr0p8kfr8d3xcq6v0s7ql1na2n-872415232";
 
     /// The two texts recorded when the clauses were written,
-    /// older nix with uncoloured paths.
+    /// older nix with uncolored paths.
     #[test]
     fn the_recorded_cgroup_race_texts_are_transient() {
         assert!(transient_daemon_error(

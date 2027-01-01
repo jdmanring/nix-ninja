@@ -10621,7 +10621,7 @@ fn build_task_derivation<'t>(
 
         // A command resolving outside the store (e.g. a `../gen.sh` script
         // from the source tree) is a task input handled by
-        // `new_opaque_file` — it reaches the sandbox as an input symlink,
+        // `new_opaque_file`, which reaches the sandbox as an input symlink,
         // so only store binaries become inputs and PATH entries here.
         //
         // A command can also be a graph output, and then `which` must fail:

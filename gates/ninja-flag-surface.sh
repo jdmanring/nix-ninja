@@ -14,7 +14,7 @@
 # so a ninja upgrade that adds an option fails this gate instead of being
 # inherited silently.
 #
-# Probed behaviourally, not by reading cli.rs: several flags are `hide = true`
+# Probed behaviorally, not by reading cli.rs: several flags are `hide = true`
 # and would be invisible to a source scan while parsing perfectly well. The
 # discriminator is clap's own rejection - exit 2 with "unexpected argument" -
 # and `-t list` is used as the payload because it prints and exits without a
@@ -77,8 +77,8 @@ for o in $opts; do
   # nonzero having built nothing, read as an answer.
   # The harness supplies -C and -t itself, so probing EITHER of those
   # supplied them twice and clap rejected the duplicate. That is not a
-  # parse refusal of the option and it is not acceptance: the gate simply
-  # could not probe two of the options it reports on, and the old status-
+  # parse refusal of the option and it is not acceptance: the gate could not
+  # probe two of the options it reports on, and the old status-
   # blind read scored both as accepted - the right answer for the wrong
   # reason, which is why the count looked complete.
   pre=(-C "$D"); post=(-t list)
