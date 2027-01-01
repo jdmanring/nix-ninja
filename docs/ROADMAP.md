@@ -4,8 +4,8 @@ This page lists the open work in the order in which it is done, and what each
 version needs before it is released. There are no dates: a milestone is met when
 the check named for it passes.
 
-The last release is `0.3.0`, which declared `0.3` Real packages met on
-2026-12-30. The milestone in progress is `0.4` The cost of a change, and
+The last release is `0.3.0`, which declared `0.3` (Real packages) met on
+2026-12-30. The milestone in progress is `0.4` (The cost of a change), and
 [its section](#04-the-cost-of-a-change) is the list of what it waits for.
 `0.5` and later are defined here, and none of their work begins before
 `0.4.0` ships.
@@ -53,10 +53,10 @@ The sequence is the rule. `0.3.0` first landed on `0d80f2c3`, which was tagged
 before its CI result was read, and CI then failed on a lock file its own version
 bump had left behind. `57ed21eb` repaired the lock, and `gates/manifest-lock.sh`
 now refuses that disagreement before a tag can be placed. `v0.3.0` was then
-placed on `e204b579`, where the `Cargo.toml` says `0.3.0`, all four `Cargo.lock`
-entries agree, and the pushed-head CI run was green before the tag went there.
-So the tag names the release commit, and a release is tagged that way: the
-pushed-head result is read first.
+placed on `e204b579`, where the `Cargo.toml` says `0.3.0`, the four `Cargo.lock`
+entries that inherit it agree, and the pushed-head CI run was green before the
+tag went there. So the tag names the release commit, and a release is tagged
+that way: the pushed-head result is read first.
 
 `git rev-parse v0.3.0^{commit}` in a clone reads which commit that is, so no
 hash is written on this page that a later commit can make wrong; the changelog
@@ -136,9 +136,11 @@ to 16 are finished; [the roadmap record](history/roadmap-record.md) has them.
 
 ### 1. Publish the test scripts
 
-`gates/` has most of the scripts that check this project. 22 more are private,
-the one that runs them all in turn among them, and so is the table of faults they
-belong to. Some of them are about the consumer or
+`gates/` has 120 of the scripts that check this project. 22 more are private,
+the one that runs them all in turn among them, and so is the table of faults
+they belong to. In `local/gates/` a published script is a link and a private one
+a real file; one name is both, since the published copy of that pricer requires
+the argument its private copy defaults. Some of them are about the consumer or
 one machine and stay private. The others need a small project of their own in
 place of the private tree they read.
 
