@@ -30,7 +30,7 @@ the next milestone is done, not that it is met.
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
 | `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | met: no known faults, and every package the consumer routes built and matched |
 | `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
-| `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, with the test scripts published | open: item 1 |
+| `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, and each test script published or with a written reason | open: item 1 |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
 | `0.7` The comparison | is it worth choosing | four measurements, each with a script in `bench/` | open: three small projects measured |
 | `0.8` Scale | does it hold for a distribution, on more than one machine | the `0.7` measurements there | open |
