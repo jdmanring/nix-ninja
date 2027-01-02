@@ -343,6 +343,14 @@ file changes. The criterion above is what this milestone claims. Publishing the
 list: `aarch64` packages, slow checks on a schedule, and splitting `task.rs`
 belong to the milestones after this one.
 
+One verification at `b2d88144` read all of it before the tag: fmt, clippy and
+1,476 workspace tests clean; the corpus green on both configurations at that
+head, 88 arms on A and 16 on B with one skipped by design; `nix flake check`
+green; four packages built on configuration B beside the `dtc` probe; and
+every C example passing except `example-fortran-module`, which fails with the
+`Operation 46` limit DRV mode documents. It is the reduction set and not a
+package result; the readiness number stays the consumer's own corpus.
+
 ## 0.6 Adoption
 
 Someone who is not part of this project uses nix-ninja from the repository alone,
