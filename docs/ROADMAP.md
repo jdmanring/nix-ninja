@@ -295,6 +295,14 @@ carrying `0.4.0` on a fresh commit of its own: the manifest and the four lock
 entries that inherit it move together there, which is what the release policy
 asks of the commit a tag names.
 
+One verification at `9690c7d3` read all of it before the tag: fmt, clippy and
+1,476 workspace tests clean; the corpus green on both configurations, 88 arms on
+A and 16 on B with one skipped by design; `nix flake check` green; three
+packages built on configuration B beside the `dtc` probe; and every C example
+passing except `example-fortran-module`, which fails with the `Operation 46`
+limit that DRV mode documents. It is the reduction set and not a package
+result; the readiness number stays the consumer's own corpus.
+
 ## 0.5 Verification
 
 A change that brings back an old fault is caught by something that a reader of
