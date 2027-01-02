@@ -11,7 +11,7 @@ B and DRV mode are this project's own terms;
 
 ## Current direction
 
-The tree reports **0.3.0** from `nix-ninja --nix-ninja-version`, the one
+The tree reports **0.4.0** from `nix-ninja --nix-ninja-version`, the one
 `Cargo.toml` carries and the newest changelog row; `--version` answers
 `1.10.0`, the ninja version meson and CMake read to decide what they generate
 (the reasoning is beside `run` in `crates/nix-ninja/src/cli.rs`). The
@@ -20,8 +20,10 @@ is `0.3` real packages: every package the consumer routes around the driver
 built through it on configuration B at the tagged revision, and every file of
 every output matched the nixpkgs build. A version number is a claim about what
 was delivered, so the number moving is the claim; `0.4`, the cost of a change,
-is the milestone in progress, and a delivery inside it carries a count of
-deliveries since (`0.3.0-dev.N`). See
+is met as well, both of its criteria read on both halves of the key at
+`53b3e67c`. `0.5`, whether a reader of this repository can run what catches a
+regression, is the milestone in progress, and a delivery inside it carries a
+count of deliveries since (`0.4.0-dev.N`). See
 [the release policy](RELEASE_POLICY.md).
 
 The public command for an end-to-end check is:

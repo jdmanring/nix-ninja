@@ -4,11 +4,11 @@ This page lists the open work in the order in which it is done, and what each
 version needs before it is released. There are no dates: a milestone is met when
 the check named for it passes.
 
-The last release is `0.3.0`, which declared `0.3` (Real packages) met on
-2026-12-30. The milestone in progress is `0.4` (The cost of a change), and
-[its section](#04-the-cost-of-a-change) is the list of what it waits for.
-`0.5` and later are defined here, and none of their work begins before
-`0.4.0` ships.
+The last release is `0.4.0`, which declared `0.4` (The cost of a change) met on
+2027-01-02. The milestone in progress is `0.5` (Verification), and
+[its section](#05-verification) is the list of what it waits for.
+`0.6` and later are defined here, and none of their work begins before
+`0.5.0` ships.
 
 The words with one fixed meaning (task, driver, configuration A, B and C, the
 consumer, re-key, gate) are defined in [the design notes](design.md#terms).
@@ -18,19 +18,19 @@ version changed is in [the changelog](../CHANGELOG.md).
 ## Milestones at a glance
 
 A version number is a claim about what was delivered: no number names a
-milestone until that milestone is met. `0.1`, `0.2` and `0.3` are met, so
-the tree carries `0.3.0`; every delivery since is `0.3.0-dev.N`, and the
-commit that meets `0.4` takes `0.4.0`. So a high count below means much of
+milestone until that milestone is met. `0.1`, `0.2`, `0.3` and `0.4` are met,
+so the tree carries `0.4.0`; every delivery since is `0.4.0-dev.N`, and the
+commit that meets `0.5` takes `0.5.0`. So a high count below means much of
 the next milestone is done, not that it is met.
 [The release policy](RELEASE_POLICY.md) has the full rule.
 
-| version | the question | how it is decided | state on 2026-12-30 |
+| version | the question | how it is decided | state on 2027-01-02 |
 |---|---|---|---|
 | `0.1` Correctness | does a CMake project build from start to end | the VM tests of `nix flake check` | met |
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
 | `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | met: no known faults, and every package the consumer routes built and matched |
-| `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | the parts exist and are measured; declared after `0.3` |
-| `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, and each test script published or with a written reason | the check passes on a clean clone and each script has its reason; declared after `0.4` |
+| `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | met: both criteria read on both halves at `53b3e67c`, and the eight owed package witnesses taken |
+| `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, and each test script published or with a written reason | open: the check passed on a clean clone on 2027-01-01, and each of the 22 private scripts has a written reason |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
 | `0.7` The comparison | is it worth choosing | four measurements, each with a script in `bench/` | open: three small projects measured |
 | `0.8` Scale | does it hold for a distribution, on more than one machine | the `0.7` measurements there | open |
@@ -251,21 +251,26 @@ rather than passing quietly.
 NN_KNOB_DYNAMIC=1 gates/emission-price-knob.sh <banked> <to be tagged>
 ```
 
-Three readings were taken on 2027-01-01, each with the range it covers:
+Five readings were taken, each with the range it covers: the first three on
+2027-01-01, and the last two on 2027-01-02 at `53b3e67c`, the revision this
+release was written from:
 
 | range | what it printed | which criterion |
 |---|---|---|
 | `e204b579` to `02cf4352`: the release and the revisions after it | `FREE UNDER THE KNOB` on the dynamic half, and `task half: not exercised` because the task binary did not move | the first, on the driver half only |
 | `77a6eda` to `e204b579`: the consumer's pin and the release | `MOVED UNDER THE KNOB` on both halves | the second |
 | `2c98a457` to `a5d6de6a`: one version line and four lock entries, and nothing under `crates/` | `FREE UNDER THE KNOB` on both halves, while the same emission without the knob moved | the first, on both halves |
+| `e204b579` to `53b3e67c`: 133 commits of documentation, gates, CI and comments | `FREE UNDER THE KNOB` on the driver half, while the same dynamic derivation without the knob moved; `task half: not exercised`, because the task binary did not move | the first, on the driver half |
+| `77a6eda` to `53b3e67c`: the consumer's pin and this release | `MOVED UNDER THE KNOB` on both halves | the second |
 
 The range that moved changes what a step writes: `0.2.0-dev.173` gave a QML
 compile the modules its imports reach, and `0.2.0-dev.186` gave an install the
-directory it names rather than the files it declares. So the second reading is
-criterion 2's case and not a defect. The third is the first criterion's own
-case: nothing in that range is code, the emission without the knob moved
-because the task binary did, and the emission with it did not. Both criteria
-are therefore read on both halves.
+directory it names rather than the files it declares. So the second and fifth
+readings are criterion 2's case and not a defect. The third and fourth are the
+first criterion's own case: nothing in those ranges is code, the emission
+without the knob moved and the emission with it did not. Both criteria are
+therefore read on both halves, and the last two at the revision this release
+was written from.
 
 Before `0.4.0` is tagged:
 
@@ -277,16 +282,18 @@ Before `0.4.0` is tagged:
    `Package witness owed`; a row already stating `built on B`, `verified B`
    or `B full` carries its witness.
 3. Run the gates on both configurations and read the tally.
-4. Read the changelog, move the manifest and the lock entries together, and tag
-   the commit that meets the criteria, in that same commit.
-5. Have the record above read by someone who did not write it, and fix what
+4. Have the record above read by someone who did not write it, and fix what
    that reading finds.
+5. Read the changelog, move the manifest and the lock entries together, and tag
+   the commit that meets the criteria, in that same commit.
 
 The commits between `v0.3.0` and the revision this was written at change
 documentation, the gates, CI and comments only, which is what the first reading
-above depends on. That is why the open decision this milestone waits on,
-[whether `0.4` is declared at the same revision as `0.3`](#open-decisions), is a
-question about the record rather than about the code.
+above depends on. That is why the question of whether `0.4` is declared at the
+same revision as `0.3` was never about the code. It was answered by
+carrying `0.4.0` on a fresh commit of its own: the manifest and the four lock
+entries that inherit it move together there, which is what the release policy
+asks of the commit a tag names.
 
 ## 0.5 Verification
 
@@ -400,7 +407,6 @@ The maintainer takes them.
 
 | decision | what waits for it |
 |---|---|
-| whether `0.4` is declared at the same revision as `0.3` | the deliveries after `v0.3.0` |
 | whether unread headers are removed by default (item 10) | less work in a second run; it builds everything once more |
 | whether the consumer's stand-ins for `cc` and `ninja` move into this repository | the private test scripts that read them |
 | a public binary cache, and who runs it | `0.9` |
