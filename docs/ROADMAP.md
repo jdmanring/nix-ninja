@@ -4,11 +4,11 @@ This page lists the open work in the order in which it is done, and what each
 version needs before it is released. There are no dates: a milestone is met when
 the check named for it passes.
 
-The last release is `0.4.0`, which declared `0.4` (The cost of a change) met on
-2027-01-02. The milestone in progress is `0.5` (Verification), and
-[its section](#05-verification) is the list of what it waits for.
-`0.6` and later are defined here, and none of their work begins before
-`0.5.0` ships.
+The last release is `0.5.0`, which declared `0.5` (Verification) met on
+2027-01-02. The milestone in progress is `0.6` (Adoption), and
+[its section](#06-adoption) is the list of what it waits for.
+`0.7` and later are defined here, and none of their work begins before
+`0.6.0` ships.
 
 The words with one fixed meaning (task, driver, configuration A, B and C, the
 consumer, re-key, gate) are defined in [the design notes](design.md#terms).
@@ -18,9 +18,9 @@ version changed is in [the changelog](../CHANGELOG.md).
 ## Milestones at a glance
 
 A version number is a claim about what was delivered: no number names a
-milestone until that milestone is met. `0.1`, `0.2`, `0.3` and `0.4` are met,
-so the tree carries `0.4.0`; every delivery since is `0.4.0-dev.N`, and the
-commit that meets `0.5` takes `0.5.0`. So a high count below means much of
+milestone until that milestone is met. `0.1`, `0.2`, `0.3`, `0.4` and `0.5` are
+met, so the tree carries `0.5.0`; every delivery since is `0.5.0-dev.N`, and the
+commit that meets `0.6` takes `0.6.0`. So a high count below means much of
 the next milestone is done, not that it is met.
 [The release policy](RELEASE_POLICY.md) has the full rule.
 
@@ -30,7 +30,7 @@ the next milestone is done, not that it is met.
 | `0.2` Performance | are uploads off the critical path, and is configure cached | `bench/e2e.sh` and its records | met |
 | `0.3` Real packages | does it build packages it was not written against | the test scripts on configurations A and B, and one build of every package the consumer builds without it | met: no known faults, and every package the consumer routes built and matched |
 | `0.4` The cost of a change | does an update of nix-ninja leave finished work alone | the `emission-price` gates | met: both criteria read on both halves at `53b3e67c`, and the eight owed package witnesses taken |
-| `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, and each test script published or with a written reason | open: the check passed on a clean clone on 2027-01-01, and each of the 22 private scripts has a written reason |
+| `0.5` Verification | can a reader of this repository run what catches a regression | `nix flake check` on a clean clone, and each test script published or with a written reason | met: the check passed on a clean clone at `c4fee26a`, and each of the 22 private scripts has a written reason |
 | `0.6` Adoption | can a stranger use it from this repository alone | the `0.5` checks, run by someone else | open |
 | `0.7` The comparison | is it worth choosing | four measurements, each with a script in `bench/` | open: three small projects measured |
 | `0.8` Scale | does it hold for a distribution, on more than one machine | the `0.7` measurements there | open |
@@ -335,6 +335,13 @@ not a derivation-identity claim. Each
 of the 22 private scripts carries a written reason in
 [the gates page](../gates/README.md#the-scripts-that-stay-private), which the
 criterion allows in place of publishing it.
+
+`0.5.0` was carried on a fresh commit of its own, as `0.4.0` was: the manifest
+and the four lock entries that inherit it move together there, and no shipped
+file changes. The criterion above is what this milestone claims. Publishing the
+22 scripts stays open as work item 1, and items 5, 17 and 18 remain open in that
+list: `aarch64` packages, slow checks on a schedule, and splitting `task.rs`
+belong to the milestones after this one.
 
 ## 0.6 Adoption
 
